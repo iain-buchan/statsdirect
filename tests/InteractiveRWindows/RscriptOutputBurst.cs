@@ -107,8 +107,50 @@ internal static partial class Program
             var snapshot = await host.Snapshot();
             Check(snapshot.GetProperty("transcript").GetArrayLength() == 0 && !snapshot.GetProperty("trimmed").GetBoolean(),
                 "Clear output resets the Rscript transcript and omission notice");
+
+            const string lastLine = "QUEUED_SECOND_END\n";
+            // Let both Rscript runs finish before draining either on the UI thread.
+            var queued = Task.Run(async () =>
+            {
+                uint older = await RunUntilReady("cat('SD_EVICTED_TEXT\\n'); plot(1:3)");
+                uint later = await RunUntilReady($"cat(strrep('B', {retention - lastLine.Length}), 'QUEUED_SECOND_END\\n', sep='')");
+                return (older, later);
+            }).WaitAsync(TimeSpan.FromSeconds(45)).GetAwaiter().GetResult();
+            await WaitForRenderedOutput(lastLine);
+            Check(await host.JS($$"""
+                (() => {
+                  const earlier = window.StatsDirectRConsole.reportOutput({{queued.older}});
+                  const later = window.StatsDirectRConsole.reportOutput({{queued.later}});
+                  return earlier.omitted && !later.omitted
+                    && later.entries.map(entry => entry.text ?? '').join('').length === {{retention}};
+                })()
+                """) == "true", "dropping a queued run's text marks that run and leaves the next run's full output unmarked");
+
             Set(host.Document, "Dirty", false);
             host.Document.Dispose();
+
+            async Task<uint> RunUntilReady(string command)
+            {
+                var finished = new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously);
+                uint completed = 0;
+                void ObserveRun(JsonElement item)
+                {
+                    if (Kind(item) == "commandFinished")
+                    {
+                        if (Text(item, "status") == "ok") completed = item.GetProperty("commandId").GetUInt32();
+                        else finished.TrySetException(new InvalidOperationException("The queued Rscript command did not finish normally."));
+                    }
+                    if (completed != 0 && Kind(item) == "state" && Text(item, "state") == "ready")
+                        finished.TrySetResult(completed);
+                }
+                session.Event += ObserveRun;
+                try
+                {
+                    await session.SubmitAsync(command).WaitAsync(TimeSpan.FromSeconds(15));
+                    return await finished.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                }
+                finally { session.Event -= ObserveRun; }
+            }
 
             async Task<JsonElement> WaitForRenderedOutput(string marker)
             {

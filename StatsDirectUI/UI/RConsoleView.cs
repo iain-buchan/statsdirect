@@ -349,20 +349,23 @@ internal sealed partial class RConsoleView : UserControl
 
     private sealed class QueuedSessionEvent(JsonElement item, string? text = null, OutputIdentity identity = default)
     {
+        private readonly OutputIdentity outputIdentity = identity;
         private readonly JsonElement original = item.Clone();
         private StringBuilder? combined;
         private long lastSequence;
         private int textStart;
 
         internal bool IsOutput => text != null;
-        internal long Generation => identity.Generation;
         internal bool OutputOmitted { get; set; }
         private int BufferedLength => combined?.Length ?? text?.Length ?? 0;
         internal int TextLength => BufferedLength - textStart;
 
+        internal bool IsFromSameRun(QueuedSessionEvent other) =>
+            outputIdentity.Generation == other.outputIdentity.Generation && outputIdentity.CommandId == other.outputIdentity.CommandId;
+
         internal bool TryAppend(string chunk, OutputIdentity next, long sequence)
         {
-            if (!IsOutput || next != identity || chunk.Length > SessionOutputChunkLimit - BufferedLength) return false;
+            if (string.IsNullOrEmpty(text) || next != outputIdentity || chunk.Length > SessionOutputChunkLimit - BufferedLength) return false;
             combined ??= new StringBuilder(text);
             combined.Append(chunk);
             lastSequence = sequence;
@@ -380,15 +383,19 @@ internal sealed partial class RConsoleView : UserControl
             return removed;
         }
 
-        internal JsonElement ToJson()
+        internal QueuedSessionEvent AsOmissionMarker() => new(ToJson(omitText: true), string.Empty, outputIdentity);
+
+        internal JsonElement ToJson(bool omitText = false)
         {
-            if (combined == null && textStart == 0 && !OutputOmitted) return original;
+            if (!omitText && combined == null && textStart == 0 && !OutputOmitted) return original;
             var fields = original.Deserialize<Dictionary<string, JsonElement>>()!;
-            if (combined != null || textStart != 0)
+            if (omitText)
+                fields["text"] = JsonSerializer.SerializeToElement(string.Empty);
+            else if (combined != null || textStart != 0)
                 fields["text"] = JsonSerializer.SerializeToElement(combined?.ToString(textStart, TextLength) ?? text![textStart..]);
             // The browser requires increasing sequence numbers and allows gaps.
             if (combined != null) fields["seq"] = JsonSerializer.SerializeToElement(lastSequence);
-            if (OutputOmitted) fields["outputOmitted"] = JsonSerializer.SerializeToElement(true);
+            if (omitText || OutputOmitted) fields["outputOmitted"] = JsonSerializer.SerializeToElement(true);
             return JsonSerializer.SerializeToElement(fields);
         }
     }
@@ -455,9 +462,17 @@ internal sealed partial class RConsoleView : UserControl
             else queuedFallbackOutputCharacters -= entry.TextLength;
 
             queuedFallbackOutput.Dequeue();
-            sessionEvents.Remove(oldest);
-            if (queuedFallbackOutput.TryPeek(out var next) && next.Value.Generation == entry.Generation)
+            if (queuedFallbackOutput.TryPeek(out var next) && entry.IsFromSameRun(next.Value))
+            {
+                sessionEvents.Remove(oldest);
                 next.Value.OutputOmitted = true;
+            }
+            else
+            {
+                // Keep one text-free event if this run has no queued text left.
+                // The next run's output has its own independent omission state.
+                oldest.Value = entry.AsOmissionMarker();
+            }
         }
     }
 
