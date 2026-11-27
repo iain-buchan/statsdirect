@@ -124,33 +124,65 @@
     more.addEventListener('click', () => post({action: 'more'}));
     const toolbar = document.querySelector('.toolbar');
     toolbar.append(more);
+    const runPicker = document.createElement('select');
+    runPicker.id = 'report-run';
+    runPicker.setAttribute('aria-label', 'R run to add to the report');
+    runPicker.title = 'Choose which R run to add to the report';
+    runPicker.hidden = true;
     const addOutput = document.createElement('button');
     addOutput.id = 'add-output-to-report';
     addOutput.type = 'button';
     addOutput.textContent = 'Add output to report';
-    addOutput.title = 'Add the R results and charts to the last selected report';
+    addOutput.title = 'Add this run’s text and charts to the last selected report';
     addOutput.hidden = true;
     addOutput.disabled = true;
-    addOutput.addEventListener('click', () => post({action: 'addOutputToReport'}));
-    toolbar.insertBefore(addOutput, toolbar.querySelector('.toolbar-space'));
-    let canAddOutput = false, reportButtonPending = false;
-    const reportOutputEvents = new Set(['session', 'state', 'commandAccepted', 'inputRequested', 'output', 'plot', 'exited']);
+    addOutput.addEventListener('click', () => {
+      const {sessionId, generation} = window.StatsDirectRConsole.reportState();
+      if (runPicker.value) post({action: 'addOutputToReport', sessionId, generation, commandId: Number(runPicker.value)});
+    });
+    toolbar.querySelector('.toolbar-space').before(runPicker, addOutput);
+    let canAddOutput = false, reportButtonPending = false, newestRun = '', offeredRuns = null;
+    const reportRuns = new Map();
+    const reportOutputEvents = new Set(['session', 'state', 'commandAccepted', 'commandFinished', 'inputRequested', 'output', 'plot', 'exited']);
     window.chrome?.webview?.addEventListener('message', ({data}) => {
-      if (data?.type === 'session') {
-        canAddOutput = data.addOutputToReport === true;
-        addOutput.hidden = !canAddOutput;
-      }
       const events = Array.isArray(data) ? data : [data];
-      if (!canAddOutput || reportButtonPending || !events.some(event => reportOutputEvents.has(event?.type))) return;
-      // A burst of output needs one availability refresh, not a full transcript
-      // snapshot for each incoming message.
+      for (const event of events) {
+        if (event?.type === 'session') {
+          canAddOutput = event.addOutputToReport === true;
+          addOutput.hidden = !canAddOutput;
+          reportRuns.clear();
+          for (const run of event.reportRuns || []) reportRuns.set(run.commandId, run);
+          newestRun = ''; offeredRuns = null;
+        } else if (event?.reportRun) {
+          reportRuns.set(event.reportRun.commandId, event.reportRun);
+          if (reportRuns.size > 500) reportRuns.delete(reportRuns.keys().next().value);
+        }
+      }
+      if (!canAddOutput) { runPicker.hidden = true; return; }
+      if (reportButtonPending || !events.some(event => reportOutputEvents.has(event?.type))) return;
+      // Refresh once per frame, and rebuild the picker only when the available runs change.
       reportButtonPending = true;
       requestAnimationFrame(() => {
         reportButtonPending = false;
         if (!canAddOutput) return;
-        const {state, transcript} = window.StatsDirectRConsole.snapshot();
-        addOutput.disabled = !['ready', 'stopped'].includes(state) ||
-          !transcript.some(entry => entry.kind === 'plot' && entry.hasPreview || entry.kind === 'output' && entry.text.trim());
+        const {state, commandIds} = window.StatsDirectRConsole.reportState();
+        const runs = commandIds.map(id => reportRuns.get(id)).filter(Boolean).sort((a, b) => b.number - a.number);
+        const key = runs.map(run => run.commandId).join(',');
+        if (key !== offeredRuns) {
+          const selected = runPicker.value;
+          const latest = String(runs[0]?.commandId ?? '');
+          runPicker.replaceChildren(...runs.map(run => {
+            const option = document.createElement('option');
+            option.value = run.commandId;
+            option.textContent = 'Run ' + run.number + ' · ' + (run.preview ||
+              ({script: 'R script', continueInR: 'Continue in R'}[run.origin] || 'R command'));
+            return option;
+          }));
+          runPicker.value = latest === newestRun && runs.some(run => String(run.commandId) === selected) ? selected : latest;
+          offeredRuns = key; newestRun = latest;
+        }
+        runPicker.hidden = runs.length < 2;
+        runPicker.disabled = addOutput.disabled = !['ready', 'stopped'].includes(state) || !runs.length;
       });
     });
     document.addEventListener('focusin', event => {

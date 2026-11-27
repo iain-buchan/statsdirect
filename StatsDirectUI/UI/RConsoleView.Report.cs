@@ -1,6 +1,9 @@
 #nullable enable
 using StatsDirect.R;
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -10,13 +13,82 @@ namespace StatsDirect.UI;
 
 internal sealed partial class RConsoleView
 {
-    internal async Task<string> ReportOutputAsync()
+    private sealed class ReportRun(uint commandId, int number, string origin)
     {
+        internal uint CommandId { get; } = commandId;
+        internal int Number { get; } = number;
+        internal string Origin { get; } = origin;
+        internal string Preview { get; set; } = "";
+        internal string? Status { get; set; }
+        internal bool ReplayOmitted { get; set; }
+        internal object Choice => new { commandId = CommandId, number = Number, origin = Origin, preview = Preview };
+    }
+
+    private readonly Dictionary<uint, ReportRun> reportRuns = new();
+    private int reportRunNumber;
+    private ReportRun? activeReportRun;
+
+    private JsonElement TrackReportRun(JsonElement item, string? type)
+    {
+        if (type is "commandAccepted" or "commandFinished" or "inputEcho"
+            && item.TryGetProperty("commandId", out var command) && command.ValueKind == JsonValueKind.Number
+            && command.TryGetUInt32(out uint id))
+        {
+            if (type == "commandAccepted")
+            {
+                activeReportRun = new ReportRun(id, ++reportRunNumber, item.GetProperty("origin").GetString() ?? "console");
+                reportRuns.Add(id, activeReportRun);
+                // No earlier run can still have an event in the 500-event replay.
+                if (reportRuns.Count > 500) reportRuns.Remove(reportRuns.Keys.Min());
+            }
+            else if (reportRuns.TryGetValue(id, out var run))
+            {
+                if (type == "commandFinished")
+                    return FinishReportRun(item, run, item.GetProperty("status").GetString() ?? "error");
+                string source = item.GetProperty("text").GetString() ?? "";
+                var firstLine = source.AsSpan().TrimStart();
+                int end = firstLine.IndexOfAny('\r', '\n');
+                if (end >= 0) firstLine = firstLine[..end].TrimEnd();
+                int length = Math.Min(45, firstLine.Length);
+                if (length > 0 && char.IsHighSurrogate(firstLine[length - 1])) length--;
+                run.Preview = firstLine[..length].ToString() + (length < firstLine.Length ? "…" : "");
+            }
+        }
+        else if (activeReportRun is { } stopped && (type == "exited" ||
+                 type == "state" && item.GetProperty("state").ValueEquals("stopped"u8)))
+            return FinishReportRun(item, stopped, "stopped");
+        return item;
+    }
+
+    private JsonElement FinishReportRun(JsonElement item, ReportRun run, string status)
+    {
+        run.Status = status;
+        if (ReferenceEquals(activeReportRun, run)) activeReportRun = null;
+        var fields = item.Deserialize<Dictionary<string, JsonElement>>()!;
+        fields["reportRun"] = JsonSerializer.SerializeToElement(run.Choice);
+        return JsonSerializer.SerializeToElement(fields);
+    }
+
+    private void NoteReportReplayOmission(JsonElement dropped)
+    {
+        if (dropped.GetProperty("type").GetString() is "output" or "plot"
+            && dropped.TryGetProperty("commandId", out var command)
+            && command.ValueKind == JsonValueKind.Number && command.TryGetUInt32(out uint id)
+            && reportRuns.TryGetValue(id, out var run))
+            run.ReplayOmitted = true;
+    }
+
+    internal async Task<string> ReportOutputAsync(uint commandId, string scriptTitle)
+    {
+        if (NativeState is not ("ready" or "stopped"))
+            throw new InvalidOperationException("Wait for R to finish before adding its output to a report.");
+        if (!reportRuns.TryGetValue(commandId, out var run) || run.Status == null)
+            throw new InvalidOperationException("Choose a completed R run to add to the report.");
         string sourceSession = sessionId;
         long sourceGeneration = generation;
-        string json = await ExecuteAsync("window.StatsDirectRConsole.snapshot().transcript");
+        string json = await ExecuteAsync("window.StatsDirectRConsole.reportOutput(" + commandId.ToString(CultureInfo.InvariantCulture) + ")");
         if (closing || sourceSession != sessionId || sourceGeneration != generation || NativeState is not ("ready" or "stopped"))
-            throw new InvalidOperationException("Wait for R to finish before adding its output to a report.");
+            throw new InvalidOperationException("The R session changed. Choose the run again.");
 
         using var transcript = JsonDocument.Parse(json);
         var result = new StringBuilder();
@@ -30,7 +102,7 @@ internal sealed partial class RConsoleView
             text.Clear();
         }
 
-        foreach (var entry in transcript.RootElement.EnumerateArray())
+        foreach (var entry in transcript.RootElement.GetProperty("entries").EnumerateArray())
         {
             switch (entry.GetProperty("kind").GetString())
             {
@@ -61,7 +133,20 @@ internal sealed partial class RConsoleView
         }
 
         FlushText();
-        if (result.Length == 0) throw new InvalidOperationException("Run the R script to produce text or a chart first.");
-        return result.Insert(0, "<h2>R output</h2>").ToString();
+        if (result.Length == 0) throw new InvalidOperationException("The chosen R run has no output left in the console.");
+        var heading = new StringBuilder("<h2>R output</h2><p>");
+        heading.Append(WebUtility.HtmlEncode(scriptTitle)).Append(" · Run ").Append(run.Number);
+        heading.Append(run.Origin switch { "script" => " (script)", "continueInR" => " (Continue in R)", _ => " (console command)" });
+        heading.Append("</p>");
+        if (run.Status != "ok")
+            heading.Append(run.Status switch
+            {
+                "interrupted" => "<p>This R run was interrupted.</p>",
+                "stopped" => "<p>The R session stopped during this run.</p>",
+                _ => "<p>This R run ended with an error.</p>"
+            });
+        if (transcript.RootElement.GetProperty("omitted").GetBoolean())
+            heading.Append("<p>Some output or charts from this run are unavailable in the console.</p>");
+        return result.Insert(0, heading.ToString()).ToString();
     }
 }

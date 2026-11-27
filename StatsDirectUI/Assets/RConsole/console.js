@@ -13,7 +13,7 @@
       this.state = 'starting'; this.prompt = '> '; this.requestId = null; this.requestKind = null;
       this.script = ''; this.mode = 'console'; this.entries = []; this.history = [];
       this.historyIndex = null; this.historyDraft = ''; this.trimmed = false;
-      this.capabilities = {}; this.plotKeys = new Set(); this.restarting = false; this.questionSerial = 0;
+      this.capabilities = {}; this.plotKeys = new Set(); this.omittedReportRuns = new Set(); this.restarting = false; this.questionSerial = 0;
     }
     envelope(action, fields = {}) { return {protocolVersion: VERSION, action, sessionId: this.sessionId, generation: Math.max(0, this.generation), ...fields}; }
     acceptsInput() { return ['ready', 'continuation'].includes(this.state) || this.state === 'input' && !!this.requestId; }
@@ -23,6 +23,7 @@
         if (event.generation < 0 || event.seq < 0 || this.sessionId !== null && event.generation <= this.generation) return false;
         this.sessionId = event.sessionId; this.generation = event.generation; this.seq = event.seq;
         this.state = 'starting'; this.prompt = '> '; this.requestId = null; this.requestKind = null; this.entries = []; this.plotKeys.clear(); this.trimmed = event.outputOmitted === true; this.restarting = false;
+        this.omittedReportRuns = new Set(Array.isArray(event.omittedReportRuns) ? event.omittedReportRuns : []);
         this.historyIndex = null; this.historyDraft = ''; this.questionSerial = 0; this.capabilities = event.capabilities && typeof event.capabilities === 'object' ? {...event.capabilities} : {};
         if (Array.isArray(event.events)) for (const item of event.events) this.receive(item);
         // A host replay already includes console commands in its saved script.
@@ -81,11 +82,13 @@
           this.trim(); break;
         }
         case 'output': {
-          if (event.outputOmitted === true) this.trimmed = true;
+          const commandId = Number.isInteger(event.commandId) ? event.commandId : undefined;
+          if (event.outputOmitted === true) this.markOmitted(commandId);
           const value = text(event.text); if (!value) break;
           const stream = event.stream === 'stderr' ? 'stderr' : 'stdout', previous = this.entries[this.entries.length - 1];
-          if (previous?.kind === 'output' && previous.stream === stream) previous.text += value;
-          else this.entries.push({kind: 'output', stream, text: value});
+          if (previous?.kind === 'output' && previous.stream === stream && previous.commandId === commandId)
+            previous.text += value;
+          else this.entries.push({kind: 'output', stream, text: value, ...(commandId === undefined ? {} : {commandId})});
           this.trim(); break;
         }
         case 'notice': this.notice(text(event.text), text(event.filePath), text(event.label)); break;
@@ -95,7 +98,12 @@
           const key = this.sessionId + ':' + id + ':' + revision;
           if (this.plotKeys.has(key)) break;
           this.plotKeys.add(key);
-          this.entries.push({kind: 'plot', plotId: id, revision, mime: text(event.mime), preview: safePreview(event.preview), label: text(event.label) || 'R plot', pages: event.pages || null});
+          const entry = {kind: 'plot', plotId: id, revision, mime: text(event.mime), preview: safePreview(event.preview), label: text(event.label) || 'R plot', pages: event.pages || null};
+          if (Number.isInteger(event.commandId)) {
+            entry.commandId = event.commandId;
+            if (!entry.preview) this.markReportOmitted(entry.commandId);
+          }
+          this.entries.push(entry);
           this.trim(); break;
         }
         case 'exited': this.state = 'stopped'; this.requestId = null; this.requestKind = null; this.notice(text(event.message) || 'R session ended. Restart R to continue.'); break;
@@ -117,15 +125,44 @@
         const keepOutputTail = candidate.kind === 'output' && remaining > 0 && media <= this.mediaBudget;
         if (this.entries.length <= this.entryBudget && (keepOutputTail || newest)) {
           if (candidate.text?.length > remaining) chars -= this.trimText(candidate, remaining);
-          if (newest && media > this.mediaBudget && candidate.preview) { media -= candidate.preview.length; candidate.preview = null; this.trimmed = true; }
+          if (newest && media > this.mediaBudget && candidate.preview) { media -= candidate.preview.length; candidate.preview = null; this.markOmitted(candidate.commandId); }
           if (chars <= this.textBudget && media <= this.mediaBudget && (newest || candidate.text)) break;
         }
-        const [entry] = this.entries.splice(index, 1); chars -= entry.text?.length || 0; media -= entry.preview?.length || 0; this.trimmed = true;
+        const [entry] = this.entries.splice(index, 1); chars -= entry.text?.length || 0; media -= entry.preview?.length || 0;
+        this.markOmitted(entry.kind === 'output' || entry.kind === 'plot' ? entry.commandId : undefined);
       }
       const first = this.entries[0];
       if (first?.text?.length > this.textBudget && !(first.kind === 'question' && first.requestId === this.requestId)) this.trimText(first, this.textBudget);
       // Large plot previews can be reopened from their original native assets.
-      if (first?.preview?.length > this.mediaBudget) { first.preview = null; this.trimmed = true; }
+      if (first?.preview?.length > this.mediaBudget) { first.preview = null; this.markOmitted(first.commandId); }
+    }
+    markOmitted(commandId) {
+      this.trimmed = true;
+      this.markReportOmitted(commandId);
+    }
+    markReportOmitted(commandId) {
+      if (!Number.isInteger(commandId)) return;
+      this.omittedReportRuns.add(commandId);
+      if (this.omittedReportRuns.size > this.entryBudget)
+        this.omittedReportRuns.delete(this.omittedReportRuns.values().next().value);
+    }
+    clearOutput(interruptedRun) {
+      this.entries = []; this.plotKeys.clear(); this.trimmed = false; this.omittedReportRuns.clear();
+      if (Number.isInteger(interruptedRun)) this.omittedReportRuns.add(interruptedRun);
+    }
+    reportable(entry) {
+      return Number.isInteger(entry.commandId) &&
+        (entry.kind === 'output' && !!entry.text.trim() || entry.kind === 'plot' && !!entry.preview);
+    }
+    reportState() {
+      return {sessionId: this.sessionId, generation: this.generation, state: this.state,
+        commandIds: [...new Set(this.entries.filter(entry => this.reportable(entry)).map(entry => entry.commandId))]};
+    }
+    reportOutput(commandId) {
+      return {omitted: this.omittedReportRuns.has(commandId),
+        entries: this.entries.filter(entry => entry.commandId === commandId &&
+          (entry.kind === 'output' || entry.kind === 'plot' && !!entry.preview))
+          .map(({kind, text, plotId, revision, label, preview}) => ({kind, text, plotId, revision, label, hasPreview: !!preview}))};
     }
     trimText(entry, remaining) {
       let start = entry.text.length - remaining;
@@ -133,7 +170,7 @@
       const first = entry.text.charCodeAt(start), preceding = entry.text.charCodeAt(start - 1);
       if (first >= 0xdc00 && first <= 0xdfff && preceding >= 0xd800 && preceding <= 0xdbff) start++;
       entry.text = entry.text.slice(start);
-      this.trimmed = true;
+      this.markOmitted(entry.kind === 'output' ? entry.commandId : undefined);
       return start;
     }
     remember(source) {
@@ -426,8 +463,10 @@
       if (event.type === 'inputRequested' || event.type === 'state' && ['ready', 'continuation', 'input'].includes(event.state)) focusAfterRender = true;
       schedule(); return true;
     },
-    clearOutput() { model.entries = []; model.plotKeys.clear(); model.trimmed = false; transcriptDirty = true; resetTranscriptFollow(); render(); },
+    clearOutput(interruptedRun) { model.clearOutput(interruptedRun); transcriptDirty = true; resetTranscriptFollow(); render(); },
     snapshot: () => model.snapshot(),
+    reportState: () => model.reportState(),
+    reportOutput: commandId => model.reportOutput(commandId),
     focusInput() { if (model.mode !== 'console') mode('console'); if (!input.disabled) input.focus(); },
     setMode: mode,
     paste(value) {

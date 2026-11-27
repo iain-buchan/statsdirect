@@ -69,7 +69,7 @@ internal sealed partial class RConsoleView : UserControl
     internal event Action? AIRequested;
     internal event Action? OpenInRRequested;
     internal event Action? MoreRequested;
-    internal event Func<Task>? AddOutputToReportRequested;
+    internal event Func<uint, Task>? AddOutputToReportRequested;
     internal event Action<string>? CommandRequested;
     internal event Action<string>? Notice;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -283,7 +283,12 @@ internal sealed partial class RConsoleView : UserControl
             if (channel == "statsdirect-r-host")
             {
                 if (action == "more") MoreRequested?.Invoke();
-                else if (action == "addOutputToReport" && AddOutputToReportRequested is { } append) await append();
+                else if (action == "addOutputToReport" && AddOutputToReportRequested is { } append
+                    && Text("sessionId") == sessionId && item.TryGetProperty("generation", out var reportGeneration)
+                    && reportGeneration.ValueKind == JsonValueKind.Number && reportGeneration.TryGetInt64(out long requestedGeneration)
+                    && requestedGeneration == generation && item.TryGetProperty("commandId", out var command)
+                    && command.ValueKind == JsonValueKind.Number && command.TryGetUInt32(out uint commandId))
+                    await append(commandId);
                 else if (action is "save" or "find" or "replace" or "print" or "help") CommandRequested?.Invoke(action);
                 else if (action == "editorState")
                 {
@@ -517,12 +522,16 @@ internal sealed partial class RConsoleView : UserControl
             CloseChartWindows();
             history.Clear(); historySize = 0; plots.Clear(); latestPlots.Clear(); outputFiles.Clear(); transcript.Clear();
             transcriptOmitted = false;
+            reportRuns.Clear();
+            reportRunNumber = 0;
+            activeReportRun = null;
             sessionEnvelope = item.Clone(); NativeState = "starting";
             if (pageReady) SendSession();
             return;
         }
         if (type == "state") NativeState = item.GetProperty("state").GetString()!;
         if (type == "exited") NativeState = "stopped";
+        if (AddOutputToReportRequested != null) item = TrackReportRun(item, type);
         if (type == "inputEcho") RememberCommand(item);
         if (type == "output" && item.TryGetProperty("outputOmitted", out var omitted) && omitted.ValueKind == JsonValueKind.True)
             transcriptOmitted = true;
@@ -551,6 +560,7 @@ internal sealed partial class RConsoleView : UserControl
         // Replay is bounded independently of the R workspace and saved chart files.
         while (history.Count > 500 || history.Count > 1 && historySize > 24 * 1024 * 1024)
         {
+            NoteReportReplayOmission(history[0]);
             historySize -= history[0].GetRawText().Length; history.RemoveAt(0);
         }
         if (pageReady)
@@ -598,6 +608,11 @@ internal sealed partial class RConsoleView : UserControl
         envelope["capabilities"] = JsonSerializer.SerializeToElement(capabilities);
         envelope["events"] = JsonSerializer.SerializeToElement(history);
         if (transcriptOmitted) envelope["outputOmitted"] = JsonSerializer.SerializeToElement(true);
+        if (AddOutputToReportRequested != null)
+        {
+            envelope["reportRuns"] = JsonSerializer.SerializeToElement(reportRuns.Values.Where(run => run.Status != null).Select(run => run.Choice));
+            envelope["omittedReportRuns"] = JsonSerializer.SerializeToElement(reportRuns.Values.Where(run => run.ReplayOmitted).Select(run => run.CommandId));
+        }
         Browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(envelope));
         if (Session == null) SendOfflineState();
         else Session.PublishState(); // The latest pending prompt can outlive the bounded replay.
@@ -621,7 +636,12 @@ internal sealed partial class RConsoleView : UserControl
         historySize = history.Sum(x => (long)x.GetRawText().Length);
         transcript.Clear();
         transcriptOmitted = false;
-        await ExecuteAsync("window.StatsDirectRConsole.clearOutput()");
+        if (activeReportRun is { } running)
+        {
+            running.ReplayOmitted = true;
+            await ExecuteAsync("window.StatsDirectRConsole.clearOutput(" + running.CommandId.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")");
+        }
+        else await ExecuteAsync("window.StatsDirectRConsole.clearOutput()");
         Session?.PublishState();
         // Restore any live question without waiting for the output timer.
         DrainSessionEvents(SessionEventBatchSize);

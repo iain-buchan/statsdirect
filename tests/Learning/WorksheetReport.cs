@@ -10,6 +10,8 @@ internal static partial class Program
         var console = script.InteractiveConsole;
         await console.Ready.WaitAsync(TimeSpan.FromSeconds(40));
         var browser = console.Browser.CoreWebView2;
+        string reportNotice = "";
+        console.Notice += message => reportNotice = message;
         Check(await browser.ExecuteScriptAsync("""
             (() => {
                 const button = document.getElementById('add-output-to-report');
@@ -40,6 +42,7 @@ internal static partial class Program
                 await Task.Delay(50);
             Check(await browser.ExecuteScriptAsync(addButtonReady) == "true",
                 "R's completed output enables the add-to-report command");
+            reportNotice = "";
             await browser.ExecuteScriptAsync("document.getElementById('add-output-to-report').click()");
 
             int entries = await WorksheetAnalysisResultCount(report);
@@ -48,7 +51,8 @@ internal static partial class Program
                 await Task.Delay(50);
                 entries = await WorksheetAnalysisResultCount(report);
             }
-            Check(entries == expectedCount, $"the selected report contains {expectedCount} R output block(s)");
+            string expected = $"the selected report contains {expectedCount} R output block(s)";
+            Check(entries == expectedCount, entries == expectedCount ? expected : $"{expected} (found {entries}; {reportNotice})");
         }
 
         var destination = (frmReportWebView)main.CreateReport();
@@ -81,7 +85,8 @@ internal static partial class Program
                 "the report contains the actual numerical output and SVG without commands or earlier answer code");
 
             script.Activate();
-            await console.ClearOutputAsync();
+            // Deliberately keep the first command in the console. Adding the
+            // latest run must add only its own chart, even with older output visible.
             await RunR("""plot(c(1, 5, 2), main = "Second R run", xlab = "Batch index", ylab = "Response")""",
                 "a separate R run produces the second chart");
             await AddOutput(destination, 2);
