@@ -15,8 +15,9 @@ internal sealed partial class ScriptAIPane
         {
             "goal" => new(dimension, "What would you like to find out?",
             [
-                new("means", "Compare means", "I want to compare means."),
-                new("ordered", "Compare ordered scores", "I want to compare ordered scores or relative ordering."),
+                // As the Help's decision tree: the design first. The scale and the distribution follow on later cards.
+                new("independent", "Compare independent groups", "I want to compare independent groups."),
+                new("within", "Compare differences within a group", "I want to compare measurements from the same people or units, such as before and after, or under different conditions."),
                 new("proportions", "Compare proportions", "I want to compare proportions."),
                 new("association", "Assess association", "I want to assess an association between variables."),
                 new("agreement", "Assess agreement", "I want to assess agreement between measurements."),
@@ -246,6 +247,7 @@ internal sealed partial class ScriptAIPane
             workbookContentsDirty = false;
             if (disposed || !IsOpen || !WorksheetMode) return;
 
+            if (refreshContents) ReviewExampleSharing();
             UpdateWorksheetSelection();
             if (pending != null) return;
             bool changed = refreshContents && RefreshWorksheetContents();

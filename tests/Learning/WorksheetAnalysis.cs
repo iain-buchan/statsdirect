@@ -1035,7 +1035,7 @@ internal static partial class Program
         frmReportWebView report, Action<string> chooseRange)
     {
         const string question = "TRE_WORKSHEET_ANALYSIS_CLARIFY";
-        string[] goals = ["means", "ordered", "proportions", "association", "agreement", "unsure"];
+        string[] goals = ["independent", "within", "proportions", "association", "agreement", "unsure"];
         string[] scales = ["quantitative", "ordinal", "binary", "nominal", "unsure"];
         string[] designs = ["paired", "independent", "repeated", "unsure"];
         int firstNewLine = WorksheetAnalysisDataTraffic(trace).Length;
@@ -1049,13 +1049,19 @@ internal static partial class Program
         Check(goal.S("text").Contains("agreement", StringComparison.OrdinalIgnoreCase)
             && !goal.S("text").Contains("Continue to analysis", StringComparison.OrdinalIgnoreCase),
             "an unclear goal shows meaningful choices before any method confirmation");
+        Check(goal.S("text").Contains("Compare independent groups", StringComparison.Ordinal)
+            && goal.S("text").Contains("Compare differences within a group", StringComparison.Ordinal)
+            && goal.S("text").Contains("Compare proportions", StringComparison.Ordinal)
+            && !goal.S("text").Contains("Compare means", StringComparison.Ordinal)
+            && !goal.S("text").Contains("Compare ordered scores", StringComparison.Ordinal),
+            "the first question follows the Help's decision tree: the design before the measurement scale");
 
         await ClickWorksheetAction(pane, "agreement");
         await WaitForWorksheetAction(pane, "clarify", scales);
         Check(LastWorksheetRequest(trace).A("conversation").Last().S("text") == "I want to assess agreement between measurements.",
             "the goal click answers the question in the same conversation");
         int beforeOldClick = WorksheetAnalysisDataTraffic(trace).Count(line => JsonNode.Parse(line).S("method") == "turn/start");
-        await PostWorksheetAction(pane, goal.S("token"), "means");
+        await PostWorksheetAction(pane, goal.S("token"), "independent");
         await WaitForWorksheetAction(pane, "clarify", scales);
         Check(WorksheetAnalysisDataTraffic(trace).Count(line => JsonNode.Parse(line).S("method") == "turn/start") == beforeOldClick,
             "an old clarification button cannot replace the current question or send another answer");
@@ -1403,13 +1409,12 @@ internal static partial class Program
         string[] clarification =
         [
             "ask before recommending or staging a specific method",
-            "what the outcome measures and its scale",
-            "what the user wants to compare",
-            "how the observations were obtained and related",
+            "First establish what the user wants to do and how the observations are related",
+            "Then establish what the outcome measures and its scale",
             "Sample size alone does not choose the test."
         ];
         Check(clarification.All(instruction => prompt.Contains(instruction, StringComparison.Ordinal)),
-            "the worksheet prompt asks about scale, comparison and study design before proposing a method and explains the role of sample size");
+            "the worksheet prompt asks about the goal and design, then the scale, before proposing a method and explains the role of sample size");
         string[] evidenceRules =
         [
             "Ask only for the remaining details before recommending or staging a method.",

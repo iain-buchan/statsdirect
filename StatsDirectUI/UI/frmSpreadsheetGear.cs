@@ -81,8 +81,15 @@ namespace StatsDirect.UI
             tableLayoutPanel1.Visible = true;
         }
 
+        /// <summary>
+        /// True while this window holds the example workbook exactly as distributed: it was opened from a file with the
+        /// distributed file's length and SHA-256, and no cell has changed since. Any change ends it for good.
+        /// </summary>
+        internal bool IsDistributedExample { get; private set; }
+
         private void workbookView_CellEndEdit(object sender, CellEndEditEventArgs e)
         {
+            IsDistributedExample = false;
             Dirty = true;
             WorkbookContentsChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -90,6 +97,7 @@ namespace StatsDirect.UI
         private void workbookView_RangeChanged(object sender, RangeChangedEventArgs e)
         {
             LearningVersion++;
+            IsDistributedExample = false;
             Dirty = true;
             WorkbookContentsChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -190,6 +198,7 @@ namespace StatsDirect.UI
                 Path = !isTempFile && !imported ? filename : null;
                 if (null != wb)
                 { workbookView.ActiveWorkbook = wb; old?.Close(); }
+                IsDistributedExample = wb != null && rExecutable == null && DistributedExample.Matches(filename);
                 if (rExecutable != null && !isTempFile) wb.FullName = System.IO.Path.GetFullPath(filename);
                 if (isTempFile && null != nameToDisplay)
                     SetUnsavedName(nameToDisplay);
