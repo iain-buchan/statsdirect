@@ -8,8 +8,11 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - In the R window, Add output to report adds one run to the last selected report. It adds the newest run that has output unless you choose an earlier run from the list beside the button. The report names the script and the run, and says if the run was interrupted or if some of its output is no longer in the console.
 - AI Assist shows Connecting to ChatGPT while it starts the connection or checks your saved account. Your draft is kept, and Send returns when the connection is ready.
 - The worksheet toolbar shows the label Help beside its question-mark icon.
+- AI Assist shares the example workbook without asking while it is unchanged, because it holds example data only. If you change the workbook, its sharing turns off until you confirm it yourself.
 
 ### Changed
+- When AI Assist helps you choose a method, its first question follows the Help's Statistical Method Selection. It asks whether you want to compare independent groups, compare differences within a group, compare proportions, or assess association or agreement. The measurement scale comes next.
+- In worksheet AI Assist, the notice about sharing workbook data and its two check boxes are shorter. The confirmation reads: I confirm this workbook does not contain person identifiable information.
 - The Help's Statistical Method Selection page ends with a short note that points to AI Assist and to a statistician, in place of its old warning.
 - The Help page for AI Assist in the worksheet says which features StatsDirect for Mac now has, and how to add an earlier R run to a report.
 
