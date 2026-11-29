@@ -139,7 +139,7 @@ internal sealed partial class ScriptAIPane
                         lines.Add($"Skewness {skewness:G3} · Excess kurtosis {kurtosis:G3}");
                 }
                 card["diagnostics"] = lines;
-                card["plotAdvice"] = "These checks are only a guide. Look at a plot of the within-pair differences as well, for example a histogram or a normal plot from the Graphics menu, and check for skew and outlying values before you choose.";
+                card["plotAdvice"] = "Also look at a plot of the differences.";
             }
             else if (Columns is { } columns)
             {
@@ -148,11 +148,11 @@ internal sealed partial class ScriptAIPane
                 lines.Add($"Column 2: n = {columns.Second.Count}" + NormalityText(columns.Second.ShapiroWilkW, columns.Second.ShapiroWilkP));
                 card["diagnostics"] = lines;
                 card["normality"] = NormalityInference(columns.First.ShapiroWilkP, columns.Second.ShapiroWilkP);
-                card["plotAdvice"] = "Shapiro–Wilk is only a guide, and with few observations it can miss a real departure from normality. Look at a plot of each group as well, for example a histogram, a box and whisker plot or a normal plot from the Graphics menu, and check for skew and outlying values before you choose.";
+                card["plotAdvice"] = "Also look at plots of the data.";
             }
         }
 
-        /// <summary>What the two Shapiro–Wilk results say about normality within each group, in plain words; null without a result.</summary>
+        /// <summary>The verdict of the two Shapiro–Wilk results on normality within each group, in one short sentence; null without a result.</summary>
         internal static string NormalityInference(double? firstP, double? secondP)
         {
             const double level = 0.05;
@@ -160,23 +160,23 @@ internal sealed partial class ScriptAIPane
             return (first, second) switch
             {
                 (null, null) => null,
-                (true, true) => "Shapiro–Wilk gives evidence that neither column is normally distributed (P below 0.05 for both).",
-                (true, false) => "Shapiro–Wilk gives evidence that column 1 is not normally distributed (P below 0.05), and no evidence against normality for column 2.",
-                (false, true) => "Shapiro–Wilk gives evidence that column 2 is not normally distributed (P below 0.05), and no evidence against normality for column 1.",
-                (false, false) => "Shapiro–Wilk gives no evidence against a normal distribution in either column (P at or above 0.05 for both). That does not prove the data are normal.",
-                (true, null) => "Shapiro–Wilk gives evidence that column 1 is not normally distributed (P below 0.05). There is no result for column 2.",
-                (false, null) => "Shapiro–Wilk gives no evidence against a normal distribution for column 1 (P at or above 0.05). There is no result for column 2.",
-                (null, true) => "Shapiro–Wilk gives evidence that column 2 is not normally distributed (P below 0.05). There is no result for column 1.",
-                (null, false) => "Shapiro–Wilk gives no evidence against a normal distribution for column 2 (P at or above 0.05). There is no result for column 1."
+                (true, true) => "Evidence against a normal distribution in both columns.",
+                (true, false) => "Evidence against a normal distribution in column 1 only.",
+                (false, true) => "Evidence against a normal distribution in column 2 only.",
+                (false, false) => "No evidence against a normal distribution in either column.",
+                (true, null) => "Evidence against a normal distribution in column 1. No result for column 2.",
+                (false, null) => "No evidence against a normal distribution in column 1. No result for column 2.",
+                (null, true) => "Evidence against a normal distribution in column 2. No result for column 1.",
+                (null, false) => "No evidence against a normal distribution in column 2. No result for column 1."
             };
         }
 
         internal static (string Branch, string Reason) SuggestPairedBranch(PairedDifferenceDiagnostics pairs)
         {
             if (pairs.Count < 3)
-                return (null, "There are too few complete pairs to assess the distribution. Check the selected measurements before choosing.");
+                return (null, "Too few complete pairs to assess the distribution.");
             if (!pairs.HasVariation)
-                return (null, "All the paired differences are the same, leaving zero variation for the test. Check the selected measurements.");
+                return (null, "All the differences are the same, so there is no variation to test.");
             if (pairs.Count > MeasurementDistributionDiagnostics.LargeSampleThreshold)
             {
                 var signals = new List<string>();
@@ -184,24 +184,24 @@ internal sealed partial class ScriptAIPane
                 if (pairs.HasSkewSignal) signals.Add("pronounced skew");
                 if (pairs.Shape?.HasHeavyTails == true) signals.Add("heavy tails");
                 if (signals.Count == 0)
-                    return ("large", "There are more than 100 complete pairs and the shape checks found no substantial departure. A paired t test answers the question about the mean difference.");
+                    return ("large", "The shape checks found no substantial departure from a normal distribution.");
 
-                string evidence = "The shape checks flagged " + string.Join(", ", signals) + ". ";
-                string signedRanks = pairs.HasSkewSignal
-                    ? "Wilcoxon signed ranks addresses a shift in location and assumes roughly symmetric differences. Pronounced skew makes that assumption doubtful."
-                    : "Consider Wilcoxon signed ranks for a shift in location if the differences look roughly symmetric.";
-                return (null, evidence + signedRanks + " A paired t test still answers the question about the mean difference. Review any influential differences before choosing.");
+                // The verdict only. The Help page carries the guidance on choosing between the paired t test and signed ranks.
+                return (null, "The shape checks flagged " + string.Join(", ", signals) + "." + (pairs.HasSkewSignal ? " " + SymmetryCondition : ""));
             }
             if (pairs.HasPotentialOutlier)
-                return (null, "The box-plot check flagged an unusually distant difference. Review whether it reflects a data error or strongly affects the mean before choosing.");
+                return (null, "The box-plot check flagged an unusually distant difference.");
             if (pairs.HasSkewSignal)
-                return (null, "The skewness check flagged an uneven shape. Examine the differences before choosing. Signed-rank inference about a shift in location requires roughly symmetric differences.");
+                return (null, "The skewness check flagged an uneven shape. " + SymmetryCondition);
             if (pairs.ShapiroWilkP is not double p)
-                return (null, "The normality check could not assess these differences. Look at their shape before choosing.");
+                return (null, "The normality check could not assess these differences.");
             if (p < 0.05)
-                return ("non-normal", "Shapiro–Wilk found evidence of non-normal differences. Consider Wilcoxon signed-rank if the differences look roughly symmetric and a shift in location answers your question.");
-            return ("normal", "A paired t test answers the question about the mean difference. Shapiro–Wilk found no clear departure from normality, and the shape checks flagged no unusual differences. With this sample, those checks provide limited evidence.");
+                return ("non-normal", "Evidence against a normal distribution of the differences.");
+            return ("normal", "No evidence against a normal distribution of the differences.");
         }
+
+        /// <summary>The one condition kept beside a skew verdict: the non-normal choice leads to Wilcoxon signed ranks.</summary>
+        private const string SymmetryCondition = "Wilcoxon signed ranks assumes roughly symmetric differences.";
 
         private static string NormalityText(double? w, double? p) => w.HasValue && p.HasValue
             ? $". Shapiro–Wilk W = {w.Value:G4}, P = {p.Value:G4}."

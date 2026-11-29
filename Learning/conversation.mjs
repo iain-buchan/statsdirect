@@ -183,13 +183,13 @@ import {richText} from './Shared/Learning/rich-text.mjs';
           heading.textContent = action.suggestedBranch ? 'Suggested branch' : 'Review the differences';
           explanation.prepend(heading, document.createElement('br'));
         } else {
-          // What the Shapiro–Wilk results say comes before the question it helps to answer.
+          // The verdict of the Shapiro–Wilk results comes before the question it helps to answer.
           if (action.normality) paragraph(action.normality);
           // The Help's own prompt for its three choices.
           paragraph('Select one:');
         }
-        // The checks are a guide: the user is told to look at plots as well.
-        paragraph(action.plotAdvice || 'Look at the shape and any influential points. A large Shapiro–Wilk P value is inconclusive.');
+        // The user is told to look at plots as well. Without counts there is no result to add to.
+        paragraph(action.plotAdvice || 'Look at plots of the data before you choose.');
         showFeedback();
         if (action.canCheck) button(paired ? 'Check selected pairs' : 'Check two sample columns', 'check');
         // The Help's three choices, in its words; only those that fit the counts shown are offered. Without counts all are.

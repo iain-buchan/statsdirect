@@ -20437,7 +20437,7 @@ ${content}</tr>
             if (action.normality) paragraph(action.normality);
             paragraph("Select one:");
           }
-          paragraph(action.plotAdvice || "Look at the shape and any influential points. A large Shapiro\u2013Wilk P value is inconclusive.");
+          paragraph(action.plotAdvice || "Look at plots of the data before you choose.");
           showFeedback();
           if (action.canCheck) button(paired ? "Check selected pairs" : "Check two sample columns", "check");
           if (largeSample !== false) button("Large sample (n > 100)", "large");
