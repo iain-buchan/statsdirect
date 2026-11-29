@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-11-29T14:20:46.59448+00:00",
-  "sourceSha256": "205d4b73563bea4002132c7e3d5cf52a4d36001fa5ff2146f4221dce9170275c",
+  "publishedAtUtc": "2026-11-29T17:07:07.4671008+00:00",
+  "sourceSha256": "2df971977c424ea3b1cb293fa30c40bd4ae7019cf4277d8df8564b377268641d",
   "entryPage": "index.html",
   "topicCount": 405,
   "searchDocumentCount": 404,
@@ -2306,13 +2306,13 @@
     },
     {
       "path": "basics/worksheet_ai.htm",
-      "bytes": 19406,
-      "sha256": "6eb142ad7720b97387d26df637f652ed7514278189e9bf3f4f382e2e80a9d7fc"
+      "bytes": 19487,
+      "sha256": "24cb723e6bfa33a6688ab879ca0d19477f6bc69c6a638b887469e4ba64b58d62"
     },
     {
       "path": "build-info.json",
       "bytes": 220,
-      "sha256": "e4f88547e97eabfdf429878897944011435a90f2fcfdc2adbf13e2b33e18fa79"
+      "sha256": "d508acb19ba68fc9a6739c51f865353b8d654ed3303d58442b9d6d93db4ca3db"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -5507,7 +5507,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "a939550d5a89d136ad703f761b5630a6a3aa7dd1cdf6214c0a3a5e03ea2235b9"
+      "sha256": "96481ccc7f79d099f9b1d41e2c1c9e5906da55c1c1575d2d742695f981fbe952"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6086,8 +6086,8 @@
     },
     {
       "path": "search-index.js",
-      "bytes": 886572,
-      "sha256": "d92ad680bbf155fd8bd5cab452eef93ee2e15739105f7b74790084dc7fa850cc"
+      "bytes": 886532,
+      "sha256": "3b2a99adb01302a37d0d9bf46fbcab50618c47517e9144878065697e7890ebfc"
     },
     {
       "path": "survival_analysis/abridged_life_table.htm",
@@ -6425,5 +6425,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "ec02a02c37bbfd59327cff5799cc50e9d15edf8eba1dcecae0f81c49efe5f718"
+  "publicationSnapshotSha256": "01d1b78990564649a5400bb613b4de32705d85a7a1aff63dd4191bc6954be757"
 }
