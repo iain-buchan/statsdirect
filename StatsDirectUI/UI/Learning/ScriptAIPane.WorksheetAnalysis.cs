@@ -73,6 +73,15 @@ internal sealed partial class ScriptAIPane
         /// </summary>
         internal bool? ShownLargeSample => LargeSample ?? ColumnsLarge;
 
+        /// <summary>
+        /// Two columns of the same size may be paired measurements on the same people or units. Before the user has confirmed
+        /// them as separate samples, the independent card asks which they are, ahead of the distribution question.
+        /// </summary>
+        internal string PairingQuestion => !Paired && !SeparateSamples && Columns is { } columns
+            && columns.First.Count == columns.Second.Count && columns.First.Count > 0
+            ? $"Both columns hold {columns.First.Count} observation{(columns.First.Count == 1 ? "" : "s")}. Are you sure these are independent groups and not paired measurements on the same people or units?"
+            : null;
+
         internal IntervalDecision ReadSelection(frmSpreadsheetGear grid, bool confirmSeparateSamples = false) => Paired
             ? this with { Pairs = grid.CheckSelectedPairedDifferences() }
             : this with { Columns = grid.CheckSelectedIndependentSamples(), SeparateSamples = confirmSeparateSamples };
@@ -110,6 +119,9 @@ internal sealed partial class ScriptAIPane
         {
             card["sizeKnown"] = LargeSample.HasValue;
             card["canCheck"] = CanCheck;
+            // The page offers only the branches that fit the counts shown, and asks about pairing first when that applies.
+            card["largeSample"] = ShownLargeSample is bool shown ? JsonValue.Create(shown) : null;
+            card["pairingQuestion"] = PairingQuestion;
             if (Pairs is { } pairs)
             {
                 string summary = pairs.Count == 1 ? "Local check found 1 complete pair" : $"Local check found {pairs.Count} complete pairs";
@@ -397,6 +409,11 @@ internal sealed partial class ScriptAIPane
                 case ("paired-interval" or "independent-interval", "large" or "normal" or "non-normal"):
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
                     var decision = action.Interval;
+                    if (decision.PairingQuestion != null)
+                    {
+                        ShowIntervalFeedback(action, "First say whether the two columns are independent groups or paired measurements.");
+                        return;
+                    }
                     if (decision.ShownLargeSample is bool large && large != (choice == "large") && choice != "non-normal")
                     {
                         ShowIntervalFeedback(action, decision.Conflict(large));
@@ -404,6 +421,13 @@ internal sealed partial class ScriptAIPane
                     }
                     worksheetAction = ConfirmWorksheetAnalysis(action.Source,
                         FindWorksheetCommand(main, decision.Method(choice)), decision, choice);
+                    break;
+                case ("independent-interval", "paired") when action.Interval.PairingQuestion != null:
+                    grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
+                    var pairedInstead = new IntervalDecision(true);
+                    if (chat != null) chat.Goal = "within";
+                    worksheetAction = WithCurrentWorksheetSelection(
+                        new WorksheetAction(pairedInstead.Kind, action.Source, Interval: pairedInstead), newCard: true);
                     break;
                 case ("paired-interval" or "independent-interval", "back"):
                     worksheetAction = new WorksheetAction("choose", action.Source);

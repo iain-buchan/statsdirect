@@ -20411,31 +20411,42 @@ ${content}</tr>
         button("Separate groups", "independent");
       } else if (action.kind === "paired-interval" || action.kind === "independent-interval") {
         const paired = action.kind === "paired-interval";
-        const { sizeKnown, diagnostics = [] } = action;
+        const { sizeKnown, diagnostics = [], largeSample, pairingQuestion } = action;
         for (const line of diagnostics) paragraph(line);
         if (!sizeKnown && !diagnostics.length)
           paragraph(paired ? "How many complete pairs are there?" : "How many observations are there in each group?");
-        if (action.recommendation) {
-          const explanation = paragraph(action.recommendation);
-          explanation.className = "worksheet-analysis-recommendation";
-          const heading = document.createElement("strong");
-          heading.textContent = action.suggestedBranch ? "Suggested branch" : "Review the differences";
-          explanation.prepend(heading, document.createElement("br"));
-        } else {
-          paragraph(paired ? "How are the within-pair differences distributed?" : "How are the observations distributed within each group?");
-          paragraph("Look at the shape and any influential points. A large Shapiro\u2013Wilk P value is inconclusive.");
-        }
-        if (action.feedback) {
+        const showFeedback = () => {
+          if (!action.feedback) return;
           const feedback = paragraph(action.feedback);
           feedback.className = "worksheet-analysis-feedback";
           feedback.setAttribute("role", "status");
+        };
+        if (pairingQuestion) {
+          paragraph(pairingQuestion).className = "worksheet-analysis-pairing";
+          showFeedback();
+          button("Yes, independent groups", "check");
+          button("No, they are paired", "paired");
+        } else {
+          if (action.recommendation) {
+            const explanation = paragraph(action.recommendation);
+            explanation.className = "worksheet-analysis-recommendation";
+            const heading = document.createElement("strong");
+            heading.textContent = action.suggestedBranch ? "Suggested branch" : "Review the differences";
+            explanation.prepend(heading, document.createElement("br"));
+          } else {
+            paragraph(paired ? "How are the within-pair differences distributed?" : "How are the observations distributed within each group?");
+            paragraph("Look at the shape and any influential points. A large Shapiro\u2013Wilk P value is inconclusive.");
+          }
+          showFeedback();
+          if (action.canCheck)
+            button(paired ? "Check selected pairs" : diagnostics.length ? "Use these as separate samples" : "Check two sample columns", "check");
+          if (largeSample !== false)
+            button(paired ? "Large sample (more than 100 complete pairs)" : "Large samples (more than 100 in each group)", "large");
+          if (largeSample !== true)
+            button(paired ? "Small or medium \xB7 Approximately normal differences" : "Small or medium \xB7 Approximately normal within groups", "normal");
+          button(paired ? "Non-normal differences" : "Non-normal distributions within groups", "non-normal");
+          button("Change design", "back");
         }
-        if (action.canCheck)
-          button(paired ? "Check selected pairs" : diagnostics.length ? "Use these as separate samples" : "Check two sample columns", "check");
-        button(paired ? "Large sample (more than 100 complete pairs)" : "Large samples (more than 100 in each group)", "large");
-        button(paired ? "Small or medium \xB7 Approximately normal differences" : "Small or medium \xB7 Approximately normal within groups", "normal");
-        button(paired ? "Non-normal differences" : "Non-normal distributions within groups", "non-normal");
-        button("Change design", "back");
       } else if (action.kind === "clarify") {
         const question = document.createElement("p");
         question.textContent = action.question;
