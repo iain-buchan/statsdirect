@@ -1035,8 +1035,8 @@ internal static partial class Program
         frmReportWebView report, Action<string> chooseRange)
     {
         const string question = "TRE_WORKSHEET_ANALYSIS_CLARIFY";
-        string[] goals = ["independent", "within", "proportions", "association", "agreement", "unsure"];
-        string[] scales = ["quantitative", "ordinal", "binary", "nominal", "unsure"];
+        string[] goals = ["independent", "within", "association", "proportions", "agreement", "unsure"];
+        string[] scales = ["interval", "ordinal", "nominal-ordered", "nominal", "dichotomous", "unsure"];
         string[] designs = ["paired", "independent", "repeated", "unsure"];
         int firstNewLine = WorksheetAnalysisDataTraffic(trace).Length;
         int beforeResults = await WorksheetAnalysisResultCount(report);
@@ -1049,12 +1049,15 @@ internal static partial class Program
         Check(goal.S("text").Contains("agreement", StringComparison.OrdinalIgnoreCase)
             && !goal.S("text").Contains("Continue to analysis", StringComparison.OrdinalIgnoreCase),
             "an unclear goal shows meaningful choices before any method confirmation");
-        Check(goal.S("text").Contains("Compare independent groups", StringComparison.Ordinal)
-            && goal.S("text").Contains("Compare differences within a group", StringComparison.Ordinal)
+        Check(goal.S("text").Contains("What sort of investigation are you tackling?", StringComparison.Ordinal)
+            && goal.S("text").Contains("Comparison of two independent groups", StringComparison.Ordinal)
+            && goal.S("text").Contains("Comparison of response of a group under different conditions", StringComparison.Ordinal)
+            && goal.S("text").Contains("Relationship between two variables measured on the same group", StringComparison.Ordinal)
+            && goal.S("text").Contains("Birth weights of babies from a group of Asian mothers", StringComparison.Ordinal)
             && goal.S("text").Contains("Compare proportions", StringComparison.Ordinal)
             && !goal.S("text").Contains("Compare means", StringComparison.Ordinal)
-            && !goal.S("text").Contains("Compare ordered scores", StringComparison.Ordinal),
-            "the first question follows the Help's decision tree: the design before the measurement scale");
+            && !goal.S("text").Contains("Compare independent groups", StringComparison.Ordinal),
+            "the first question uses the headings and examples of the Help's Statistical Method Selection");
 
         await ClickWorksheetAction(pane, "agreement");
         await WaitForWorksheetAction(pane, "clarify", scales);
@@ -1068,7 +1071,7 @@ internal static partial class Program
 
         await ClickWorksheetAction(pane, "ordinal");
         await WaitForWorksheetAction(pane, "clarify", designs);
-        Check(LastWorksheetRequest(trace).A("conversation").Last().S("text") == "My outcome is an ordered score or category.",
+        Check(LastWorksheetRequest(trace).A("conversation").Last().S("text") == "My outcome is measured on an ordinal scale.",
             "the scale click answers the next question without assuming means");
 
         await ClickWorksheetAction(pane, "paired");
@@ -1085,43 +1088,70 @@ internal static partial class Program
             && traffic.All(line => !line.Contains(PrivateWorksheet, StringComparison.Ordinal) && !line.Contains(PrivateCell, StringComparison.Ordinal)),
             "the three clicks send one answer each without sharing the unapproved worksheet");
 
-        // The Help's tree for two groups. After the design-first goal and a quantitative scale, a selection of two columns
-        // brings the decision card at once. The user selected the columns between the two questions.
+        // StatsDirect follows the Help's tree itself for the two comparisons: the investigation and the measurement scale come
+        // from the app, in the Help's words, and the size and distribution card follows. The user selects cells between questions.
         int Turns() => WorksheetAnalysisDataTraffic(trace).Count(line => JsonNode.Parse(line).S("method") == "turn/start");
         foreach (var (goalChoice, kind, evidence, told) in new[]
         {
-            ("independent", "independent-interval", "Column 1: n = 5", "for two independent groups"),
-            ("within", "paired-interval", "5 complete pairs", "for two sets of measurements on the same people or units")
+            ("independent", "independent-interval", "Column 1: n = 5", "a comparison of two independent groups, measured on an interval or ratio scale"),
+            ("within", "paired-interval", "5 complete pairs", "a comparison of response of a group under different conditions, measured on an interval or ratio scale")
         })
         {
             pane.NewConversation();
             chooseRange("A1");
-            await WorksheetReply(pane, question);
-            await WaitForWorksheetAction(pane, "clarify", goals);
+            await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+            int turnsBefore = Turns();
+            await ClickWorksheetAction(pane, "guide");
+            var investigation = await WaitForWorksheetAction(pane, "clarify", goals);
+            Check(investigation.S("text").Contains("What sort of investigation are you tackling?", StringComparison.Ordinal) && Turns() == turnsBefore,
+                "Help me choose a method shows the Help's first question from StatsDirect itself, without a question to the assistant");
             await ClickWorksheetAction(pane, goalChoice);
-            await WaitForWorksheetAction(pane, "clarify", scales);
+            var scale = await WaitForWorksheetAction(pane, "clarify", scales);
+            Check(scale.S("text").Contains("Select a measurement scale", StringComparison.Ordinal)
+                && scale.S("text").Contains("Interval or ratio", StringComparison.Ordinal)
+                && scale.S("text").Contains("Nominal with order", StringComparison.Ordinal)
+                && scale.S("text").Contains("Nominal without order", StringComparison.Ordinal)
+                && scale.S("text").Contains("Dichotomous", StringComparison.Ordinal)
+                && scale.S("text").Contains("e.g. pain score from a questionnaire", StringComparison.Ordinal)
+                && !scale.S("text").Contains("Numeric measurement", StringComparison.Ordinal) && Turns() == turnsBefore,
+                "the second question is the Help's measurement scales with their definitions, again without the assistant");
             chooseRange(PairedSelection);
             await CheckWorksheetSelectionLabel(pane, "Selection: Fictional data!" + PairedSelection);
             await WaitForWorksheetAction(pane, "clarify", scales);
-            int turnsBefore = Turns();
-            await ClickWorksheetAction(pane, "quantitative");
+            await ClickWorksheetAction(pane, "interval");
             await WaitForWorksheetEvidence(pane, kind, evidence);
             string shown = await pane.Transcript.TextAsync();
-            Check(Turns() == turnsBefore && shown.Contains("My outcome is a quantitative measurement.", StringComparison.Ordinal)
-                && shown.Contains(told, StringComparison.Ordinal) && !main.InOperation,
-                "after " + goalChoice + " and a quantitative scale, two selected columns bring the " + kind + " card without another question to the assistant");
+            Check(Turns() == turnsBefore && shown.Contains("My outcome is measured on an interval or ratio scale.", StringComparison.Ordinal)
+                && shown.Contains(told, StringComparison.Ordinal) && shown.Contains("It has checked your two selected columns", StringComparison.Ordinal)
+                && !shown.Contains("quantitative", StringComparison.OrdinalIgnoreCase) && !main.InOperation,
+                "after " + goalChoice + " and an interval or ratio scale, the " + kind + " card checks the two columns selected between the questions, with no question to the assistant");
         }
+        pane.NewConversation();
+        chooseRange("A1");
+        await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+        int turnsWithOneCell = Turns();
+        await ClickWorksheetAction(pane, "guide");
+        await WaitForWorksheetAction(pane, "clarify", goals);
+        await ClickWorksheetAction(pane, "independent");
+        await WaitForWorksheetAction(pane, "clarify", scales);
+        await ClickWorksheetAction(pane, "interval");
+        var unread = await WaitForWorksheetEvidence(pane, "independent-interval", "How many observations are there in each group?");
+        Check(Turns() == turnsWithOneCell && (await pane.Transcript.TextAsync()).Contains("Select the two columns of measurements", StringComparison.Ordinal)
+            && unread.A("choices").Any(choice => choice.GetValue<string>() == "check"),
+            "with one cell selected the same card appears and asks for the two columns, still without the assistant");
         pane.NewConversation();
         chooseRange("A1");
         await WorksheetReply(pane, question);
         await WaitForWorksheetAction(pane, "clarify", goals);
         await ClickWorksheetAction(pane, "independent");
         await WaitForWorksheetAction(pane, "clarify", scales);
-        int turnsWithOneCell = Turns();
-        await ClickWorksheetAction(pane, "quantitative");
+        int turnsBeforeOrdinal = Turns();
+        await ClickWorksheetAction(pane, "ordinal");
         await WaitForWorksheetAction(pane, "clarify", designs);
-        Check(Turns() == turnsWithOneCell + 1,
-            "with one cell selected the quantitative answer goes to the assistant, which asks its next question");
+        var handedOver = LastWorksheetRequest(trace).A("conversation");
+        Check(Turns() == turnsBeforeOrdinal + 1 && handedOver.Last().S("text") == "My outcome is measured on an ordinal scale."
+            && handedOver.Any(message => message.S("text") == "My investigation is a comparison of two independent groups."),
+            "an ordinal scale goes to the assistant, with the investigation chosen on StatsDirect's own card in the conversation");
         Check(ChatGPTTutor.JoinReplyTexts(["How many groups?", " How many groups? ", "Next."], streaming: false) == "How many groups?\n\nNext."
             && ChatGPTTutor.JoinReplyTexts(["How many groups?", "How many"], streaming: true) == "How many groups?"
             && ChatGPTTutor.JoinReplyTexts(["First part.", "Second"], streaming: true) == "First part.\n\nSecond",
@@ -1451,8 +1481,9 @@ internal static partial class Program
         string[] clarification =
         [
             "ask before recommending or staging a specific method",
-            "First establish what the user wants to do and how the observations are related",
-            "Then establish what the outcome measures and its scale",
+            "First establish the sort of investigation",
+            "Then establish the measurement scale: interval or ratio, ordinal, nominal with order, nominal without order, or dichotomous",
+            "read the relevant Statistical Method Selection page",
             "Sample size alone does not choose the test."
         ];
         Check(clarification.All(instruction => prompt.Contains(instruction, StringComparison.Ordinal)),

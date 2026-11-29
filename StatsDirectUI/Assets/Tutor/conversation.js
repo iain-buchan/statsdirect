@@ -20440,7 +20440,16 @@ ${content}</tr>
         const question = document.createElement("p");
         question.textContent = action.question;
         section.append(question);
-        for (const option of action.options) button(option.label, option.id);
+        const explained = action.options.some((option) => option.hint);
+        if (explained) actions.classList.add("worksheet-analysis-explained");
+        for (const option of action.options) {
+          button(option.label, option.id);
+          if (!explained) continue;
+          const hint = document.createElement("span");
+          hint.className = "worksheet-analysis-hint";
+          hint.textContent = option.hint || "";
+          actions.append(hint);
+        }
       } else {
         const heading = document.createElement("h2");
         heading.textContent = String(action.method ?? "");
