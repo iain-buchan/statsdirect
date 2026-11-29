@@ -21,6 +21,12 @@ internal static partial class Program
             "the native plot revision map retains lightweight metadata rather than unbounded base64 previews");
         Check((await host.Run("cat('NO_NEW_CHART=',saved,'\\n',sep='')", "NO_NEW_CHART=42")).All(e => Kind(e) != "plot"),
             "a non-graphical command does not duplicate the previous chart");
+        // par() changes the device's recorded state without drawing, so the picture is the one already shown.
+        Check((await host.Run("op <- par(mar = c(4, 4, 1, 1)); par(op); cat('PAR_ONLY\\n')", "PAR_ONLY")).All(e => Kind(e) != "plot"),
+            "par() alone does not show the previous chart again");
+        var afterPar = (await host.Run("points(2, 2.5); cat('AFTER_PAR\\n')", "AFTER_PAR")).Single(e => Kind(e) == "plot");
+        Check(Text(afterPar, "plotId") == Text(first, "plotId") && Number(afterPar, "revision") > Number(changed, "revision"),
+            "drawing after par() still adds a revision of the same chart");
 
         // Continue in R submits the complete CRLF source once, rather than publishing each parsed expression's partial plot.
         var recipe = await NewConsole(main);

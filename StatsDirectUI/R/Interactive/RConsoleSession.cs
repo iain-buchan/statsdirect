@@ -394,14 +394,22 @@ public sealed class RConsoleSession : IRSession
             # Explicit file devices without a display list remain file outputs, not blank console previews.
             if (is.null(p[[1L]])) return(invisible(NULL))
             if (identical(p, page$lastPlot)) return(invisible(NULL))
-            s$revision <- s$revision + 1L
-            path <- file.path(s$folder, sprintf('%s-plot-%d-rev-%d.svg', s$prefix, page$id, s$revision))
+            candidate <- s$revision + 1L
+            path <- file.path(s$folder, sprintf('%s-plot-%d-rev-%d.svg', s$prefix, page$id, candidate))
             s$capturing <- TRUE; snapshotDevice <- NA_integer_
             on.exit({if(snapshotDevice %in% grDevices::dev.list()) grDevices::dev.off(snapshotDevice); if(previous %in% grDevices::dev.list()) grDevices::dev.set(previous); s$capturing <- FALSE}, add=TRUE)
             grDevices::svg(path, width=size[1L], height=size[2L]); snapshotDevice <- grDevices::dev.cur()
             grDevices::replayPlot(p); grDevices::dev.off(snapshotDevice); grDevices::dev.set(previous)
+            page$lastPlot <- p
+            # par() and similar calls change the recording without drawing. A picture equal to the page's last one is not a new chart.
+            drawn <- unname(tools::md5sum(path))
+            if (!is.na(drawn) && identical(drawn, page$lastDrawn)) {
+              unlink(path); s$pages[[key]] <- page
+              return(invisible(NULL))
+            }
+            s$revision <- candidate; page$lastDrawn <- drawn
             cat(page$id, s$revision, path, sep='\t', file=s$index, append=TRUE); cat('\n', file=s$index, append=TRUE)
-            page$lastPlot <- p; s$pages[[key]] <- page
+            s$pages[[key]] <- page
             invisible(NULL)
           }
           begin <- function() if(!s$capturing) {
