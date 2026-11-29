@@ -20,6 +20,32 @@ internal static partial class Program
         Check(!DistributedExample.Matches(altered) && !DistributedExample.Matches(Path.Combine(root, "no-such-example.xlsx")),
             "a file of the same length with one byte changed, or a missing file, is not the distributed example");
 
+        // AI Assist already open on another workbook: the pane follows the example's window before its file has loaded.
+        var blank = (frmSpreadsheetGear)main.CreateGrid("Blank before the example");
+        var following = await OpenWorksheetAssistant(main, service, blank);
+        Check(!following.ShareWorkbook.Checked && !following.Acknowledge.Checked, "an ordinary new workbook starts unshared");
+        main.OpenExampleWorkbook();
+        await Wait(() => main.ActiveMdiChild is frmSpreadsheetGear { Text: "Example workbook" }, "the example opens while AI Assist is open");
+        var followed = (frmSpreadsheetGear)main.ActiveMdiChild;
+        try
+        {
+            await Wait(() => ReferenceEquals(Field(following, "script"), followed) && followed.IsDistributedExample
+                && following.ShareWorkbook.Checked && following.Acknowledge.Checked && service.Sharing.Accepts([followed.Id()])
+                && ((Label)Field(following, "status")).Text == "The example workbook is shared, because it holds example data only.",
+                "an open AI Assist pane that follows the example workbook ticks both boxes once the example has loaded, and says why");
+            following.ShareWorkbook.Checked = false;
+            var followedView = (WorkbookView)Field(followed, "workbookView");
+            WithWorksheet(followedView, sheet => { followedView.RangeSelection = sheet.Cells["B2"]; return true; });
+            await Task.Delay(300);
+            Check(!following.ShareWorkbook.Checked, "after the user unticks sharing for the example, the pane does not tick it again");
+            blank.Activate();
+            await Wait(() => ReferenceEquals(Field(following, "script"), blank), "the pane follows the blank workbook again");
+            Check(!following.ShareWorkbook.Checked && !following.Acknowledge.Checked && !service.Sharing.Accepts([blank.Id()]),
+                "the example's confirmation does not carry over to another workbook");
+        }
+        finally { CloseTestDocument(followed); CloseTestDocument(blank); }
+
+        // AI Assist opened after the example has loaded.
         main.OpenExampleWorkbook();
         await Wait(() => main.ActiveMdiChild is frmSpreadsheetGear { Text: "Example workbook" }, "Help > Example workbook opens the example");
         var example = (frmSpreadsheetGear)main.ActiveMdiChild;

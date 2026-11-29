@@ -247,7 +247,7 @@ internal sealed partial class ScriptAIPane
             workbookContentsDirty = false;
             if (disposed || !IsOpen || !WorksheetMode) return;
 
-            if (refreshContents) ReviewExampleSharing();
+            if (refreshContents) WorksheetContentsArrived();
             UpdateWorksheetSelection();
             if (pending != null) return;
             bool changed = refreshContents && RefreshWorksheetContents();

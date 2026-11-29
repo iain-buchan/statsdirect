@@ -56,7 +56,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     private string partial = "";
     internal bool IsOpen => session.IsVisible;
     private sealed class Conversation
-    { internal JsonArray Messages = new(); internal string Draft = ""; internal bool ShareScript, ShareWorkbook, WorksheetHistoryShared, ExampleShared; }
+    { internal JsonArray Messages = new(); internal string Draft = ""; internal bool ShareScript, ShareWorkbook, WorksheetHistoryShared, ExampleShared, ExampleOffered; }
     internal frmSpreadsheetGear[] SharedWorkbooks => ShareWorkbook.Checked && !service.Tutor.DataSharingDisabled
         ? service.Documents.OfType<frmSpreadsheetGear>().Where(g => (!WorksheetMode || g == script) && !g.IsDisposed && !g.Disposing && g.MdiParent != null).ToArray()
         : Array.Empty<frmSpreadsheetGear>();
@@ -193,18 +193,12 @@ internal sealed partial class ScriptAIPane : IDisposable
                 grid.WorkbookSelectionChanged += WorkbookSelectionChanged;
             }
             if (script is frmScript rScript) rScript.ScriptLanguageChanged += ScriptLanguageChanged;
-            bool newConversation = !conversations.TryGetValue(document.Id(), out chat);
-            if (newConversation)
+            if (!conversations.TryGetValue(document.Id(), out chat))
                 conversations[document.Id()] = chat = new Conversation { ShareScript = !WorksheetMode && service.ShareAIDocument, ShareWorkbook = !WorksheetMode && service.ShareAIWorkbook };
             // The example workbook as distributed holds the published example data only, so its conversation starts with
-            // sharing on and confirmed. A change to the workbook withdraws that (ReviewExampleSharing).
-            bool exampleShared = newConversation && WorksheetMode && !service.Tutor.DataSharingDisabled
-                && script is frmSpreadsheetGear { IsDistributedExample: true };
-            if (exampleShared)
-            {
-                service.Sharing.Approve([document.Id()]);
-                chat.ShareWorkbook = chat.ExampleShared = true;
-            }
+            // sharing on and confirmed. A change to the workbook withdraws that (ReviewExampleSharing). An open pane follows
+            // a new window before its file loads, so the contents' arrival starts the sharing too (QueueWorksheetRefresh).
+            bool exampleShared = StartExampleSharing();
             bool exampleChanged = ReviewExampleSharing(announce: false);
             if (WorksheetMode && !service.Sharing.Accepts([document.Id()])) chat.ShareWorkbook = false;
             if (exampleShared) status.Text = ExampleSharedNotice;
@@ -285,6 +279,33 @@ internal sealed partial class ScriptAIPane : IDisposable
 
     private const string ExampleSharedNotice = "The example workbook is shared, because it holds example data only.";
     private const string ExampleChangedNotice = "The example workbook has changed, so its sharing is off. Check its data and confirm sharing again.";
+
+    /// <summary>
+    /// Shares the current workbook without asking, once per conversation, when it is the example workbook as distributed
+    /// and no administrator policy restricts sharing. Returns whether it did.
+    /// </summary>
+    private bool StartExampleSharing()
+    {
+        if (chat == null || chat.ExampleOffered || !WorksheetMode || service.Tutor.DataSharingDisabled
+            || script is not frmSpreadsheetGear { IsDistributedExample: true } example) return false;
+        chat.ExampleOffered = true;
+        service.Sharing.Approve([example.Id()]);
+        chat.ShareWorkbook = chat.ExampleShared = true;
+        return true;
+    }
+
+    /// <summary>The contents of the pane's workbook arrived or changed: start or end the example workbook's sharing.</summary>
+    private void WorksheetContentsArrived()
+    {
+        ReviewExampleSharing();
+        if (!StartExampleSharing()) return;
+        refreshing = true;
+        ShareWorkbook.Checked = true;
+        refreshing = false;
+        SyncAcceptance();
+        status.Text = ExampleSharedNotice;
+        UpdateControls();
+    }
 
     /// <summary>
     /// Ends the automatic sharing of an example workbook that is no longer as distributed, or is closed. Sharing it again
