@@ -36,6 +36,26 @@ internal static partial class Program
             Check(toolbar.Items["aiToolStripButton"] is ToolStripButton
                 { DisplayStyle: ToolStripItemDisplayStyle.ImageAndText, Image: not null, Text: "Assist", AccessibleName: "AI Assist", ToolTipText: "AI Assist" },
                 "AI Assist shows its icon and Assist label with a matching accessible name and tooltip");
+            var helpButton = (ToolStripButton)toolbar.Items[help];
+            Check(helpButton is { DisplayStyle: ToolStripItemDisplayStyle.ImageAndText, Image: not null,
+                    Text: "Help", AccessibleName: "Help", ToolTipText: "Help (F1)" },
+                "worksheet Help shows its question-mark icon and Help label");
+
+            var appType = typeof(frmMain).Assembly.GetType("StatsDirect.UI.SdApplication")!;
+            var app = appType.GetProperty("SoleInstance", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+            var helpService = Field(app, "htmlHelp");
+            try
+            {
+                helpButton.PerformClick();
+                var helpView = Get(helpService, "View");
+                await ((Task)Get(helpView, "Ready")).WaitAsync(TimeSpan.FromSeconds(30));
+                var helpBrowser = (WebView2)Field(helpView, "Browser");
+                bool showingWorksheetHelp() =>
+                    helpBrowser.Source?.AbsolutePath.EndsWith("/basics/worksheet.htm", StringComparison.OrdinalIgnoreCase) == true;
+                for (int attempt = 0; attempt < 120 && !showingWorksheetHelp(); attempt++) await Task.Delay(25);
+                Check(showingWorksheetHelp(), "clicking worksheet Help opens the worksheet topic");
+            }
+            finally { Call(helpService, "Hide"); }
 
             async Task<Form> NewReport()
             {

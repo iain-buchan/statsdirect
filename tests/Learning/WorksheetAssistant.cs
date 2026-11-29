@@ -36,6 +36,8 @@ internal static partial class Program
 
     private static async Task RunWorksheetAssistantFixture(frmMain main)
     {
+        await TestWorksheetConnectionWait(main);
+
         var policy = AISecurityLevel.Unrestricted;
         string trace = Path.Combine(root, "worksheet-consent-wire.jsonl");
         using var tutor = WorksheetMockTutor(Path.Combine(root, "worksheet-account"), () => policy, trace);

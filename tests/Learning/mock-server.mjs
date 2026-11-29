@@ -6,6 +6,9 @@ const workspaceProbePath=process.argv[2]==='--workspace-policy-probe'?process.ar
 const analysisTracePath=process.argv[2]==='--worksheet-analysis-probe'?process.argv[3]:null;
 const probe=record=>{if(workspaceProbePath)appendFileSync(workspaceProbePath,JSON.stringify({pid:process.pid,...record})+'\n');};
 const mockArguments=process.argv.slice(4);
+const accountGatePrefix='--account-gate=';
+const accountGate=mockArguments.find(value=>value.startsWith(accountGatePrefix))?.slice(accountGatePrefix.length);
+let accountReads=0;
 const workspacePinArgument=mockArguments.find(value=>value.startsWith('forced_chatgpt_workspace_id='));
 const workspacePin=workspacePinArgument?JSON.parse(workspacePinArgument.split('=',2)[1]):null;
 const wrongWorkspaceUrl=mockArguments.includes('--wrong-workspace-url');
@@ -39,8 +42,19 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
  const p=q.params??{};const result=v=>out({id:q.id,result:v});
  switch(q.method){
  case 'initialize':result({});break;
- case 'account/read':result({account:loggedIn?{type:'chatgpt',email:'mock@example.invalid',planType:'test'}:null,
-   workspaceRouting:loggedIn&&workspacePin&&!missingCachedWorkspace?{chatgptAccountId:wrongCachedWorkspace?otherWorkspace:workspacePin}:undefined});break;
+ case 'account/read': {
+   const readAccount=()=>result({account:loggedIn?{type:'chatgpt',email:'mock@example.invalid',planType:'test'}:null,
+     workspaceRouting:loggedIn&&workspacePin&&!missingCachedWorkspace?{chatgptAccountId:wrongCachedWorkspace?otherWorkspace:workspacePin}:undefined});
+   if (!accountGate) { readAccount(); break; }
+   const read=++accountReads;
+   const gate=setInterval(()=>{
+     if(!existsSync(accountGate+'-'+read))return;
+     clearInterval(gate);
+     if(read===1)out({id:q.id,error:{message:'Mock account check failed'}});
+     else { loggedIn=true; readAccount(); }
+   },25);
+   break;
+ }
  case 'account/login/start':{
    const url=new URL('https://auth.openai.com/mock-test');
    if(workspacePin)url.searchParams.set('allowed_workspace_id',wrongWorkspaceUrl?otherWorkspace:workspacePin);

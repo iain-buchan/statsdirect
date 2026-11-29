@@ -16,6 +16,7 @@ internal sealed partial class LearningService : IDisposable
     private readonly frmMain main;
     internal string Storage { get; }
     internal ChatGPTTutor Tutor { get; }
+    internal bool ConnectingTutor => configuringTutor || (Tutor.Email == null && Tutor.CheckingAccount);
     internal LearningView View { get; private set; }
     internal JsonObject State { get; private set; }
     private JsonObject pack;
@@ -219,13 +220,26 @@ internal sealed partial class LearningService : IDisposable
         if (lesson.A("columns").Count > 0) { var grid = (frmSpreadsheetGear)main.CreateGrid("Example · " + lesson.S("title")); grid.LoadLearningExample(lesson.A("columns")); source = grid; }
         main.OpenLearningAnalysis(lesson.S("operation"), source);
     }
-    private async Task RefreshAccountAsync() { try { await Tutor.RefreshAccountAsync(); } catch (Exception ex) { if (View?.IsDisposed == false) await View.CallAsync("notice", JsonValue.Create(ex.Message)); } }
+    private async Task RefreshAccountAsync()
+    {
+        if (ConnectingTutor) return;
+        try { await Tutor.RefreshAccountAsync(); }
+        catch (Exception ex) { if (View?.IsDisposed == false) await View.CallAsync("notice", JsonValue.Create(ex.Message)); }
+    }
     internal async Task ConfigureTutorAsync(IWin32Window owner)
     {
-        if (configuringTutor || disposed) return;
+        if (ConnectingTutor || disposed) return;
         configuringTutor = true;
-        try { await ConfigureTutorCoreAsync(owner); }
-        finally { configuringTutor = false; }
+        try
+        {
+            UpdateConnection();
+            await ConfigureTutorCoreAsync(owner);
+        }
+        finally
+        {
+            configuringTutor = false;
+            UpdateConnection();
+        }
     }
     private async Task ConfigureTutorCoreAsync(IWin32Window owner)
     {
