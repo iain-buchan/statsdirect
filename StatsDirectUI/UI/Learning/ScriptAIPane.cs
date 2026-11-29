@@ -40,6 +40,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     private readonly Label conversationCaption = new() { Name = "conversationCaption", AutoSize = true, Text = "Conversation", Dock = DockStyle.Fill };
     private readonly FlowLayoutPanel replyCodeActions = new() { Name = "replyRCodeActions", AutoSize = true, Dock = DockStyle.Fill };
     private readonly Button openCode = new() { AutoSize = true };
+    private readonly Button copyCode = new() { AutoSize = true, Text = "Copy R code" };
     private readonly Label warning = new() { AutoSize = true };
     private readonly Label questionCaption = new() { AutoSize = true, Dock = DockStyle.Fill };
     private readonly Label worksheetSelection = new() { Name = "worksheetSelection", AutoSize = true, Dock = DockStyle.Fill, ForeColor = SystemColors.GrayText };
@@ -105,7 +106,6 @@ internal sealed partial class ScriptAIPane : IDisposable
         layout.Controls.Add(questionHeading, 0, 3);
         layout.Controls.Add(Composer, 0, 4);
         var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        var copyCode = new Button { AutoSize = true, Text = "Copy R code" };
         actions.Controls.AddRange([Send, stop, replyActivity]); layout.Controls.Add(actions, 0, 5); layout.Controls.Add(status, 0, 6);
         layout.Controls.Add(conversationCaption, 0, 7);
         Transcript.AccessibleName = "AI conversation"; layout.Controls.Add(Transcript, 0, 8);
@@ -419,6 +419,9 @@ internal sealed partial class ScriptAIPane : IDisposable
         ShareScript.Enabled = !WorksheetMode && ShareWorkbook.Enabled;
         if (disabled && (ClearWorksheetAnalysis() || WorksheetMode)) Render();
         replyCodeActions.Visible = !WorksheetMode;
+        // The two buttons under the conversation act on the last reply's R code: greyed while a reply is being written and
+        // when the last reply holds none, so that they never look active with nothing to do.
+        copyCode.Enabled = openCode.Enabled = !busy && !WorksheetMode && LastCode().Length > 0;
         SharingOptions.Enabled = !busy && !sharingRestricted;
         SharingOptions.Visible = !WorksheetMode || sharingRestricted;
         if (WorksheetMode || sharingRestricted) sharing.Visible = !sharingRestricted;

@@ -12,6 +12,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - When workbook sharing is on, AI Assist in the worksheet can read the analysis results in the report in front when you ask about them. Before it first reads a report it asks: May I read the report, with the report's name. It reads nothing unless you answer Yes. Your Yes is remembered for that report until you start a new conversation or turn sharing off. It reads the text of the results and the method names, newest first. It does not read notes, chart images or other open reports.
 
 ### Changed
+- AI Assist is asked to include R code whenever it offers an alternative method or a different answer, in the worksheet, in reports and in scripts.
 - Help me choose a method in AI Assist follows the Help's Statistical Method Selection, in the Help's own words. StatsDirect asks what sort of investigation you are tackling, then asks you to select a measurement scale, and shows the Help's definition or example under each answer. For an interval or ratio scale the size and distribution card follows at once and checks the two columns you have selected.
 - If you choose I'm not sure on either question, the assistant receives the relevant Statistical Method Selection page so that it explains the choices in the Help's words.
 - The size and distribution cards offer the Help's three choices in its words: Large sample (n > 100), Small to medium sample from a normal distribution, and Small to medium sample from a non-normal distribution. A card offers only the choices that fit the counts it shows. Above 100 a non-normal choice remains.
@@ -24,6 +25,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - The Help page for AI Assist in the worksheet says which features StatsDirect for Mac now has, how to add an earlier R run to a report, what the method selection questions and the size and distribution cards ask on Windows, and when AI Assist can read the results in a report.
 
 ### Fixed
+- In AI Assist for reports and scripts, Copy R code and Open R code under the conversation are greyed when the last reply holds no R code. They used to look active and do nothing.
 - R code written by AI Assist from worksheet values no longer carries a long run of NA when you had selected whole columns. A read now leaves out the rows at its end that are blank in every column read, and AI Assist is told which rows were left out.
 - The decision card for two independent groups no longer accepts the large-sample choice for small groups, so it cannot lead to the two-sample z test for them.
 - When Shapiro-Wilk cannot be calculated for paired differences that meet its requirements, the decision card says so.
