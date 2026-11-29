@@ -386,7 +386,7 @@ internal static partial class Program
                 && pane.ShareWorkbook.Text == $"Share open workbook data ({grid.Text})" && !pane.ShareWorkbook.Checked
                 && pane.Acknowledge.Visible && !pane.Acknowledge.Enabled && !pane.Acknowledge.Checked,
                 "the worksheet pane names its workbook and displays the same sharing and confirmation controls as Script AI");
-            Check(((Label)Field(pane, "warning")).Text == "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text. When workbook sharing is on, AI Assist can also read analysis results in the report in front."
+            Check(((Label)Field(pane, "warning")).Text == "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text."
                 && pane.Acknowledge.Text == "I confirm this workbook does not contain person identifiable information.",
                 "the worksheet pane gives the short notice and the one-workbook confirmation");
             await pane.Transcript.SettledAsync();

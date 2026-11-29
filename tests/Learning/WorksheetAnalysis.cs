@@ -1317,26 +1317,35 @@ internal static partial class Program
             report.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, report) && ReferenceEquals(Field(pane, "script"), example),
                 "the pre-existing report is in front while Worksheet AI stays bound to the example");
-            var result = await WorksheetReply(pane, readQuestion);
+            int automaticTurn = WorksheetAnalysisDataTraffic(trace).Length;
+            var card = await AskAboutReport(pane, readQuestion,
+                "under the example's automatic sharing StatsDirect asks before the report in front is read");
+            Check(card.S("text").Contains(report.Text, StringComparison.Ordinal)
+                && WorksheetAnalysisDataTraffic(trace).Skip(automaticTurn)
+                    .All(line => !line.Contains(unrelatedResult, StringComparison.Ordinal)),
+                "the question's card names the report, and none of its results are sent before the answer");
+            var result = await AllowReportRead(pane);
             Check(result.B("available") && !result.B("foreignReportAccepted") && !result.B("negativeOffsetAccepted")
                 && result["first"].A("results").Any(row => row.S("text").Contains(unrelatedResult, StringComparison.Ordinal))
                 && !service.Sharing.Accepts([example.Id()]),
-                "the example's automatic sharing lets the assistant read the result in the report in front, with no manual confirmation");
+                "Yes lets the assistant read the report in front under the example's automatic sharing, with no manual confirmation");
 
             example.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, example), "the example workbook is in front with the report still open");
             result = await WorksheetReply(pane, readQuestion);
             Check(!result.B("available") && result["first"] == null,
-                "the example's automatic sharing does not allow a report read while the workbook is in front");
+                "an allowed report is still not read while the workbook is in front");
 
             pane.Acknowledge.Checked = false;
             pane.Acknowledge.Checked = true;
             Check(service.Sharing.Accepts([example.Id()]), "the existing checkbox records the user's explicit workbook approval");
             report.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the same report is in front for the confirmed question");
-            result = await WorksheetReply(pane, readQuestion);
+            await AskAboutReport(pane, readQuestion,
+                "withdrawing the confirmation forgets the answer, so StatsDirect asks about the report again");
+            result = await AllowReportRead(pane);
             Check(result.B("available") && result["first"].A("results").Any(row => row.S("text").Contains(unrelatedResult, StringComparison.Ordinal)),
-                "the user's own confirmation of the example workbook still lets the assistant read the result in front");
+                "with the user's own confirmation of the example workbook, Yes lets the assistant read the result in front");
         }
         finally
         {
@@ -1380,7 +1389,22 @@ internal static partial class Program
 
         await report.LearningReport.AppendAsync("<p>" + freeText + "</p>", "People's notes", "", 0);
         int reportTurn = WorksheetAnalysisDataTraffic(trace).Length;
-        JsonNode reply = await WorksheetReply(pane, readQuestion);
+        var card = await AskAboutReport(pane, readQuestion,
+            "with the workbook's sharing confirmed, StatsDirect still asks before the report in front is first read");
+        Check(card.S("text").Contains(frontTitle, StringComparison.Ordinal)
+            && card.S("text").Contains("It does not read notes or chart images.", StringComparison.Ordinal),
+            "the question's card names the report and says what would be read");
+        var messages = (JsonArray)Field(Field(pane, "chat"), "Messages");
+        int turnsBeforeNo = WorksheetTurns(trace);
+        await ClickWorksheetAction(pane, "no");
+        await Wait(() => messages.Last().S("text") == ReportNotReadReply && messages[^2].S("text") == "No, do not read the report.",
+            "StatsDirect itself answers No in the conversation");
+        await Task.Delay(300);
+        Check(WorksheetTurns(trace) == turnsBeforeNo
+            && WorksheetAnalysisDataTraffic(trace).Skip(reportTurn).All(line => !line.Contains(resultText, StringComparison.Ordinal)),
+            "No sends nothing, and no result of the report has been sent");
+        await AskAboutReport(pane, readQuestion, "after No, StatsDirect asks again when the assistant next reaches for the report");
+        JsonNode reply = await AllowReportRead(pane);
         JsonNode first = reply["first"];
         JsonNode second = reply["second"];
         Check(reply.B("available") && !reply.B("foreignReportAccepted") && !reply.B("negativeOffsetAccepted"),
@@ -1400,6 +1424,10 @@ internal static partial class Program
             .All(line => privateMarkers.All(marker => !line.Contains(marker, StringComparison.Ordinal))),
             "the assistant receives neither report titles, free-text entries, hidden run records nor results from another report");
 
+        reply = await WorksheetReply(pane, readQuestion);
+        Check(reply.B("available") && reply["first"].I("total") == 5,
+            "Yes is remembered for that report: the next question reads it without asking again");
+
         pane.ShareWorkbook.Checked = false;
         int unsharedTurn = WorksheetAnalysisDataTraffic(trace).Length;
         reply = await WorksheetReply(pane, readQuestion);
@@ -1417,6 +1445,7 @@ internal static partial class Program
 
         report.Activate();
         await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the result is back in front before the policy changes");
+        await AskAboutReport(pane, readQuestion, "turning sharing off forgot the answer, so StatsDirect asks about the report again");
         setPolicy(AISecurityLevel.DataSharingRestricted);
         pane.UpdateConnection();
         int restrictedTurn = WorksheetAnalysisDataTraffic(trace).Length;
@@ -1594,6 +1623,40 @@ internal static partial class Program
             })()
             """);
         Check(result == "true", $"the user clicks the {choice} chat button");
+    }
+
+    private const string ReportPermissionQuestion = "May I read the analysis results in the report in front?";
+    private const string ReportNotReadReply = "I have not read the report. Paste the results you want me to look at, or ask again when you want me to read it.";
+
+    private static int WorksheetTurns(string trace) =>
+        WorksheetAnalysisDataTraffic(trace).Count(line => JsonNode.Parse(line).S("method") == "turn/start");
+
+    /// <summary>
+    /// A question that makes the mock assistant reach for a report the user has not yet allowed: the turn must end on
+    /// StatsDirect's own question, with the card that offers Yes and No. Returns the card as the conversation shows it.
+    /// </summary>
+    private static async Task<JsonNode> AskAboutReport(ScriptAIPane pane, string prompt, string because)
+    {
+        var messages = (JsonArray)Field(Field(pane, "chat"), "Messages");
+        pane.Composer.Text = prompt;
+        await pane.SendAsync();
+        var card = await WaitForWorksheetAction(pane, "clarify", ["yes", "no"]);
+        Check(messages.Last().S("role") == "assistant" && messages.Last().S("text") == ReportPermissionQuestion
+            && messages[^2].S("text") == prompt && pane.Composer.Text.Length == 0, because);
+        return card;
+    }
+
+    /// <summary>The user answers Yes to StatsDirect's question about the report. Returns the mock assistant's reply to that answer.</summary>
+    private static async Task<JsonNode> AllowReportRead(ScriptAIPane pane)
+    {
+        var messages = (JsonArray)Field(Field(pane, "chat"), "Messages");
+        int before = messages.Count;
+        await ClickWorksheetAction(pane, "yes");
+        await Wait(() => messages.Count == before + 2 && messages.Last().S("role") == "assistant" && Field(pane, "pending") == null,
+            "the user's Yes goes to the assistant, which replies");
+        Check(messages[before].S("role") == "user" && messages[before].S("text") == "Yes, read the report.",
+            "the user's Yes joins the conversation");
+        return JsonNode.Parse(messages.Last().S("text"));
     }
 
     private static async Task<JsonNode> CheckWorksheetConfirmation(ScriptAIPane pane, string method, string range, string destination)

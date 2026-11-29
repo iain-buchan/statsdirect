@@ -214,6 +214,8 @@ internal sealed partial class ScriptAIPane
         string Feedback = null)
     {
         internal string Token { get; init; } = Guid.NewGuid().ToString("N");
+        /// <summary>The report that StatsDirect's own question about reading its results is for (ReportPermissionCard); null on every other card.</summary>
+        internal string ReportId { get; init; }
 
         internal JsonObject Display()
         {
@@ -259,8 +261,48 @@ internal sealed partial class ScriptAIPane
 
     private WorksheetAction VisibleWorksheetAction =>
         WorksheetMode && pending == null && !service.Tutor.Disabled
-            ? workbookHasData ? worksheetAction ?? chooseMethod : emptyWorkbook
+            ? worksheetAction is { ReportId: not null } ? worksheetAction : workbookHasData ? worksheetAction ?? chooseMethod : emptyWorkbook
             : null;
+
+    private const string ReportPermissionQuestion = "May I read the analysis results in the report in front?";
+    private const string ReportNotReadReply = "I have not read the report. Paste the results you want me to look at, or ask again when you want me to read it.";
+
+    /// <summary>
+    /// The card under StatsDirect's own question before AI Assist first reads a report's results: it names the report and offers
+    /// Yes and No. The report's title stays on the card, which is shown on this computer and never sent.
+    /// </summary>
+    private static WorksheetAction ReportPermissionCard(frmReportWebView report) =>
+        new("clarify", Clarification: new AnalysisClarification("report",
+            $"The report in front is “{report.Text}”. AI Assist reads the text of its analysis results and the method names. It does not read notes or chart images.",
+            [new("yes", "Yes", "Yes, read the report."), new("no", "No", "No, do not read the report.")]))
+        { ReportId = report.Id() };
+
+    /// <summary>
+    /// The user's answer to StatsDirect's question about the report. Yes is remembered for that report in this conversation
+    /// and the answer goes to the assistant, which can now read it. No reads nothing and sends nothing.
+    /// </summary>
+    private void AnswerReportPermission(WorksheetAction action, string choice, frmMain main)
+    {
+        var answer = action.Clarification.Options.FirstOrDefault(option => option.Id == choice);
+        if (answer == null || chat == null) return;
+        ClearWorksheetAnalysis();
+        if (choice != "yes")
+        {
+            AddLocalExchange(answer.Answer, ReportNotReadReply);
+            status.Text = "";
+            Render();
+            return;
+        }
+        if (service.Tutor.DataSharingDisabled || main.ActiveMdiChild is not frmReportWebView report || report.Id() != action.ReportId)
+        {
+            status.Text = "Bring the report to the front and send your question again.";
+            Render();
+            return;
+        }
+        chat.ReportsAllowed.Add(action.ReportId);
+        Render();
+        _ = SendAsync(answer.Answer, isClarificationReply: true);
+    }
 
     private bool RefreshWorksheetContents()
     {
@@ -343,8 +385,9 @@ internal sealed partial class ScriptAIPane
 
     private static WorksheetAction WithCurrentWorksheetSelection(WorksheetAction action, bool newCard = false)
     {
-        // Guidance is still a question. A specific proposal keeps the cells and version the user saw.
-        if (action?.Kind is not ("choose" or "clarify" or "paired-interval" or "independent-interval"))
+        // Guidance is still a question. A specific proposal keeps the cells and version the user saw. The question about a
+        // report does not depend on the worksheet selection.
+        if (action?.Kind is not ("choose" or "clarify" or "paired-interval" or "independent-interval") || action.ReportId != null)
             return action;
         WorksheetAnalysisTarget current;
         try { current = CaptureCurrentGuidanceTarget(action.Source); }
@@ -371,6 +414,7 @@ internal sealed partial class ScriptAIPane
         if (RefreshWorksheetGuidance() || changed) Render();
         var action = VisibleWorksheetAction;
         if (action == null || action.Token != token) return;
+        if (action.ReportId != null) { AnswerReportPermission(action, choice, main); return; }
 
         if (action.Kind == "empty")
         {

@@ -56,7 +56,14 @@ internal sealed partial class ScriptAIPane : IDisposable
     private string partial = "";
     internal bool IsOpen => session.IsVisible;
     private sealed class Conversation
-    { internal JsonArray Messages = new(); internal string Draft = "", Goal; internal bool ShareScript, ShareWorkbook, WorksheetHistoryShared, ExampleShared, ExampleOffered; }
+    {
+        internal JsonArray Messages = new(); internal string Draft = "", Goal; internal bool ShareScript, WorksheetHistoryShared, ExampleShared, ExampleOffered;
+        // The reports whose analysis results the user has said AI Assist may read, by document ID. A new conversation
+        // starts without any, and turning the workbook's sharing off forgets them, so that StatsDirect asks again.
+        internal readonly HashSet<string> ReportsAllowed = new();
+        private bool shareWorkbook;
+        internal bool ShareWorkbook { get => shareWorkbook; set { shareWorkbook = value; if (!value) ReportsAllowed.Clear(); } }
+    }
     internal frmSpreadsheetGear[] SharedWorkbooks => ShareWorkbook.Checked && !service.Tutor.DataSharingDisabled
         ? service.Documents.OfType<frmSpreadsheetGear>().Where(g => (!WorksheetMode || g == script) && !g.IsDisposed && !g.Disposing && g.MdiParent != null).ToArray()
         : Array.Empty<frmSpreadsheetGear>();
@@ -128,6 +135,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             else if (WorksheetMode)
             {
                 chat.ExampleShared = false;
+                chat.ReportsAllowed.Clear();
                 service.Sharing.Withdraw(script.Id());
                 Stop();
                 if (ClearWorksheetAnalysis()) Render();
@@ -216,7 +224,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         UpdateCodeAction();
         // The worksheet pane shares one named workbook, so its notice and confirmation speak of that workbook alone.
         warning.Text = WorksheetMode
-            ? "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text. When workbook sharing is on, AI Assist can also read analysis results in the report in front."
+            ? "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text."
             : "Workbook sharing includes every open workbook. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.";
         Acknowledge.Text = WorksheetMode
             ? "I confirm this workbook does not contain person identifiable information."
@@ -279,6 +287,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (ClearWorksheetAnalysis()) Render();
         foreach (var conversation in conversations.Values)
         {
+            conversation.ReportsAllowed.Clear();
             if (!conversation.ExampleShared) continue;
             conversation.ExampleShared = false;
             conversation.ShareWorkbook = false;
@@ -474,6 +483,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         bool reportMode = ReportMode;
         ClearWorksheetAnalysis();
         QuestionContext context = null;
+        frmReportWebView reportToAsk = null;
         JsonObject AssistantMessage(string message)
         {
             var item = new JsonObject { ["role"] = "assistant", ["text"] = message, ["rData"] = context?.RData };
@@ -493,13 +503,14 @@ internal sealed partial class ScriptAIPane : IDisposable
             WorksheetCommand[] analysisCommands = [];
             WorksheetAction stagedAnalysis = null;
             bool worksheetShared = worksheetMode && approved.Contains(origin);
-            // The report in front is read whenever the workbook is shared: by the user's own confirmation, or by the
-            // automatic sharing of the unchanged example workbook (Iain's ruling of 29 November 2026).
+            // The report in front is offered whenever the workbook is shared, by the user's own confirmation or by the
+            // automatic sharing of the unchanged example workbook. Its results are read only after the user has answered
+            // Yes to StatsDirect's own question about that report (Iain's ruling of 29 November 2026).
             var report = worksheetShared ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
             long reportRevision = report?.LearningReport.Revision ?? 0;
             if (report != null)
                 tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetReportResultsTool,
-                    "Read displayed analysis results from the report in front, newest first. Use only for a question about results. Returns text and method names, with no chart images, original run data or other report content. Use nextOffset for another page.",
+                    "Read displayed analysis results from the report in front, newest first. Use only for a question about results. Returns text and method names, with no chart images, original run data or other report content. Use nextOffset for another page. StatsDirect asks the user for permission itself before the first read of a report.",
                     new() { ["offset"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0 } }));
             string helpDirectory = Configuration.SDConfiguration.HelpDirectory;
             if (worksheetMode)
@@ -672,6 +683,17 @@ internal sealed partial class ScriptAIPane : IDisposable
                 if (args.Count != (args.ContainsKey("offset") ? 1 : 0) || (args.ContainsKey("offset") && offset < 0))
                     throw new ArgumentException("Choose a non-negative result offset.");
                 CheckReport();
+                if (!current.ReportsAllowed.Contains(report.Id()))
+                {
+                    // Nothing of the report is read or sent. The turn ends here and StatsDirect asks the user itself.
+                    reportToAsk = report;
+                    view.BeginInvoke(new Action(() => { if (pending == request) request.Cancel(); }));
+                    return new JsonObject
+                    {
+                        ["state"] = "awaiting_permission",
+                        ["message"] = "StatsDirect is asking the user whether you may read this report. Nothing was read. Stop and wait for their answer."
+                    };
+                }
                 var results = await ReportAIContext.AnalysisResultsAsync(report, Math.Max(0, offset));
                 CheckReport();
                 return results;
@@ -693,10 +715,12 @@ internal sealed partial class ScriptAIPane : IDisposable
                 text => { if (!disposed && pending == request && chat == current) { partial = text; Render(); } },
                 CallTool, request.Token, report: reportMode, guidanceOnly: guidanceOnly, worksheet: worksheetMode,
                 worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null);
-            context.Check(); current.Messages.Add(AssistantMessage(reply.Text)); partial = "";
+            context.Check();
+            // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
+            current.Messages.Add(AssistantMessage(reportToAsk != null ? ReportPermissionQuestion : reply.Text)); partial = "";
             if (chat == current && script == origin && IsOpen)
             {
-                worksheetAction = WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
+                worksheetAction = reportToAsk != null ? ReportPermissionCard(reportToAsk) : WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
                 Render();
                 status.Text = worksheetMode
                     ? ""
@@ -708,6 +732,16 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (chat == current && pending == request)
             {
                 bool stopped = ex is OperationCanceledException;
+                if (stopped && reportToAsk != null)
+                {
+                    // StatsDirect stopped the turn itself, to ask whether the report may be read.
+                    current.Messages.Add(AssistantMessage(ReportPermissionQuestion));
+                    partial = "";
+                    if (script == origin && IsOpen) worksheetAction = ReportPermissionCard(reportToAsk);
+                    Render();
+                    status.Text = "";
+                    return;
+                }
                 if (partial.Length > 0)
                     current.Messages.Add(AssistantMessage(partial + "\n[Reply stopped before completion.]"));
                 else if (context?.HasWorksheetReads == true)
