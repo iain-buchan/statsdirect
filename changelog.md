@@ -11,7 +11,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
 ### Added
 - AI Assist can help you choose a method from the start of a conversation. A workbook without data offers the example workbook and workbook Help. Clickable answers let you say what you want to find out, how the outcome was measured and how the observations were collected.
-- For two sets of quantitative measurements, AI Assist shows a decision card that checks the selected columns on your computer. It counts the complete pairs or the observations in each group and summarises their distribution. It then suggests a branch of the Help's method selection, with its reason, or asks you to review the data. You choose the method, and the checks send nothing to ChatGPT. Above 100 pairs, Wilcoxon signed ranks remains available.
+- For two sets of quantitative measurements, AI Assist shows a decision card that checks the selected columns on your computer. It counts the complete pairs or the observations in each group and summarises their distribution. For paired measurements, it then suggests a branch of the Help's method selection, with its reason, or asks you to review the differences. For separate groups, it shows each group's count, with a Shapiro-Wilk result for a group of up to 100 observations, and you say how the groups are distributed. You choose the method, and the checks send nothing to ChatGPT. Above 100 pairs, Wilcoxon signed ranks remains available.
 - The current selection shows above the question, and AI Assist's cards update when you select other cells.
 - Data used, under each AI Assist reply, lists the worksheet cells it read, including row-1 headings sent as column titles.
 - Reply in progress appears beside Stop while AI Assist prepares or writes a reply.
