@@ -365,6 +365,7 @@ internal static partial class Program
 
             securityLevel = AISecurityLevel.Unrestricted;
             await CheckWorksheetClarification(main, pane, trace, chosen, ChooseRange);
+            CheckWorksheetReadLeavesOutBlankEnd(main);
             await CheckExampleReportSharing(main, service, trace);
             await CheckWorksheetReportResults(main, service, grid, chosen, other, trace, ChooseRange, level => securityLevel = level);
 
@@ -1290,6 +1291,57 @@ internal static partial class Program
                 ? documents[0]["worksheet"].S("selection").Replace("$", "", StringComparison.Ordinal)
                 : "";
         }
+    }
+
+    /// <summary>
+    /// Two short columns beside a longer one: the sheet's used range runs to the longer column's last row, but a read of the
+    /// short columns stops at their last row with data, says which rows it left out, and writes R code with no run of NA.
+    /// </summary>
+    private static void CheckWorksheetReadLeavesOutBlankEnd(frmMain main)
+    {
+        var grid = (frmSpreadsheetGear)main.CreateGrid("Columns of unequal length");
+        try
+        {
+            grid.LoadLearningExample(JsonNode.Parse("""
+                [{"title":"Before","values":[312,242,340]},
+                 {"title":"After","values":[300,201,232]},
+                 {"title":"Longer","values":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]}]
+                """)!.AsArray());
+            var longColumn = new JsonArray();
+            for (int value = 1; value <= 4001; value++) longColumn.Add(value);
+            var read = grid.LearningRead(new JsonObject { ["firstRow"] = 1, ["lastRow"] = 21, ["columns"] = new JsonArray(0, 1) });
+            string code = ConversationRScript.Dataset(read);
+            Check(read.I("firstRow") == 1 && read.I("lastRow") == 4 && read.I("rowCount") == 4
+                && read.A("columns").All(column => column.A("values").Count == 4 && column.A("values")[3] != null)
+                && read.S("blankRowsOmitted") == "Rows 5 to 21 are blank in every requested column and were left out."
+                && read.S("range").Replace("$", "", StringComparison.Ordinal) == "A1:B4",
+                "a read of two short columns stops at their last row with data and names the blank rows it left out");
+            Check(!code.Contains("NA", StringComparison.Ordinal) && code.Contains("232", StringComparison.Ordinal),
+                "the R code written from that read holds the values and no run of NA");
+            var blankInside = grid.LearningRead(new JsonObject { ["firstRow"] = 1, ["lastRow"] = 21, ["columns"] = new JsonArray(0, 2) });
+            Check(blankInside.I("lastRow") == 21 && blankInside["blankRowsOmitted"] == null
+                && blankInside.A("columns")[0].A("values").Count == 21 && blankInside.A("columns")[0].A("values")[20] == null,
+                "a blank beside a value in another requested column is kept, so rows stay aligned");
+            var exact = grid.LearningRead(new JsonObject { ["firstRow"] = 2, ["lastRow"] = 4, ["columns"] = new JsonArray(0, 1) });
+            Check(exact.I("lastRow") == 4 && exact.I("rowCount") == 3 && exact["blankRowsOmitted"] == null,
+                "a read that ends on a row with data is returned as asked");
+
+            // A sheet with a column longer than one read allows: the short columns are still read whole, and the long column
+            // of real values is refused as before.
+            grid.LoadLearningExample(new JsonArray(
+                new JsonObject { ["title"] = "Before", ["values"] = new JsonArray(312, 242, 340) },
+                new JsonObject { ["title"] = "After", ["values"] = new JsonArray(300, 201, 232) },
+                new JsonObject { ["title"] = "Longer", ["values"] = longColumn }));
+            var shortOnLongSheet = grid.LearningRead(new JsonObject { ["firstRow"] = 1, ["lastRow"] = 4002, ["columns"] = new JsonArray(0, 1) });
+            Check(shortOnLongSheet.I("lastRow") == 4
+                && shortOnLongSheet.S("blankRowsOmitted") == "Rows 5 to 4002 are blank in every requested column and were left out.",
+                "two short columns on a sheet 4,002 rows deep are read, although the request named more cells than one read allows");
+            bool refused = false;
+            try { grid.LearningRead(new JsonObject { ["firstRow"] = 1, ["lastRow"] = 4002, ["columns"] = new JsonArray(2) }); }
+            catch (ArgumentException) { refused = true; }
+            Check(refused, "a column of 4,002 cells with values is still refused whole, with nothing sampled or cropped");
+        }
+        finally { CloseTestDocument(grid); }
     }
 
     private static async Task CheckExampleReportSharing(frmMain main, LearningService service, string trace)

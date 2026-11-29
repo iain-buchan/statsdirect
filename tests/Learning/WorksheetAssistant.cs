@@ -201,9 +201,9 @@ internal static partial class Program
         Check(context.WorksheetReads.Count == 1, "repeating a read keeps one evidence entry");
 
         var invalid = (JsonObject)separated.DeepClone();
-        invalid["lastRow"] = 4002;
+        invalid["lastRow"] = 1;   // before its first row: a request whose end is merely blank is answered, with the blank rows left out
         await Reject(() => context.CallAsync("statsdirect_read_data", invalid),
-            "an oversize read cannot add worksheet evidence");
+            "a refused read cannot add worksheet evidence");
         Check(context.WorksheetReads.Count == 1, "a failed read adds no worksheet evidence");
         context.WorksheetReadSent(await context.CallAsync("statsdirect_read_data", new JsonObject
         {

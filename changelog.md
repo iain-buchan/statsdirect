@@ -24,6 +24,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - The Help page for AI Assist in the worksheet says which features StatsDirect for Mac now has, how to add an earlier R run to a report, what the method selection questions and the size and distribution cards ask on Windows, and when AI Assist can read the results in a report.
 
 ### Fixed
+- R code written by AI Assist from worksheet values no longer carries a long run of NA when you had selected whole columns. A read now leaves out the rows at its end that are blank in every column read, and AI Assist is told which rows were left out.
 - The decision card for two independent groups no longer accepts the large-sample choice for small groups, so it cannot lead to the two-sample z test for them.
 - When Shapiro-Wilk cannot be calculated for paired differences that meet its requirements, the decision card says so.
 - In the R window, par() alone no longer shows the previous chart again, including after Clear output.
