@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-11-29T14:02:15.7899963+00:00",
+  "publishedAtUtc": "2026-11-29T14:20:46.59448+00:00",
   "sourceSha256": "205d4b73563bea4002132c7e3d5cf52a4d36001fa5ff2146f4221dce9170275c",
   "entryPage": "index.html",
   "topicCount": 405,
@@ -2030,14 +2030,14 @@
   ],
   "aliasSourceSha256": "1b982112068d44a22dbe95a98db37b6cb08abb54a29927d112e32fb65db5ddcf",
   "contextHeaderSha256": "65a27d8c45a47b3ec913e0aa3b85d7166527d716cc3ffa6861a725ffcb804099",
-  "previousKind": "EditorOwned",
-  "previousSha256": "b1f027b3403aeb6c48f42cec2076491b320d9dbd77065dfe72272de51e35942b",
+  "previousKind": "PortableArtifact",
+  "previousSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "adoptedFlareOutput": false,
   "files": [
     {
       "path": ".statsdirect-help-output.json",
-      "bytes": 55097,
-      "sha256": "6b6de01f3e9ecd29f6654648f2ae0623639c5012b6eeb816c5a5ca1d9dea0e9f"
+      "bytes": 55146,
+      "sha256": "82ece22128aaf69b60ff159db98e6ba6f10d2e5c407769f957fb28a22c1c3282"
     },
     {
       "path": "Data/Alias.xml",
@@ -2312,7 +2312,7 @@
     {
       "path": "build-info.json",
       "bytes": 220,
-      "sha256": "7ad8136dfb9b8c6cae17f513404305884e0c4d5c5448dec04e980518afe48629"
+      "sha256": "e4f88547e97eabfdf429878897944011435a90f2fcfdc2adbf13e2b33e18fa79"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -5505,6 +5505,11 @@
       "sha256": "9fef48d868277a8bc1852f7ba796b33ead812d38916a7131b0a29ea48961a6a4"
     },
     {
+      "path": "resources/help-editor-runtime/publication.json",
+      "bytes": 133,
+      "sha256": "a939550d5a89d136ad703f761b5630a6a3aa7dd1cdf6214c0a3a5e03ea2235b9"
+    },
+    {
       "path": "resources/help-editor-runtime/topic.css",
       "bytes": 3543,
       "sha256": "3481127310fffba5acb4cbe16b4003945d3920cd9b8d4e679275bcd45522f8a2"
@@ -6420,5 +6425,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": null
+  "publicationSnapshotSha256": "ec02a02c37bbfd59327cff5799cc50e9d15edf8eba1dcecae0f81c49efe5f718"
 }
