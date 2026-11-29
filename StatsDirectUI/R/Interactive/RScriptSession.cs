@@ -239,7 +239,10 @@ public sealed class RScriptSession : IRSession
             if (status == "error") Emit(current, "notice", new() { ["text"] = $"(R stopped with exit code {exitCode})" });
             await ReadDevicePlotsAsync(run.Id, current);
             foreach (var (type, fields) in await ROutputFiles.ChangedAsync(workingDirectory, before, sessionId, current, () => Interlocked.Increment(ref nextFilePlot), () => { lock (sync) return current == generation && !disposed; }))
+            {
+                if (type == "plot") fields["commandId"] = run.Id;
                 Emit(current, type, fields);
+            }
             try { File.Delete(script); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             lock (sync) { if (current == generation && !disposed && active == run) { active = null; state = "ready"; currentPrompt = "> "; } }
             Emit(current, "commandFinished", new() { ["commandId"] = run.Id, ["status"] = status });
@@ -342,7 +345,7 @@ public sealed class RScriptSession : IRSession
                     preview = "data:image/svg+xml;base64," + Convert.ToBase64String(await File.ReadAllBytesAsync(path));
                 else Emit(current, "notice", new() { ["text"] = "This chart exceeds the preview limit. Use Open chart to view its original SVG." });
                 shown++;
-                Emit(current, "plot", new() { ["plotId"] = $"{sessionId}-{current}-run-{commandId}-device-{device}-{page}", ["revision"] = 1, ["mime"] = "image/svg+xml", ["preview"] = preview, ["uri"] = new Uri(path).AbsoluteUri, ["path"] = path, ["label"] = "R plot " + shown });
+                Emit(current, "plot", new() { ["commandId"] = commandId, ["plotId"] = $"{sessionId}-{current}-run-{commandId}-device-{device}-{page}", ["revision"] = 1, ["mime"] = "image/svg+xml", ["preview"] = preview, ["uri"] = new Uri(path).AbsoluteUri, ["path"] = path, ["label"] = "R plot " + shown });
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {

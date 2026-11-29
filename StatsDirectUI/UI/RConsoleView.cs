@@ -69,7 +69,7 @@ internal sealed partial class RConsoleView : UserControl
     internal event Action? AIRequested;
     internal event Action? OpenInRRequested;
     internal event Action? MoreRequested;
-    internal event Func<Task>? AddOutputToReportRequested;
+    internal event Func<uint, Task>? AddOutputToReportRequested;
     internal event Action<string>? CommandRequested;
     internal event Action<string>? Notice;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -283,7 +283,12 @@ internal sealed partial class RConsoleView : UserControl
             if (channel == "statsdirect-r-host")
             {
                 if (action == "more") MoreRequested?.Invoke();
-                else if (action == "addOutputToReport" && AddOutputToReportRequested is { } append) await append();
+                else if (action == "addOutputToReport" && AddOutputToReportRequested is { } append
+                    && Text("sessionId") == sessionId && item.TryGetProperty("generation", out var reportGeneration)
+                    && reportGeneration.ValueKind == JsonValueKind.Number && reportGeneration.TryGetInt64(out long requestedGeneration)
+                    && requestedGeneration == generation && item.TryGetProperty("commandId", out var command)
+                    && command.ValueKind == JsonValueKind.Number && command.TryGetUInt32(out uint commandId))
+                    await append(commandId);
                 else if (action is "save" or "find" or "replace" or "print" or "help") CommandRequested?.Invoke(action);
                 else if (action == "editorState")
                 {
@@ -344,20 +349,23 @@ internal sealed partial class RConsoleView : UserControl
 
     private sealed class QueuedSessionEvent(JsonElement item, string? text = null, OutputIdentity identity = default)
     {
+        private readonly OutputIdentity outputIdentity = identity;
         private readonly JsonElement original = item.Clone();
         private StringBuilder? combined;
         private long lastSequence;
         private int textStart;
 
         internal bool IsOutput => text != null;
-        internal long Generation => identity.Generation;
         internal bool OutputOmitted { get; set; }
         private int BufferedLength => combined?.Length ?? text?.Length ?? 0;
         internal int TextLength => BufferedLength - textStart;
 
+        internal bool IsFromSameRun(QueuedSessionEvent other) =>
+            outputIdentity.Generation == other.outputIdentity.Generation && outputIdentity.CommandId == other.outputIdentity.CommandId;
+
         internal bool TryAppend(string chunk, OutputIdentity next, long sequence)
         {
-            if (!IsOutput || next != identity || chunk.Length > SessionOutputChunkLimit - BufferedLength) return false;
+            if (string.IsNullOrEmpty(text) || next != outputIdentity || chunk.Length > SessionOutputChunkLimit - BufferedLength) return false;
             combined ??= new StringBuilder(text);
             combined.Append(chunk);
             lastSequence = sequence;
@@ -375,15 +383,19 @@ internal sealed partial class RConsoleView : UserControl
             return removed;
         }
 
-        internal JsonElement ToJson()
+        internal QueuedSessionEvent AsOmissionMarker() => new(ToJson(omitText: true), string.Empty, outputIdentity);
+
+        internal JsonElement ToJson(bool omitText = false)
         {
-            if (combined == null && textStart == 0 && !OutputOmitted) return original;
+            if (!omitText && combined == null && textStart == 0 && !OutputOmitted) return original;
             var fields = original.Deserialize<Dictionary<string, JsonElement>>()!;
-            if (combined != null || textStart != 0)
+            if (omitText)
+                fields["text"] = JsonSerializer.SerializeToElement(string.Empty);
+            else if (combined != null || textStart != 0)
                 fields["text"] = JsonSerializer.SerializeToElement(combined?.ToString(textStart, TextLength) ?? text![textStart..]);
             // The browser requires increasing sequence numbers and allows gaps.
             if (combined != null) fields["seq"] = JsonSerializer.SerializeToElement(lastSequence);
-            if (OutputOmitted) fields["outputOmitted"] = JsonSerializer.SerializeToElement(true);
+            if (omitText || OutputOmitted) fields["outputOmitted"] = JsonSerializer.SerializeToElement(true);
             return JsonSerializer.SerializeToElement(fields);
         }
     }
@@ -450,9 +462,17 @@ internal sealed partial class RConsoleView : UserControl
             else queuedFallbackOutputCharacters -= entry.TextLength;
 
             queuedFallbackOutput.Dequeue();
-            sessionEvents.Remove(oldest);
-            if (queuedFallbackOutput.TryPeek(out var next) && next.Value.Generation == entry.Generation)
+            if (queuedFallbackOutput.TryPeek(out var next) && entry.IsFromSameRun(next.Value))
+            {
+                sessionEvents.Remove(oldest);
                 next.Value.OutputOmitted = true;
+            }
+            else
+            {
+                // Keep one text-free event if this run has no queued text left.
+                // The next run's output has its own independent omission state.
+                oldest.Value = entry.AsOmissionMarker();
+            }
         }
     }
 
@@ -517,12 +537,16 @@ internal sealed partial class RConsoleView : UserControl
             CloseChartWindows();
             history.Clear(); historySize = 0; plots.Clear(); latestPlots.Clear(); outputFiles.Clear(); transcript.Clear();
             transcriptOmitted = false;
+            reportRuns.Clear();
+            reportRunNumber = 0;
+            activeReportRun = null;
             sessionEnvelope = item.Clone(); NativeState = "starting";
             if (pageReady) SendSession();
             return;
         }
         if (type == "state") NativeState = item.GetProperty("state").GetString()!;
         if (type == "exited") NativeState = "stopped";
+        if (AddOutputToReportRequested != null) item = TrackReportRun(item, type);
         if (type == "inputEcho") RememberCommand(item);
         if (type == "output" && item.TryGetProperty("outputOmitted", out var omitted) && omitted.ValueKind == JsonValueKind.True)
             transcriptOmitted = true;
@@ -551,6 +575,7 @@ internal sealed partial class RConsoleView : UserControl
         // Replay is bounded independently of the R workspace and saved chart files.
         while (history.Count > 500 || history.Count > 1 && historySize > 24 * 1024 * 1024)
         {
+            NoteReportReplayOmission(history[0]);
             historySize -= history[0].GetRawText().Length; history.RemoveAt(0);
         }
         if (pageReady)
@@ -598,6 +623,11 @@ internal sealed partial class RConsoleView : UserControl
         envelope["capabilities"] = JsonSerializer.SerializeToElement(capabilities);
         envelope["events"] = JsonSerializer.SerializeToElement(history);
         if (transcriptOmitted) envelope["outputOmitted"] = JsonSerializer.SerializeToElement(true);
+        if (AddOutputToReportRequested != null)
+        {
+            envelope["reportRuns"] = JsonSerializer.SerializeToElement(reportRuns.Values.Where(run => run.Status != null).Select(run => run.Choice));
+            envelope["omittedReportRuns"] = JsonSerializer.SerializeToElement(reportRuns.Values.Where(run => run.ReplayOmitted).Select(run => run.CommandId));
+        }
         Browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(envelope));
         if (Session == null) SendOfflineState();
         else Session.PublishState(); // The latest pending prompt can outlive the bounded replay.
@@ -621,7 +651,12 @@ internal sealed partial class RConsoleView : UserControl
         historySize = history.Sum(x => (long)x.GetRawText().Length);
         transcript.Clear();
         transcriptOmitted = false;
-        await ExecuteAsync("window.StatsDirectRConsole.clearOutput()");
+        if (activeReportRun is { } running)
+        {
+            running.ReplayOmitted = true;
+            await ExecuteAsync("window.StatsDirectRConsole.clearOutput(" + running.CommandId.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")");
+        }
+        else await ExecuteAsync("window.StatsDirectRConsole.clearOutput()");
         Session?.PublishState();
         // Restore any live question without waiting for the output timer.
         DrainSessionEvents(SessionEventBatchSize);

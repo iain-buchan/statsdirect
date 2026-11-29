@@ -216,3 +216,51 @@ test('a pending question recovers its reply target and an answered question repl
     assert.equal(restored.script,authored);assert.deepEqual(restored.history,[]);
   }
 });
+
+test('report export keeps the selected command, its charts and its own omission state', () => {
+  const model = new ConsoleModel({textBudget: 36});
+  const send = (seq, type, data = {}) => model.receive({protocolVersion: 1, sessionId: 'report',
+    generation: 1, seq, type, ...data});
+  const preview = 'data:image/svg+xml;base64,PHN2Zy8+';
+  send(0, 'session');
+  send(1, 'output', {stream: 'stdout', commandId: 2, text: 'X'.repeat(32)});
+  send(2, 'plot', {commandId: 2, plotId: 'first', revision: 1, preview});
+  send(3, 'plot', {commandId: 5, plotId: 'second', revision: 1, label: 'Follow-up chart', preview});
+  send(4, 'output', {stream: 'stdout', commandId: 5, text: 'Newest output'});
+  assert.deepEqual(model.reportState().commandIds, [2, 5]);
+  assert.deepEqual(model.reportOutput(2).entries.map(entry => entry.text ?? entry.plotId),
+    ['X'.repeat(36 - 'Newest output'.length), 'first']);
+  assert.deepEqual(model.reportOutput(5).entries.map(entry => entry.text ?? entry.plotId),
+    ['second', 'Newest output']);
+  assert.equal(model.reportOutput(5).entries[0].label, 'Follow-up chart');
+  assert.equal(model.reportOutput(2).omitted, true);
+  assert.equal(model.reportOutput(5).omitted, false);
+  model.clearOutput(5);
+  assert.deepEqual(model.reportState().commandIds, []);
+  assert.equal(model.reportOutput(2).omitted, false);
+  assert.equal(model.reportOutput(5).omitted, true);
+  send(5, 'output', {stream: 'stdout', commandId: 5, text: 'Remaining output'});
+  send(6, 'output', {stream: 'stdout', commandId: 8, text: 'Different command'});
+  assert.deepEqual(model.reportOutput(5).entries.map(entry => entry.text), ['Remaining output']);
+  assert.deepEqual(model.reportOutput(8).entries.map(entry => entry.text), ['Different command']);
+});
+
+test('an unavailable chart and parts lost from native replay mark only their own runs', () => {
+  const model = new ConsoleModel();
+  const event = (seq, type, data = {}) => ({protocolVersion: 1, sessionId: 'replayed-report',
+    generation: 4, seq, type, ...data});
+  model.receive(event(0, 'session', {omittedReportRuns: [2], events: [
+    event(1, 'output', {commandId: 2, text: 'older tail'}),
+    event(2, 'output', {commandId: 4, text: 'text beside missing preview'}),
+    event(3, 'plot', {commandId: 4, plotId: 'unavailable', revision: 1}),
+    event(4, 'output', {commandId: 6, text: 'complete'})
+  ]}));
+  assert.deepEqual(model.reportState().commandIds, [2, 4, 6]);
+  assert.equal(model.reportOutput(2).omitted, true);
+  assert.equal(model.reportOutput(4).omitted, true);
+  assert.equal(model.reportOutput(4).entries.length, 1);
+  assert.equal(model.reportOutput(6).omitted, false);
+  model.receive({...event(0, 'session'), generation: 5});
+  assert.deepEqual(model.reportState().commandIds, []);
+  assert.equal(model.reportOutput(2).omitted, false);
+});

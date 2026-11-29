@@ -34,7 +34,8 @@ node --test tests/InteractiveRWindows/shared-console-ui.test.mjs tests/Interacti
 Append `-- --heavy-output` to run just the 20,000-line regression, or
 `-- --stress-output` for the same checks at 200,000 lines. Both exercise the
 Rscript fallback and the persistent R worker, checking the live page, the output
-retained after the next command, and the report's text after Add output to report.
+retained after the next command, and report export of the latest and earlier runs,
+including their source and the earlier run's omission notice.
 They print the time from native completion to the ready prompt and the longest UI
 timer gap. They compare the output as it arrives without saving a raw event journal.
 

@@ -26,7 +26,7 @@ internal static partial class Program
     static async Task CheckHeavyOutput(frmMain main, string mode, bool persistent, int lines)
     {
         const int transcriptLimit = 200_000;
-        const string followUpSource = "cat('AFTER_HEAVY_NEXT\\n')";
+        const string followUpSource = "cat('AFTER_HEAVY_NEXT\\n'); plot(c(1, 4, 2), main='Follow-up chart')";
         const string followUpOutput = "AFTER_HEAVY_NEXT\n";
         string lineCount = lines.ToString(CultureInfo.InvariantCulture);
         string source = $"for (i in 1:{lineCount}) cat('PROBE_HEAVY', i, '\\n')";
@@ -146,19 +146,56 @@ internal static partial class Program
               return true;
             })()
             """);
-        Check(added.ValueKind == JsonValueKind.True, mode + " can add the completed console output to a report");
+        Check(added.ValueKind == JsonValueKind.True, mode + " can add the latest run to a report");
+        var reportEntries = await ReportRuns(1);
+        Check(reportEntries.GetArrayLength() == 1 &&
+            Text(reportEntries[0], "output") == followUpOutput.TrimEnd() &&
+            reportEntries[0].GetProperty("charts").GetInt32() == 1 &&
+            Text(reportEntries[0], "heading").Contains("Heavy R output · Run 2", StringComparison.Ordinal) &&
+            !Text(reportEntries[0], "heading").Contains("unavailable in the console", StringComparison.Ordinal),
+            mode + " defaults to the latest run, with its source and without earlier or omitted output");
 
-        string reportText;
-        var reportWait = Stopwatch.StartNew();
-        do
+        host.Document.Activate();
+        added = await BrowserProbe("""
+            (() => {
+              const runs = document.getElementById('report-run');
+              const button = document.getElementById('add-output-to-report');
+              if (!runs || runs.hidden || runs.disabled || runs.options.length !== 2 ||
+                  !runs.options[0].textContent.includes('AFTER_HEAVY_NEXT') ||
+                  !runs.options[1].textContent.includes('PROBE_HEAVY') ||
+                  runs.selectedIndex !== 0 || button.disabled) return false;
+              runs.selectedIndex = 1;
+              button.click();
+              return true;
+            })()
+            """);
+        Check(added.GetBoolean(), mode + " offers both runs and allows the earlier one to be selected");
+        reportEntries = await ReportRuns(2);
+        Check(reportEntries.GetArrayLength() == 2 &&
+            Text(reportEntries[1], "output") == retainedAfterFollowUp.TrimEnd() &&
+            reportEntries[1].GetProperty("charts").GetInt32() == 0 &&
+            Text(reportEntries[1], "heading").Contains("Heavy R output · Run 1", StringComparison.Ordinal) &&
+            Text(reportEntries[1], "heading").Contains("unavailable in the console", StringComparison.Ordinal),
+            mode + " adds only the earlier run’s retained tail and explains the omission");
+
+        async Task<JsonElement> ReportRuns(int count)
         {
-            reportText = JsonSerializer.Deserialize<string>(await reportBrowser.CoreWebView2.ExecuteScriptAsync(
-                "document.querySelector('#results pre')?.textContent ?? ''").WaitAsync(TimeSpan.FromSeconds(8))) ?? "";
-            if (reportText.Length > 0 || reportWait.Elapsed > TimeSpan.FromSeconds(20)) break;
-            await Task.Delay(100);
-        } while (true);
-        Check(reportText == (retainedAfterFollowUp + followUpOutput).TrimEnd(),
-            mode + " adds the retained text from both commands to the selected report");
+            var reportWait = Stopwatch.StartNew();
+            while (true)
+            {
+                string json = await reportBrowser.CoreWebView2.ExecuteScriptAsync("""
+                    [...document.querySelectorAll('#results .report-entry')].map(entry => ({
+                      output: entry.querySelector('pre')?.textContent ?? '',
+                      charts: entry.querySelectorAll('svg,img').length,
+                      heading: [...entry.querySelectorAll('h2,p')].map(row => row.textContent).join(' ')
+                    }))
+                    """).WaitAsync(TimeSpan.FromSeconds(8));
+                using var parsed = JsonDocument.Parse(json);
+                if (parsed.RootElement.GetArrayLength() >= count || reportWait.Elapsed > TimeSpan.FromSeconds(20))
+                    return parsed.RootElement.Clone();
+                await Task.Delay(100);
+            }
+        }
 
         Set(report, "Dirty", false);
         report.Dispose();

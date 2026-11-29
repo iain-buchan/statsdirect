@@ -351,7 +351,7 @@ public sealed class RConsoleSession : IRSession
         }
         if (previous?.Internal == "snapshot")
         {
-            await ReadPlotsAsync(current);
+            await ReadPlotsAsync(current, previous.Parent!.Id);
             previous = previous.Parent;
         }
         if (previous is { Internal: null }) await ReadFilesAsync(previous, current);
@@ -462,7 +462,7 @@ public sealed class RConsoleSession : IRSession
         """;
     }
 
-    private async Task ReadPlotsAsync(long current)
+    private async Task ReadPlotsAsync(long current, uint commandId)
     {
         string index; long consumed;
         lock (sync) { if (current != generation || disposed) return; index = plotIndex; consumed = plotIndexLines; }
@@ -479,7 +479,7 @@ public sealed class RConsoleSession : IRSession
             if (new FileInfo(path).Length <= 20 * 1024 * 1024)
                 preview = "data:image/svg+xml;base64," + Convert.ToBase64String(await File.ReadAllBytesAsync(path));
             else Emit(current, "notice", new() { ["text"] = "This chart exceeds the preview limit. Use Open chart to view its original SVG." });
-            Emit(current, "plot", new() { ["plotId"] = $"{sessionId}-{current}-{serial}", ["revision"] = revision, ["mime"] = "image/svg+xml", ["preview"] = preview, ["uri"] = new Uri(path).AbsoluteUri, ["path"] = path, ["label"] = "R plot " + serial });
+            Emit(current, "plot", new() { ["commandId"] = commandId, ["plotId"] = $"{sessionId}-{current}-{serial}", ["revision"] = revision, ["mime"] = "image/svg+xml", ["preview"] = preview, ["uri"] = new Uri(path).AbsoluteUri, ["path"] = path, ["label"] = "R plot " + serial });
         }
         lock (sync) { if (current == generation && !disposed) plotIndexLines = lines.Length; }
     }
@@ -490,7 +490,10 @@ public sealed class RConsoleSession : IRSession
     {
         if (command.FilesBefore == null) return;
         foreach (var (type, fields) in await ROutputFiles.ChangedAsync(workingDirectory, command.FilesBefore, sessionId, current, () => ++nextFilePlot, () => { lock (sync) return current == generation && !disposed; }))
+        {
+            if (type == "plot") fields["commandId"] = command.Id;
             Emit(current, type, fields);
+        }
     }
 
     private static void ValidateText(string text, int maxBytes)

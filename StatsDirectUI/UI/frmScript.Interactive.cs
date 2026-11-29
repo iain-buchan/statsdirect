@@ -129,13 +129,13 @@ public partial class frmScript
         await console.SubmitAsync(source, "script");
     }
 
-    private async Task AddROutputToReportAsync()
+    private async Task AddROutputToReportAsync(uint commandId)
     {
         if (addingROutputToReport || MdiParent is not frmMain main) return;
         addingROutputToReport = true;
         try
         {
-            string output = await InteractiveConsole.ReportOutputAsync();
+            string output = await InteractiveConsole.ReportOutputAsync(commandId, Text);
             if (IsDisposed || Disposing || MdiParent != main) return;
             var report = main.SelectedReportWindow as frmReportWebView
                 ?? throw new InvalidOperationException("Open a report to receive the R output.");
