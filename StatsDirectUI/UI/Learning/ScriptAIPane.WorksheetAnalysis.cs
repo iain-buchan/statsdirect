@@ -82,9 +82,14 @@ internal sealed partial class ScriptAIPane
             ? $"Both columns hold {columns.First.Count} observation{(columns.First.Count == 1 ? "" : "s")}. Are you sure these are independent groups and not paired measurements on the same people or units?"
             : null;
 
-        internal IntervalDecision ReadSelection(frmSpreadsheetGear grid, bool confirmSeparateSamples = false) => Paired
-            ? this with { Pairs = grid.CheckSelectedPairedDifferences() }
-            : this with { Columns = grid.CheckSelectedIndependentSamples(), SeparateSamples = confirmSeparateSamples };
+        internal IntervalDecision ReadSelection(frmSpreadsheetGear grid, bool confirmSeparateSamples = false)
+        {
+            if (Paired) return this with { Pairs = grid.CheckSelectedPairedDifferences() };
+            var read = grid.CheckSelectedIndependentSamples();
+            // The user chose independent groups, so two selected columns are the two samples. Columns of the same size could be
+            // paired measurements: those wait for the answer to the pairing question, once.
+            return this with { Columns = read, SeparateSamples = confirmSeparateSamples || SeparateSamples || read.First.Count != read.Second.Count };
+        }
 
         internal string Method(string branch) => (Paired, branch) switch
         {
@@ -109,11 +114,9 @@ internal sealed partial class ScriptAIPane
             ? large
                 ? "The local check found more than 100 complete pairs. Choose the large-sample route for the mean difference or the non-normal route for Wilcoxon signed ranks."
                 : "The local check found at most 100 complete pairs. Choose the branch for the distribution of the differences."
-            : (large
+            : large
                 ? "The local check found more than 100 observations in each sample. Review their distributions before choosing a method."
-                : "The local check found at most 100 observations in at least one sample. Choose the branch for the distributions within groups.")
-              // The counts are tentative until the user confirms the columns, so say how to proceed if they are not the samples.
-              + (SeparateSamples ? "" : " If the selected columns do not hold the two samples, select the columns that do.");
+                : "The local check found at most 100 observations in at least one sample. Choose the branch for the distributions within groups.";
 
         internal void AddDetails(JsonObject card)
         {
@@ -141,8 +144,6 @@ internal sealed partial class ScriptAIPane
             else if (Columns is { } columns)
             {
                 var lines = new JsonArray();
-                if (!SeparateSamples)
-                    lines.Add("Selected columns, if they hold the two samples separately:");
                 lines.Add($"Column 1: n = {columns.First.Count}" + NormalityText(columns.First.ShapiroWilkW, columns.First.ShapiroWilkP));
                 lines.Add($"Column 2: n = {columns.Second.Count}" + NormalityText(columns.Second.ShapiroWilkW, columns.Second.ShapiroWilkP));
                 card["diagnostics"] = lines;

@@ -185,19 +185,22 @@ import {richText} from './Shared/Learning/rich-text.mjs';
         } else {
           // What the Shapiro–Wilk results say comes before the question it helps to answer.
           if (action.normality) paragraph(action.normality);
-          paragraph(paired ? 'How are the within-pair differences distributed?' : 'How are the observations distributed within each group?');
+          // The Help's own prompt for its three choices.
+          paragraph('Select one:');
         }
         // The checks are a guide: the user is told to look at plots as well.
         paragraph(action.plotAdvice || 'Look at the shape and any influential points. A large Shapiro–Wilk P value is inconclusive.');
         showFeedback();
-        if (action.canCheck)
-          button(paired ? 'Check selected pairs' : diagnostics.length ? 'Use these as separate samples' : 'Check two sample columns', 'check');
-        // Only the branches that fit the counts shown are offered. Without counts all are.
-        if (largeSample !== false)
-          button(paired ? 'Large sample (more than 100 complete pairs)' : 'Large samples (more than 100 in each group)', 'large');
-        if (largeSample !== true)
-          button(paired ? 'Small or medium · Approximately normal differences' : 'Small or medium · Approximately normal within groups', 'normal');
-        button(paired ? 'Non-normal differences' : 'Non-normal distributions within groups', 'non-normal');
+        if (action.canCheck) button(paired ? 'Check selected pairs' : 'Check two sample columns', 'check');
+        // The Help's three choices, in its words; only those that fit the counts shown are offered. Without counts all are.
+        if (largeSample !== false) button('Large sample (n > 100)', 'large');
+        if (largeSample !== true) {
+          button('Small to medium sample from a normal distribution', 'normal');
+          button('Small to medium sample from a non-normal distribution', 'non-normal');
+        } else {
+          // Above 100 the rank methods stay available (Wilcoxon signed ranks for pairs), without the small-sample wording.
+          button(paired ? 'Non-normal differences' : 'Non-normal distributions within groups', 'non-normal');
+        }
         button('Change design', 'back');
       }
     } else if (action.kind === 'clarify') {

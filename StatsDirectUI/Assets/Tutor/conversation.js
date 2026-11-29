@@ -20435,17 +20435,18 @@ ${content}</tr>
             explanation.prepend(heading, document.createElement("br"));
           } else {
             if (action.normality) paragraph(action.normality);
-            paragraph(paired ? "How are the within-pair differences distributed?" : "How are the observations distributed within each group?");
+            paragraph("Select one:");
           }
           paragraph(action.plotAdvice || "Look at the shape and any influential points. A large Shapiro\u2013Wilk P value is inconclusive.");
           showFeedback();
-          if (action.canCheck)
-            button(paired ? "Check selected pairs" : diagnostics.length ? "Use these as separate samples" : "Check two sample columns", "check");
-          if (largeSample !== false)
-            button(paired ? "Large sample (more than 100 complete pairs)" : "Large samples (more than 100 in each group)", "large");
-          if (largeSample !== true)
-            button(paired ? "Small or medium \xB7 Approximately normal differences" : "Small or medium \xB7 Approximately normal within groups", "normal");
-          button(paired ? "Non-normal differences" : "Non-normal distributions within groups", "non-normal");
+          if (action.canCheck) button(paired ? "Check selected pairs" : "Check two sample columns", "check");
+          if (largeSample !== false) button("Large sample (n > 100)", "large");
+          if (largeSample !== true) {
+            button("Small to medium sample from a normal distribution", "normal");
+            button("Small to medium sample from a non-normal distribution", "non-normal");
+          } else {
+            button(paired ? "Non-normal differences" : "Non-normal distributions within groups", "non-normal");
+          }
           button("Change design", "back");
         }
       } else if (action.kind === "clarify") {

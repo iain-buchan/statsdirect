@@ -876,25 +876,14 @@ internal static partial class Program
 
         async Task CheckIndependentCounts(int n1, int n2, bool expectShapiroWilk)
         {
-            string previousToken = (await WorksheetActionSnapshot(pane)).S("token");
-            await ClickWorksheetAction(pane, "check");
             string first = $"Column 1: n = {n1}", second = $"Column 2: n = {n2}";
-            JsonNode checkedCard = null;
-            for (int i = 0; i < 100; i++)
-            {
-                checkedCard = await WorksheetActionSnapshot(pane);
-                if (Confirmed(checkedCard)) break;
-                await Task.Delay(50);
-            }
-            string current = checkedCard.S("text");
+            var counted = await WaitForWorksheetEvidence(pane, "independent-interval", first, second);
+            string current = counted.S("text");
             bool hasShapiroWilk = current.Contains("W =", StringComparison.Ordinal) && current.Contains("P =", StringComparison.Ordinal);
-            Check(Confirmed(checkedCard) && hasShapiroWilk == expectShapiroWilk
-                && !current.Contains("Selected columns, if they hold the two samples separately:", StringComparison.Ordinal),
-                $"confirming the two sample columns displays counts {n1} and {n2} and removes the check button");
-
-            bool Confirmed(JsonNode card) => card.S("kind") == "independent-interval" && card.S("token") != previousToken
-                && card.S("text").Contains(first, StringComparison.Ordinal) && card.S("text").Contains(second, StringComparison.Ordinal)
-                && !card.A("choices").Any(choice => choice.GetValue<string>() == "check");
+            Check(hasShapiroWilk == expectShapiroWilk && !counted.A("choices").Any(choice => choice.GetValue<string>() == "check")
+                && !current.Contains("Use these as separate samples", StringComparison.Ordinal)
+                && !current.Contains("if they hold the two samples", StringComparison.Ordinal),
+                $"two selected columns of {n1} and {n2} are taken as the two samples, with no confirmation step");
         }
 
         try
@@ -916,20 +905,21 @@ internal static partial class Program
             await CheckWorksheetSelectionLabel(pane, "Selection: Fictional data!" + smallSelection);
             var smallCard = await WaitForWorksheetEvidence(pane, "independent-interval", "Column 1: n = 7", "Column 2: n = 4");
             Check(smallCard.A("choices").Select(value => value.GetValue<string>()).ToHashSet()
-                .SetEquals(["normal", "non-normal", "check", "back"]),
-                "for columns of 7 and 4 the independent card offers the distribution choices that fit, and not the large-sample branch");
-            Check(smallCard.S("text").Contains("Selected columns, if they hold the two samples separately:", StringComparison.Ordinal)
-                && smallCard.S("text").Contains("Use these as separate samples", StringComparison.Ordinal)
+                .SetEquals(["normal", "non-normal", "back"]),
+                "for columns of 7 and 4 the independent card offers the Help's two small-to-medium choices, and neither the large-sample one nor a confirmation step");
+            Check(smallCard.S("text").Contains("Select one:", StringComparison.Ordinal)
+                && smallCard.S("text").Contains("Small to medium sample from a normal distribution", StringComparison.Ordinal)
+                && smallCard.S("text").Contains("Small to medium sample from a non-normal distribution", StringComparison.Ordinal)
+                && !smallCard.S("text").Contains("Large sample (n > 100)", StringComparison.Ordinal)
+                && !smallCard.S("text").Contains("Use these as separate samples", StringComparison.Ordinal)
                 && smallCard.S("text").Contains("Column 1: n = 7", StringComparison.Ordinal)
                 && before.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
-                "selecting the two columns during the question updates local counts without sending an AI turn");
-            // Before the columns are confirmed as the two samples, a branch that contradicts the counts shown is refused.
+                "selecting the two columns during the question shows their counts and the Help's choices in its words, without sending an AI turn");
+            // A large-sample click that still arrives for 7 and 4 is refused with the reason.
             await PostWorksheetAction(pane, smallCard.S("token"), "large");
-            var tentative = await WaitForWorksheetEvidence(pane, "independent-interval",
-                "at most 100 observations in at least one sample", "do not hold the two samples");
-            Check(tentative.A("choices").Any(choice => choice.GetValue<string>() == "check")
-                && before.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
-                "Large samples is refused for tentative counts of 7 and 4, the local check stays on offer, and nothing is sent");
+            await WaitForWorksheetEvidence(pane, "independent-interval", "at most 100 observations in at least one sample");
+            Check(before.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
+                "a large-sample choice is refused for counts of 7 and 4, and nothing is sent");
             await CheckIndependentCounts(7, 4, expectShapiroWilk: true);
             var diagnostics = ((frmSpreadsheetGear)main.ActiveMdiChild).CheckSelectedIndependentSamples();
             // R 4.6.2: shapiro.test(2:8) and shapiro.test(c(1, 3, 5, 7)).
