@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-11-29T10:54:50.8269335+00:00",
-  "sourceSha256": "705ade924493f0596a6738d87fcd33226b84f7f87f5c87856c3d7e5e8dfcd437",
+  "publishedAtUtc": "2026-11-29T10:59:02.6878944+00:00",
+  "sourceSha256": "55148d67c3b3edad32d0c5b1366b36571180e069ae841720a69ce94943e4c70d",
   "entryPage": "index.html",
   "topicCount": 405,
   "searchDocumentCount": 404,
@@ -2306,13 +2306,13 @@
     },
     {
       "path": "basics/worksheet_ai.htm",
-      "bytes": 18338,
-      "sha256": "8e7fba2b719a0dff3e29abeb84d903f0bff5989ef9f3db39520a8747ca2df5d6"
+      "bytes": 18383,
+      "sha256": "ab1d3b84fe09d45d406adc961327d6677e146f40baf6b5ef0d29b1f9d68a39fe"
     },
     {
       "path": "build-info.json",
       "bytes": 220,
-      "sha256": "1ff05a324439250ac536e0ada2cf5e4502359f8bbf9008ec23f715c2c07da8bc"
+      "sha256": "84fecc35cd8f51503c8debe0e3681d5c56957735dc0d5d223b69d5ca1563e02b"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -5507,7 +5507,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "49f306d284bf38635cd0b918807fd1adba717303af007ef0273de9466bb35cb9"
+      "sha256": "64a19c2cb848706e2bbe81634e73cc22c229b4deae29d60f14eab334966cb30c"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6425,5 +6425,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "b0e6c393c4cf69db7ae9ea2dc51d2922d36c9906e2939169bf2f7ee46b8cd77b"
+  "publicationSnapshotSha256": "7722d63c2ba503c8892b988456f933ca4aeb005548fe2399b67ef334b6569866"
 }
