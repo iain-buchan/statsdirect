@@ -1153,6 +1153,44 @@ internal static partial class Program
         Check(Turns() == turnsBeforeOrdinal + 1 && handedOver.Last().S("text") == "My outcome is measured on an ordinal scale."
             && handedOver.Any(message => message.S("text") == "My investigation is a comparison of two independent groups."),
             "an ordinal scale goes to the assistant, with the investigation chosen on StatsDirect's own card in the conversation");
+        Check(!LastWorksheetRequest(trace).S("referenceContext").Contains("methodSelectionHelp", StringComparison.Ordinal),
+            "an ordinary answer carries no Help page");
+
+        // "I'm not sure" on either card takes the relevant page of the Help's Statistical Method Selection with it.
+        async Task<JsonNode> Unsure(string label)
+        {
+            int trafficBefore = WorksheetAnalysisDataTraffic(trace).Length;
+            await ClickWorksheetAction(pane, "unsure");
+            await Wait(() => Field(pane, "pending") == null && WorksheetAnalysisDataTraffic(trace).Length > trafficBefore, label);
+            return LastWorksheetRequest(trace);
+        }
+        pane.NewConversation();
+        chooseRange("A1");
+        await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+        await ClickWorksheetAction(pane, "guide");
+        await WaitForWorksheetAction(pane, "clarify", goals);
+        var unsureInvestigation = await Unsure("I'm not sure on the investigation card asks the assistant");
+        string investigationContext = unsureInvestigation.S("referenceContext");
+        Check(unsureInvestigation.A("conversation").Last().S("text") == "I am not sure what sort of investigation this is. Help me work it out."
+            && investigationContext.Contains("methodSelectionHelp", StringComparison.Ordinal)
+            && investigationContext.Contains("methods/method_selection.htm", StringComparison.Ordinal)
+            && investigationContext.Contains("Birth weights of babies", StringComparison.Ordinal),
+            "I'm not sure on the investigation card sends the Help's Statistical Method Selection page with the question");
+        pane.NewConversation();
+        chooseRange("A1");
+        await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+        await ClickWorksheetAction(pane, "guide");
+        await WaitForWorksheetAction(pane, "clarify", goals);
+        await ClickWorksheetAction(pane, "within");
+        await WaitForWorksheetAction(pane, "clarify", scales);
+        var unsureScale = await Unsure("I'm not sure on the scale card asks the assistant");
+        string scaleContext = unsureScale.S("referenceContext");
+        Check(unsureScale.A("conversation").Last().S("text") == "I am not sure of the measurement scale. Help me identify it."
+            && scaleContext.Contains("methodSelectionHelp", StringComparison.Ordinal)
+            && scaleContext.Contains("methods/comparison_response_different_conditions.htm", StringComparison.Ordinal)
+            && scaleContext.Contains("pain score from a questionnaire", StringComparison.Ordinal)
+            && unsureScale.A("conversation").Any(message => message.S("text") == "My investigation is a comparison of response of a group under different conditions."),
+            "I'm not sure on the scale card sends the Help's scale definitions for the chosen investigation");
         Check(ChatGPTTutor.JoinReplyTexts(["How many groups?", " How many groups? ", "Next."], streaming: false) == "How many groups?\n\nNext."
             && ChatGPTTutor.JoinReplyTexts(["How many groups?", "How many"], streaming: true) == "How many groups?"
             && ChatGPTTutor.JoinReplyTexts(["First part.", "Second"], streaming: true) == "First part.\n\nSecond",

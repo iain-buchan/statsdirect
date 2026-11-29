@@ -439,9 +439,21 @@ internal sealed partial class ScriptAIPane
                         worksheetAction = twoSampleCard;
                         break;
                     }
+                    // "I'm not sure" takes the relevant page of the Help's Statistical Method Selection with it.
+                    string[] helpTopics = answer.Id != "unsure" ? null : dimension switch
+                    {
+                        "goal" => ["methods/method_selection.htm"],
+                        "scale" => [chat.Goal switch
+                        {
+                            "within" => "methods/comparison_response_different_conditions.htm",
+                            "association" => "methods/relationship_two_variables_measured_on_same_group.htm",
+                            _ => "methods/comparison_of_two_independent_groups.htm"
+                        }],
+                        _ => null
+                    };
                     ClearWorksheetAnalysis();
                     Render();
-                    _ = SendAsync(answer.Answer, isClarificationReply: true);
+                    _ = SendAsync(answer.Answer, isClarificationReply: true, helpTopics: helpTopics);
                     return;
                 case ("confirm", "change") when action.Design != null:
                     worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("choose", action.Source));

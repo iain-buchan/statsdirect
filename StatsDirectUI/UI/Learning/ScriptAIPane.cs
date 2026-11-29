@@ -419,7 +419,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         _ = SendAsync();
         return true;
     }
-    internal async Task SendAsync(string choiceAnswer = null, bool isClarificationReply = false)
+    internal async Task SendAsync(string choiceAnswer = null, bool isClarificationReply = false, string[] helpTopics = null)
     {
         if (pending != null || service.ConnectingTutor || chat == null || script?.IsDisposed != false) return;
         if (service.Tutor.Disabled) { status.Text = ChatGPTTutor.PolicyMessage; UpdateControls(); return; }
@@ -481,6 +481,16 @@ internal sealed partial class ScriptAIPane : IDisposable
                 {
                     initial["openingQuestion"] = WorksheetOpeningQuestion;
                     initial["methodSelection"] = WorksheetAIHelp.MethodSelectionGuide();
+                }
+                // "I'm not sure" on a StatsDirect card: the relevant page of the bundled Statistical Method Selection Help goes
+                // with the question, so that the assistant explains the choices in the Help's own words.
+                if (helpTopics != null)
+                {
+                    var helpPages = new JsonArray();
+                    foreach (string helpTopic in helpTopics)
+                        try { helpPages.Add(WorksheetAIHelp.ReadTopic(helpDirectory, helpTopic)); }
+                        catch (Exception error) when (error is InvalidOperationException or ArgumentException) { }
+                    if (helpPages.Count > 0) initial["methodSelectionHelp"] = helpPages;
                 }
                 tools.Add(QuestionContext.Tool(WorksheetAIHelp.SearchTool,
                     "Search the full packaged StatsDirect Help using keywords. Returns excerpts, links and topic IDs.",
