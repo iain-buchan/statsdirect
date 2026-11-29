@@ -198,7 +198,9 @@ internal sealed class ConversationView : UserControl
                     && options.OfType<JsonObject>().Any(option => MessageText(option, "id") == choice),
                 "confirm" => choice == "continue"
                     || (choice == "sample" && MessageText(active, "intervalAdvice").Length > 0)
-                    || (choice == "change" && MessageText(active, "choice") is ("paired" or "independent")),
+                    // As the page offers them: Change sample choice with interval advice, Change design without it.
+                    || (choice == "change" && MessageText(active, "intervalAdvice").Length == 0
+                        && MessageText(active, "choice") is ("paired" or "independent")),
                 _ => false
             };
             if (!allowed) return;

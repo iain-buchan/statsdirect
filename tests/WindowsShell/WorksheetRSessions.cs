@@ -339,7 +339,9 @@ internal static partial class Program
         {
             static string DataBeside(string script) => string.Equals(Path.GetExtension(script), ".R", StringComparison.OrdinalIgnoreCase)
                 ? Path.ChangeExtension(script, null) + ".worksheet-data.csv" : script + "-worksheet-data.csv";
-            static bool Refers(string text, string dataFile) => text.Contains(dataFile.Replace('\\', '/'), StringComparison.Ordinal);
+            // Windows paths compare without case: for a name holding ~, .NET's full path takes the folder's case from the disk,
+            // which can differ from the case TEMP was given in.
+            static bool Refers(string text, string dataFile) => text.Contains(dataFile.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase);
             static string Script(Form window) => (string)Get(RConsole(window), "Script");
             static string OwnData(Form window) => Path.Combine((string)Get(window, "WorksheetImportFolder"), "worksheet-data.csv");
             // The import's reader of a data file, and a path as an R string, as StatsDirect writes them.
