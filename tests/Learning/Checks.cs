@@ -99,7 +99,8 @@ internal static partial class Program
         var context=new QuestionContext([grid],true,empty.Token);
         var data=await context.CallAsync("statsdirect_read_data",new JsonObject{["documentId"]=grid.Id(),["firstRow"]=2,["lastRow"]=4,["columns"]=new JsonArray(0,1)});
         Check(data.I("rowCount")==3&&data.A("columns")[0].A("values")[0].GetValue<double>()==1,"approved worksheet reads preserve literal rows and numeric values");
-        await Reject(()=>context.CallAsync("statsdirect_read_data",new JsonObject{["documentId"]=grid.Id(),["firstRow"]=1,["lastRow"]=10000}),"large ranges are rejected without silent sampling");
+        var beyond=await context.CallAsync("statsdirect_read_data",new JsonObject{["documentId"]=grid.Id(),["firstRow"]=1,["lastRow"]=10000});
+        Check(beyond.I("firstRow")==1&&beyond.I("lastRow")==4&&beyond.S("blankRowsOmitted")=="Rows 5 to 10000 are blank in every requested column and were left out.","a request that runs far past the data is answered up to the last row with data and names the blank rows it left out, with nothing sampled");
         Check(context.Tools.All(t=>t.S("name")!="statsdirect_open_analysis"),"script assistant exposes no analysis execution or code-editing tool");
         grid.LoadLearningExample(new JsonArray(new JsonObject{["title"]="Changed",["values"]=new JsonArray(8,9)}));
         await Reject(()=>context.CallAsync("statsdirect_workspace",new()),"worksheet changes invalidate an existing sharing grant");

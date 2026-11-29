@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.24]
+##[v5.3.24] 2026-11-29
 
 ### Added
 - In the R window, Add output to report adds one run to the last selected report. It adds the newest run that has output unless you choose an earlier run from the list beside the button. The report names the script and the run, and says if the run was interrupted or if some of its output is no longer in the console.
