@@ -53,8 +53,9 @@ internal static partial class Program
                 Check(service.Sharing.Accepts([source.Document.Id()]) && !service.Sharing.Accepts([workbook.Id()]),
                     source.Name + " confirmation grants only that document even when the workbook was last active");
                 pane = await OpenWorksheetAssistant(main, service, workbook);
-                Check(pane.Acknowledge.Text == acknowledgment,
-                    "worksheet and " + source.Name + " assistance use the same sharing acknowledgment");
+                Check(acknowledgment.StartsWith("I have checked the documents selected above contain no person identifiers.", StringComparison.Ordinal)
+                    && pane.Acknowledge.Text == "I confirm this workbook does not contain person identifiable information.",
+                    source.Name + " assistance confirms the documents selected, and worksheet assistance confirms its one workbook");
                 CheckWorksheetSharing(pane, service, workbook, trace, allow: false);
                 Check(service.Sharing.Accepts([source.Document.Id()]),
                     "leaving worksheet sharing unconfirmed preserves the earlier " + source.Name + " approval");
