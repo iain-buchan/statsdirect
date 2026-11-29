@@ -94,7 +94,7 @@ internal sealed partial class ScriptAIPane
                 string summary = pairs.Count == 1 ? "Local check found 1 complete pair" : $"Local check found {pairs.Count} complete pairs";
                 summary += NormalityText(pairs.ShapiroWilkW, pairs.ShapiroWilkP);
                 if (pairs.ShapiroWilkW == null && LargeSample == false)
-                    summary += ". Shapiro–Wilk needs at least three finite differences with some variation.";
+                    summary += ". " + pairs.ShapiroWilkUnavailable;
                 var lines = new JsonArray(summary);
                 if (LargeSample == true && pairs.Shape is { } shape)
                 {

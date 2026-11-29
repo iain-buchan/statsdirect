@@ -105,10 +105,23 @@ internal static partial class Program
             Check(diagnostics.Count == 5 && diagnostics.ShapiroWilkW is double w && diagnostics.ShapiroWilkP is double p
                 && Math.Abs(w - 0.96085899914851) < 0.000005 && Math.Abs(p - 0.81395212735703) < 0.000005,
                 "the local normality check agrees with base R on the within-pair differences");
+            // Five varying differences whose range overflows: the calculation fails although the sample meets its requirements.
+            Check(StatsDirect.Builtins.Parametric.ShapiroWilkDiagnostics([1.5e308, 1, 2, 3, -1.5e308]) == null
+                && new PairedDifferenceDiagnostics(5, null, null, true, true, false).ShapiroWilkUnavailable
+                    == "Shapiro–Wilk could not be calculated for these differences."
+                && new PairedDifferenceDiagnostics(2, null, null, true, false, false).ShapiroWilkUnavailable.Contains("at least three", StringComparison.Ordinal)
+                && new PairedDifferenceDiagnostics(5, null, null, false, false, false).ShapiroWilkUnavailable.Contains("some variation", StringComparison.Ordinal),
+                "a failed Shapiro–Wilk calculation is told apart from too few differences or none that vary");
             await ClickWorksheetAction(pane, "large");
             await WaitForWorksheetEvidence(pane, "paired-interval", "at most 100 complete pairs");
             await ClickWorksheetAction(pane, "normal");
             var local = await CheckWorksheetConfirmation(pane, "Paired Student t test", PairedSelection, "A new report");
+            // With interval advice the page offers Change sample choice, so the host refuses the Change design action.
+            await PostWorksheetAction(pane, local.S("token"), "change");
+            await Task.Delay(300);
+            var advised = await WorksheetActionSnapshot(pane);
+            Check(advised.S("kind") == "confirm" && advised.S("token") == local.S("token"),
+                "a confirmation with interval advice refuses the Change design action the page does not offer");
             await ClickWorksheetAction(pane, "sample");
             await WaitForWorksheetAction(pane, "paired-interval");
             await ClickWorksheetAction(pane, "back");
@@ -193,6 +206,9 @@ internal static partial class Program
             Check(ReferenceEquals(main.ActiveMdiChild, grid) && ReferenceEquals(main.SelectedReportWindow, chosen)
                 && await WorksheetAnalysisResultCount(chosen) == 1 && beforeApproval.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
                 "choosing a method from the report returns to the chat's worksheet, keeps the selected report, and creates no additional result or AI traffic");
+            // Without interval advice the confirmation offers Change design, which returns to the design question.
+            await ClickWorksheetAction(pane, "change");
+            await WaitForWorksheetAction(pane, "choose", ["paired", "independent"]);
 
             // With two reports open, select the older one as the destination.
             chosen.Text = "Local analysis report";

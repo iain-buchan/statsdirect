@@ -16,7 +16,16 @@ internal sealed record IndependentSampleDiagnostics(
 
 internal sealed record PairedDifferenceDiagnostics(
     int Count, double? ShapiroWilkW, double? ShapiroWilkP,
-    bool HasVariation, bool HasPotentialOutlier, bool HasSkewSignal, PairedDifferenceShape Shape = null);
+    bool HasVariation, bool HasPotentialOutlier, bool HasSkewSignal, PairedDifferenceShape Shape = null)
+{
+    /// <summary>
+    /// Why a sample of at most 100 differences shows no Shapiro–Wilk result: too few differences or no variation, or,
+    /// with at least three varying differences, a calculation that failed (their range can overflow, for example).
+    /// </summary>
+    internal string ShapiroWilkUnavailable => Count >= 3 && HasVariation
+        ? "Shapiro–Wilk could not be calculated for these differences."
+        : "Shapiro–Wilk needs at least three finite differences with some variation.";
+}
 
 internal sealed record PairedDifferenceShape(
     double LowerQuartile, double UpperQuartile, double? Skewness, double? ExcessKurtosis, int FarOutCount)
