@@ -402,20 +402,20 @@ internal sealed partial class ScriptAIPane
                     // the decision card follows at once. The assistant is not asked how many groups there are.
                     if (action.Clarification.Dimension == "scale" && answer.Id == "quantitative" && chat.Goal is "independent" or "within")
                     {
-                        var decision = new IntervalDecision(chat.Goal == "within");
-                        var card = WithCurrentWorksheetSelection(new WorksheetAction(decision.Kind, action.Source, Interval: decision), newCard: true);
-                        if (card.Interval is { Pairs: not null } or { Columns: not null })
+                        var twoSamples = new IntervalDecision(chat.Goal == "within");
+                        var twoSampleCard = WithCurrentWorksheetSelection(new WorksheetAction(twoSamples.Kind, action.Source, Interval: twoSamples), newCard: true);
+                        if (twoSampleCard.Interval is { Pairs: not null } or { Columns: not null })
                         {
                             chat.Messages.Add(new JsonObject { ["role"] = "user", ["text"] = answer.Answer });
                             chat.Messages.Add(new JsonObject
                             {
                                 ["role"] = "assistant",
-                                ["text"] = decision.Paired
+                                ["text"] = twoSamples.Paired
                                     ? "Your selection holds two columns, so the card below follows the Help's method selection for two sets of measurements on the same people or units. It checks the pairs on your computer."
                                     : "Your selection holds two columns, so the card below follows the Help's method selection for two independent groups. It checks the two columns on your computer.",
                                 ["worksheetReads"] = new JsonArray()
                             });
-                            worksheetAction = card;
+                            worksheetAction = twoSampleCard;
                             break;
                         }
                     }
