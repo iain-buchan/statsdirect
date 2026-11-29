@@ -1688,7 +1688,18 @@ internal static partial class Program
         var messages = (JsonArray)Field(Field(pane, "chat"), "Messages");
         pane.Composer.Text = prompt;
         await pane.SendAsync();
-        var card = await WaitForWorksheetAction(pane, "clarify", ["yes", "no"]);
+        // On failure this names what the pane shows instead: whether the report tool was offered, refused, or the turn failed.
+        JsonNode card = null;
+        for (int attempt = 0; attempt < 200; attempt++)
+        {
+            card = await WorksheetActionSnapshot(pane);
+            if (card.S("kind") == "clarify" && card.A("choices").Select(choice => choice.GetValue<string>()).SequenceEqual(["yes", "no"])) break;
+            await Task.Delay(50);
+        }
+        if (card.S("kind") != "clarify" || !card.A("choices").Select(choice => choice.GetValue<string>()).SequenceEqual(["yes", "no"]))
+            throw new InvalidOperationException("StatsDirect's question about the report did not appear after " + prompt
+                + ": card=" + card.S("kind") + "; status=[" + ((Label)Field(pane, "status")).Text + "]; question box=[" + pane.Composer.Text
+                + "]; last message=" + messages.Last().S("role") + ":[" + messages.Last().S("text") + "]; reply pending=" + (Field(pane, "pending") != null));
         string shown = string.Join(" ", card.S("text").Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
         Check(messages.Last().S("role") == "user" && messages.Last().S("text") == prompt && pane.Composer.Text.Length == 0
             && shown == $"May I read the report “{reportTitle}”? Yes No", because);
