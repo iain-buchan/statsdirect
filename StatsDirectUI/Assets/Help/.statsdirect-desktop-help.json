@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-11-29T11:35:20.5446139+00:00",
-  "sourceSha256": "33168c4c5ea370efeb00464bc579ab8e62db7ad5d3a28db1c40576a8e899deb7",
+  "publishedAtUtc": "2026-11-29T13:41:08.2436382+00:00",
+  "sourceSha256": "ec7c50e8d278f498f7422e3e6fc1063e60eae6bf38b428333ff94efcce91d317",
   "entryPage": "index.html",
   "topicCount": 405,
   "searchDocumentCount": 404,
@@ -2030,14 +2030,14 @@
   ],
   "aliasSourceSha256": "1b982112068d44a22dbe95a98db37b6cb08abb54a29927d112e32fb65db5ddcf",
   "contextHeaderSha256": "65a27d8c45a47b3ec913e0aa3b85d7166527d716cc3ffa6861a725ffcb804099",
-  "previousKind": "PortableArtifact",
-  "previousSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "previousKind": "EditorOwned",
+  "previousSha256": "943de63938c9a7293a35be844a661ad8855aea3999197a2e1135520a8133983d",
   "adoptedFlareOutput": false,
   "files": [
     {
       "path": ".statsdirect-help-output.json",
-      "bytes": 55146,
-      "sha256": "82ece22128aaf69b60ff159db98e6ba6f10d2e5c407769f957fb28a22c1c3282"
+      "bytes": 55097,
+      "sha256": "6b6de01f3e9ecd29f6654648f2ae0623639c5012b6eeb816c5a5ca1d9dea0e9f"
     },
     {
       "path": "Data/Alias.xml",
@@ -2306,13 +2306,13 @@
     },
     {
       "path": "basics/worksheet_ai.htm",
-      "bytes": 19194,
-      "sha256": "225373d7deb53d83bb22478b82b6c6d677bc8db794c16ea7dba45180023dc1d2"
+      "bytes": 19089,
+      "sha256": "7eee48e4a5cdd3f327d2ca6fd5059c91490d17433e46427927181a8cff1f8858"
     },
     {
       "path": "build-info.json",
-      "bytes": 219,
-      "sha256": "739c04194dc5754edf0abb5f2a05b5695a24b5f7f2ea5b3742b84f8f8adad3d9"
+      "bytes": 220,
+      "sha256": "8dce0a382e0d3081fb808c7ef10a2e7f1ea5fc1f0a172e2e76bf71b2bfa7fecb"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -5505,11 +5505,6 @@
       "sha256": "9fef48d868277a8bc1852f7ba796b33ead812d38916a7131b0a29ea48961a6a4"
     },
     {
-      "path": "resources/help-editor-runtime/publication.json",
-      "bytes": 133,
-      "sha256": "f628eb909d4ec95e7c91a7008c37b89c90e9283f66198640e6c14d6908a6f24b"
-    },
-    {
       "path": "resources/help-editor-runtime/topic.css",
       "bytes": 3543,
       "sha256": "3481127310fffba5acb4cbe16b4003945d3920cd9b8d4e679275bcd45522f8a2"
@@ -6425,5 +6420,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "da67f5bf5275d772eb536d8b62f575391acde884b2a259d180ac08da972ee9de"
+  "publicationSnapshotSha256": null
 }
