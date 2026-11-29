@@ -2,6 +2,22 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.24]
+
+### Added
+- In the R window, Add output to report adds one run to the last selected report. It adds the newest run that has output unless you choose an earlier run from the list beside the button. The report names the script and the run, and says if the run was interrupted or if some of its output is no longer in the console.
+- AI Assist shows Connecting to ChatGPT while it starts the connection or checks your saved account. Your draft is kept, and Send returns when the connection is ready.
+- The worksheet toolbar shows the label Help beside its question-mark icon.
+
+### Changed
+- The Help's Statistical Method Selection page ends with a short note that points to AI Assist and to a statistician, in place of its old warning.
+- The Help page for AI Assist in the worksheet says which features StatsDirect for Mac now has, and how to add an earlier R run to a report.
+
+### Fixed
+- The decision card for two separate groups refuses a choice that contradicts the counts it shows, also before you confirm that the selected columns are the two samples. Large samples no longer leads to the two-sample z test for small groups.
+- When Shapiro-Wilk cannot be calculated for paired differences that meet its requirements, the decision card says so.
+- In the R window, par() alone no longer shows the previous chart again, including after Clear output.
+
 ##[v5.3.23] 2026-11-28
 
 ### Fixed
