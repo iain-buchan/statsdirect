@@ -104,6 +104,22 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
        for(const book of books) reads.push(await call('statsdirect_read_data',{documentId:book.documentId,firstRow:2,lastRow:2,columns:[0]}));
        answer=JSON.stringify({scopeIds:books.map(b=>b.documentId),readIds:reads.map(d=>d.documentId),titles:reads.map(d=>d.workbook),values:reads.map(d=>d.columns?.[0]?.values?.[0]),datasetIds:reads.map(d=>d.datasetId)});
      }
+     if(question==='TRE_WORKSHEET_REPORT_INTERPRET') {
+       const tool='statsdirect_read_report_results';
+       const call=args=>new Promise(resolve=>{
+         const rid='tool-'+(++sequence);
+         responses.set(rid,resolve);
+         out({id:rid,method:'item/tool/call',params:{threadId:p.threadId,turnId:id,callId:'call-'+sequence,tool,arguments:args}});
+       });
+       const available=threadTools.get(p.threadId).some(entry=>entry.name===tool);
+       const response=await call({});
+       const first=response.success ? JSON.parse(response.contentItems[0].text) : null;
+       const continuation=Number.isInteger(first?.nextOffset) ? await call({offset:first.nextOffset}) : null;
+       const second=continuation?.success ? JSON.parse(continuation.contentItems[0].text) : null;
+       const foreignReportAccepted=available && (await call({reportId:'another-report'})).success;
+       const negativeOffsetAccepted=available && (await call({offset:-1})).success;
+       answer=JSON.stringify({available,first,second,foreignReportAccepted,negativeOffsetAccepted});
+     }
      if(question.startsWith('WORKSHEET_AI_') || question==='What is the mean age?') {
        if(question==='WORKSHEET_AI_RECEIPT_STOP_BEFORE_READ') return;
        const call=(tool,args)=>new Promise(resolve=>{
@@ -202,7 +218,8 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
          const scope=await call('statsdirect_workspace',{});
          const read=await call('statsdirect_read_data',{documentId:'unapproved',firstRow:2,lastRow:6,columns:[0,1]});
          const calculation=await call('statsdirect_run_analysis',{operation:'TPaired',datasetId:'unapproved'});
-         const clarification=await call('statsdirect_clarify_worksheet_analysis',{dimension:'goal'});
+         const clarification=question==='TRE_WORKSHEET_ANALYSIS_RESULT_START' ? {success:false}
+           : await call('statsdirect_clarify_worksheet_analysis',{dimension:'goal'});
          const mannWhitney=question==='TRE_WORKSHEET_ANALYSIS_MANN_WHITNEY';
          const operation=mannWhitney?'MannWhitney':'TPaired';
          const found=await call('statsdirect_find_worksheet_methods',{query:mannWhitney?'Mann–Whitney':'Paired t'});

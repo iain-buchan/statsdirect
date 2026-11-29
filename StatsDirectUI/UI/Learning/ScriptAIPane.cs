@@ -216,7 +216,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         UpdateCodeAction();
         // The worksheet pane shares one named workbook, so its notice and confirmation speak of that workbook alone.
         warning.Text = WorksheetMode
-            ? "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text."
+            ? "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text. With sharing on, AI Assist can also read analysis results in the report in front."
             : "Workbook sharing includes every open workbook. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.";
         Acknowledge.Text = WorksheetMode
             ? "I confirm this workbook does not contain person identifiable information."
@@ -493,6 +493,12 @@ internal sealed partial class ScriptAIPane : IDisposable
             WorksheetCommand[] analysisCommands = [];
             WorksheetAction stagedAnalysis = null;
             bool worksheetShared = worksheetMode && approved.Contains(origin);
+            var report = worksheetShared ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
+            long reportRevision = report?.LearningReport.Revision ?? 0;
+            if (report != null)
+                tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetReportResultsTool,
+                    "Read displayed analysis results from the report in front, newest first. Use only for a question about results. Returns text and method names, with no chart images, original run data or other report content. Use nextOffset for another page.",
+                    new() { ["offset"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0 } }));
             string helpDirectory = Configuration.SDConfiguration.HelpDirectory;
             if (worksheetMode)
             {
@@ -553,6 +559,8 @@ internal sealed partial class ScriptAIPane : IDisposable
 
             Task<JsonNode> CallTool(string name, JsonObject args)
             {
+                if (name == ChatGPTTutor.WorksheetReportResultsTool && report != null)
+                    return ReadWorksheetReportAsync(args);
                 if (worksheetMode && name == WorksheetAIHelp.SearchTool)
                 {
                     context.Check();
@@ -656,7 +664,26 @@ internal sealed partial class ScriptAIPane : IDisposable
                 return context.CallAsync(name, args);
             }
 
-            // Turning off workbook sharing also excludes earlier replies that may quote its cells.
+            async Task<JsonNode> ReadWorksheetReportAsync(JsonObject args)
+            {
+                int offset = args.I("offset", -1);
+                if (args.Count != (args.ContainsKey("offset") ? 1 : 0) || (args.ContainsKey("offset") && offset < 0))
+                    throw new ArgumentException("Choose a non-negative result offset.");
+                CheckReport();
+                var results = await ReportAIContext.AnalysisResultsAsync(report, Math.Max(0, offset));
+                CheckReport();
+                return results;
+
+                void CheckReport()
+                {
+                    context.Check();
+                    if (report.IsDisposed || report.Disposing || report.MdiParent?.ActiveMdiChild != report
+                        || report.LearningReport.Revision != reportRevision)
+                        throw new InvalidOperationException("The report in front has changed. Send your question again with the report you want to use in front.");
+                }
+            }
+
+            // Turning off workbook sharing also excludes earlier replies quoting worksheet values or report results.
             var outgoing = worksheetMode && !worksheetShared && current.WorksheetHistoryShared
                 ? new JsonArray(current.Messages[^1].DeepClone()) : current.Messages;
             current.WorksheetHistoryShared |= worksheetShared;

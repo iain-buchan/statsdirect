@@ -7,6 +7,13 @@ namespace StatsDirect.UI.Learning;
 
 internal static class ReportAIContext
 {
+    internal static async Task<JsonObject> AnalysisResultsAsync(frmReportWebView report, int offset)
+    {
+        var results = await report.LearningReport.CallAsync("analysisResults", new { offset });
+        return JsonNode.Parse(results.GetRawText()) as JsonObject
+            ?? throw new InvalidOperationException("The analysis results could not be read.");
+    }
+
     // Only visible text and labels. Native run records, workbook paths and raw
     // analysis inputs must never enter the provider's report snapshot.
     internal static async Task<JsonObject> SnapshotAsync(frmReportWebView report, string resultId = null)

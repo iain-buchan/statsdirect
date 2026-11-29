@@ -365,6 +365,7 @@ internal static partial class Program
 
             securityLevel = AISecurityLevel.Unrestricted;
             await CheckWorksheetClarification(main, pane, trace, chosen, ChooseRange);
+            await CheckWorksheetReportResults(main, service, grid, chosen, other, trace, ChooseRange, level => securityLevel = level);
 
             securityLevel = AISecurityLevel.DataSharingRestricted;
             await CheckWorksheetOpening(main, service, otherWorkbook, trace);
@@ -1288,6 +1289,88 @@ internal static partial class Program
                 ? documents[0]["worksheet"].S("selection").Replace("$", "", StringComparison.Ordinal)
                 : "";
         }
+    }
+
+    private static async Task CheckWorksheetReportResults(frmMain main, LearningService service, frmSpreadsheetGear grid,
+        frmReportWebView report, frmReportWebView other, string trace, Action<string> chooseRange, Action<AISecurityLevel> setPolicy)
+    {
+        const string resultText = "TRE_SHARED_FRONT_ANALYSIS_RESULT";
+        const string freeText = "TRE_UNSHARED_REPORT_NOTE";
+        const string hiddenRecord = "TRE_UNSHARED_RUN_RECORD";
+        const string frontTitle = "TRE_UNSHARED_FRONT_REPORT_TITLE";
+        const string otherText = "TRE_UNSHARED_OTHER_REPORT_RESULT";
+        const string readQuestion = "TRE_WORKSHEET_REPORT_INTERPRET";
+        string[] privateMarkers = [freeText, hiddenRecord, frontTitle, otherText];
+        string record = new JsonObject { ["privateSource"] = hiddenRecord }.ToJsonString();
+
+        await report.LearningReport.AppendAsync("<p>" + resultText + "</p>", "Synthetic analysis result", "TUnpaired", 0, record);
+        await other.LearningReport.AppendAsync("<p>" + otherText + "</p>", "Different report result", "TUnpaired", 0);
+        report.Text = frontTitle;
+        report.Activate();
+        await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the user selects the report that will receive the native analysis");
+
+        var pane = await OpenWorksheetAssistant(main, service, grid);
+        pane.NewConversation();
+        chooseRange(PairedSelection);
+        pane.ShareWorkbook.Checked = true;
+        pane.Acknowledge.Checked = true;
+        await WorksheetReply(pane, "TRE_WORKSHEET_ANALYSIS_RESULT_START");
+        await CheckWorksheetConfirmation(pane, "Paired Student t test", PairedSelection, frontTitle);
+        string[] beforeRun = WorksheetAnalysisDataTraffic(trace);
+        await ContinueWorksheetAnalysis(main, pane, "Paired Student t test");
+        await CheckWorksheetPairedResult(report, 5);
+        await Wait(() => ReferenceEquals(main.ActiveMdiChild, report) && pane.WorksheetMode,
+            "the worksheet assistant remains in front with the newly completed analysis");
+        Check(beforeRun.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
+            "running the suggested analysis itself never sends the report to the assistant");
+
+        await report.LearningReport.AppendAsync("<p>" + freeText + "</p>", "People's notes", "", 0);
+        int reportTurn = WorksheetAnalysisDataTraffic(trace).Length;
+        JsonNode reply = await WorksheetReply(pane, readQuestion);
+        JsonNode first = reply["first"];
+        JsonNode second = reply["second"];
+        Check(reply.B("available") && !reply.B("foreignReportAccepted") && !reply.B("negativeOffsetAccepted"),
+            "the approved worksheet may read the foreground report and cannot name a different report or use an invalid offset");
+        Check(first.I("total") == 5 && first.I("offset", -1) == 0 && first.I("nextOffset", -1) == 4
+            && first.A("results").Select(row => row.S("operation")).SequenceEqual(["TPaired", "TUnpaired", "MannWhitney", "TUnpaired"])
+            && second.I("total") == 5 && second.I("offset", -1) == 4 && second["nextOffset"] == null
+            && second.A("results").Select(row => row.S("operation")).SequenceEqual(["TPaired"]),
+            "the foreground report returns the analysis results newest first across two bounded pages");
+        var result = first.A("results").First();
+        Check(result.S("title") == "Paired Student t test"
+            && result.S("text").Contains("differences between Before and After", StringComparison.OrdinalIgnoreCase)
+            && first.A("results").Any(row => row.S("text").Contains(resultText, StringComparison.Ordinal))
+            && first["chartImagesIncluded"]?.GetValue<bool>() == false && second["chartImagesIncluded"]?.GetValue<bool>() == false,
+            "the assistant receives displayed analysis results and no chart images");
+        Check(WorksheetAnalysisDataTraffic(trace).Skip(reportTurn)
+            .All(line => privateMarkers.All(marker => !line.Contains(marker, StringComparison.Ordinal))),
+            "the assistant receives neither report titles, free-text entries, hidden run records nor results from another report");
+
+        pane.ShareWorkbook.Checked = false;
+        int unsharedTurn = WorksheetAnalysisDataTraffic(trace).Length;
+        reply = await WorksheetReply(pane, readQuestion);
+        Check(!reply.B("available") && reply["first"] == null && ReferenceEquals(main.ActiveMdiChild, report)
+            && WorksheetAnalysisDataTraffic(trace).Skip(unsharedTurn).All(line => !line.Contains(resultText, StringComparison.Ordinal)),
+            "turning off workbook sharing also blocks the report tool and removes quoted report results from the next question's history");
+
+        pane.ShareWorkbook.Checked = true;
+        pane.Acknowledge.Checked = true;
+        grid.Activate();
+        await Wait(() => ReferenceEquals(main.ActiveMdiChild, grid), "the user returns to the workbook with the reports still open");
+        reply = await WorksheetReply(pane, readQuestion);
+        Check(!reply.B("available") && reply["first"] == null,
+            "approved sharing does not allow a report read while a worksheet is in front");
+
+        report.Activate();
+        await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the result is back in front before the policy changes");
+        setPolicy(AISecurityLevel.DataSharingRestricted);
+        pane.UpdateConnection();
+        int restrictedTurn = WorksheetAnalysisDataTraffic(trace).Length;
+        reply = await WorksheetReply(pane, readQuestion);
+        Check(!reply.B("available") && reply["first"] == null && !pane.ShareWorkbook.Enabled
+            && ReferenceEquals(main.ActiveMdiChild, report)
+            && WorksheetAnalysisDataTraffic(trace).Skip(restrictedTurn).All(line => !line.Contains(resultText, StringComparison.Ordinal)),
+            "Level 2 keeps report results and prior replies out of the next question with that report still in front");
     }
 
     private static async Task ShowWorksheetAnalysisDemo(frmMain main)
