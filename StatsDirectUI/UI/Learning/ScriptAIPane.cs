@@ -396,6 +396,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         bool busy = pending != null, disabled = securityLevel == AISecurityLevel.AIRestricted, sharingRestricted = securityLevel != AISecurityLevel.Unrestricted;
         var documents = SharedDocuments;
         bool share = !sharingRestricted && documents.Length > 0;
+        if (status.Text == ExampleSharedNotice && (!share || AutomaticallySharedExample == null)) status.Text = "";
         bool connecting = !disabled && service.ConnectingTutor;
         Send.Enabled = !busy && !disabled && !connecting && (!share || HasSharingApproval(documents));
         Send.Text = connecting ? "Connecting…" : !disabled && service.Tutor.Email == null ? "Use my ChatGPT" : "Send";

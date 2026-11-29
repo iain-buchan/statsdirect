@@ -38,6 +38,7 @@ internal static partial class Program
             WithWorksheet(followedView, sheet => { followedView.RangeSelection = sheet.Cells["B2"]; return true; });
             await Task.Delay(300);
             Check(!following.ShareWorkbook.Checked, "after the user unticks sharing for the example, the pane does not tick it again");
+            Check(((Label)Field(following, "status")).Text.Length == 0, "unticking example sharing clears the automatic sharing notice");
             blank.Activate();
             await Wait(() => ReferenceEquals(Field(following, "script"), blank), "the pane follows the blank workbook again");
             Check(!following.ShareWorkbook.Checked && !following.Acknowledge.Checked && !service.Sharing.Accepts([blank.Id()]),
@@ -93,6 +94,7 @@ internal static partial class Program
             pane.NewConversation();
             Check(!pane.ShareWorkbook.Checked && !pane.Acknowledge.Checked && !service.Sharing.Accepts([changed.Id()]),
                 "New conversation clears the example approval");
+            Check(((Label)Field(pane, "status")).Text.Length == 0, "New conversation clears the automatic sharing notice");
             const string cell = "FICTIONAL_CELL_AFTER_NEW_CONVERSATION";
             var view = (WorkbookView)Field(changed, "workbookView");
             WithWorksheet(view, sheet => { sheet.Cells["A2"].Value = cell; return true; });
