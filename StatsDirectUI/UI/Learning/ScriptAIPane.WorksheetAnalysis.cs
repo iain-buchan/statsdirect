@@ -7,29 +7,39 @@ namespace StatsDirect.UI.Learning;
 
 internal sealed partial class ScriptAIPane
 {
-    private sealed record ClarificationOption(string Id, string Label, string Answer);
+    private sealed record ClarificationOption(string Id, string Label, string Answer, string Hint = null);
 
     private sealed record AnalysisClarification(string Dimension, string Question, ClarificationOption[] Options)
     {
         internal static AnalysisClarification Create(string dimension) => dimension switch
         {
-            "goal" => new(dimension, "What would you like to find out?",
+            // The questions, headings and definitions of the Help's Statistical Method Selection (methods/method_selection.htm
+            // and its branch pages), in the Help's own words. Assess agreement is StatsDirect's own. Proportions are reached through a comparison and a dichotomous scale.
+            "goal" => new(dimension, "What sort of investigation are you tackling?",
             [
-                // As the Help's decision tree: the design first. The scale and the distribution follow on later cards.
-                new("independent", "Compare independent groups", "I want to compare independent groups."),
-                new("within", "Compare differences within a group", "I want to compare measurements from the same people or units, such as before and after, or under different conditions."),
-                new("proportions", "Compare proportions", "I want to compare proportions."),
-                new("association", "Assess association", "I want to assess an association between variables."),
-                new("agreement", "Assess agreement", "I want to assess agreement between measurements."),
-                new("unsure", "I’m not sure", "I am not sure what comparison best answers my question. Help me work it out.")
+                new("independent", "Comparison of two independent groups", "My investigation is a comparison of two independent groups.",
+                    "e.g. Birth weights of babies from a group of Asian mothers compared with those from a group of European mothers."),
+                new("within", "Comparison of response of a group under different conditions", "My investigation is a comparison of response of a group under different conditions.",
+                    "e.g. Lying diastolic blood pressure in a group of subjects when they took drug X compared with when they took drug Y."),
+                new("association", "Relationship between two variables measured on the same group", "My investigation is the relationship between two variables measured on the same group.",
+                    "e.g. Age vs. serum creatinine in a group of patients with rheumatoid disease."),
+                new("agreement", "Assess agreement", "I want to assess agreement between measurements.",
+                    "e.g. Two methods or two observers measuring the same subjects."),
+                new("unsure", "I’m not sure", "I am not sure what sort of investigation this is. Help me work it out.")
             ]),
-            "scale" => new(dimension, "How was the outcome measured?",
+            "scale" => new(dimension, "Select a measurement scale",
             [
-                new("quantitative", "Numeric measurement", "My outcome is a quantitative measurement."),
-                new("ordinal", "Ordered score or category", "My outcome is an ordered score or category."),
-                new("binary", "Two categories", "My outcome has two categories."),
-                new("nominal", "Unordered categories", "My outcome has more than two unordered categories."),
-                new("unsure", "I’m not sure", "I am not sure of the outcome scale. Help me identify it.")
+                new("interval", "Interval or ratio", "My outcome is measured on an interval or ratio scale.",
+                    "An interval scale is a scale with a fixed and defined interval e.g. temperature in degrees Celsius. Ratio scales possess all properties of interval scales plus an absolute zero point e.g. temperature in degrees Kelvin."),
+                new("ordinal", "Ordinal", "My outcome is measured on an ordinal scale.",
+                    "Scale for ordering subjects from low to high with any ties attributed to lack of measurement sensitivity e.g. pain score from a questionnaire."),
+                new("nominal-ordered", "Nominal with order", "My outcome is measured on a nominal scale with order.",
+                    "Scale for grouping into categories with order e.g. mild, moderate or severe. This can be difficult to separate from ordinal."),
+                new("nominal", "Nominal without order", "My outcome is measured on a nominal scale without order.",
+                    "Scale for grouping into unique categories e.g. blood group."),
+                new("dichotomous", "Dichotomous", "My outcome is dichotomous.",
+                    "As for nominal but two categories only e.g. surgery / no surgery."),
+                new("unsure", "I’m not sure", "I am not sure of the measurement scale. Help me identify it.")
             ]),
             "design" => new(dimension, "How were the observations collected?",
             [
@@ -179,7 +189,7 @@ internal sealed partial class ScriptAIPane
                 card["question"] = Clarification.Question;
                 card["options"] = new JsonArray(Clarification.Options.Select(option => (JsonNode)new JsonObject
                 {
-                    ["id"] = option.Id, ["label"] = option.Label
+                    ["id"] = option.Id, ["label"] = option.Label, ["hint"] = option.Hint
                 }).ToArray());
             }
             Interval?.AddDetails(card);
@@ -247,7 +257,7 @@ internal sealed partial class ScriptAIPane
             workbookContentsDirty = false;
             if (disposed || !IsOpen || !WorksheetMode) return;
 
-            if (refreshContents) ReviewExampleSharing();
+            if (refreshContents) WorksheetContentsArrived();
             UpdateWorksheetSelection();
             if (pending != null) return;
             bool changed = refreshContents && RefreshWorksheetContents();
@@ -355,8 +365,17 @@ internal sealed partial class ScriptAIPane
                     BrowseWorksheetMethods(action, grid, main);
                     return;
                 case ("compare", "guide"):
-                    _ = SendAsync("Help me choose a statistical method.");
-                    return;
+                    // The Help's first question comes from StatsDirect itself. Under a policy that restricts data sharing the
+                    // assistant receives one question at a time, so it is asked as before.
+                    if (chat == null || service.Tutor.DataSharingDisabled)
+                    {
+                        _ = SendAsync("Help me choose a statistical method.");
+                        return;
+                    }
+                    AddLocalExchange("Help me choose a statistical method.", "What sort of investigation are you tackling? Choose one of the answers below.");
+                    worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", grid.CaptureWorksheetAnalysisTarget(),
+                        Clarification: AnalysisClarification.Create("goal")), newCard: true);
+                    break;
                 case ("choose", "paired" or "independent"):
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
                     var interval = new IntervalDecision(choice == "paired");
@@ -396,9 +415,45 @@ internal sealed partial class ScriptAIPane
                     var answer = action.Clarification.Options.FirstOrDefault(option => option.Id == choice);
                     if (answer == null || service.Tutor.DataSharingDisabled) return;
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
+                    string dimension = action.Clarification.Dimension;
+                    if (dimension == "goal") chat.Goal = answer.Id;
+                    // StatsDirect follows the Help's tree itself for the two comparisons: the investigation, the measurement
+                    // scale, then the size and distribution card, which uses the selection as it is now (the user may select
+                    // cells between questions). The assistant takes over where the tree needs judgement.
+                    if (dimension == "goal" && answer.Id is "independent" or "within")
+                    {
+                        AddLocalExchange(answer.Answer, "Select a measurement scale for the outcome. Choose one of the answers below.");
+                        worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
+                            Clarification: AnalysisClarification.Create("scale")), newCard: true);
+                        break;
+                    }
+                    if (dimension == "scale" && answer.Id == "interval" && chat.Goal is "independent" or "within")
+                    {
+                        var twoSamples = new IntervalDecision(chat.Goal == "within");
+                        var twoSampleCard = WithCurrentWorksheetSelection(new WorksheetAction(twoSamples.Kind, action.Source, Interval: twoSamples), newCard: true);
+                        bool read = twoSampleCard.Interval is { Pairs: not null } or { Columns: not null };
+                        AddLocalExchange(answer.Answer, (twoSamples.Paired
+                                ? "The card below follows the Help's method selection for a comparison of response of a group under different conditions, measured on an interval or ratio scale."
+                                : "The card below follows the Help's method selection for a comparison of two independent groups, measured on an interval or ratio scale.")
+                            + (read ? " It has checked your two selected columns on your computer." : " Select the two columns of measurements and it will check them on your computer."));
+                        worksheetAction = twoSampleCard;
+                        break;
+                    }
+                    // "I'm not sure" takes the relevant page of the Help's Statistical Method Selection with it.
+                    string[] helpTopics = answer.Id != "unsure" ? null : dimension switch
+                    {
+                        "goal" => ["methods/method_selection.htm"],
+                        "scale" => [chat.Goal switch
+                        {
+                            "within" => "methods/comparison_response_different_conditions.htm",
+                            "association" => "methods/relationship_two_variables_measured_on_same_group.htm",
+                            _ => "methods/comparison_of_two_independent_groups.htm"
+                        }],
+                        _ => null
+                    };
                     ClearWorksheetAnalysis();
                     Render();
-                    _ = SendAsync(answer.Answer, isClarificationReply: true);
+                    _ = SendAsync(answer.Answer, isClarificationReply: true, helpTopics: helpTopics);
                     return;
                 case ("confirm", "change") when action.Design != null:
                     worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("choose", action.Source));
@@ -421,6 +476,16 @@ internal sealed partial class ScriptAIPane
             status.Text = ex.Message;
             Render();
         }
+    }
+
+    /// <summary>
+    /// A step of the Help's tree that StatsDirect takes itself: the user's choice and StatsDirect's next question join the
+    /// conversation, so that a later question to the assistant carries them. Nothing is sent now.
+    /// </summary>
+    private void AddLocalExchange(string user, string reply)
+    {
+        chat.Messages.Add(new JsonObject { ["role"] = "user", ["text"] = user });
+        chat.Messages.Add(new JsonObject { ["role"] = "assistant", ["text"] = reply, ["worksheetReads"] = new JsonArray() });
     }
 
     private void ShowIntervalFeedback(WorksheetAction action, string message)
