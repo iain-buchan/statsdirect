@@ -15,7 +15,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - If you choose I'm not sure on either question, the assistant receives the relevant Statistical Method Selection page so that it explains the choices in the Help's words.
 - The size and distribution cards offer the Help's three choices in its words: Large sample (n > 100), Small to medium sample from a normal distribution, and Small to medium sample from a non-normal distribution. A card offers only the choices that fit the counts it shows. Above 100 a non-normal choice remains.
 - For two independent groups, two selected columns are taken as the two samples without a further step. If they hold the same number of observations, the card first asks whether they are independent groups or paired measurements.
-- The independent groups card says what its Shapiro-Wilk results mean, and both cards remind you to look at plots as well.
+- The independent groups card gives the verdict of its Shapiro-Wilk results in one short sentence. The reason on the paired card is shorter, and both cards tell you to look at plots as well.
 - In worksheet AI Assist, the notice about sharing workbook data and its two check boxes are shorter. The confirmation reads: I confirm this workbook does not contain person identifiable information.
 - The Help's Statistical Method Selection page ends with a short note that points to AI Assist and to a statistician, in place of its old warning.
 - The Help page for AI Assist in the worksheet says which features StatsDirect for Mac now has, how to add an earlier R run to a report, and what the method selection questions and the size and distribution cards ask on Windows.
