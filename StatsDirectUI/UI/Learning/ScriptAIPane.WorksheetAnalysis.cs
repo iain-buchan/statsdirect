@@ -264,16 +264,16 @@ internal sealed partial class ScriptAIPane
             ? worksheetAction is { ReportId: not null } ? worksheetAction : workbookHasData ? worksheetAction ?? chooseMethod : emptyWorkbook
             : null;
 
-    private const string ReportPermissionQuestion = "May I read the analysis results in the report in front?";
-    private const string ReportNotReadReply = "I have not read the report. Paste the results you want me to look at, or ask again when you want me to read it.";
+    private const string ReportNotReadReply = "I have not read the report.";
+    private const string WorksheetReadBeforeReportNote = "I have read the worksheet cells listed under Data used.";
 
     /// <summary>
-    /// The card under StatsDirect's own question before AI Assist first reads a report's results: it names the report and offers
-    /// Yes and No. The report's title stays on the card, which is shown on this computer and never sent.
+    /// StatsDirect's own question before AI Assist first reads a report's results: one line that names the report, with Yes
+    /// and No. It is a card, shown on this computer and never sent, so the report's title does not join the conversation.
     /// </summary>
     private static WorksheetAction ReportPermissionCard(frmReportWebView report) =>
         new("clarify", Clarification: new AnalysisClarification("report",
-            $"The report in front is “{report.Text}”. AI Assist reads the text of its analysis results and the method names. It does not read notes or chart images.",
+            $"May I read the report “{report.Text}”?",
             [new("yes", "Yes", "Yes, read the report."), new("no", "No", "No, do not read the report.")]))
         { ReportId = report.Id() };
 

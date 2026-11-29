@@ -490,6 +490,14 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (worksheetMode) item["worksheetReads"] = context?.WorksheetReads ?? new JsonArray();
             return item;
         }
+        // StatsDirect's question about the report is its card alone. A turn that had already read worksheet cells keeps
+        // a line for its Data used note.
+        void AskToReadReport()
+        {
+            if (context?.HasWorksheetReads == true) current.Messages.Add(AssistantMessage(WorksheetReadBeforeReportNote));
+            partial = "";
+            if (chat == current && script == origin && IsOpen) worksheetAction = ReportPermissionCard(reportToAsk);
+        }
         if (!worksheetMode) sharing.Visible = false;
         UpdateControls();
         try
@@ -717,10 +725,12 @@ internal sealed partial class ScriptAIPane : IDisposable
                 worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null);
             context.Check();
             // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
-            current.Messages.Add(AssistantMessage(reportToAsk != null ? ReportPermissionQuestion : reply.Text)); partial = "";
+            if (reportToAsk != null) AskToReadReport();
+            else current.Messages.Add(AssistantMessage(reply.Text));
+            partial = "";
             if (chat == current && script == origin && IsOpen)
             {
-                worksheetAction = reportToAsk != null ? ReportPermissionCard(reportToAsk) : WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
+                if (reportToAsk == null) worksheetAction = WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
                 Render();
                 status.Text = worksheetMode
                     ? ""
@@ -735,9 +745,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                 if (stopped && reportToAsk != null)
                 {
                     // StatsDirect stopped the turn itself, to ask whether the report may be read.
-                    current.Messages.Add(AssistantMessage(ReportPermissionQuestion));
-                    partial = "";
-                    if (script == origin && IsOpen) worksheetAction = ReportPermissionCard(reportToAsk);
+                    AskToReadReport();
                     Render();
                     status.Text = "";
                     return;
