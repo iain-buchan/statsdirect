@@ -127,6 +127,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             }
             else if (WorksheetMode)
             {
+                chat.ExampleShared = false;
                 service.Sharing.Withdraw(script.Id());
                 Stop();
                 if (ClearWorksheetAnalysis()) Render();
@@ -200,7 +201,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             // a new window before its file loads, so the contents' arrival starts the sharing too (QueueWorksheetRefresh).
             bool exampleShared = StartExampleSharing();
             bool exampleChanged = ReviewExampleSharing(announce: false);
-            if (WorksheetMode && !service.Sharing.Accepts([document.Id()])) chat.ShareWorkbook = false;
+            if (WorksheetMode && !HasSharingApproval([document])) chat.ShareWorkbook = false;
             if (exampleShared) status.Text = ExampleSharedNotice;
             else if (exampleChanged) status.Text = ExampleChangedNotice;
             refreshing = true; Composer.Text = chat.Draft; ShareScript.Checked = chat.ShareScript; ShareWorkbook.Checked = chat.ShareWorkbook; refreshing = false;
@@ -243,7 +244,12 @@ internal sealed partial class ScriptAIPane : IDisposable
         ShareWorkbook.Text = WorksheetMode ? ShareWorkbookLabel + " (" + WorksheetName + ")" : ShareWorkbookLabel;
     }
 
-    private void WorksheetTitleChanged(object sender, EventArgs e) { UpdateScopeTitle(); UpdateControls(); }
+    private void WorksheetTitleChanged(object sender, EventArgs e)
+    {
+        ReviewExampleSharing();
+        UpdateScopeTitle();
+        UpdateControls();
+    }
     private void UpdateCodeAction() => openCode.Text = RunInCurrentR ? RunCodeLabel : "Open R code";
     private void ScriptLanguageChanged(object sender, EventArgs e) { UpdateCodeAction(); Render(); }
 
@@ -271,6 +277,12 @@ internal sealed partial class ScriptAIPane : IDisposable
     {
         Stop();
         if (ClearWorksheetAnalysis()) Render();
+        foreach (var conversation in conversations.Values)
+        {
+            if (!conversation.ExampleShared) continue;
+            conversation.ExampleShared = false;
+            conversation.ShareWorkbook = false;
+        }
         if (WorksheetMode) TurnOffWorksheetSharing();
         SyncAcceptance();
         sharing.Visible = !WorksheetMode;
@@ -287,9 +299,8 @@ internal sealed partial class ScriptAIPane : IDisposable
     private bool StartExampleSharing()
     {
         if (chat == null || chat.ExampleOffered || !WorksheetMode || service.Tutor.DataSharingDisabled
-            || script is not frmSpreadsheetGear { IsDistributedExample: true } example) return false;
+            || script is not frmSpreadsheetGear { IsDistributedExample: true }) return false;
         chat.ExampleOffered = true;
-        service.Sharing.Approve([example.Id()]);
         chat.ShareWorkbook = chat.ExampleShared = true;
         return true;
     }
@@ -321,7 +332,6 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (grid is { IsDistributedExample: true }) continue;
             conversation.ExampleShared = false;
             conversation.ShareWorkbook = false;
-            service.Sharing.Withdraw(id);
             if (!ReferenceEquals(chat, conversation) || !WorksheetMode) continue;
             currentEnded = true;
             if (!announce) continue;
@@ -343,10 +353,17 @@ internal sealed partial class ScriptAIPane : IDisposable
         refreshing = false;
         if (chat != null) chat.ShareWorkbook = false;
     }
+    private frmSpreadsheetGear AutomaticallySharedExample =>
+        chat?.ExampleShared == true && script is frmSpreadsheetGear { IsDistributedExample: true } example ? example : null;
+
+    private bool HasSharingApproval(StatsDirectForm[] documents) =>
+        (documents.Length == 1 && ReferenceEquals(documents[0], AutomaticallySharedExample))
+        || service.Sharing.Accepts(documents.Select(d => d.Id()));
+
     private void SyncAcceptance()
     {
         refreshing = true;
-        Acknowledge.Checked = service.Sharing.Accepts(SharedDocuments.Select(d => d.Id()));
+        Acknowledge.Checked = HasSharingApproval(SharedDocuments);
         refreshing = false;
     }
     private void ScopeChanged()
@@ -380,7 +397,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         var documents = SharedDocuments;
         bool share = !sharingRestricted && documents.Length > 0;
         bool connecting = !disabled && service.ConnectingTutor;
-        Send.Enabled = !busy && !disabled && !connecting && (!share || service.Sharing.Accepts(documents.Select(d => d.Id())));
+        Send.Enabled = !busy && !disabled && !connecting && (!share || HasSharingApproval(documents));
         Send.Text = connecting ? "Connecting…" : !disabled && service.Tutor.Email == null ? "Use my ChatGPT" : "Send";
         stop.Enabled = busy;
         replyActivity.Visible = busy;
@@ -446,7 +463,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         bool guidanceOnly = service.Tutor.DataSharingDisabled;
         bool worksheetMode = WorksheetMode;
         StatsDirectForm[] approved = guidanceOnly ? [] : SharedDocuments;
-        if (approved.Length > 0 && !service.Sharing.Accepts(approved.Select(d => d.Id())))
+        if (approved.Length > 0 && !HasSharingApproval(approved))
         {
             // the reason the confirmation lapsed, when the open workbooks changed, stands; the general reminder otherwise
             if (status.Text != "The open workbooks changed. Review their data and confirm sharing again.") status.Text = "Review the selected content and confirm sharing for this session.";
@@ -466,7 +483,8 @@ internal sealed partial class ScriptAIPane : IDisposable
         UpdateControls();
         try
         {
-            context = new QuestionContext(approved, true, request.Token, service.Sharing, service.Tutor, guidanceOnly, trackWorksheetReads: worksheetMode);
+            context = new QuestionContext(approved, true, request.Token, service.Sharing, service.Tutor, guidanceOnly,
+                trackWorksheetReads: worksheetMode, automaticExample: worksheetMode && approved.Length > 0 ? AutomaticallySharedExample : null);
             await context.CaptureReportsAsync(focusedResultId);
             var initial = guidanceOnly ? new JsonObject() : context.InitialContext();
             var tools = context.Tools;
@@ -718,7 +736,12 @@ internal sealed partial class ScriptAIPane : IDisposable
     {
         Stop(); ClearWorksheetAnalysis();
         if (script == null) return;
-        conversations[script.Id()] = chat = new() { ShareScript = !WorksheetMode && ShareScript.Checked, ShareWorkbook = !WorksheetMode && ShareWorkbook.Checked };
+        conversations[script.Id()] = chat = new()
+        {
+            ShareScript = !WorksheetMode && ShareScript.Checked,
+            ShareWorkbook = !WorksheetMode && ShareWorkbook.Checked,
+            ExampleOffered = WorksheetMode && script is frmSpreadsheetGear { IsDistributedExample: true }
+        };
         refreshing = true;
         Composer.Clear(); ShareScript.Checked = chat.ShareScript; ShareWorkbook.Checked = chat.ShareWorkbook;
         refreshing = false;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 using SpreadsheetGear.Commands;
@@ -81,23 +82,25 @@ namespace StatsDirect.UI
             tableLayoutPanel1.Visible = true;
         }
 
-        /// <summary>
-        /// True while this window holds the example workbook exactly as distributed: it was opened from a file with the
-        /// distributed file's length and SHA-256, and no cell has changed since. Any change ends it for good.
-        /// </summary>
-        internal bool IsDistributedExample { get; private set; }
+        private string[] distributedExampleSheets;
 
-        private void workbookView_CellEndEdit(object sender, CellEndEditEventArgs e)
-        {
-            IsDistributedExample = false;
-            Dirty = true;
-            WorkbookContentsChanged?.Invoke(this, EventArgs.Empty);
-        }
+        // Automatic sharing covers the bundled workbook's public data and names only.
+        internal bool IsDistributedExample => distributedExampleSheets is { } names && path == null
+            && Text == DistributedExample.DisplayName
+            && workbookView.WithLock(() => workbookView.ActiveWorkbook.Worksheets.Cast<IWorksheet>()
+                .Select(sheet => sheet.Name).SequenceEqual(names));
+
+        private void workbookView_CellEndEdit(object sender, CellEndEditEventArgs e) => MarkWorkbookEdited();
 
         private void workbookView_RangeChanged(object sender, RangeChangedEventArgs e)
         {
             LearningVersion++;
-            IsDistributedExample = false;
+            MarkWorkbookEdited();
+        }
+
+        private void MarkWorkbookEdited()
+        {
+            distributedExampleSheets = null;
             Dirty = true;
             WorkbookContentsChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -159,8 +162,11 @@ namespace StatsDirect.UI
                 // User cancelled, failed save
                 return false;
             }
-            // User wants to save the file
-            string destination = saveFileDialog.FileName;
+            return SaveWorkbookAs(saveFileDialog.FileName);
+        }
+
+        private bool SaveWorkbookAs(string destination)
+        {
             string extension = System.IO.Path.GetExtension(destination);
             if (!string.IsNullOrEmpty(extension))
                 extension = extension.ToLower(CultureInfo.InvariantCulture);
@@ -177,7 +183,15 @@ namespace StatsDirect.UI
                     FileFormat format = extension switch { ".xlsx" => FileFormat.OpenXMLWorkbook, ".xlsm" => FileFormat.OpenXMLWorkbookMacroEnabled, ".xls" => FileFormat.Excel8, _ => throw new InvalidOperationException("Choose an Excel, RDS or RData filename.") };
                     workbookView.ActiveWorkbook.SaveAs(destination, format);
                 }
-                if (wholeDocument) { Path = destination; workbookView.ActiveWorkbook.FullName = destination; Dirty = false; }
+                if (wholeDocument)
+                {
+                    bool wasExample = distributedExampleSheets != null;
+                    distributedExampleSheets = null;
+                    Path = destination;
+                    workbookView.ActiveWorkbook.FullName = destination;
+                    Dirty = false;
+                    if (wasExample) WorkbookContentsChanged?.Invoke(this, EventArgs.Empty);
+                }
                 SdApplication.SoleInstance.NoteRecentFile(destination, true);
                 // A one-sheet export cannot satisfy a request to save/close a multi-sheet workbook.
                 return wholeDocument;
@@ -192,17 +206,33 @@ namespace StatsDirect.UI
             {
                 var old = workbookView.ActiveWorkbook;
                 var metadata = new RDataFiles.Metadata();
-                IWorkbook wb = rExecutable != null ? RDataFiles.Read(workbookView.ActiveWorkbookSet, filename, rExecutable, out metadata) : SpreadsheetFiles.Open(workbookView.ActiveWorkbookSet, filename);
+                bool isBundledExample = isTempFile && nameToDisplay == DistributedExample.DisplayName
+                    && string.Equals(System.IO.Path.GetFullPath(filename), DistributedExample.BundledPath, StringComparison.OrdinalIgnoreCase);
+                IWorkbook wb = null;
+                distributedExampleSheets = null;
+                if (isBundledExample)
+                {
+                    // Open the verified bytes through the same handle.
+                    using var stream = File.OpenRead(filename);
+                    if (DistributedExample.Matches(stream))
+                    {
+                        stream.Position = 0;
+                        wb = workbookView.ActiveWorkbookSet.Workbooks.OpenFromStream(stream);
+                    }
+                    isBundledExample = wb != null;
+                }
+                wb ??= rExecutable != null ? RDataFiles.Read(workbookView.ActiveWorkbookSet, filename, rExecutable, out metadata) : SpreadsheetFiles.Open(workbookView.ActiveWorkbookSet, filename);
                 rDataMetadata = metadata;
                 bool imported = SpreadsheetFiles.Imported(extension);
                 Path = !isTempFile && !imported ? filename : null;
                 if (null != wb)
                 { workbookView.ActiveWorkbook = wb; old?.Close(); }
-                IsDistributedExample = wb != null && rExecutable == null && DistributedExample.Matches(filename);
                 if (rExecutable != null && !isTempFile) wb.FullName = System.IO.Path.GetFullPath(filename);
                 if (isTempFile && null != nameToDisplay)
                     SetUnsavedName(nameToDisplay);
                 if (imported) SetUnsavedName(System.IO.Path.GetFileName(filename));
+                if (isBundledExample)
+                    distributedExampleSheets = wb.Worksheets.Cast<IWorksheet>().Select(sheet => sheet.Name).ToArray();
                 if (rExecutable != null && RDataFiles.LastWarnings.Length > 0)
                     SdApplication.SoleInstance.MsgboxX("Opened the supported R tables. Skipped: " + RDataFiles.LastWarnings, MessageBoxButtons.OK, MessageBoxIcon.Information, "Open R data", true);
                 if (wb != null) WorkbookContentsChanged?.Invoke(this, EventArgs.Empty);
@@ -2016,8 +2046,12 @@ namespace StatsDirect.UI
             if (null != currentWorksheetName)
             {
                 string newWorksheetName = SdApplication.SoleInstance.GetString("Enter new name for worksheet", "Rename Worksheet", currentWorksheetName);
-                if (!string.IsNullOrWhiteSpace(newWorksheetName))
+                if (!string.IsNullOrWhiteSpace(newWorksheetName) && newWorksheetName != currentWorksheetName)
+                {
                     workbookView.WithLock(() => workbookView.ActiveSheet.Name = newWorksheetName);
+                    LearningVersion++;
+                    MarkWorkbookEdited();
+                }
             }
         }
 

@@ -494,6 +494,7 @@ internal sealed partial class ScriptAIPane
                         {
                             "within" => "methods/comparison_response_different_conditions.htm",
                             "association" => "methods/relationship_two_variables_measured_on_same_group.htm",
+                            "agreement" => "agreement/agreement_analyses.htm",
                             _ => "methods/comparison_of_two_independent_groups.htm"
                         }],
                         _ => null
