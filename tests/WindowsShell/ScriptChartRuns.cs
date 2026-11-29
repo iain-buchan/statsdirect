@@ -80,7 +80,8 @@ internal static partial class Program
 
             int slow = await Start(first, "slow", "plot(1:4,main='Slow first page')\nwriteLines('ready'," + Q(ready) + ")\nwhile(!file.exists(" + Q(release) + "))Sys.sleep(.05)\nplot(4:1,main='Slow second page')\n");
             var until = DateTime.UtcNow.AddSeconds(60);
-            while (!File.Exists(ready) && DateTime.UtcNow < until) await Task.Delay(30);
+            // R can write the file before the window has taken the session's queued "busy" event, so wait for both.
+            while (!(File.Exists(ready) && (bool)Get(first, "LearningRunning")) && DateTime.UtcNow < until) await Task.Delay(30);
             Check(File.Exists(ready) && (bool)Get(first, "LearningRunning"), "the first concurrent R window waits with its chart device open");
             int fast = await Start(second, "fast", "plot(c(4,1,3),main='Fast independent run')\n");
             await CompleteRCommand(second, fast);
