@@ -396,6 +396,29 @@ internal sealed partial class ScriptAIPane
                     var answer = action.Clarification.Options.FirstOrDefault(option => option.Id == choice);
                     if (answer == null || service.Tutor.DataSharingDisabled) return;
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
+                    if (action.Clarification.Dimension == "goal") chat.Goal = answer.Id;
+                    // The Help's tree for two groups: the design, the scale, then size and distribution. When those answers and
+                    // the selection as it is now (the user may select cells between questions) give two quantitative samples,
+                    // the decision card follows at once. The assistant is not asked how many groups there are.
+                    if (action.Clarification.Dimension == "scale" && answer.Id == "quantitative" && chat.Goal is "independent" or "within")
+                    {
+                        var decision = new IntervalDecision(chat.Goal == "within");
+                        var card = WithCurrentWorksheetSelection(new WorksheetAction(decision.Kind, action.Source, Interval: decision), newCard: true);
+                        if (card.Interval is { Pairs: not null } or { Columns: not null })
+                        {
+                            chat.Messages.Add(new JsonObject { ["role"] = "user", ["text"] = answer.Answer });
+                            chat.Messages.Add(new JsonObject
+                            {
+                                ["role"] = "assistant",
+                                ["text"] = decision.Paired
+                                    ? "Your selection holds two columns, so the card below follows the Help's method selection for two sets of measurements on the same people or units. It checks the pairs on your computer."
+                                    : "Your selection holds two columns, so the card below follows the Help's method selection for two independent groups. It checks the two columns on your computer.",
+                                ["worksheetReads"] = new JsonArray()
+                            });
+                            worksheetAction = card;
+                            break;
+                        }
+                    }
                     ClearWorksheetAnalysis();
                     Render();
                     _ = SendAsync(answer.Answer, isClarificationReply: true);

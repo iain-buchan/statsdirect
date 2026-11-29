@@ -46,7 +46,11 @@ internal static partial class Program
             await Wait(() => main.ActiveMdiChild is frmSpreadsheetGear { Text: "Example workbook" },
                 "Help > Example workbook opens the supplied workbook while the assistant is visible");
             example = (frmSpreadsheetGear)main.ActiveMdiChild;
-            await CheckWorksheetPaneBinding(main, pane, example, shared: false);
+            await Wait(() => ReferenceEquals(Field(pane, "script"), example) && pane.ShareWorkbook.Checked && pane.Acknowledge.Checked,
+                "the visible assistant follows the example workbook and shares it once it has loaded");
+            await CheckWorksheetPaneBinding(main, pane, example, shared: true);
+            // The rest of this test uses the example as a workbook the user has not shared.
+            pane.ShareWorkbook.Checked = false;
             await pane.Transcript.SettledAsync();
             var conversation = await pane.Transcript.TextAsync();
             Check(conversation.Contains(WorksheetOpeningText, StringComparison.Ordinal) && !conversation.Contains(initial, StringComparison.Ordinal),

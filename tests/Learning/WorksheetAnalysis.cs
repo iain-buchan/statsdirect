@@ -1085,6 +1085,48 @@ internal static partial class Program
             && traffic.All(line => !line.Contains(PrivateWorksheet, StringComparison.Ordinal) && !line.Contains(PrivateCell, StringComparison.Ordinal)),
             "the three clicks send one answer each without sharing the unapproved worksheet");
 
+        // The Help's tree for two groups. After the design-first goal and a quantitative scale, a selection of two columns
+        // brings the decision card at once. The user selected the columns between the two questions.
+        int Turns() => WorksheetAnalysisDataTraffic(trace).Count(line => JsonNode.Parse(line).S("method") == "turn/start");
+        foreach (var (goalChoice, kind, evidence, told) in new[]
+        {
+            ("independent", "independent-interval", "Column 1: n = 5", "for two independent groups"),
+            ("within", "paired-interval", "5 complete pairs", "for two sets of measurements on the same people or units")
+        })
+        {
+            pane.NewConversation();
+            chooseRange("A1");
+            await WorksheetReply(pane, question);
+            await WaitForWorksheetAction(pane, "clarify", goals);
+            await ClickWorksheetAction(pane, goalChoice);
+            await WaitForWorksheetAction(pane, "clarify", scales);
+            chooseRange(PairedSelection);
+            await CheckWorksheetSelectionLabel(pane, "Selection: Fictional data!" + PairedSelection);
+            await WaitForWorksheetAction(pane, "clarify", scales);
+            int turnsBefore = Turns();
+            await ClickWorksheetAction(pane, "quantitative");
+            await WaitForWorksheetEvidence(pane, kind, evidence);
+            string shown = await pane.Transcript.TextAsync();
+            Check(Turns() == turnsBefore && shown.Contains("My outcome is a quantitative measurement.", StringComparison.Ordinal)
+                && shown.Contains(told, StringComparison.Ordinal) && !main.InOperation,
+                "after " + goalChoice + " and a quantitative scale, two selected columns bring the " + kind + " card without another question to the assistant");
+        }
+        pane.NewConversation();
+        chooseRange("A1");
+        await WorksheetReply(pane, question);
+        await WaitForWorksheetAction(pane, "clarify", goals);
+        await ClickWorksheetAction(pane, "independent");
+        await WaitForWorksheetAction(pane, "clarify", scales);
+        int turnsWithOneCell = Turns();
+        await ClickWorksheetAction(pane, "quantitative");
+        await WaitForWorksheetAction(pane, "clarify", designs);
+        Check(Turns() == turnsWithOneCell + 1,
+            "with one cell selected the quantitative answer goes to the assistant, which asks its next question");
+        Check(ChatGPTTutor.JoinReplyTexts(["How many groups?", " How many groups? ", "Next."], streaming: false) == "How many groups?\n\nNext."
+            && ChatGPTTutor.JoinReplyTexts(["How many groups?", "How many"], streaming: true) == "How many groups?"
+            && ChatGPTTutor.JoinReplyTexts(["First part.", "Second"], streaming: true) == "First part.\n\nSecond",
+            "a message the assistant sends twice in one turn is shown once, also while the repeat is still arriving");
+
         pane.NewConversation();
         chooseRange("A1");
         pane.ShareWorkbook.Checked = true;

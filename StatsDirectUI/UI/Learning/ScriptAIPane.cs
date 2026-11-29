@@ -56,7 +56,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     private string partial = "";
     internal bool IsOpen => session.IsVisible;
     private sealed class Conversation
-    { internal JsonArray Messages = new(); internal string Draft = ""; internal bool ShareScript, ShareWorkbook, WorksheetHistoryShared, ExampleShared, ExampleOffered; }
+    { internal JsonArray Messages = new(); internal string Draft = "", Goal; internal bool ShareScript, ShareWorkbook, WorksheetHistoryShared, ExampleShared, ExampleOffered; }
     internal frmSpreadsheetGear[] SharedWorkbooks => ShareWorkbook.Checked && !service.Tutor.DataSharingDisabled
         ? service.Documents.OfType<frmSpreadsheetGear>().Where(g => (!WorksheetMode || g == script) && !g.IsDisposed && !g.Disposing && g.MdiParent != null).ToArray()
         : Array.Empty<frmSpreadsheetGear>();

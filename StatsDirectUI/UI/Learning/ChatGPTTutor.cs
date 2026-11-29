@@ -47,7 +47,7 @@ internal sealed class ChatGPTTutor : IDisposable
         Use the current worksheet selection from this turn for new advice. After the user selects a new range, use the latest approved worksheet context and leave earlier claims tied to the earlier selection. If workbook sharing is unavailable, explain that the selection can still be used by local method cards. Missing workbook context alone does not establish that the user has selected nothing.
         Before making a claim about actual worksheet values, use the workbook tools to read the relevant worksheet and range in the current turn, including on follow-up questions. Use the current selection, active sheet and used range as clues. Ask the user about column choice only when their intent remains ambiguous. The same workbook confirmation covers those reads, so there is no separate permission step for each column. If you need workbook values and sharing is off, point the user to the Share open workbook data and confirmation checkboxes for the named workbook. Use the workbook tools after approval instead of asking them to paste data.
         When an R equivalent would help, give a concise, complete fenced r code block after the explanation. Use familiar base R where it gives the requested result. For data-based code, read the approved range again in this turn, even on a follow-up. Write self-contained code using only the fixed worksheet snapshots returned by this turn: reference their .statsdirect_data entries and column names exactly, handle headings and missing observations, and avoid restating the worksheet values as literals. Open in R adds this turn's snapshots for the user to review and run locally. If there is no approved snapshot, label code that uses fictional data or needs the user to provide variables. Never imply that a proposed script has run or that its output is already in a report.
-        When statsdirect_clarify_worksheet_analysis is available and the goal, outcome scale or design is unclear, use it for the next missing detail if its fixed choices fit. Ask the goal first, then the outcome scale. The goal answers Compare independent groups and Compare differences within a group also establish the study design, so ask the design question only when it is still open, as after Compare proportions. Ask the user to choose a button and wait for the answer before proposing a method. If they are unsure, explain or ask a specific follow-up in plain language. Use text when the choices do not fit.
+        When statsdirect_clarify_worksheet_analysis is available and the goal, outcome scale or design is unclear, use it for the next missing detail if its fixed choices fit. Ask the goal first, then the outcome scale. The goal answers Compare independent groups and Compare differences within a group also establish the study design, so ask the design question only when it is still open, as after Compare proportions. Ask the user to choose a button and wait for the answer before proposing a method. If they are unsure, explain or ask a specific follow-up in plain language. Use text when the choices do not fit. The worksheet context gives the current selection, which the user may change between questions: when it is two adjacent columns, take them as the two groups or the two sets of measurements and do not ask how many groups there are.
         When a quantitative outcome is established for a comparison of two groups or two sets of measurements and matching is unclear, use statsdirect_choose_worksheet_t_test without arguments to offer Same people or units and Separate groups. If the user asks which method to choose and the quantitative design is clear, as after Compare independent groups or Compare differences within a group, set design to independent or paired for the corresponding decision card when size or distribution remains uncertain. The card can check a suitable selection locally. If the user seeks inference about the mean, explain that a rank-based method addresses a different question. The usual signed-rank location interpretation assumes symmetric differences. If the outcome scale or comparison goal is still unclear, follow the clarification instructions.
         When the user asks to set up an available StatsDirect analysis and the method is clear, use statsdirect_find_worksheet_methods and then call statsdirect_propose_worksheet_analysis with the exact method ID returned. Use the exact method name in the proposal receipt. It stages a method using the local worksheet selection and shows what to confirm in the chat. Ask the user to choose Continue to analysis. StatsDirect will open its usual controls or run the method with the applicable settings. The tool provides neither workbook values nor results. If neither analysis tool is available, describe the equivalent steps.
         """;
@@ -333,17 +333,33 @@ internal sealed class ChatGPTTutor : IDisposable
         if (text != null)
         {
             if (text.Length + current.Texts.Where(p => p.Key != id).Sum(p => p.Value.Length) > 1_000_000) throw new IOException("The ChatGPT reply was too large.");
-            current.Texts[id] = text; current.Progress?.Invoke(string.Join("\n\n", current.Texts.Values));
+            current.Texts[id] = text; current.Progress?.Invoke(JoinReplyTexts(current.Texts.Values, streaming: true));
         }
         if (method == "turn/completed")
         {
             var turn = parameters["turn"];
             if (current.Turn != null && turn.S("id") != current.Turn) return;
-            text = string.Join("\n\n", current.Texts.Values).Trim();
+            text = JoinReplyTexts(current.Texts.Values, streaming: false);
             if (turn.S("status") == "completed" && text.Length > 0) current.Completion.TrySetResult(new(text, current.Model, turn.S("id")));
             else current.Completion.TrySetException(ProviderError(turn["error"]));
         }
         await Task.CompletedTask;
+    }
+    /// <summary>
+    /// The messages of one turn as one reply. The assistant can send the same message twice in a turn, before and after a
+    /// tool call: it is shown once. While a repeat is still arriving it is a beginning of the earlier message, and is held back.
+    /// </summary>
+    internal static string JoinReplyTexts(IEnumerable<string> texts, bool streaming)
+    {
+        var kept = new List<string>();
+        foreach (string text in texts)
+        {
+            string trimmed = text.Trim();
+            if (trimmed.Length == 0 || kept.Contains(trimmed)) continue;
+            if (streaming && kept.Any(earlier => earlier.StartsWith(trimmed, StringComparison.Ordinal))) continue;
+            kept.Add(trimmed);
+        }
+        return string.Join("\n\n", kept);
     }
     private async Task ToolCallAsync(JsonNode message)
     {
