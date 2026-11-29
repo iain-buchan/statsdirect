@@ -99,8 +99,11 @@ internal static partial class Program
                 && !pairedChoices.S("text").Contains("How are the within-pair differences distributed?", StringComparison.OrdinalIgnoreCase),
                 "a clear paired selection supplies its complete-pair count and replaces the generic distribution question");
             await CheckPairedDifferenceCard(pane, 5, expectShapiroWilk: true);
-            await CheckPairedRecommendation(pane, 5, "normal", "Shapiro–Wilk", "limited evidence");
-            Check((await WorksheetActionSnapshot(pane)).S("text").Contains("Look at a plot of the within-pair differences as well, for example a histogram or a normal plot from the Graphics menu", StringComparison.Ordinal),
+            await CheckPairedRecommendation(pane, 5, "normal", "Shapiro–Wilk W =", "No evidence against a normal distribution of the differences.");
+            Check(!(await WorksheetActionSnapshot(pane)).S("text").Contains("limited evidence", StringComparison.Ordinal)
+                && !(await WorksheetActionSnapshot(pane)).S("text").Contains("answers the question about the mean difference", StringComparison.Ordinal),
+                "the paired card's reason is the verdict alone, without the longer caveat");
+            Check((await WorksheetActionSnapshot(pane)).S("text").Contains("Also look at a plot of the differences.", StringComparison.Ordinal),
                 "the paired card tells the user to look at a plot of the differences as well");
             var diagnostics = grid.CheckSelectedPairedDifferences();
             // R 4.6.2: shapiro.test(c(11,14,17,22,23) - c(10,11,15,20,19)).
@@ -147,16 +150,20 @@ internal static partial class Program
             await WaitForWorksheetAction(pane, "independent-interval", ["check", "paired"]);
             await ClickWorksheetAction(pane, "check");
             var confirmedGroups = await WaitForWorksheetAction(pane, "independent-interval", ["normal", "non-normal", "back"]);
-            Check(confirmedGroups.S("text").Contains("Shapiro–Wilk gives no evidence against a normal distribution in either column", StringComparison.Ordinal)
-                && confirmedGroups.S("text").Contains("That does not prove the data are normal.", StringComparison.Ordinal)
-                && confirmedGroups.S("text").Contains("Look at a plot of each group as well, for example a histogram, a box and whisker plot or a normal plot from the Graphics menu", StringComparison.Ordinal),
-                "the independent card says what the two Shapiro–Wilk results mean and tells the user to look at plots as well");
-            Check(ScriptAIPaneNormalityInference(0.01, 0.5).Contains("column 1 is not normally distributed", StringComparison.Ordinal)
-                && ScriptAIPaneNormalityInference(0.5, 0.01).Contains("column 2 is not normally distributed", StringComparison.Ordinal)
-                && ScriptAIPaneNormalityInference(0.01, 0.02).Contains("neither column is normally distributed", StringComparison.Ordinal)
-                && ScriptAIPaneNormalityInference(0.2, null).Contains("There is no result for column 2.", StringComparison.Ordinal)
+            Check(confirmedGroups.S("text").Contains("Shapiro–Wilk W =", StringComparison.Ordinal)
+                && confirmedGroups.S("text").Contains("No evidence against a normal distribution in either column.", StringComparison.Ordinal)
+                && confirmedGroups.S("text").Contains("Also look at plots of the data.", StringComparison.Ordinal)
+                && !confirmedGroups.S("text").Contains("only a guide", StringComparison.Ordinal)
+                && !confirmedGroups.S("text").Contains("does not prove", StringComparison.Ordinal),
+                "the independent card gives the Shapiro–Wilk results, the verdict in one short sentence and the instruction to look at plots as well, and no longer caveat");
+            Check(ScriptAIPaneNormalityInference(0.01, 0.5) == "Evidence against a normal distribution in column 1 only."
+                && ScriptAIPaneNormalityInference(0.5, 0.01) == "Evidence against a normal distribution in column 2 only."
+                && ScriptAIPaneNormalityInference(0.01, 0.02) == "Evidence against a normal distribution in both columns."
+                && ScriptAIPaneNormalityInference(0.5, 0.6) == "No evidence against a normal distribution in either column."
+                && ScriptAIPaneNormalityInference(0.2, null) == "No evidence against a normal distribution in column 1. No result for column 2."
+                && ScriptAIPaneNormalityInference(null, 0.01) == "Evidence against a normal distribution in column 2. No result for column 1."
                 && ScriptAIPaneNormalityInference(null, null) == null,
-                "each combination of the two Shapiro–Wilk results has its own plain statement");
+                "each combination of the two Shapiro–Wilk results has its own short verdict");
             await ClickWorksheetAction(pane, "normal");
             await CheckWorksheetConfirmation(pane, "Unpaired Student t test", PairedSelection, "A new report");
             Check(!main.InOperation && !main.MdiChildren.OfType<frmReportWebView>().Any()
@@ -582,9 +589,10 @@ internal static partial class Program
             CheckPairedFenceTable();
             await CheckRecommendationForDifferences(
                 [-109, -108, -107, -106, -105, -104, -103, -102, -101, -100, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
-                "non-normal", "Shapiro–Wilk", "symmetric");
-            await CheckRecommendationForDifferences([-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 1000], null, "box-plot");
-            await CheckRecommendationForDifferences([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 4, 5, 6, 7, 8], null, "skewness");
+                "non-normal", "Shapiro–Wilk W =", "Evidence against a normal distribution of the differences.");
+            await CheckRecommendationForDifferences([-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 1000], null, "The box-plot check flagged an unusually distant difference.");
+            await CheckRecommendationForDifferences([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 4, 5, 6, 7, 8], null,
+                "The skewness check flagged an uneven shape.", "Wilcoxon signed ranks assumes roughly symmetric differences.");
             await CheckRecommendationForDifferences([3, 3, 3, 3, 3, 3], null, "variation");
             await CheckRecommendationForDifferences(Enumerable.Repeat(3.0, 101).ToArray(), null, "variation");
             await CheckRecommendationForDifferences([1, 2], null);
@@ -751,7 +759,10 @@ internal static partial class Program
             }
             else
             {
-                await CheckPairedRecommendation(pane, n, null, "Wilcoxon signed ranks", "symmetric", "mean difference");
+                await CheckPairedRecommendation(pane, n, null, "The shape checks flagged ");
+                bool symmetryShown = (await WorksheetActionSnapshot(pane)).S("text").Contains("Wilcoxon signed ranks assumes roughly symmetric differences.", StringComparison.Ordinal);
+                Check(symmetryShown == actual.HasSkewSignal,
+                    $"{name}: the condition for Wilcoxon signed ranks is shown only when skew is flagged");
                 Check(name switch
                 {
                     "heavy" => actual.Shape.HasHeavyTails && !actual.HasPotentialOutlier && !actual.HasSkewSignal,
@@ -1040,7 +1051,7 @@ internal static partial class Program
             before = WorksheetAnalysisDataTraffic(trace);
             await WaitForWorksheetAction(pane, "paired-interval");
             await CheckPairedDifferenceCard(pane, 9, expectShapiroWilk: true);
-            await CheckPairedRecommendation(pane, 9, "normal", "Shapiro–Wilk", "limited evidence");
+            await CheckPairedRecommendation(pane, 9, "normal", "Shapiro–Wilk W =", "No evidence against a normal distribution of the differences.");
             var pefr = example.CheckSelectedPairedDifferences();
             // R 4.6.2 shapiro.test() on the nine bundled PEFR Before minus PEFR After values.
             Check(pefr.Count == 9 && pefr.ShapiroWilkW is double w && pefr.ShapiroWilkP is double p
