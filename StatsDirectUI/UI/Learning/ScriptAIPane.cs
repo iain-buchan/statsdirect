@@ -204,9 +204,13 @@ internal sealed partial class ScriptAIPane : IDisposable
         conversationCaption.Visible = !WorksheetMode;
         ShareScript.Text = ReportMode ? "Share this report and its displayed results" : "Share this script and its output";
         UpdateCodeAction();
-        warning.Text = (WorksheetMode ? "Workbook sharing includes the named workbook. " : "Workbook sharing includes every open workbook. ")
-            + "Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.";
-        Acknowledge.Text = "I have checked the documents selected above contain no person identifiers. Remember this confirmation for those documents during this session.";
+        // The worksheet pane shares one named workbook, so its notice and confirmation speak of that workbook alone.
+        warning.Text = WorksheetMode
+            ? "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text."
+            : "Workbook sharing includes every open workbook. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.";
+        Acknowledge.Text = WorksheetMode
+            ? "I confirm this workbook does not contain person identifiable information."
+            : "I have checked the documents selected above contain no person identifiers. Remember this confirmation for those documents during this session.";
         if (!WorksheetMode)
         {
             questionCaption.Text = "Your question (Enter sends; Shift+Enter adds a line)";
@@ -227,7 +231,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     {
         title.Text = WorksheetMode ? "Worksheet AI — " + WorksheetName.Limit(24) : ReportMode ? "Report AI" : "Script AI";
         session.SetTitle(WorksheetMode ? "Worksheet AI — " + WorksheetName : title.Text);
-        ShareWorkbook.Text = WorksheetMode ? ShareWorkbookLabel + " (“" + WorksheetName + "”)" : ShareWorkbookLabel;
+        ShareWorkbook.Text = WorksheetMode ? ShareWorkbookLabel + " (" + WorksheetName + ")" : ShareWorkbookLabel;
     }
 
     private void WorksheetTitleChanged(object sender, EventArgs e) { UpdateScopeTitle(); UpdateControls(); }

@@ -374,9 +374,12 @@ internal static partial class Program
             await Wait(() => service.Tutor.Email == "mock@example.invalid", "the worksheet assistant test is connected to a mock account");
             pane = await OpenWorksheetAssistant(main, service, grid);
             Check(pane.Composer.Text.Length == 0 && pane.ShareWorkbook.Visible && pane.ShareWorkbook.Enabled
-                && pane.ShareWorkbook.Text == $"Share open workbook data (“{grid.Text}”)" && !pane.ShareWorkbook.Checked
+                && pane.ShareWorkbook.Text == $"Share open workbook data ({grid.Text})" && !pane.ShareWorkbook.Checked
                 && pane.Acknowledge.Visible && !pane.Acknowledge.Enabled && !pane.Acknowledge.Checked,
                 "the worksheet pane names its workbook and displays the same sharing and confirmation controls as Script AI");
+            Check(((Label)Field(pane, "warning")).Text == "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text."
+                && pane.Acknowledge.Text == "I confirm this workbook does not contain person identifiable information.",
+                "the worksheet pane gives the short notice and the one-workbook confirmation");
             await pane.Transcript.SettledAsync();
             Check((await pane.Transcript.TextAsync()).Contains(WorksheetOpeningText, StringComparison.Ordinal)
                 && WorksheetAnalysisDataTraffic(trace).Select(line => JsonNode.Parse(line)).All(request => request.S("method") != "turn/start"),
