@@ -242,7 +242,7 @@ namespace StatsDirect.UI
                 DocumentToolbar.Button(WorksheetRPrompt.ExternalTitle, "rPlus", (_, _) => OpenWorksheetR(true)),
                 new ToolStripSeparator(),
                 learnButton, askAiButton,
-                DocumentToolbar.Button("Help", "help", helpToolStripButton_Click, "F1")
+                DocumentToolbar.Button("Help", "help", helpToolStripButton_Click, "F1", labelled: true)
             });
             DocumentToolbar.Configure(toolStrip, () => {
                 var document = ActiveMdiChild as StatsDirectForm;

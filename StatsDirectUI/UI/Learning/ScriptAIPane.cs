@@ -234,7 +234,12 @@ internal sealed partial class ScriptAIPane : IDisposable
     private void UpdateCodeAction() => openCode.Text = RunInCurrentR ? RunCodeLabel : "Open R code";
     private void ScriptLanguageChanged(object sender, EventArgs e) { UpdateCodeAction(); Render(); }
 
-    private async Task RefreshAccountAsync() { try { if (!service.Tutor.Disabled) await service.Tutor.RefreshAccountAsync(); } catch (Exception ex) { if (!disposed) status.Text = ex.Message; } }
+    private async Task RefreshAccountAsync()
+    {
+        if (service.Tutor.Disabled || service.ConnectingTutor) return;
+        try { await service.Tutor.RefreshAccountAsync(); }
+        catch (Exception ex) { if (!disposed) status.Text = ex.Message; }
+    }
     internal void RefreshWorkbooks()
     {
         if (disposed || chat == null) return;
@@ -302,11 +307,14 @@ internal sealed partial class ScriptAIPane : IDisposable
         bool busy = pending != null, disabled = securityLevel == AISecurityLevel.AIRestricted, sharingRestricted = securityLevel != AISecurityLevel.Unrestricted;
         var documents = SharedDocuments;
         bool share = !sharingRestricted && documents.Length > 0;
-        Send.Enabled = !busy && !disabled && (!share || service.Sharing.Accepts(documents.Select(d => d.Id())));
-        Send.Text = !disabled && service.Tutor.Email == null ? "Use my ChatGPT" : "Send"; stop.Enabled = busy;
+        bool connecting = !disabled && service.ConnectingTutor;
+        Send.Enabled = !busy && !disabled && !connecting && (!share || service.Sharing.Accepts(documents.Select(d => d.Id())));
+        Send.Text = connecting ? "Connecting…" : !disabled && service.Tutor.Email == null ? "Use my ChatGPT" : "Send";
+        stop.Enabled = busy;
         replyActivity.Visible = busy;
-        connection.Text = disabled ? ChatGPTTutor.RestrictedLabel : service.Tutor.Email != null ? "ChatGPT connection…" : service.Tutor.LoginUrl != null ? "Finish ChatGPT sign-in…" : "Use my ChatGPT";
-        connection.Enabled = !busy && !disabled;
+        connection.Text = disabled ? ChatGPTTutor.RestrictedLabel : connecting ? "Connecting to ChatGPT…"
+            : service.Tutor.Email != null ? "ChatGPT connection…" : service.Tutor.LoginUrl != null ? "Finish ChatGPT sign-in…" : "Use my ChatGPT";
+        connection.Enabled = !busy && !disabled && !connecting;
         ShareWorkbook.Enabled = !busy && !sharingRestricted;
         Acknowledge.Enabled = !busy && share;
         ShareScript.Enabled = !WorksheetMode && ShareWorkbook.Enabled;
@@ -341,7 +349,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     }
     internal async Task SendAsync(string choiceAnswer = null, bool isClarificationReply = false)
     {
-        if (pending != null || chat == null || script?.IsDisposed != false) return;
+        if (pending != null || service.ConnectingTutor || chat == null || script?.IsDisposed != false) return;
         if (service.Tutor.Disabled) { status.Text = ChatGPTTutor.PolicyMessage; UpdateControls(); return; }
         var origin = script;
         var current = chat;

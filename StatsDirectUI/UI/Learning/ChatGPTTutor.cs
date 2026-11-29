@@ -119,6 +119,8 @@ internal sealed class ChatGPTTutor : IDisposable
     internal string Email { get; private set; }
     internal string Plan { get; private set; }
     internal Uri LoginUrl { get; private set; }
+    internal bool CheckingAccount => accountChecks != 0;
+    private int accountChecks;
     private string loginId;
     private readonly string executable, storage, resources;
     private readonly string[] prefixArguments;
@@ -390,20 +392,30 @@ internal sealed class ChatGPTTutor : IDisposable
         CheckPolicy();
         // Merely opening lessons or the AI pane must not initiate a download.
         if (Runtime != null && !Runtime.IsInstalled) { Status = "Choose Use my ChatGPT to set up the connection"; Changed?.Invoke(); return; }
-        await EnsureStartedAsync(); var result = await RequestAsync("account/read", new JsonObject { ["refreshToken"] = false });
-        CheckPolicy();
-        var account = result["account"];
-        string email = account.S("type") == "chatgpt" ? account.S("email") : null;
-        if (email != null && runtimeWorkspaceId != null &&
-            !string.Equals(result["workspaceRouting"].S("chatgptAccountId"), runtimeWorkspaceId, StringComparison.OrdinalIgnoreCase))
+        bool startingConnection = ++accountChecks == 1 && Email == null;
+        try
         {
-            Email = Plan = null;
-            Status = WorkspaceSignInMessage; Changed?.Invoke();
-            throw new InvalidOperationException(WorkspaceSignInMessage);
+            if (startingConnection) Changed?.Invoke();
+            await EnsureStartedAsync();
+            var result = await RequestAsync("account/read", new JsonObject { ["refreshToken"] = false });
+            CheckPolicy();
+            var account = result["account"];
+            string email = account.S("type") == "chatgpt" ? account.S("email") : null;
+            if (email != null && runtimeWorkspaceId != null &&
+                !string.Equals(result["workspaceRouting"].S("chatgptAccountId"), runtimeWorkspaceId, StringComparison.OrdinalIgnoreCase))
+            {
+                Email = Plan = null;
+                Status = WorkspaceSignInMessage;
+                throw new InvalidOperationException(WorkspaceSignInMessage);
+            }
+            Email = email; Plan = account.S("planType");
+            Status = Email != null ? "Connected to ChatGPT" : loginId != null ? "Finish sign-in in your browser" : runtimeWorkspaceId == null ? "Not connected" : WorkspaceSignInMessage;
         }
-        Email = email; Plan = account.S("planType");
-        Status = Email != null ? "Connected to ChatGPT" : loginId != null ? "Finish sign-in in your browser" : runtimeWorkspaceId == null ? "Not connected" : WorkspaceSignInMessage;
-        Changed?.Invoke();
+        finally
+        {
+            accountChecks--;
+            Changed?.Invoke();
+        }
     }
     private async Task RefreshQuietlyAsync() { try { await RefreshAccountAsync(); } catch (Exception ex) { Status = ex.Message; Changed?.Invoke(); } }
     internal static bool IsLoginUrl(string text) => Uri.TryCreate(text, UriKind.Absolute, out var url) && url.Scheme == "https" && url.UserInfo.Length == 0 && url.IsDefaultPort && new[] { "auth.openai.com", "auth0.openai.com", "chatgpt.com" }.Contains(url.Host);
