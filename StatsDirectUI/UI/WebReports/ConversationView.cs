@@ -193,7 +193,8 @@ internal sealed class ConversationView : UserControl
                 "compare" => choice is "guide" or "browse",
                 "choose" => choice is "paired" or "independent",
                 "paired-interval" or "independent-interval" => choice is "large" or "normal" or "non-normal" or "back"
-                    || (choice == "check" && active["canCheck"]?.GetValue<bool>() == true),
+                    || (choice == "check" && active["canCheck"]?.GetValue<bool>() == true)
+                    || (choice == "paired" && MessageText(active, "pairingQuestion").Length > 0),
                 "clarify" => active["options"] is JsonArray options
                     && options.OfType<JsonObject>().Any(option => MessageText(option, "id") == choice),
                 "confirm" => choice == "continue"

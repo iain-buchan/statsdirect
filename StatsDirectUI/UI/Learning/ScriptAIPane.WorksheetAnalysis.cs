@@ -73,9 +73,23 @@ internal sealed partial class ScriptAIPane
         /// </summary>
         internal bool? ShownLargeSample => LargeSample ?? ColumnsLarge;
 
-        internal IntervalDecision ReadSelection(frmSpreadsheetGear grid, bool confirmSeparateSamples = false) => Paired
-            ? this with { Pairs = grid.CheckSelectedPairedDifferences() }
-            : this with { Columns = grid.CheckSelectedIndependentSamples(), SeparateSamples = confirmSeparateSamples };
+        /// <summary>
+        /// Two columns of the same size may be paired measurements on the same people or units. Before the user has confirmed
+        /// them as separate samples, the independent card asks which they are, ahead of the distribution question.
+        /// </summary>
+        internal string PairingQuestion => !Paired && !SeparateSamples && Columns is { } columns
+            && columns.First.Count == columns.Second.Count && columns.First.Count > 0
+            ? $"Both columns hold {columns.First.Count} observation{(columns.First.Count == 1 ? "" : "s")}. Are you sure these are independent groups and not paired measurements on the same people or units?"
+            : null;
+
+        internal IntervalDecision ReadSelection(frmSpreadsheetGear grid, bool confirmSeparateSamples = false)
+        {
+            if (Paired) return this with { Pairs = grid.CheckSelectedPairedDifferences() };
+            var read = grid.CheckSelectedIndependentSamples();
+            // The user chose independent groups, so two selected columns are the two samples. Columns of the same size could be
+            // paired measurements: those wait for the answer to the pairing question, once.
+            return this with { Columns = read, SeparateSamples = confirmSeparateSamples || SeparateSamples || read.First.Count != read.Second.Count };
+        }
 
         internal string Method(string branch) => (Paired, branch) switch
         {
@@ -100,16 +114,17 @@ internal sealed partial class ScriptAIPane
             ? large
                 ? "The local check found more than 100 complete pairs. Choose the large-sample route for the mean difference or the non-normal route for Wilcoxon signed ranks."
                 : "The local check found at most 100 complete pairs. Choose the branch for the distribution of the differences."
-            : (large
+            : large
                 ? "The local check found more than 100 observations in each sample. Review their distributions before choosing a method."
-                : "The local check found at most 100 observations in at least one sample. Choose the branch for the distributions within groups.")
-              // The counts are tentative until the user confirms the columns, so say how to proceed if they are not the samples.
-              + (SeparateSamples ? "" : " If the selected columns do not hold the two samples, select the columns that do.");
+                : "The local check found at most 100 observations in at least one sample. Choose the branch for the distributions within groups.";
 
         internal void AddDetails(JsonObject card)
         {
             card["sizeKnown"] = LargeSample.HasValue;
             card["canCheck"] = CanCheck;
+            // The page offers only the branches that fit the counts shown, and asks about pairing first when that applies.
+            card["largeSample"] = ShownLargeSample is bool shown ? JsonValue.Create(shown) : null;
+            card["pairingQuestion"] = PairingQuestion;
             if (Pairs is { } pairs)
             {
                 string summary = pairs.Count == 1 ? "Local check found 1 complete pair" : $"Local check found {pairs.Count} complete pairs";
@@ -124,16 +139,36 @@ internal sealed partial class ScriptAIPane
                         lines.Add($"Skewness {skewness:G3} · Excess kurtosis {kurtosis:G3}");
                 }
                 card["diagnostics"] = lines;
+                card["plotAdvice"] = "These checks are only a guide. Look at a plot of the within-pair differences as well, for example a histogram or a normal plot from the Graphics menu, and check for skew and outlying values before you choose.";
             }
             else if (Columns is { } columns)
             {
                 var lines = new JsonArray();
-                if (!SeparateSamples)
-                    lines.Add("Selected columns, if they hold the two samples separately:");
                 lines.Add($"Column 1: n = {columns.First.Count}" + NormalityText(columns.First.ShapiroWilkW, columns.First.ShapiroWilkP));
                 lines.Add($"Column 2: n = {columns.Second.Count}" + NormalityText(columns.Second.ShapiroWilkW, columns.Second.ShapiroWilkP));
                 card["diagnostics"] = lines;
+                card["normality"] = NormalityInference(columns.First.ShapiroWilkP, columns.Second.ShapiroWilkP);
+                card["plotAdvice"] = "Shapiro–Wilk is only a guide, and with few observations it can miss a real departure from normality. Look at a plot of each group as well, for example a histogram, a box and whisker plot or a normal plot from the Graphics menu, and check for skew and outlying values before you choose.";
             }
+        }
+
+        /// <summary>What the two Shapiro–Wilk results say about normality within each group, in plain words; null without a result.</summary>
+        internal static string NormalityInference(double? firstP, double? secondP)
+        {
+            const double level = 0.05;
+            bool? first = firstP is double p1 ? p1 < level : null, second = secondP is double p2 ? p2 < level : null;
+            return (first, second) switch
+            {
+                (null, null) => null,
+                (true, true) => "Shapiro–Wilk gives evidence that neither column is normally distributed (P below 0.05 for both).",
+                (true, false) => "Shapiro–Wilk gives evidence that column 1 is not normally distributed (P below 0.05), and no evidence against normality for column 2.",
+                (false, true) => "Shapiro–Wilk gives evidence that column 2 is not normally distributed (P below 0.05), and no evidence against normality for column 1.",
+                (false, false) => "Shapiro–Wilk gives no evidence against a normal distribution in either column (P at or above 0.05 for both). That does not prove the data are normal.",
+                (true, null) => "Shapiro–Wilk gives evidence that column 1 is not normally distributed (P below 0.05). There is no result for column 2.",
+                (false, null) => "Shapiro–Wilk gives no evidence against a normal distribution for column 1 (P at or above 0.05). There is no result for column 2.",
+                (null, true) => "Shapiro–Wilk gives evidence that column 2 is not normally distributed (P below 0.05). There is no result for column 1.",
+                (null, false) => "Shapiro–Wilk gives no evidence against a normal distribution for column 2 (P at or above 0.05). There is no result for column 1."
+            };
         }
 
         internal static (string Branch, string Reason) SuggestPairedBranch(PairedDifferenceDiagnostics pairs)
@@ -397,6 +432,11 @@ internal sealed partial class ScriptAIPane
                 case ("paired-interval" or "independent-interval", "large" or "normal" or "non-normal"):
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
                     var decision = action.Interval;
+                    if (decision.PairingQuestion != null)
+                    {
+                        ShowIntervalFeedback(action, "First say whether the two columns are independent groups or paired measurements.");
+                        return;
+                    }
                     if (decision.ShownLargeSample is bool large && large != (choice == "large") && choice != "non-normal")
                     {
                         ShowIntervalFeedback(action, decision.Conflict(large));
@@ -404,6 +444,13 @@ internal sealed partial class ScriptAIPane
                     }
                     worksheetAction = ConfirmWorksheetAnalysis(action.Source,
                         FindWorksheetCommand(main, decision.Method(choice)), decision, choice);
+                    break;
+                case ("independent-interval", "paired") when action.Interval.PairingQuestion != null:
+                    grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
+                    var pairedInstead = new IntervalDecision(true);
+                    if (chat != null) chat.Goal = "within";
+                    worksheetAction = WithCurrentWorksheetSelection(
+                        new WorksheetAction(pairedInstead.Kind, action.Source, Interval: pairedInstead), newCard: true);
                     break;
                 case ("paired-interval" or "independent-interval", "back"):
                     worksheetAction = new WorksheetAction("choose", action.Source);

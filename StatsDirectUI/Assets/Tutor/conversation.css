@@ -43,6 +43,7 @@ body { font: 10pt Arial, "Segoe UI", sans-serif; line-height: 1.45; }
 .worksheet-analysis dd { margin: 0; overflow-wrap: anywhere; }
 .worksheet-analysis .worksheet-analysis-effect { color: #4a5a62; margin: 0 0 8px; }
 .worksheet-analysis .worksheet-analysis-feedback { color: #823d12; font-weight: 600; }
+.worksheet-analysis .worksheet-analysis-pairing { font-weight: 600; }
 .worksheet-analysis-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .worksheet-analysis-actions.worksheet-analysis-explained { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .worksheet-analysis-explained button { justify-self: start; text-align: left; white-space: normal; }

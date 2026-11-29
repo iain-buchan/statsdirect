@@ -92,14 +92,16 @@ internal static partial class Program
             await ClickWorksheetAction(pane, "paired");
             var pairedChoices = await WaitForWorksheetAction(pane, "paired-interval");
             Check(pairedChoices.A("choices").Select(item => item.GetValue<string>()).ToHashSet()
-                    .SetEquals(["large", "normal", "non-normal", "back"]),
-                "matched measurements ask about sample size and the distribution of differences before offering a method");
+                    .SetEquals(["normal", "non-normal", "back"]),
+                "five matched measurements ask about the distribution of differences, and do not offer the large-sample branch");
             Check(pairedChoices.S("text").Contains("5 complete pairs", StringComparison.OrdinalIgnoreCase)
                 && !pairedChoices.S("text").Contains("How many complete pairs", StringComparison.OrdinalIgnoreCase)
                 && !pairedChoices.S("text").Contains("How are the within-pair differences distributed?", StringComparison.OrdinalIgnoreCase),
                 "a clear paired selection supplies its complete-pair count and replaces the generic distribution question");
             await CheckPairedDifferenceCard(pane, 5, expectShapiroWilk: true);
             await CheckPairedRecommendation(pane, 5, "normal", "Shapiro–Wilk", "limited evidence");
+            Check((await WorksheetActionSnapshot(pane)).S("text").Contains("Look at a plot of the within-pair differences as well, for example a histogram or a normal plot from the Graphics menu", StringComparison.Ordinal),
+                "the paired card tells the user to look at a plot of the differences as well");
             var diagnostics = grid.CheckSelectedPairedDifferences();
             // R 4.6.2: shapiro.test(c(11,14,17,22,23) - c(10,11,15,20,19)).
             Check(diagnostics.Count == 5 && diagnostics.ShapiroWilkW is double w && diagnostics.ShapiroWilkP is double p
@@ -112,7 +114,8 @@ internal static partial class Program
                 && new PairedDifferenceDiagnostics(2, null, null, true, false, false).ShapiroWilkUnavailable.Contains("at least three", StringComparison.Ordinal)
                 && new PairedDifferenceDiagnostics(5, null, null, false, false, false).ShapiroWilkUnavailable.Contains("some variation", StringComparison.Ordinal),
                 "a failed Shapiro–Wilk calculation is told apart from too few differences or none that vary");
-            await ClickWorksheetAction(pane, "large");
+            // The large-sample branch is not offered for five pairs; a click that still arrives is refused with the reason.
+            await PostWorksheetAction(pane, (await WorksheetActionSnapshot(pane)).S("token"), "large");
             await WaitForWorksheetEvidence(pane, "paired-interval", "at most 100 complete pairs");
             await ClickWorksheetAction(pane, "normal");
             var local = await CheckWorksheetConfirmation(pane, "Paired Student t test", PairedSelection, "A new report");
@@ -127,7 +130,33 @@ internal static partial class Program
             await ClickWorksheetAction(pane, "back");
             await WaitForWorksheetAction(pane, "choose");
             await ClickWorksheetAction(pane, "independent");
-            await WaitForWorksheetAction(pane, "independent-interval");
+            // Two columns of the same size: the card asks about pairing before it offers a distribution.
+            var sameSize = await WaitForWorksheetAction(pane, "independent-interval", ["check", "paired"]);
+            Check(sameSize.S("text").Contains("Both columns hold 5 observations. Are you sure these are independent groups and not paired measurements on the same people or units?", StringComparison.Ordinal)
+                && sameSize.S("text").Contains("Yes, independent groups", StringComparison.Ordinal)
+                && sameSize.S("text").Contains("No, they are paired", StringComparison.Ordinal)
+                && !sameSize.S("text").Contains("Large samples", StringComparison.Ordinal),
+                "two columns of the same size make the independent card ask whether they are independent or paired, with no branch offered yet");
+            await PostWorksheetAction(pane, sameSize.S("token"), "normal");
+            await WaitForWorksheetEvidence(pane, "independent-interval", "First say whether the two columns are independent groups or paired measurements.");
+            await ClickWorksheetAction(pane, "paired");
+            await WaitForWorksheetEvidence(pane, "paired-interval", "5 complete pairs");
+            await ClickWorksheetAction(pane, "back");
+            await WaitForWorksheetAction(pane, "choose");
+            await ClickWorksheetAction(pane, "independent");
+            await WaitForWorksheetAction(pane, "independent-interval", ["check", "paired"]);
+            await ClickWorksheetAction(pane, "check");
+            var confirmedGroups = await WaitForWorksheetAction(pane, "independent-interval", ["normal", "non-normal", "back"]);
+            Check(confirmedGroups.S("text").Contains("Shapiro–Wilk gives no evidence against a normal distribution in either column", StringComparison.Ordinal)
+                && confirmedGroups.S("text").Contains("That does not prove the data are normal.", StringComparison.Ordinal)
+                && confirmedGroups.S("text").Contains("Look at a plot of each group as well, for example a histogram, a box and whisker plot or a normal plot from the Graphics menu", StringComparison.Ordinal),
+                "the independent card says what the two Shapiro–Wilk results mean and tells the user to look at plots as well");
+            Check(ScriptAIPaneNormalityInference(0.01, 0.5).Contains("column 1 is not normally distributed", StringComparison.Ordinal)
+                && ScriptAIPaneNormalityInference(0.5, 0.01).Contains("column 2 is not normally distributed", StringComparison.Ordinal)
+                && ScriptAIPaneNormalityInference(0.01, 0.02).Contains("neither column is normally distributed", StringComparison.Ordinal)
+                && ScriptAIPaneNormalityInference(0.2, null).Contains("There is no result for column 2.", StringComparison.Ordinal)
+                && ScriptAIPaneNormalityInference(null, null) == null,
+                "each combination of the two Shapiro–Wilk results has its own plain statement");
             await ClickWorksheetAction(pane, "normal");
             await CheckWorksheetConfirmation(pane, "Unpaired Student t test", PairedSelection, "A new report");
             Check(!main.InOperation && !main.MdiChildren.OfType<frmReportWebView>().Any()
@@ -247,7 +276,9 @@ internal static partial class Program
             await WaitForWorksheetAction(pane, "choose");
             beforeApproval = WorksheetAnalysisDataTraffic(trace);
             await ClickWorksheetAction(pane, "independent");
-            await WaitForWorksheetAction(pane, "independent-interval");
+            await WaitForWorksheetAction(pane, "independent-interval", ["check", "paired"]);
+            await ClickWorksheetAction(pane, "check");
+            await WaitForWorksheetAction(pane, "independent-interval", ["normal", "non-normal", "back"]);
             await ClickWorksheetAction(pane, "normal");
             await CheckWorksheetConfirmation(pane, "Unpaired Student t test", PairedSelection, chosen.Text);
             await ContinueWorksheetAnalysis(main, pane, "Unpaired Student t test", () => CheckWorksheetUnpairedResult(chosen, 2));
@@ -366,6 +397,12 @@ internal static partial class Program
         bool Matches(JsonNode card) => card.S("kind") == kind
             && evidence.All(text => card.S("text").Contains(text, StringComparison.Ordinal));
     }
+
+    // IntervalDecision is a private nested type of the pane: its static statement is reached by reflection.
+    private static string ScriptAIPaneNormalityInference(double? first, double? second) =>
+        (string)typeof(ScriptAIPane).GetNestedType("IntervalDecision", System.Reflection.BindingFlags.NonPublic)!
+            .GetMethod("NormalityInference", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .Invoke(null, [first, second]);
 
     private static async Task CheckPairedDifferenceCard(ScriptAIPane pane, int n, bool expectShapiroWilk)
     {
@@ -518,7 +555,9 @@ internal static partial class Program
                 && largeCard.S("text").Contains("Non-normal differences", StringComparison.Ordinal),
                 "the non-normal button has no small-sample qualifier at the 101-pair boundary");
             CheckPairedShapeOracle(grid.CheckSelectedPairedDifferences(), oracle["boundary101"], "101-pair boundary");
-            await ClickWorksheetAction(pane, "normal");
+            Check(largeCard.A("choices").Select(choice => choice.GetValue<string>()).SequenceEqual(["large", "non-normal", "back"]),
+                "above 100 pairs the card offers the large-sample and non-normal branches, and not the small or medium one");
+            await PostWorksheetAction(pane, largeCard.S("token"), "normal");
             await WaitForWorksheetEvidence(pane, "paired-interval", "more than 100 complete pairs", "large-sample", "non-normal");
             await ClickWorksheetAction(pane, "non-normal");
             await CheckWorksheetConfirmation(pane, "Wilcoxon signed ranks test", largeSelection, "A new report");
@@ -837,25 +876,14 @@ internal static partial class Program
 
         async Task CheckIndependentCounts(int n1, int n2, bool expectShapiroWilk)
         {
-            string previousToken = (await WorksheetActionSnapshot(pane)).S("token");
-            await ClickWorksheetAction(pane, "check");
             string first = $"Column 1: n = {n1}", second = $"Column 2: n = {n2}";
-            JsonNode checkedCard = null;
-            for (int i = 0; i < 100; i++)
-            {
-                checkedCard = await WorksheetActionSnapshot(pane);
-                if (Confirmed(checkedCard)) break;
-                await Task.Delay(50);
-            }
-            string current = checkedCard.S("text");
+            var counted = await WaitForWorksheetEvidence(pane, "independent-interval", first, second);
+            string current = counted.S("text");
             bool hasShapiroWilk = current.Contains("W =", StringComparison.Ordinal) && current.Contains("P =", StringComparison.Ordinal);
-            Check(Confirmed(checkedCard) && hasShapiroWilk == expectShapiroWilk
-                && !current.Contains("Selected columns, if they hold the two samples separately:", StringComparison.Ordinal),
-                $"confirming the two sample columns displays counts {n1} and {n2} and removes the check button");
-
-            bool Confirmed(JsonNode card) => card.S("kind") == "independent-interval" && card.S("token") != previousToken
-                && card.S("text").Contains(first, StringComparison.Ordinal) && card.S("text").Contains(second, StringComparison.Ordinal)
-                && !card.A("choices").Any(choice => choice.GetValue<string>() == "check");
+            Check(hasShapiroWilk == expectShapiroWilk && !counted.A("choices").Any(choice => choice.GetValue<string>() == "check")
+                && !current.Contains("Use these as separate samples", StringComparison.Ordinal)
+                && !current.Contains("if they hold the two samples", StringComparison.Ordinal),
+                $"two selected columns of {n1} and {n2} are taken as the two samples, with no confirmation step");
         }
 
         try
@@ -877,20 +905,21 @@ internal static partial class Program
             await CheckWorksheetSelectionLabel(pane, "Selection: Fictional data!" + smallSelection);
             var smallCard = await WaitForWorksheetEvidence(pane, "independent-interval", "Column 1: n = 7", "Column 2: n = 4");
             Check(smallCard.A("choices").Select(value => value.GetValue<string>()).ToHashSet()
-                .SetEquals(["large", "normal", "non-normal", "check", "back"]),
-                "the independent numeric route offers sample-size and distribution choices");
-            Check(smallCard.S("text").Contains("Selected columns, if they hold the two samples separately:", StringComparison.Ordinal)
-                && smallCard.S("text").Contains("Use these as separate samples", StringComparison.Ordinal)
+                .SetEquals(["normal", "non-normal", "back"]),
+                "for columns of 7 and 4 the independent card offers the Help's two small-to-medium choices, and neither the large-sample one nor a confirmation step");
+            Check(smallCard.S("text").Contains("Select one:", StringComparison.Ordinal)
+                && smallCard.S("text").Contains("Small to medium sample from a normal distribution", StringComparison.Ordinal)
+                && smallCard.S("text").Contains("Small to medium sample from a non-normal distribution", StringComparison.Ordinal)
+                && !smallCard.S("text").Contains("Large sample (n > 100)", StringComparison.Ordinal)
+                && !smallCard.S("text").Contains("Use these as separate samples", StringComparison.Ordinal)
                 && smallCard.S("text").Contains("Column 1: n = 7", StringComparison.Ordinal)
                 && before.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
-                "selecting the two columns during the question updates local counts without sending an AI turn");
-            // Before the columns are confirmed as the two samples, a branch that contradicts the counts shown is refused.
+                "selecting the two columns during the question shows their counts and the Help's choices in its words, without sending an AI turn");
+            // A large-sample click that still arrives for 7 and 4 is refused with the reason.
             await PostWorksheetAction(pane, smallCard.S("token"), "large");
-            var tentative = await WaitForWorksheetEvidence(pane, "independent-interval",
-                "at most 100 observations in at least one sample", "do not hold the two samples");
-            Check(tentative.A("choices").Any(choice => choice.GetValue<string>() == "check")
-                && before.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
-                "Large samples is refused for tentative counts of 7 and 4, the local check stays on offer, and nothing is sent");
+            await WaitForWorksheetEvidence(pane, "independent-interval", "at most 100 observations in at least one sample");
+            Check(before.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
+                "a large-sample choice is refused for counts of 7 and 4, and nothing is sent");
             await CheckIndependentCounts(7, 4, expectShapiroWilk: true);
             var diagnostics = ((frmSpreadsheetGear)main.ActiveMdiChild).CheckSelectedIndependentSamples();
             // R 4.6.2: shapiro.test(2:8) and shapiro.test(c(1, 3, 5, 7)).
