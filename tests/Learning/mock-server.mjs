@@ -163,7 +163,10 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
      const clarificationSteps=new Map([
        [clarificationStart,'goal'],
        ['I want to assess agreement between measurements.','scale'],
-       ['My outcome is an ordered score or category.','design'],
+       ['My investigation is a comparison of two independent groups.','scale'],
+       ['My investigation is a comparison of response of a group under different conditions.','scale'],
+       ['My outcome is measured on an interval or ratio scale.','design'],
+       ['My outcome is measured on an ordinal scale.','design'],
        ['The measurements are matched on the same people or units.',null]
      ]);
      const worksheetClarification=clarificationSteps.has(question) && request.conversation.some(message=>

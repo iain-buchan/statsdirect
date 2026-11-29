@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-11-29T10:13:46.5276923+00:00",
-  "sourceSha256": "57af21a2be9b1ff5a4847673b2627d84903581f7c83452109456e2f9aee6e78b",
+  "publishedAtUtc": "2026-11-29T10:59:02.6878944+00:00",
+  "sourceSha256": "55148d67c3b3edad32d0c5b1366b36571180e069ae841720a69ce94943e4c70d",
   "entryPage": "index.html",
   "topicCount": 405,
   "searchDocumentCount": 404,
@@ -2306,13 +2306,13 @@
     },
     {
       "path": "basics/worksheet_ai.htm",
-      "bytes": 17757,
-      "sha256": "d44ae590d003df253ad5edad6f21b0ae9fd0a511695a89be1256c7416b3b2b1b"
+      "bytes": 18383,
+      "sha256": "ab1d3b84fe09d45d406adc961327d6677e146f40baf6b5ef0d29b1f9d68a39fe"
     },
     {
       "path": "build-info.json",
-      "bytes": 219,
-      "sha256": "ff950e3b6deb98c7ee8067f1b5a0417b0b3af5622bcb295077d74f8d80a573cb"
+      "bytes": 220,
+      "sha256": "84fecc35cd8f51503c8debe0e3681d5c56957735dc0d5d223b69d5ca1563e02b"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -5507,7 +5507,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "3f6189db366fbf512f9750f0ed31aca348cf59da20386f9c131010d98fe85927"
+      "sha256": "64a19c2cb848706e2bbe81634e73cc22c229b4deae29d60f14eab334966cb30c"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6086,8 +6086,8 @@
     },
     {
       "path": "search-index.js",
-      "bytes": 886296,
-      "sha256": "e89f8051dddec33dcd6761d96038fa1f145318a95ef88b1fb5037a45af5e0af5"
+      "bytes": 886394,
+      "sha256": "117b055885efb5c35af4c7b648698a5cb4e8c0693711845e0fb115b037cc40d8"
     },
     {
       "path": "survival_analysis/abridged_life_table.htm",
@@ -6425,5 +6425,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "7ddb7ff6dece909096336c1ed14859cc6f98e25eaf6aa5faf52b9e4d8ec285a5"
+  "publicationSnapshotSha256": "7722d63c2ba503c8892b988456f933ca4aeb005548fe2399b67ef334b6569866"
 }
