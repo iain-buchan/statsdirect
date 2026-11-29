@@ -56,7 +56,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     private string partial = "";
     internal bool IsOpen => session.IsVisible;
     private sealed class Conversation
-    { internal JsonArray Messages = new(); internal string Draft = ""; internal bool ShareScript, ShareWorkbook, WorksheetHistoryShared; }
+    { internal JsonArray Messages = new(); internal string Draft = ""; internal bool ShareScript, ShareWorkbook, WorksheetHistoryShared, ExampleShared; }
     internal frmSpreadsheetGear[] SharedWorkbooks => ShareWorkbook.Checked && !service.Tutor.DataSharingDisabled
         ? service.Documents.OfType<frmSpreadsheetGear>().Where(g => (!WorksheetMode || g == script) && !g.IsDisposed && !g.Disposing && g.MdiParent != null).ToArray()
         : Array.Empty<frmSpreadsheetGear>();
@@ -118,6 +118,8 @@ internal sealed partial class ScriptAIPane : IDisposable
                 return;
             }
             if (Acknowledge.Checked) {
+                // The user's own confirmation replaces the automatic one of an unchanged example workbook.
+                if (chat != null) chat.ExampleShared = false;
                 service.Sharing.Approve(documents.Select(d => d.Id()));
                 if (!WorksheetMode) sharing.Visible = false;
                 if (status.Text == "Review the selected content and confirm sharing for this session." || status.Text == "The open workbooks changed. Review their data and confirm sharing again.") status.Text = "";
@@ -191,9 +193,22 @@ internal sealed partial class ScriptAIPane : IDisposable
                 grid.WorkbookSelectionChanged += WorkbookSelectionChanged;
             }
             if (script is frmScript rScript) rScript.ScriptLanguageChanged += ScriptLanguageChanged;
-            if (!conversations.TryGetValue(document.Id(), out chat))
+            bool newConversation = !conversations.TryGetValue(document.Id(), out chat);
+            if (newConversation)
                 conversations[document.Id()] = chat = new Conversation { ShareScript = !WorksheetMode && service.ShareAIDocument, ShareWorkbook = !WorksheetMode && service.ShareAIWorkbook };
+            // The example workbook as distributed holds the published example data only, so its conversation starts with
+            // sharing on and confirmed. A change to the workbook withdraws that (ReviewExampleSharing).
+            bool exampleShared = newConversation && WorksheetMode && !service.Tutor.DataSharingDisabled
+                && script is frmSpreadsheetGear { IsDistributedExample: true };
+            if (exampleShared)
+            {
+                service.Sharing.Approve([document.Id()]);
+                chat.ShareWorkbook = chat.ExampleShared = true;
+            }
+            bool exampleChanged = ReviewExampleSharing(announce: false);
             if (WorksheetMode && !service.Sharing.Accepts([document.Id()])) chat.ShareWorkbook = false;
+            if (exampleShared) status.Text = ExampleSharedNotice;
+            else if (exampleChanged) status.Text = ExampleChangedNotice;
             refreshing = true; Composer.Text = chat.Draft; ShareScript.Checked = chat.ShareScript; ShareWorkbook.Checked = chat.ShareWorkbook; refreshing = false;
             if (!WorksheetMode) { service.ShareAIDocument = ShareScript.Checked; service.ShareAIWorkbook = ShareWorkbook.Checked; }
             sharing.Visible = !WorksheetMode; partial = "";
@@ -266,6 +281,38 @@ internal sealed partial class ScriptAIPane : IDisposable
         SyncAcceptance();
         sharing.Visible = !WorksheetMode;
         UpdateControls();
+    }
+
+    private const string ExampleSharedNotice = "The example workbook is shared, because it holds example data only.";
+    private const string ExampleChangedNotice = "The example workbook has changed, so its sharing is off. Check its data and confirm sharing again.";
+
+    /// <summary>
+    /// Ends the automatic sharing of an example workbook that is no longer as distributed, or is closed. Sharing it again
+    /// then takes the user's own confirmation, as for any workbook. Returns whether the current conversation's sharing ended.
+    /// </summary>
+    private bool ReviewExampleSharing(bool announce = true)
+    {
+        bool currentEnded = false;
+        foreach (var (id, conversation) in conversations)
+        {
+            if (!conversation.ExampleShared) continue;
+            var grid = service.Documents.OfType<frmSpreadsheetGear>().FirstOrDefault(g => !g.IsDisposed && g.Id() == id);
+            if (grid is { IsDistributedExample: true }) continue;
+            conversation.ExampleShared = false;
+            conversation.ShareWorkbook = false;
+            service.Sharing.Withdraw(id);
+            if (!ReferenceEquals(chat, conversation) || !WorksheetMode) continue;
+            currentEnded = true;
+            if (!announce) continue;
+            Stop();
+            ClearWorksheetAnalysis();
+            TurnOffWorksheetSharing();
+            SyncAcceptance();
+            status.Text = ExampleChangedNotice;
+            Render();
+            UpdateControls();
+        }
+        return currentEnded;
     }
 
     private void TurnOffWorksheetSharing()
@@ -373,6 +420,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (isClarificationReply && service.Tutor.DataSharingDisabled) { UpdateControls(); return; }
         if (WorksheetMode && RefreshWorksheetContents()) Render();
         string question = choiceAnswer ?? Composer.Text.Trim(); if (question.Length == 0) { status.Text = "Enter a question."; return; }
+        if (ReviewExampleSharing()) return;
         RefreshWorkbooks(); SyncAcceptance();
         bool guidanceOnly = service.Tutor.DataSharingDisabled;
         bool worksheetMode = WorksheetMode;

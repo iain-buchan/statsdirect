@@ -30,7 +30,7 @@ internal static class WorksheetAIHelp
         ["title"] = "Statistical Method Selection",
         ["url"] = "https://www.statsdirect.com/help/methods/method_selection.htm",
         ["text"] = """
-            Start with the goal: compare independent groups, compare paired measurements, or examine an association on the same people or units. Establish the measurement scale and study design. When size, distribution or other conditions affect the choice, use what the user supplied and what the approved selection clearly establishes. Ask for the remaining details only.
+            Start with the goal: compare independent groups, compare differences within a group, compare proportions, or assess an association or agreement on the same people or units. Then establish the measurement scale, and the study design where the goal leaves it open. When size, distribution or other conditions affect the choice, use what the user supplied and what the approved selection clearly establishes. Ask for the remaining details only.
             """,
     };
 
