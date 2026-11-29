@@ -40,6 +40,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     private readonly Label conversationCaption = new() { Name = "conversationCaption", AutoSize = true, Text = "Conversation", Dock = DockStyle.Fill };
     private readonly FlowLayoutPanel replyCodeActions = new() { Name = "replyRCodeActions", AutoSize = true, Dock = DockStyle.Fill };
     private readonly Button openCode = new() { AutoSize = true };
+    private readonly Button copyCode = new() { AutoSize = true, Text = "Copy R code" };
     private readonly Label warning = new() { AutoSize = true };
     private readonly Label questionCaption = new() { AutoSize = true, Dock = DockStyle.Fill };
     private readonly Label worksheetSelection = new() { Name = "worksheetSelection", AutoSize = true, Dock = DockStyle.Fill, ForeColor = SystemColors.GrayText };
@@ -56,7 +57,14 @@ internal sealed partial class ScriptAIPane : IDisposable
     private string partial = "";
     internal bool IsOpen => session.IsVisible;
     private sealed class Conversation
-    { internal JsonArray Messages = new(); internal string Draft = "", Goal; internal bool ShareScript, ShareWorkbook, WorksheetHistoryShared, ExampleShared, ExampleOffered; }
+    {
+        internal JsonArray Messages = new(); internal string Draft = "", Goal; internal bool ShareScript, WorksheetHistoryShared, ExampleShared, ExampleOffered;
+        // The reports whose analysis results the user has said AI Assist may read, by document ID. A new conversation
+        // starts without any, and turning the workbook's sharing off forgets them, so that StatsDirect asks again.
+        internal readonly HashSet<string> ReportsAllowed = new();
+        private bool shareWorkbook;
+        internal bool ShareWorkbook { get => shareWorkbook; set { shareWorkbook = value; if (!value) ReportsAllowed.Clear(); } }
+    }
     internal frmSpreadsheetGear[] SharedWorkbooks => ShareWorkbook.Checked && !service.Tutor.DataSharingDisabled
         ? service.Documents.OfType<frmSpreadsheetGear>().Where(g => (!WorksheetMode || g == script) && !g.IsDisposed && !g.Disposing && g.MdiParent != null).ToArray()
         : Array.Empty<frmSpreadsheetGear>();
@@ -98,7 +106,6 @@ internal sealed partial class ScriptAIPane : IDisposable
         layout.Controls.Add(questionHeading, 0, 3);
         layout.Controls.Add(Composer, 0, 4);
         var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        var copyCode = new Button { AutoSize = true, Text = "Copy R code" };
         actions.Controls.AddRange([Send, stop, replyActivity]); layout.Controls.Add(actions, 0, 5); layout.Controls.Add(status, 0, 6);
         layout.Controls.Add(conversationCaption, 0, 7);
         Transcript.AccessibleName = "AI conversation"; layout.Controls.Add(Transcript, 0, 8);
@@ -127,6 +134,8 @@ internal sealed partial class ScriptAIPane : IDisposable
             }
             else if (WorksheetMode)
             {
+                chat.ExampleShared = false;
+                chat.ReportsAllowed.Clear();
                 service.Sharing.Withdraw(script.Id());
                 Stop();
                 if (ClearWorksheetAnalysis()) Render();
@@ -200,7 +209,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             // a new window before its file loads, so the contents' arrival starts the sharing too (QueueWorksheetRefresh).
             bool exampleShared = StartExampleSharing();
             bool exampleChanged = ReviewExampleSharing(announce: false);
-            if (WorksheetMode && !service.Sharing.Accepts([document.Id()])) chat.ShareWorkbook = false;
+            if (WorksheetMode && !HasSharingApproval([document])) chat.ShareWorkbook = false;
             if (exampleShared) status.Text = ExampleSharedNotice;
             else if (exampleChanged) status.Text = ExampleChangedNotice;
             refreshing = true; Composer.Text = chat.Draft; ShareScript.Checked = chat.ShareScript; ShareWorkbook.Checked = chat.ShareWorkbook; refreshing = false;
@@ -243,7 +252,12 @@ internal sealed partial class ScriptAIPane : IDisposable
         ShareWorkbook.Text = WorksheetMode ? ShareWorkbookLabel + " (" + WorksheetName + ")" : ShareWorkbookLabel;
     }
 
-    private void WorksheetTitleChanged(object sender, EventArgs e) { UpdateScopeTitle(); UpdateControls(); }
+    private void WorksheetTitleChanged(object sender, EventArgs e)
+    {
+        ReviewExampleSharing();
+        UpdateScopeTitle();
+        UpdateControls();
+    }
     private void UpdateCodeAction() => openCode.Text = RunInCurrentR ? RunCodeLabel : "Open R code";
     private void ScriptLanguageChanged(object sender, EventArgs e) { UpdateCodeAction(); Render(); }
 
@@ -271,6 +285,13 @@ internal sealed partial class ScriptAIPane : IDisposable
     {
         Stop();
         if (ClearWorksheetAnalysis()) Render();
+        foreach (var conversation in conversations.Values)
+        {
+            conversation.ReportsAllowed.Clear();
+            if (!conversation.ExampleShared) continue;
+            conversation.ExampleShared = false;
+            conversation.ShareWorkbook = false;
+        }
         if (WorksheetMode) TurnOffWorksheetSharing();
         SyncAcceptance();
         sharing.Visible = !WorksheetMode;
@@ -287,9 +308,8 @@ internal sealed partial class ScriptAIPane : IDisposable
     private bool StartExampleSharing()
     {
         if (chat == null || chat.ExampleOffered || !WorksheetMode || service.Tutor.DataSharingDisabled
-            || script is not frmSpreadsheetGear { IsDistributedExample: true } example) return false;
+            || script is not frmSpreadsheetGear { IsDistributedExample: true }) return false;
         chat.ExampleOffered = true;
-        service.Sharing.Approve([example.Id()]);
         chat.ShareWorkbook = chat.ExampleShared = true;
         return true;
     }
@@ -321,7 +341,6 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (grid is { IsDistributedExample: true }) continue;
             conversation.ExampleShared = false;
             conversation.ShareWorkbook = false;
-            service.Sharing.Withdraw(id);
             if (!ReferenceEquals(chat, conversation) || !WorksheetMode) continue;
             currentEnded = true;
             if (!announce) continue;
@@ -343,10 +362,17 @@ internal sealed partial class ScriptAIPane : IDisposable
         refreshing = false;
         if (chat != null) chat.ShareWorkbook = false;
     }
+    private frmSpreadsheetGear AutomaticallySharedExample =>
+        chat?.ExampleShared == true && script is frmSpreadsheetGear { IsDistributedExample: true } example ? example : null;
+
+    private bool HasSharingApproval(StatsDirectForm[] documents) =>
+        (documents.Length == 1 && ReferenceEquals(documents[0], AutomaticallySharedExample))
+        || service.Sharing.Accepts(documents.Select(d => d.Id()));
+
     private void SyncAcceptance()
     {
         refreshing = true;
-        Acknowledge.Checked = service.Sharing.Accepts(SharedDocuments.Select(d => d.Id()));
+        Acknowledge.Checked = HasSharingApproval(SharedDocuments);
         refreshing = false;
     }
     private void ScopeChanged()
@@ -379,8 +405,9 @@ internal sealed partial class ScriptAIPane : IDisposable
         bool busy = pending != null, disabled = securityLevel == AISecurityLevel.AIRestricted, sharingRestricted = securityLevel != AISecurityLevel.Unrestricted;
         var documents = SharedDocuments;
         bool share = !sharingRestricted && documents.Length > 0;
+        if (status.Text == ExampleSharedNotice && (!share || AutomaticallySharedExample == null)) status.Text = "";
         bool connecting = !disabled && service.ConnectingTutor;
-        Send.Enabled = !busy && !disabled && !connecting && (!share || service.Sharing.Accepts(documents.Select(d => d.Id())));
+        Send.Enabled = !busy && !disabled && !connecting && (!share || HasSharingApproval(documents));
         Send.Text = connecting ? "Connecting…" : !disabled && service.Tutor.Email == null ? "Use my ChatGPT" : "Send";
         stop.Enabled = busy;
         replyActivity.Visible = busy;
@@ -392,6 +419,9 @@ internal sealed partial class ScriptAIPane : IDisposable
         ShareScript.Enabled = !WorksheetMode && ShareWorkbook.Enabled;
         if (disabled && (ClearWorksheetAnalysis() || WorksheetMode)) Render();
         replyCodeActions.Visible = !WorksheetMode;
+        // The two buttons under the conversation act on the last reply's R code: greyed while a reply is being written and
+        // when the last reply holds none, so that they never look active with nothing to do.
+        copyCode.Enabled = openCode.Enabled = !busy && !WorksheetMode && LastCode().Length > 0;
         SharingOptions.Enabled = !busy && !sharingRestricted;
         SharingOptions.Visible = !WorksheetMode || sharingRestricted;
         if (WorksheetMode || sharingRestricted) sharing.Visible = !sharingRestricted;
@@ -446,7 +476,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         bool guidanceOnly = service.Tutor.DataSharingDisabled;
         bool worksheetMode = WorksheetMode;
         StatsDirectForm[] approved = guidanceOnly ? [] : SharedDocuments;
-        if (approved.Length > 0 && !service.Sharing.Accepts(approved.Select(d => d.Id())))
+        if (approved.Length > 0 && !HasSharingApproval(approved))
         {
             // the reason the confirmation lapsed, when the open workbooks changed, stands; the general reminder otherwise
             if (status.Text != "The open workbooks changed. Review their data and confirm sharing again.") status.Text = "Review the selected content and confirm sharing for this session.";
@@ -456,17 +486,27 @@ internal sealed partial class ScriptAIPane : IDisposable
         bool reportMode = ReportMode;
         ClearWorksheetAnalysis();
         QuestionContext context = null;
+        frmReportWebView reportToAsk = null;
         JsonObject AssistantMessage(string message)
         {
             var item = new JsonObject { ["role"] = "assistant", ["text"] = message, ["rData"] = context?.RData };
             if (worksheetMode) item["worksheetReads"] = context?.WorksheetReads ?? new JsonArray();
             return item;
         }
+        // StatsDirect's question about the report is its card alone. A turn that had already read worksheet cells keeps
+        // a line for its Data used note.
+        void AskToReadReport()
+        {
+            if (context?.HasWorksheetReads == true) current.Messages.Add(AssistantMessage(WorksheetReadBeforeReportNote));
+            partial = "";
+            if (chat == current && script == origin && IsOpen) worksheetAction = ReportPermissionCard(reportToAsk);
+        }
         if (!worksheetMode) sharing.Visible = false;
         UpdateControls();
         try
         {
-            context = new QuestionContext(approved, true, request.Token, service.Sharing, service.Tutor, guidanceOnly, trackWorksheetReads: worksheetMode);
+            context = new QuestionContext(approved, true, request.Token, service.Sharing, service.Tutor, guidanceOnly,
+                trackWorksheetReads: worksheetMode, automaticExample: worksheetMode && approved.Length > 0 ? AutomaticallySharedExample : null);
             await context.CaptureReportsAsync(focusedResultId);
             var initial = guidanceOnly ? new JsonObject() : context.InitialContext();
             var tools = context.Tools;
@@ -474,6 +514,15 @@ internal sealed partial class ScriptAIPane : IDisposable
             WorksheetCommand[] analysisCommands = [];
             WorksheetAction stagedAnalysis = null;
             bool worksheetShared = worksheetMode && approved.Contains(origin);
+            // The report in front is offered whenever the workbook is shared, by the user's own confirmation or by the
+            // automatic sharing of the unchanged example workbook. Its results are read only after the user has answered
+            // Yes to StatsDirect's own question about that report (Iain's ruling of 29 November 2026).
+            var report = worksheetShared ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
+            long reportRevision = report?.LearningReport.Revision ?? 0;
+            if (report != null)
+                tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetReportResultsTool,
+                    "Read displayed analysis results from the report in front, newest first. Use only for a question about results. Returns text and method names, with no chart images, original run data or other report content. Use nextOffset for another page. StatsDirect asks the user for permission itself before the first read of a report.",
+                    new() { ["offset"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0 } }));
             string helpDirectory = Configuration.SDConfiguration.HelpDirectory;
             if (worksheetMode)
             {
@@ -534,6 +583,8 @@ internal sealed partial class ScriptAIPane : IDisposable
 
             Task<JsonNode> CallTool(string name, JsonObject args)
             {
+                if (name == ChatGPTTutor.WorksheetReportResultsTool && report != null)
+                    return ReadWorksheetReportAsync(args);
                 if (worksheetMode && name == WorksheetAIHelp.SearchTool)
                 {
                     context.Check();
@@ -637,7 +688,37 @@ internal sealed partial class ScriptAIPane : IDisposable
                 return context.CallAsync(name, args);
             }
 
-            // Turning off workbook sharing also excludes earlier replies that may quote its cells.
+            async Task<JsonNode> ReadWorksheetReportAsync(JsonObject args)
+            {
+                int offset = args.I("offset", -1);
+                if (args.Count != (args.ContainsKey("offset") ? 1 : 0) || (args.ContainsKey("offset") && offset < 0))
+                    throw new ArgumentException("Choose a non-negative result offset.");
+                CheckReport();
+                if (!current.ReportsAllowed.Contains(report.Id()))
+                {
+                    // Nothing of the report is read or sent. The turn ends here and StatsDirect asks the user itself.
+                    reportToAsk = report;
+                    view.BeginInvoke(new Action(() => { if (pending == request) request.Cancel(); }));
+                    return new JsonObject
+                    {
+                        ["state"] = "awaiting_permission",
+                        ["message"] = "StatsDirect is asking the user whether you may read this report. Nothing was read. Stop and wait for their answer."
+                    };
+                }
+                var results = await ReportAIContext.AnalysisResultsAsync(report, Math.Max(0, offset));
+                CheckReport();
+                return results;
+
+                void CheckReport()
+                {
+                    context.Check();
+                    if (report.IsDisposed || report.Disposing || report.MdiParent?.ActiveMdiChild != report
+                        || report.LearningReport.Revision != reportRevision)
+                        throw new InvalidOperationException("The report in front has changed. Send your question again with the report you want to use in front.");
+                }
+            }
+
+            // Turning off workbook sharing also excludes earlier replies quoting worksheet values or report results.
             var outgoing = worksheetMode && !worksheetShared && current.WorksheetHistoryShared
                 ? new JsonArray(current.Messages[^1].DeepClone()) : current.Messages;
             current.WorksheetHistoryShared |= worksheetShared;
@@ -645,10 +726,14 @@ internal sealed partial class ScriptAIPane : IDisposable
                 text => { if (!disposed && pending == request && chat == current) { partial = text; Render(); } },
                 CallTool, request.Token, report: reportMode, guidanceOnly: guidanceOnly, worksheet: worksheetMode,
                 worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null);
-            context.Check(); current.Messages.Add(AssistantMessage(reply.Text)); partial = "";
+            context.Check();
+            // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
+            if (reportToAsk != null) AskToReadReport();
+            else current.Messages.Add(AssistantMessage(reply.Text));
+            partial = "";
             if (chat == current && script == origin && IsOpen)
             {
-                worksheetAction = WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
+                if (reportToAsk == null) worksheetAction = WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
                 Render();
                 status.Text = worksheetMode
                     ? ""
@@ -660,6 +745,14 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (chat == current && pending == request)
             {
                 bool stopped = ex is OperationCanceledException;
+                if (stopped && reportToAsk != null)
+                {
+                    // StatsDirect stopped the turn itself, to ask whether the report may be read.
+                    AskToReadReport();
+                    Render();
+                    status.Text = "";
+                    return;
+                }
                 if (partial.Length > 0)
                     current.Messages.Add(AssistantMessage(partial + "\n[Reply stopped before completion.]"));
                 else if (context?.HasWorksheetReads == true)
@@ -718,7 +811,12 @@ internal sealed partial class ScriptAIPane : IDisposable
     {
         Stop(); ClearWorksheetAnalysis();
         if (script == null) return;
-        conversations[script.Id()] = chat = new() { ShareScript = !WorksheetMode && ShareScript.Checked, ShareWorkbook = !WorksheetMode && ShareWorkbook.Checked };
+        conversations[script.Id()] = chat = new()
+        {
+            ShareScript = !WorksheetMode && ShareScript.Checked,
+            ShareWorkbook = !WorksheetMode && ShareWorkbook.Checked,
+            ExampleOffered = WorksheetMode && script is frmSpreadsheetGear { IsDistributedExample: true }
+        };
         refreshing = true;
         Composer.Clear(); ShareScript.Checked = chat.ShareScript; ShareWorkbook.Checked = chat.ShareWorkbook;
         refreshing = false;

@@ -20281,6 +20281,7 @@ ${content}</tr>
     let welcomeElement = null;
     let worksheetActionElement = null, worksheetActionKey = "";
     let partialElement = null, partialText = "", renders = 0, applied = 0, context = 0, requests = 0, copying = null, collapseRCode = false, runInCurrentR = false;
+    let followedTop = null;
     function bind(element) {
       element.querySelectorAll("a").forEach((a) => {
         if (!/^https?:\/\//i.test(a.getAttribute("href") ?? "")) a.removeAttribute("href");
@@ -20325,14 +20326,7 @@ ${content}</tr>
       renders++;
     }
     function appendWorksheetReads(element, reads) {
-      if (!Array.isArray(reads)) return;
-      if (reads.length === 0) {
-        const guidance = document.createElement("p");
-        guidance.className = "worksheet-evidence";
-        guidance.textContent = "General guidance \xB7 No worksheet cells read for this reply";
-        element.append(guidance);
-        return;
-      }
+      if (!Array.isArray(reads) || reads.length === 0) return;
       const details = document.createElement("details");
       details.className = "worksheet-evidence";
       const summary = document.createElement("summary");
@@ -20537,8 +20531,12 @@ ${content}</tr>
       collapseRCode = Boolean(m.collapseRCode);
       runInCurrentR = Boolean(m.runInCurrentR);
       const selection = reset ? null : saveSelection();
-      const top = scroller().scrollTop;
-      const follow = reset || !selection && atEnd();
+      const scroll = scroller();
+      const top = scroll.scrollTop;
+      const messages = Array.isArray(m.messages) ? m.messages : [];
+      const submitted = messages.slice(rendered.length).some((message) => message.role === "user");
+      const stayedAtLastPosition = followedTop !== null && Math.abs(top - followedTop) < 1;
+      const follow = reset || submitted || !selection && (atEnd() || stayedAtLastPosition);
       if (reset) {
         container.replaceChildren();
         rendered.length = 0;
@@ -20548,7 +20546,6 @@ ${content}</tr>
         worksheetActionElement = null;
         worksheetActionKey = "";
       }
-      const messages = Array.isArray(m.messages) ? m.messages : [];
       const partial = String(m.partial ?? "");
       if (!messages.length && !partial && m.welcome) {
         if (welcomeElement?.dataset.welcome !== m.welcome) {
@@ -20600,7 +20597,8 @@ ${content}</tr>
       for (const row of rendered) row.element.querySelectorAll("[data-code]").forEach((button) => button.disabled = false);
       updateWorksheetAction(m.worksheetAction);
       restoreSelection(selection);
-      scroller().scrollTop = follow ? scroller().scrollHeight : top;
+      scroll.scrollTop = follow ? scroll.scrollHeight : top;
+      followedTop = follow ? scroll.scrollTop : null;
       if (typeof m.sequence === "number") applied = m.sequence;
     }
     const textNodes = () => {

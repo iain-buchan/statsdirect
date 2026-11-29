@@ -34,6 +34,14 @@ internal static partial class Program
         };
     }
 
+    private static async Task<bool> LatestReplyOmitsWorksheetEvidence(ScriptAIPane pane) =>
+        await pane.Transcript.Browser.CoreWebView2.ExecuteScriptAsync("""
+            (() => {
+                const reply = [...document.querySelectorAll('.message.assistant')].at(-1);
+                return !!reply && !reply.querySelector('.worksheet-evidence');
+            })()
+            """) == "true";
+
     private static async Task RunWorksheetAssistantFixture(frmMain main)
     {
         await TestWorksheetConnectionWait(main);
@@ -47,7 +55,7 @@ internal static partial class Program
         {
             await TestWorksheetAssistant(main, service, level => policy = level, trace);
             await TestWorksheetConsentAcrossPanes(main, service, trace);
-            await TestWorksheetExampleSharing(main, service);
+            await TestWorksheetExampleSharing(main, service, trace);
             await TestWorksheetActivationFromCommands(main, service, trace);
         }
         finally { typeof(frmMain).GetField("learning", Members)!.SetValue(main, null); }
@@ -193,9 +201,9 @@ internal static partial class Program
         Check(context.WorksheetReads.Count == 1, "repeating a read keeps one evidence entry");
 
         var invalid = (JsonObject)separated.DeepClone();
-        invalid["lastRow"] = 4002;
+        invalid["lastRow"] = 1;   // before its first row: a request whose end is merely blank is answered, with the blank rows left out
         await Reject(() => context.CallAsync("statsdirect_read_data", invalid),
-            "an oversize read cannot add worksheet evidence");
+            "a refused read cannot add worksheet evidence");
         Check(context.WorksheetReads.Count == 1, "a failed read adds no worksheet evidence");
         context.WorksheetReadSent(await context.CallAsync("statsdirect_read_data", new JsonObject
         {
@@ -399,8 +407,8 @@ internal static partial class Program
             CheckWorksheetMethodSelectionContext(trace, true, guidanceOnly: false, grid.Text, other.Text, "Existing cell");
             Check((await pane.Transcript.TextAsync()).Contains("What would you like to find out from your data?", StringComparison.Ordinal),
                 "the welcome acceptance can lead straight to a question about the analysis goal");
-            Check((await pane.Transcript.TextAsync()).Contains("General guidance · No worksheet cells read for this reply", StringComparison.Ordinal),
-                "the welcome's answer explains when it has read no worksheet cells");
+            Check(await LatestReplyOmitsWorksheetEvidence(pane),
+                "the welcome reply displays no evidence notice when no worksheet cells are read");
 
             var questionOnly = await WorksheetReply(pane, "WORKSHEET_AI_WITHOUT_SHARING");
             var nextRequest = LastWorksheetRequest(trace);
@@ -465,9 +473,8 @@ internal static partial class Program
             Check(ReadFullPackagedHelp(restricted),
                 "guidance-only AI can read the full packaged Help without gaining workbook access");
             await pane.Transcript.SettledAsync();
-            Check(await pane.Transcript.Browser.CoreWebView2.ExecuteScriptAsync(
-                "[...document.querySelectorAll('.message.assistant .worksheet-evidence')].at(-1)?.textContent.includes('General guidance')") == "true",
-                "the restricted reply does not display worksheet evidence from previous replies");
+            Check(await LatestReplyOmitsWorksheetEvidence(pane),
+                "the restricted reply displays no evidence notice from previous replies");
 
             setSecurity(AISecurityLevel.AIRestricted);
             pane.UpdateConnection();

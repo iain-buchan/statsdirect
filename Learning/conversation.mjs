@@ -1,7 +1,7 @@
 import {richText} from './Shared/Learning/rich-text.mjs';
 // The Script AI conversation page.  The program posts the whole conversation after every change: the messages so far and the reply
 // being streamed.  Each message is rendered from its Markdown once; only the streamed reply is rendered again as it grows, and the
-// view follows it while the reader is at the end, staying put when they have scrolled up or are selecting text.  Everything in a
+// view follows each new question and its reply, staying put if the reader scrolls back or selects text. Everything in a
 // message is text to be escaped: Markdown is read into a small set of elements, and no markup in a reply reaches the page as markup.
 // Worksheet controls come separately from the native host and never from the reply's Markdown.
 (() => {
@@ -37,6 +37,7 @@ import {richText} from './Shared/Learning/rich-text.mjs';
   let welcomeElement = null;
   let worksheetActionElement = null, worksheetActionKey = '';
   let partialElement = null, partialText = '', renders = 0, applied = 0, context = 0, requests = 0, copying = null, collapseRCode = false, runInCurrentR = false;
+  let followedTop = null;
   function bind(element) {
     element.querySelectorAll('a').forEach(a=>{if(!/^https?:\/\//i.test(a.getAttribute('href')??''))a.removeAttribute('href');else {a.target='_blank';a.rel='noopener noreferrer';}});
     element.querySelectorAll('button[data-code]').forEach(button => button.onclick = () => {
@@ -70,14 +71,7 @@ import {richText} from './Shared/Learning/rich-text.mjs';
     bind(element); renders++;
   }
   function appendWorksheetReads(element, reads) {
-    if (!Array.isArray(reads)) return;
-    if (reads.length === 0) {
-      const guidance = document.createElement('p');
-      guidance.className = 'worksheet-evidence';
-      guidance.textContent = 'General guidance · No worksheet cells read for this reply';
-      element.append(guidance);
-      return;
-    }
+    if (!Array.isArray(reads) || reads.length === 0) return;
     const details = document.createElement('details');
     details.className = 'worksheet-evidence';
     const summary = document.createElement('summary');
@@ -294,13 +288,17 @@ import {richText} from './Shared/Learning/rich-text.mjs';
     collapseRCode = Boolean(m.collapseRCode);
     runInCurrentR = Boolean(m.runInCurrentR);
     const selection = reset ? null : saveSelection();
-    const top = scroller().scrollTop;
-    const follow = reset || (!selection && atEnd());
+    const scroll = scroller();
+    const top = scroll.scrollTop;
+    const messages = Array.isArray(m.messages) ? m.messages : [];
+    const submitted = messages.slice(rendered.length).some(message => message.role === 'user');
+    // The native status line can shorten the viewport without the reader having scrolled away.
+    const stayedAtLastPosition = followedTop !== null && Math.abs(top - followedTop) < 1;
+    const follow = reset || submitted || (!selection && (atEnd() || stayedAtLastPosition));
     if (reset) {
       container.replaceChildren(); rendered.length = 0; partialElement = null; partialText = ''; welcomeElement = null;
       worksheetActionElement = null; worksheetActionKey = '';
     }
-    const messages = Array.isArray(m.messages) ? m.messages : [];
     const partial = String(m.partial ?? '');
     if (!messages.length && !partial && m.welcome) {
       if (welcomeElement?.dataset.welcome !== m.welcome) {
@@ -340,7 +338,8 @@ import {richText} from './Shared/Learning/rich-text.mjs';
     for (const row of rendered) row.element.querySelectorAll('[data-code]').forEach(button=>button.disabled=false);
     updateWorksheetAction(m.worksheetAction);
     restoreSelection(selection);
-    scroller().scrollTop = follow ? scroller().scrollHeight : top;
+    scroll.scrollTop = follow ? scroll.scrollHeight : top;
+    followedTop = follow ? scroll.scrollTop : null;
     if (typeof m.sequence === 'number') applied = m.sequence;
   }
 

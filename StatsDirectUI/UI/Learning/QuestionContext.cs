@@ -26,6 +26,7 @@ internal sealed class QuestionContext
     private readonly CancellationToken token;
     private readonly bool scriptOnly;
     private readonly bool trackWorksheetReads;
+    private readonly frmSpreadsheetGear automaticExample;
     private readonly List<JsonObject> worksheetReads = new();
     private readonly Dictionary<string, (frmSpreadsheetGear Grid, JsonObject Data)> datasets = new();
     private readonly Dictionary<string, (frmSpreadsheetGear Grid, JsonObject Data, JsonObject Evidence)> pendingWorksheetReads = new();
@@ -35,10 +36,11 @@ internal sealed class QuestionContext
     internal string RData => string.Join("\n", datasets.Values.Select(d => ConversationRScript.Dataset(d.Data)));
     internal bool HasWorksheetReads => worksheetReads.Count > 0;
     internal JsonArray WorksheetReads => new(worksheetReads.Select(read => read.DeepClone()).ToArray());
-    internal QuestionContext(IEnumerable<StatsDirectForm> documents, bool scriptOnly, CancellationToken token, AISharingConsent sharing = null, ChatGPTTutor tutor = null, bool guidanceOnly = false, bool trackWorksheetReads = false)
+    internal QuestionContext(IEnumerable<StatsDirectForm> documents, bool scriptOnly, CancellationToken token, AISharingConsent sharing = null, ChatGPTTutor tutor = null, bool guidanceOnly = false, bool trackWorksheetReads = false, frmSpreadsheetGear automaticExample = null)
     {
         tutor?.CheckPolicy(mayShareData: !guidanceOnly);
         this.tutor = tutor; this.guidanceOnly = guidanceOnly; this.trackWorksheetReads = trackWorksheetReads;
+        this.automaticExample = automaticExample;
         this.documents = guidanceOnly ? [] : documents.ToArray(); this.token = token; this.scriptOnly = scriptOnly;
         this.sharing = guidanceOnly ? null : sharing; sharingRevision = this.sharing?.Revision ?? 0;
         RSource = string.Join("\n\n", this.documents.OfType<frmScript>().Where(s => s.LearningLanguage == "R").Select(s => s.LearningScript));
@@ -55,6 +57,8 @@ internal sealed class QuestionContext
             if (doc.IsDisposed || doc.MdiParent == null) throw new InvalidOperationException("A shared document closed. Send again to choose the current context.");
             if (doc is frmSpreadsheetGear grid && grid.LearningVersion != versions[doc.Id()]) throw new InvalidOperationException("The worksheet changed after confirmation. Review it and confirm sharing for a new question.");
         }
+        if (automaticExample != null && !automaticExample.IsDistributedExample)
+            throw new OperationCanceledException("The example workbook changed. Review it and confirm sharing for a new question.");
     }
     internal JsonObject Overview()
     {
@@ -87,7 +91,7 @@ internal sealed class QuestionContext
             var tools = new JsonArray(Tool("statsdirect_method_help", "Read bundled method help using a StatsDirect operation ID, never a path or URL.", new() { ["operation"] = StringType }, "operation"));
             if (guidanceOnly) return tools;
             tools.Insert(0, Tool("statsdirect_workspace", "List only documents approved for this question.", new()));
-            if (documents.OfType<frmSpreadsheetGear>().Any()) tools.Add(Tool("statsdirect_read_data", "Read literal worksheet rows from one approved workbook, preserving blanks and text. Use its documentId from statsdirect_workspace; titles can repeat. The result identifies the workbook and worksheet. Row numbers are 1-based; columns/sheetIndex 0-based. At most 32 columns and 4,000 cells. Never silently sampled. Exclude heading rows explicitly when calculating.", new() { ["documentId"] = StringType, ["sheetIndex"] = IntegerType, ["firstRow"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 }, ["lastRow"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 }, ["columns"] = new JsonObject { ["type"] = "array", ["items"] = IntegerType, ["minItems"] = 1, ["maxItems"] = 32 } }, "documentId"));
+            if (documents.OfType<frmSpreadsheetGear>().Any()) tools.Add(Tool("statsdirect_read_data", "Read literal worksheet rows from one approved workbook, preserving blanks and text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. Use its documentId from statsdirect_workspace; titles can repeat. The result identifies the workbook and worksheet. Row numbers are 1-based; columns/sheetIndex 0-based. At most 32 columns and 4,000 cells. Never silently sampled. Exclude heading rows explicitly when calculating.", new() { ["documentId"] = StringType, ["sheetIndex"] = IntegerType, ["firstRow"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 }, ["lastRow"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 }, ["columns"] = new JsonObject { ["type"] = "array", ["items"] = IntegerType, ["minItems"] = 1, ["maxItems"] = 32 } }, "documentId"));
             if (documents.Any(d => d is frmScript or frmReportWebView)) tools.Add(Tool("statsdirect_read_document", "Read approved script/output snapshot or report. Does not run or edit code.", new() { ["documentId"] = StringType }, "documentId"));
             if (!scriptOnly && documents.OfType<frmSpreadsheetGear>().Any()) tools.Add(Tool("statsdirect_open_analysis", "Open a documented analysis in StatsDirect for the learner to select options and run. This does not itself calculate results.", new() { ["operation"] = StringType, ["documentId"] = StringType }, "operation", "documentId"));
             if (!scriptOnly && documents.OfType<frmSpreadsheetGear>().Any()) tools.Add(Tool("statsdirect_run_analysis", "Run the unchanged StatsDirect engine on a datasetId from an approved read in this question. Adds the real output and Continue in R record to the active report. Exclude headings; preserve missing rows. For contingency tables ask which study design applies and supply studyType explicitly. Uses normal default options; open the analysis form for other options. Never supply values or code.", new() { ["datasetId"] = StringType, ["operation"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray(TutorCalculation.Allowed.Select(s => (JsonNode)JsonValue.Create(s)).ToArray()) }, ["agreement"] = new JsonObject { ["type"] = "boolean" }, ["studyType"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("casecontrol", "cohort", "neither") } }, "datasetId", "operation"));
@@ -152,7 +156,7 @@ internal sealed class QuestionContext
         {
             Check();
             var current = grid.LearningRead(new JsonObject { ["sheetIndex"] = data.I("sheetIndex"), ["firstRow"] = data.I("firstRow"), ["lastRow"] = data.I("lastRow"), ["columns"] = new JsonArray(data.A("columns").Select(c => (JsonNode)JsonValue.Create(c.I("index"))).ToArray()) });
-            var original = data.DeepClone().AsObject(); original.Remove("datasetId");
+            var original = data.DeepClone().AsObject(); original.Remove("datasetId"); original.Remove("blankRowsOmitted");
             if (!JsonNode.DeepEquals(original, current)) throw new InvalidOperationException("The selected data changed after it was read. Review sharing again before calculating.");
         }
         CheckDataset();

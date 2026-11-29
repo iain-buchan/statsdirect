@@ -1,7 +1,6 @@
 using StatsDirect.Templates;
 using StatsDirect.UI.Learning;
 using System;
-using System.IO;
 using System.Windows.Forms;
 
 namespace StatsDirect.UI;
@@ -33,8 +32,7 @@ public partial class frmMain
     internal void OpenExampleWorkbook()
     {
         // An unsaved working copy uses the normal Save As flow, preserving the installed example.
-        string path = Path.Combine(AppContext.BaseDirectory, "Data", Properties.Settings.Default.DefaultRecentlyUsedFile);
-        CreateGrid(path, true, "Example workbook");
+        CreateGrid(DistributedExample.BundledPath, true, DistributedExample.DisplayName);
     }
     internal void AddLearningDocument(LearningView child) => SetUpForm(child);
     internal bool OpenLearningAnalysis(string operationName, StatsDirectForm source = null)

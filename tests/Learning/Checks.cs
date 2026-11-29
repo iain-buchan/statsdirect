@@ -208,6 +208,16 @@ internal static partial class Program
         Check((await page.TextAsync()).TrimEnd().EndsWith("Replacement ending.")&&await page.ScrollTopAsync()==first,"corrected final reply updates only its tail and preserves earlier reading position");
         text=text.Substring(0,text.LastIndexOf('\n')).TrimEnd();await Stream(text);
         Check((await page.TextAsync()).TrimEnd().EndsWith("Long reply line 4000.")&&await page.ScrollTopAsync()==first,"trimming a streamed tail works in the read-only conversation without moving the reader");
+        await page.Browser.CoreWebView2.ExecuteScriptAsync("getSelection().removeAllRanges()");
+        messages.Add(new JsonObject { ["role"] = "assistant", ["text"] = text });
+        await Stream("");
+        await page.ScrollToTextAsync("Long reply line 3000.");
+        Check(!await page.EndInViewAsync(), "the reader is above the end before submitting another question");
+        messages.Add(new JsonObject { ["role"] = "user", ["text"] = "Please explain the latest result." });
+        await Stream("");
+        Check(await page.EndInViewAsync(), "submitting a new question brings it into view from the earlier reading position");
+        await Stream(string.Join("\n\n", Enumerable.Range(1, 80).Select(i => $"New answer line {i}.")));
+        Check(await page.EndInViewAsync(), "the new answer stays in view as it grows");
         pane.NewConversation();await page.SettledAsync();
         Check((await page.TextAsync()).Trim().Length==0&&(await page.SelectionAsync()).Length==0,"a new conversation clears the old reply and selection");
     }

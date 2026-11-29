@@ -40,12 +40,18 @@ internal static partial class Program
 
         service.ShowScriptAI(original);
         var pane = (ScriptAIPane)Field(service, "ai");
+        var copyCode = (Button)Field(pane, "copyCode");
+        var openCode = (Button)Field(pane, "openCode");
+        Check(copyCode.Visible && openCode.Visible && !copyCode.Enabled && !openCode.Enabled,
+            "before any reply there is no R code, so Copy R code and the open or run button under the conversation are greyed");
         pane.ShareScript.Checked = true;
         pane.Acknowledge.Checked = true;
         pane.Composer.Text = "PEFR_CONTEXT_SESSION";
         await pane.SendAsync();
         await pane.Transcript.SettledAsync();
         var messages = (JsonArray)Field(Field(pane, "chat"), "Messages");
+        Check(ConversationRScript.Blocks(messages.Last().S("text")).Length > 0 && copyCode.Enabled && openCode.Enabled,
+            "a reply that holds R code makes the two buttons available");
         string exported = ConversationRScript.Build(messages, 1);
         const string edited = "before <- after <- 999\n";
         await console.ExecuteAsync("window.StatsDirectRHost.setScript(" + System.Text.Json.JsonSerializer.Serialize(edited) + ")");

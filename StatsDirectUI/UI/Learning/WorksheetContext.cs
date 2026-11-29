@@ -60,6 +60,16 @@ internal partial class frmSpreadsheetGear
         if (columns.Length is < 1 or > 32 || columns.Distinct().Count() != columns.Length || columns.Any(c => c < 0 || c >= 16384)) throw new ArgumentException("Request 1–32 distinct worksheet columns.");
         int first = options.I("firstRow", selected.Row + 1);
         int last = options.I("lastRow", selected.RowCount == 1048576 ? used.Row + used.RowCount : selected.Row + selected.RowCount);
+        // Rows at the end of the request that are blank in every requested column are left out and reported. A selection of
+        // whole columns otherwise brings every blank row down to the bottom of the sheet's used range, set by its longest
+        // column, and each becomes NA in the R code written from the read.
+        int requestedLast = last;
+        if (first >= 1 && last <= 1048576 && last >= first)
+        {
+            bool BlankRow(int row) { foreach (int column in columns) if (sheet.Cells[row, column].Value != null) return false; return true; }
+            last = Math.Max(first, Math.Min(last, used.Row + used.RowCount));
+            while (last > first && BlankRow(last - 1)) last--;
+        }
         int count = last - first + 1;
         if (first < 1 || last > 1048576 || count <= 0 || (long)count * columns.Length > 4000) throw new ArgumentException("Choose a smaller range: at most 4,000 cells per read. No cells have been sampled or cropped.");
         bool errors = false; var data = new JsonArray();
@@ -102,12 +112,15 @@ internal partial class frmSpreadsheetGear
             int usedRight = used.Column + used.ColumnCount - 1;
             bool InUsedColumns(int column) => column >= used.Column && column <= usedRight;
             bool coversTop = first <= used.Row + 1 || first == 2 && headingColumns?.Count(InUsedColumns) == used.ColumnCount;
-            bool coversUsedRange = coversTop && last >= used.Row + used.RowCount && columns.Count(InUsedColumns) == used.ColumnCount;
+            bool coversUsedRange = coversTop && requestedLast >= used.Row + used.RowCount && columns.Count(InUsedColumns) == used.ColumnCount;
             captureEvidence(new JsonObject { ["workbook"] = Text, ["sheet"] = sheet.Name, ["ranges"] = ranges, ["partial"] = !coversUsedRange });
         }
-        return new JsonObject { ["documentId"] = Id(), ["columns"] = data, ["rowCount"] = count, ["firstRow"] = first, ["lastRow"] = last, ["sheetIndex"] = sheetIndex, ["sheet"] = sheet.Name, ["workbook"] = Text, ["range"] = sheet.Cells[first - 1, columns.Min(), last - 1, columns.Max()].Address,
+        var result = new JsonObject { ["documentId"] = Id(), ["columns"] = data, ["rowCount"] = count, ["firstRow"] = first, ["lastRow"] = last, ["sheetIndex"] = sheetIndex, ["sheet"] = sheet.Name, ["workbook"] = Text, ["range"] = sheet.Cells[first - 1, columns.Min(), last - 1, columns.Max()].Address,
             ["complete"] = true, ["hasErrors"] = errors, ["hasStaleFormulas"] = workbookView.ActiveWorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic,
             ["headerRow"] = false, ["note"] = "Rows are literal worksheet rows; select firstRow 2 to exclude row-1 headings where appropriate." };
+        if (requestedLast > last)
+            result["blankRowsOmitted"] = $"Rows {last + 1} to {requestedLast} are blank in every requested column and were left out.";
+        return result;
     });
     internal void LoadLearningExample(JsonArray columns) => workbookView.WithLock(() =>
     {
