@@ -18,7 +18,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - The independent groups card says what its Shapiro-Wilk results mean, and both cards remind you to look at plots as well.
 - In worksheet AI Assist, the notice about sharing workbook data and its two check boxes are shorter. The confirmation reads: I confirm this workbook does not contain person identifiable information.
 - The Help's Statistical Method Selection page ends with a short note that points to AI Assist and to a statistician, in place of its old warning.
-- The Help page for AI Assist in the worksheet says which features StatsDirect for Mac now has, and how to add an earlier R run to a report.
+- The Help page for AI Assist in the worksheet says which features StatsDirect for Mac now has, how to add an earlier R run to a report, and what the method selection questions and the size and distribution cards ask on Windows.
 
 ### Fixed
 - The decision card for two independent groups no longer accepts the large-sample choice for small groups, so it cannot lead to the two-sample z test for them.
