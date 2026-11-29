@@ -365,6 +365,7 @@ internal static partial class Program
 
             securityLevel = AISecurityLevel.Unrestricted;
             await CheckWorksheetClarification(main, pane, trace, chosen, ChooseRange);
+            await CheckExampleReportSharing(main, service, trace);
             await CheckWorksheetReportResults(main, service, grid, chosen, other, trace, ChooseRange, level => securityLevel = level);
 
             securityLevel = AISecurityLevel.DataSharingRestricted;
@@ -1288,6 +1289,54 @@ internal static partial class Program
             return documents.Count == 1 && documents[0].S("title") == PrivateWorksheet
                 ? documents[0]["worksheet"].S("selection").Replace("$", "", StringComparison.Ordinal)
                 : "";
+        }
+    }
+
+    private static async Task CheckExampleReportSharing(frmMain main, LearningService service, string trace)
+    {
+        const string unrelatedResult = "TRE_UNRELATED_EXAMPLE_REPORT_RESULT";
+        const string readQuestion = "TRE_WORKSHEET_REPORT_INTERPRET";
+        var report = (frmReportWebView)main.CreateReport();
+        frmSpreadsheetGear example = null;
+        try
+        {
+            await report.LearningReport.Ready.WaitAsync(TimeSpan.FromSeconds(40));
+            await report.LearningReport.AppendAsync("<p>" + unrelatedResult + "</p>", "Earlier analysis result", "TUnpaired", 0);
+            main.OpenExampleWorkbook();
+            await Wait(() => main.ActiveMdiChild is frmSpreadsheetGear { IsDistributedExample: true },
+                "Help opens the bundled example after the unrelated report already exists");
+            example = (frmSpreadsheetGear)main.ActiveMdiChild;
+            var pane = await OpenWorksheetAssistant(main, service, example);
+            Check(pane.ShareWorkbook.Checked && pane.Acknowledge.Checked && !service.Sharing.Accepts([example.Id()]),
+                "the example starts with automatic sharing and without manual confirmation");
+
+            var workbookReply = await WorksheetReply(pane, "WORKSHEET_AI_EXAMPLE_ORIGINAL");
+            Check(workbookReply.B("read") && !service.Sharing.Accepts([example.Id()]),
+                "automatic example sharing still permits worksheet reads");
+
+            report.Activate();
+            await Wait(() => ReferenceEquals(main.ActiveMdiChild, report) && ReferenceEquals(Field(pane, "script"), example),
+                "the pre-existing report is in front while Worksheet AI stays bound to the example");
+            int automaticTurn = WorksheetAnalysisDataTraffic(trace).Length;
+            var result = await WorksheetReply(pane, readQuestion);
+            Check(!result.B("available") && result["first"] == null
+                && WorksheetAnalysisDataTraffic(trace).Skip(automaticTurn)
+                    .All(line => !line.Contains(unrelatedResult, StringComparison.Ordinal)),
+                "the example's automatic sharing neither exposes the report tool nor sends the unrelated result");
+
+            pane.Acknowledge.Checked = false;
+            pane.Acknowledge.Checked = true;
+            Check(service.Sharing.Accepts([example.Id()]), "the existing checkbox records the user's explicit workbook approval");
+            report.Activate();
+            await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the same report is in front for the confirmed question");
+            result = await WorksheetReply(pane, readQuestion);
+            Check(result.B("available") && result["first"].A("results").Any(row => row.S("text").Contains(unrelatedResult, StringComparison.Ordinal)),
+                "explicit workbook confirmation lets the assistant read the same foreground result automatically");
+        }
+        finally
+        {
+            if (example != null) CloseTestDocument(example);
+            CloseTestDocument(report);
         }
     }
 
