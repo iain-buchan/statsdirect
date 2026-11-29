@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-11-29T10:13:46.5276923+00:00",
-  "sourceSha256": "57af21a2be9b1ff5a4847673b2627d84903581f7c83452109456e2f9aee6e78b",
+  "publishedAtUtc": "2026-11-29T10:54:50.8269335+00:00",
+  "sourceSha256": "705ade924493f0596a6738d87fcd33226b84f7f87f5c87856c3d7e5e8dfcd437",
   "entryPage": "index.html",
   "topicCount": 405,
   "searchDocumentCount": 404,
@@ -2306,13 +2306,13 @@
     },
     {
       "path": "basics/worksheet_ai.htm",
-      "bytes": 17757,
-      "sha256": "d44ae590d003df253ad5edad6f21b0ae9fd0a511695a89be1256c7416b3b2b1b"
+      "bytes": 18338,
+      "sha256": "8e7fba2b719a0dff3e29abeb84d903f0bff5989ef9f3db39520a8747ca2df5d6"
     },
     {
       "path": "build-info.json",
-      "bytes": 219,
-      "sha256": "ff950e3b6deb98c7ee8067f1b5a0417b0b3af5622bcb295077d74f8d80a573cb"
+      "bytes": 220,
+      "sha256": "1ff05a324439250ac536e0ada2cf5e4502359f8bbf9008ec23f715c2c07da8bc"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -5507,7 +5507,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "3f6189db366fbf512f9750f0ed31aca348cf59da20386f9c131010d98fe85927"
+      "sha256": "49f306d284bf38635cd0b918807fd1adba717303af007ef0273de9466bb35cb9"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6086,8 +6086,8 @@
     },
     {
       "path": "search-index.js",
-      "bytes": 886296,
-      "sha256": "e89f8051dddec33dcd6761d96038fa1f145318a95ef88b1fb5037a45af5e0af5"
+      "bytes": 886394,
+      "sha256": "117b055885efb5c35af4c7b648698a5cb4e8c0693711845e0fb115b037cc40d8"
     },
     {
       "path": "survival_analysis/abridged_life_table.htm",
@@ -6425,5 +6425,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "7ddb7ff6dece909096336c1ed14859cc6f98e25eaf6aa5faf52b9e4d8ec285a5"
+  "publicationSnapshotSha256": "b0e6c393c4cf69db7ae9ea2dc51d2922d36c9906e2939169bf2f7ee46b8cd77b"
 }
