@@ -163,6 +163,9 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
      const clarificationSteps=new Map([
        [clarificationStart,'goal'],
        ['I want to assess agreement between measurements.','scale'],
+       ['I want to compare independent groups.','scale'],
+       ['I want to compare measurements from the same people or units, such as before and after, or under different conditions.','scale'],
+       ['My outcome is a quantitative measurement.','design'],
        ['My outcome is an ordered score or category.','design'],
        ['The measurements are matched on the same people or units.',null]
      ]);
