@@ -1409,13 +1409,12 @@ internal static partial class Program
         string[] clarification =
         [
             "ask before recommending or staging a specific method",
-            "what the outcome measures and its scale",
-            "what the user wants to compare",
-            "how the observations were obtained and related",
+            "First establish what the user wants to do and how the observations are related",
+            "Then establish what the outcome measures and its scale",
             "Sample size alone does not choose the test."
         ];
         Check(clarification.All(instruction => prompt.Contains(instruction, StringComparison.Ordinal)),
-            "the worksheet prompt asks about scale, comparison and study design before proposing a method and explains the role of sample size");
+            "the worksheet prompt asks about the goal and design, then the scale, before proposing a method and explains the role of sample size");
         string[] evidenceRules =
         [
             "Ask only for the remaining details before recommending or staging a method.",
