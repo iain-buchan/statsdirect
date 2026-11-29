@@ -1317,12 +1317,17 @@ internal static partial class Program
             report.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, report) && ReferenceEquals(Field(pane, "script"), example),
                 "the pre-existing report is in front while Worksheet AI stays bound to the example");
-            int automaticTurn = WorksheetAnalysisDataTraffic(trace).Length;
             var result = await WorksheetReply(pane, readQuestion);
-            Check(!result.B("available") && result["first"] == null
-                && WorksheetAnalysisDataTraffic(trace).Skip(automaticTurn)
-                    .All(line => !line.Contains(unrelatedResult, StringComparison.Ordinal)),
-                "the example's automatic sharing neither exposes the report tool nor sends the unrelated result");
+            Check(result.B("available") && !result.B("foreignReportAccepted") && !result.B("negativeOffsetAccepted")
+                && result["first"].A("results").Any(row => row.S("text").Contains(unrelatedResult, StringComparison.Ordinal))
+                && !service.Sharing.Accepts([example.Id()]),
+                "the example's automatic sharing lets the assistant read the result in the report in front, with no manual confirmation");
+
+            example.Activate();
+            await Wait(() => ReferenceEquals(main.ActiveMdiChild, example), "the example workbook is in front with the report still open");
+            result = await WorksheetReply(pane, readQuestion);
+            Check(!result.B("available") && result["first"] == null,
+                "the example's automatic sharing does not allow a report read while the workbook is in front");
 
             pane.Acknowledge.Checked = false;
             pane.Acknowledge.Checked = true;
@@ -1331,7 +1336,7 @@ internal static partial class Program
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the same report is in front for the confirmed question");
             result = await WorksheetReply(pane, readQuestion);
             Check(result.B("available") && result["first"].A("results").Any(row => row.S("text").Contains(unrelatedResult, StringComparison.Ordinal)),
-                "explicit workbook confirmation lets the assistant read the same foreground result automatically");
+                "the user's own confirmation of the example workbook still lets the assistant read the result in front");
         }
         finally
         {

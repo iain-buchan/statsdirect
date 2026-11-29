@@ -216,7 +216,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         UpdateCodeAction();
         // The worksheet pane shares one named workbook, so its notice and confirmation speak of that workbook alone.
         warning.Text = WorksheetMode
-            ? "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text. When you confirm workbook sharing yourself, AI Assist can also read analysis results in the report in front."
+            ? "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text. When workbook sharing is on, AI Assist can also read analysis results in the report in front."
             : "Workbook sharing includes every open workbook. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.";
         Acknowledge.Text = WorksheetMode
             ? "I confirm this workbook does not contain person identifiable information."
@@ -493,9 +493,9 @@ internal sealed partial class ScriptAIPane : IDisposable
             WorksheetCommand[] analysisCommands = [];
             WorksheetAction stagedAnalysis = null;
             bool worksheetShared = worksheetMode && approved.Contains(origin);
-            // Automatic approval covers only the public example workbook.
-            var report = worksheetShared && service.Sharing.Accepts([origin.Id()])
-                ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
+            // The report in front is read whenever the workbook is shared: by the user's own confirmation, or by the
+            // automatic sharing of the unchanged example workbook (Iain's ruling of 29 November 2026).
+            var report = worksheetShared ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
             long reportRevision = report?.LearningReport.Revision ?? 0;
             if (report != null)
                 tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetReportResultsTool,
