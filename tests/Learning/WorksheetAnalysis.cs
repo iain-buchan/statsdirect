@@ -1035,7 +1035,7 @@ internal static partial class Program
         frmReportWebView report, Action<string> chooseRange)
     {
         const string question = "TRE_WORKSHEET_ANALYSIS_CLARIFY";
-        string[] goals = ["independent", "within", "association", "proportions", "agreement", "unsure"];
+        string[] goals = ["independent", "within", "association", "agreement", "unsure"];
         string[] scales = ["interval", "ordinal", "nominal-ordered", "nominal", "dichotomous", "unsure"];
         string[] designs = ["paired", "independent", "repeated", "unsure"];
         int firstNewLine = WorksheetAnalysisDataTraffic(trace).Length;
@@ -1054,7 +1054,8 @@ internal static partial class Program
             && goal.S("text").Contains("Comparison of response of a group under different conditions", StringComparison.Ordinal)
             && goal.S("text").Contains("Relationship between two variables measured on the same group", StringComparison.Ordinal)
             && goal.S("text").Contains("Birth weights of babies from a group of Asian mothers", StringComparison.Ordinal)
-            && goal.S("text").Contains("Compare proportions", StringComparison.Ordinal)
+            && goal.S("text").Contains("Assess agreement", StringComparison.Ordinal)
+            && !goal.S("text").Contains("Compare proportions", StringComparison.Ordinal)
             && !goal.S("text").Contains("Compare means", StringComparison.Ordinal)
             && !goal.S("text").Contains("Compare independent groups", StringComparison.Ordinal),
             "the first question uses the headings and examples of the Help's Statistical Method Selection");

@@ -30,7 +30,7 @@ internal static class WorksheetAIHelp
         ["title"] = "Statistical Method Selection",
         ["url"] = "https://www.statsdirect.com/help/methods/method_selection.htm",
         ["text"] = """
-            Start with the goal, the sort of investigation: a comparison of two independent groups, a comparison of response of a group under different conditions (paired or repeated measurements), or a relationship between two variables measured on the same group (an association). StatsDirect also offers Compare proportions and Assess agreement. Then establish the measurement scale: interval or ratio, ordinal, nominal with order, nominal without order, or dichotomous. When size, distribution or other conditions affect the choice, use what the user supplied and what the approved selection clearly establishes. Ask for the remaining details only.
+            Start with the goal, the sort of investigation: a comparison of two independent groups, a comparison of response of a group under different conditions (paired or repeated measurements), or a relationship between two variables measured on the same group (an association). StatsDirect also offers Assess agreement. Then establish the measurement scale: interval or ratio, ordinal, nominal with order, nominal without order, or dichotomous. When size, distribution or other conditions affect the choice, use what the user supplied and what the approved selection clearly establishes. Ask for the remaining details only.
             """,
     };
 

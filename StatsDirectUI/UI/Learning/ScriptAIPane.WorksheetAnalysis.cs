@@ -14,7 +14,7 @@ internal sealed partial class ScriptAIPane
         internal static AnalysisClarification Create(string dimension) => dimension switch
         {
             // The questions, headings and definitions of the Help's Statistical Method Selection (methods/method_selection.htm
-            // and its branch pages), in the Help's own words. Compare proportions and Assess agreement are StatsDirect's own.
+            // and its branch pages), in the Help's own words. Assess agreement is StatsDirect's own. Proportions are reached through a comparison and a dichotomous scale.
             "goal" => new(dimension, "What sort of investigation are you tackling?",
             [
                 new("independent", "Comparison of two independent groups", "My investigation is a comparison of two independent groups.",
@@ -23,8 +23,6 @@ internal sealed partial class ScriptAIPane
                     "e.g. Lying diastolic blood pressure in a group of subjects when they took drug X compared with when they took drug Y."),
                 new("association", "Relationship between two variables measured on the same group", "My investigation is the relationship between two variables measured on the same group.",
                     "e.g. Age vs. serum creatinine in a group of patients with rheumatoid disease."),
-                new("proportions", "Compare proportions", "I want to compare proportions.",
-                    "A shortcut, e.g. the proportion of patients who improved in each of two groups."),
                 new("agreement", "Assess agreement", "I want to assess agreement between measurements.",
                     "e.g. Two methods or two observers measuring the same subjects."),
                 new("unsure", "I’m not sure", "I am not sure what sort of investigation this is. Help me work it out.")
