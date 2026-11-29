@@ -50,9 +50,17 @@ internal sealed partial class ScriptAIPane
 
         internal bool? LargeSample => Pairs is { } pairs
             ? pairs.Count > MeasurementDistributionDiagnostics.LargeSampleThreshold
-            : SeparateSamples && Columns is { } columns
-                ? Math.Min(columns.First.Count, columns.Second.Count) > MeasurementDistributionDiagnostics.LargeSampleThreshold
-                : null;
+            : SeparateSamples ? ColumnsLarge : null;
+
+        private bool? ColumnsLarge => Columns is { } columns
+            ? Math.Min(columns.First.Count, columns.Second.Count) > MeasurementDistributionDiagnostics.LargeSampleThreshold
+            : null;
+
+        /// <summary>
+        /// The size the counts on the card imply: the checked size, or, before the user confirms that the selected columns
+        /// are the two samples, the size of those columns. A branch that contradicts counts the card shows is refused.
+        /// </summary>
+        internal bool? ShownLargeSample => LargeSample ?? ColumnsLarge;
 
         internal IntervalDecision ReadSelection(frmSpreadsheetGear grid, bool confirmSeparateSamples = false) => Paired
             ? this with { Pairs = grid.CheckSelectedPairedDifferences() }
@@ -81,9 +89,11 @@ internal sealed partial class ScriptAIPane
             ? large
                 ? "The local check found more than 100 complete pairs. Choose the large-sample route for the mean difference or the non-normal route for Wilcoxon signed ranks."
                 : "The local check found at most 100 complete pairs. Choose the branch for the distribution of the differences."
-            : large
+            : (large
                 ? "The local check found more than 100 observations in each sample. Review their distributions before choosing a method."
-                : "The local check found at most 100 observations in at least one sample. Choose the branch for the distributions within groups.";
+                : "The local check found at most 100 observations in at least one sample. Choose the branch for the distributions within groups.")
+              // The counts are tentative until the user confirms the columns, so say how to proceed if they are not the samples.
+              + (SeparateSamples ? "" : " If the selected columns do not hold the two samples, select the columns that do.");
 
         internal void AddDetails(JsonObject card)
         {
@@ -366,7 +376,7 @@ internal sealed partial class ScriptAIPane
                 case ("paired-interval" or "independent-interval", "large" or "normal" or "non-normal"):
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
                     var decision = action.Interval;
-                    if (decision.LargeSample is bool large && large != (choice == "large") && choice != "non-normal")
+                    if (decision.ShownLargeSample is bool large && large != (choice == "large") && choice != "non-normal")
                     {
                         ShowIntervalFeedback(action, decision.Conflict(large));
                         return;

@@ -884,6 +884,13 @@ internal static partial class Program
                 && smallCard.S("text").Contains("Column 1: n = 7", StringComparison.Ordinal)
                 && before.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
                 "selecting the two columns during the question updates local counts without sending an AI turn");
+            // Before the columns are confirmed as the two samples, a branch that contradicts the counts shown is refused.
+            await PostWorksheetAction(pane, smallCard.S("token"), "large");
+            var tentative = await WaitForWorksheetEvidence(pane, "independent-interval",
+                "at most 100 observations in at least one sample", "do not hold the two samples");
+            Check(tentative.A("choices").Any(choice => choice.GetValue<string>() == "check")
+                && before.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
+                "Large samples is refused for tentative counts of 7 and 4, the local check stays on offer, and nothing is sent");
             await CheckIndependentCounts(7, 4, expectShapiroWilk: true);
             var diagnostics = ((frmSpreadsheetGear)main.ActiveMdiChild).CheckSelectedIndependentSamples();
             // R 4.6.2: shapiro.test(2:8) and shapiro.test(c(1, 3, 5, 7)).
