@@ -11,7 +11,8 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - AI Assist shares the example workbook without asking while it is unchanged, because it holds example data only. If you change the workbook, its sharing turns off until you confirm it yourself.
 
 ### Changed
-- When AI Assist helps you choose a method, its first question follows the Help's Statistical Method Selection. It asks whether you want to compare independent groups, compare differences within a group, compare proportions, or assess association or agreement. The measurement scale comes next.
+- Help me choose a method in AI Assist follows the Help's Statistical Method Selection, in the Help's own words. StatsDirect asks what sort of investigation you are tackling, then asks you to select a measurement scale, and shows the Help's definition or example under each answer. For an interval or ratio scale the size and distribution card follows at once and checks the two columns you have selected.
+- If you choose I'm not sure on either question, the assistant receives the relevant Statistical Method Selection page so that it explains the choices in the Help's words.
 - In worksheet AI Assist, the notice about sharing workbook data and its two check boxes are shorter. The confirmation reads: I confirm this workbook does not contain person identifiable information.
 - The Help's Statistical Method Selection page ends with a short note that points to AI Assist and to a statistician, in place of its old warning.
 - The Help page for AI Assist in the worksheet says which features StatsDirect for Mac now has, and how to add an earlier R run to a report.
@@ -20,6 +21,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - The decision card for two separate groups refuses a choice that contradicts the counts it shows, also before you confirm that the selected columns are the two samples. Large samples no longer leads to the two-sample z test for small groups.
 - When Shapiro-Wilk cannot be calculated for paired differences that meet its requirements, the decision card says so.
 - In the R window, par() alone no longer shows the previous chart again, including after Clear output.
+- A message that the assistant repeats within one reply is shown once.
 
 ##[v5.3.23] 2026-11-28
 
