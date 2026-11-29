@@ -1231,6 +1231,18 @@ internal static partial class Program
             && scaleContext.Contains("pain score from a questionnaire", StringComparison.Ordinal)
             && unsureScale.A("conversation").Any(message => message.S("text") == "My investigation is a comparison of response of a group under different conditions."),
             "I'm not sure on the scale card sends the Help's scale definitions for the chosen investigation");
+
+        pane.NewConversation();
+        await WorksheetReply(pane, question);
+        await WaitForWorksheetAction(pane, "clarify", goals);
+        await ClickWorksheetAction(pane, "agreement");
+        await WaitForWorksheetAction(pane, "clarify", scales);
+        var unsureAgreement = await Unsure("I'm not sure on the agreement scale card asks the assistant");
+        var agreementContext = JsonNode.Parse(unsureAgreement.S("referenceContext"));
+        Check(agreementContext.A("methodSelectionHelp").Select(page => page.S("topic"))
+                .SequenceEqual(["agreement/agreement_analyses.htm"])
+            && unsureAgreement.A("conversation").Last().S("text") == "I am not sure of the measurement scale. Help me identify it.",
+            "I'm not sure on the agreement scale card sends the agreement Help page to the mock");
         Check(ChatGPTTutor.JoinReplyTexts(["How many groups?", " How many groups? ", "Next."], streaming: false) == "How many groups?\n\nNext."
             && ChatGPTTutor.JoinReplyTexts(["How many groups?", "How many"], streaming: true) == "How many groups?"
             && ChatGPTTutor.JoinReplyTexts(["First part.", "Second"], streaming: true) == "First part.\n\nSecond",

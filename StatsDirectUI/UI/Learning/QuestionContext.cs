@@ -26,6 +26,7 @@ internal sealed class QuestionContext
     private readonly CancellationToken token;
     private readonly bool scriptOnly;
     private readonly bool trackWorksheetReads;
+    private readonly frmSpreadsheetGear automaticExample;
     private readonly List<JsonObject> worksheetReads = new();
     private readonly Dictionary<string, (frmSpreadsheetGear Grid, JsonObject Data)> datasets = new();
     private readonly Dictionary<string, (frmSpreadsheetGear Grid, JsonObject Data, JsonObject Evidence)> pendingWorksheetReads = new();
@@ -35,10 +36,11 @@ internal sealed class QuestionContext
     internal string RData => string.Join("\n", datasets.Values.Select(d => ConversationRScript.Dataset(d.Data)));
     internal bool HasWorksheetReads => worksheetReads.Count > 0;
     internal JsonArray WorksheetReads => new(worksheetReads.Select(read => read.DeepClone()).ToArray());
-    internal QuestionContext(IEnumerable<StatsDirectForm> documents, bool scriptOnly, CancellationToken token, AISharingConsent sharing = null, ChatGPTTutor tutor = null, bool guidanceOnly = false, bool trackWorksheetReads = false)
+    internal QuestionContext(IEnumerable<StatsDirectForm> documents, bool scriptOnly, CancellationToken token, AISharingConsent sharing = null, ChatGPTTutor tutor = null, bool guidanceOnly = false, bool trackWorksheetReads = false, frmSpreadsheetGear automaticExample = null)
     {
         tutor?.CheckPolicy(mayShareData: !guidanceOnly);
         this.tutor = tutor; this.guidanceOnly = guidanceOnly; this.trackWorksheetReads = trackWorksheetReads;
+        this.automaticExample = automaticExample;
         this.documents = guidanceOnly ? [] : documents.ToArray(); this.token = token; this.scriptOnly = scriptOnly;
         this.sharing = guidanceOnly ? null : sharing; sharingRevision = this.sharing?.Revision ?? 0;
         RSource = string.Join("\n\n", this.documents.OfType<frmScript>().Where(s => s.LearningLanguage == "R").Select(s => s.LearningScript));
@@ -55,6 +57,8 @@ internal sealed class QuestionContext
             if (doc.IsDisposed || doc.MdiParent == null) throw new InvalidOperationException("A shared document closed. Send again to choose the current context.");
             if (doc is frmSpreadsheetGear grid && grid.LearningVersion != versions[doc.Id()]) throw new InvalidOperationException("The worksheet changed after confirmation. Review it and confirm sharing for a new question.");
         }
+        if (automaticExample != null && !automaticExample.IsDistributedExample)
+            throw new OperationCanceledException("The example workbook changed. Review it and confirm sharing for a new question.");
     }
     internal JsonObject Overview()
     {

@@ -47,7 +47,7 @@ internal static partial class Program
         {
             await TestWorksheetAssistant(main, service, level => policy = level, trace);
             await TestWorksheetConsentAcrossPanes(main, service, trace);
-            await TestWorksheetExampleSharing(main, service);
+            await TestWorksheetExampleSharing(main, service, trace);
             await TestWorksheetActivationFromCommands(main, service, trace);
         }
         finally { typeof(frmMain).GetField("learning", Members)!.SetValue(main, null); }
