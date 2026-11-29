@@ -100,6 +100,8 @@ internal static partial class Program
                 "a clear paired selection supplies its complete-pair count and replaces the generic distribution question");
             await CheckPairedDifferenceCard(pane, 5, expectShapiroWilk: true);
             await CheckPairedRecommendation(pane, 5, "normal", "Shapiro–Wilk", "limited evidence");
+            Check((await WorksheetActionSnapshot(pane)).S("text").Contains("Look at a plot of the within-pair differences as well, for example a histogram or a normal plot from the Graphics menu", StringComparison.Ordinal),
+                "the paired card tells the user to look at a plot of the differences as well");
             var diagnostics = grid.CheckSelectedPairedDifferences();
             // R 4.6.2: shapiro.test(c(11,14,17,22,23) - c(10,11,15,20,19)).
             Check(diagnostics.Count == 5 && diagnostics.ShapiroWilkW is double w && diagnostics.ShapiroWilkP is double p
@@ -144,7 +146,17 @@ internal static partial class Program
             await ClickWorksheetAction(pane, "independent");
             await WaitForWorksheetAction(pane, "independent-interval", ["check", "paired"]);
             await ClickWorksheetAction(pane, "check");
-            await WaitForWorksheetAction(pane, "independent-interval", ["normal", "non-normal", "back"]);
+            var confirmedGroups = await WaitForWorksheetAction(pane, "independent-interval", ["normal", "non-normal", "back"]);
+            Check(confirmedGroups.S("text").Contains("Shapiro–Wilk gives no evidence against a normal distribution in either column", StringComparison.Ordinal)
+                && confirmedGroups.S("text").Contains("That does not prove the data are normal.", StringComparison.Ordinal)
+                && confirmedGroups.S("text").Contains("Look at a plot of each group as well, for example a histogram, a box and whisker plot or a normal plot from the Graphics menu", StringComparison.Ordinal),
+                "the independent card says what the two Shapiro–Wilk results mean and tells the user to look at plots as well");
+            Check(ScriptAIPaneNormalityInference(0.01, 0.5).Contains("column 1 is not normally distributed", StringComparison.Ordinal)
+                && ScriptAIPaneNormalityInference(0.5, 0.01).Contains("column 2 is not normally distributed", StringComparison.Ordinal)
+                && ScriptAIPaneNormalityInference(0.01, 0.02).Contains("neither column is normally distributed", StringComparison.Ordinal)
+                && ScriptAIPaneNormalityInference(0.2, null).Contains("There is no result for column 2.", StringComparison.Ordinal)
+                && ScriptAIPaneNormalityInference(null, null) == null,
+                "each combination of the two Shapiro–Wilk results has its own plain statement");
             await ClickWorksheetAction(pane, "normal");
             await CheckWorksheetConfirmation(pane, "Unpaired Student t test", PairedSelection, "A new report");
             Check(!main.InOperation && !main.MdiChildren.OfType<frmReportWebView>().Any()
@@ -385,6 +397,12 @@ internal static partial class Program
         bool Matches(JsonNode card) => card.S("kind") == kind
             && evidence.All(text => card.S("text").Contains(text, StringComparison.Ordinal));
     }
+
+    // IntervalDecision is a private nested type of the pane: its static statement is reached by reflection.
+    private static string ScriptAIPaneNormalityInference(double? first, double? second) =>
+        (string)typeof(ScriptAIPane).GetNestedType("IntervalDecision", System.Reflection.BindingFlags.NonPublic)!
+            .GetMethod("NormalityInference", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .Invoke(null, [first, second]);
 
     private static async Task CheckPairedDifferenceCard(ScriptAIPane pane, int n, bool expectShapiroWilk)
     {

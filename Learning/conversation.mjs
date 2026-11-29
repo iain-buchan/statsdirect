@@ -183,9 +183,12 @@ import {richText} from './Shared/Learning/rich-text.mjs';
           heading.textContent = action.suggestedBranch ? 'Suggested branch' : 'Review the differences';
           explanation.prepend(heading, document.createElement('br'));
         } else {
+          // What the Shapiro–Wilk results say comes before the question it helps to answer.
+          if (action.normality) paragraph(action.normality);
           paragraph(paired ? 'How are the within-pair differences distributed?' : 'How are the observations distributed within each group?');
-          paragraph('Look at the shape and any influential points. A large Shapiro–Wilk P value is inconclusive.');
         }
+        // The checks are a guide: the user is told to look at plots as well.
+        paragraph(action.plotAdvice || 'Look at the shape and any influential points. A large Shapiro–Wilk P value is inconclusive.');
         showFeedback();
         if (action.canCheck)
           button(paired ? 'Check selected pairs' : diagnostics.length ? 'Use these as separate samples' : 'Check two sample columns', 'check');

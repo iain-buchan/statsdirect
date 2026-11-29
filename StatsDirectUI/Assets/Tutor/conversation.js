@@ -20434,9 +20434,10 @@ ${content}</tr>
             heading.textContent = action.suggestedBranch ? "Suggested branch" : "Review the differences";
             explanation.prepend(heading, document.createElement("br"));
           } else {
+            if (action.normality) paragraph(action.normality);
             paragraph(paired ? "How are the within-pair differences distributed?" : "How are the observations distributed within each group?");
-            paragraph("Look at the shape and any influential points. A large Shapiro\u2013Wilk P value is inconclusive.");
           }
+          paragraph(action.plotAdvice || "Look at the shape and any influential points. A large Shapiro\u2013Wilk P value is inconclusive.");
           showFeedback();
           if (action.canCheck)
             button(paired ? "Check selected pairs" : diagnostics.length ? "Use these as separate samples" : "Check two sample columns", "check");

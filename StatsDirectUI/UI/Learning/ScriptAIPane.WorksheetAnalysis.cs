@@ -136,6 +136,7 @@ internal sealed partial class ScriptAIPane
                         lines.Add($"Skewness {skewness:G3} · Excess kurtosis {kurtosis:G3}");
                 }
                 card["diagnostics"] = lines;
+                card["plotAdvice"] = "These checks are only a guide. Look at a plot of the within-pair differences as well, for example a histogram or a normal plot from the Graphics menu, and check for skew and outlying values before you choose.";
             }
             else if (Columns is { } columns)
             {
@@ -145,7 +146,28 @@ internal sealed partial class ScriptAIPane
                 lines.Add($"Column 1: n = {columns.First.Count}" + NormalityText(columns.First.ShapiroWilkW, columns.First.ShapiroWilkP));
                 lines.Add($"Column 2: n = {columns.Second.Count}" + NormalityText(columns.Second.ShapiroWilkW, columns.Second.ShapiroWilkP));
                 card["diagnostics"] = lines;
+                card["normality"] = NormalityInference(columns.First.ShapiroWilkP, columns.Second.ShapiroWilkP);
+                card["plotAdvice"] = "Shapiro–Wilk is only a guide, and with few observations it can miss a real departure from normality. Look at a plot of each group as well, for example a histogram, a box and whisker plot or a normal plot from the Graphics menu, and check for skew and outlying values before you choose.";
             }
+        }
+
+        /// <summary>What the two Shapiro–Wilk results say about normality within each group, in plain words; null without a result.</summary>
+        internal static string NormalityInference(double? firstP, double? secondP)
+        {
+            const double level = 0.05;
+            bool? first = firstP is double p1 ? p1 < level : null, second = secondP is double p2 ? p2 < level : null;
+            return (first, second) switch
+            {
+                (null, null) => null,
+                (true, true) => "Shapiro–Wilk gives evidence that neither column is normally distributed (P below 0.05 for both).",
+                (true, false) => "Shapiro–Wilk gives evidence that column 1 is not normally distributed (P below 0.05), and no evidence against normality for column 2.",
+                (false, true) => "Shapiro–Wilk gives evidence that column 2 is not normally distributed (P below 0.05), and no evidence against normality for column 1.",
+                (false, false) => "Shapiro–Wilk gives no evidence against a normal distribution in either column (P at or above 0.05 for both). That does not prove the data are normal.",
+                (true, null) => "Shapiro–Wilk gives evidence that column 1 is not normally distributed (P below 0.05). There is no result for column 2.",
+                (false, null) => "Shapiro–Wilk gives no evidence against a normal distribution for column 1 (P at or above 0.05). There is no result for column 2.",
+                (null, true) => "Shapiro–Wilk gives evidence that column 2 is not normally distributed (P below 0.05). There is no result for column 1.",
+                (null, false) => "Shapiro–Wilk gives no evidence against a normal distribution for column 2 (P at or above 0.05). There is no result for column 1."
+            };
         }
 
         internal static (string Branch, string Reason) SuggestPairedBranch(PairedDifferenceDiagnostics pairs)
