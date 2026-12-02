@@ -15,6 +15,7 @@ public partial class frmScript
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal bool OfferROutputToReport { private get; set; }
     private bool mirroringRSource, savingInteractive, allowInteractiveClose, addingROutputToReport;
+    private ContextMenuStrip rMoreMenu;
     internal Task<bool> PendingInteractiveClose { get; private set; }
     private bool IsInteractiveR => cboLanguage.SelectedIndex == 1 && InteractiveConsole != null;
     internal bool CanRunAISuggestion => IsInteractiveR;
@@ -53,7 +54,7 @@ public partial class frmScript
             };
             Controls.Add(view);
             Controls.SetChildIndex(view, Controls.GetChildIndex(splitContainer1));
-            Disposed += (_, _) => view.Dispose();
+            Disposed += (_, _) => { rMoreMenu?.Dispose(); view.Dispose(); };
         }
         InteractiveConsole.Script = rtbDoc.Text;
         RefreshScriptPresentation();
@@ -70,7 +71,13 @@ public partial class frmScript
 
     private void ShowRMoreMenu()
     {
-        var menu = new ContextMenuStrip();
+        // The menu lives until the next one is shown or the window closes. Disposing it in Closed made
+        // StatsDirect stop with "Cannot access a disposed object" when a click outside the R page (the
+        // title bar, the main menu, a tab) closed it: WinForms still uses the menu after raising Closed.
+        // A click on More while the menu is open reaches the page, not WinForms, so close it first.
+        if (rMoreMenu is { IsDisposed: false, Visible: true }) rMoreMenu.Close();
+        rMoreMenu?.Dispose();
+        var menu = rMoreMenu = new ContextMenuStrip();
         void Item(string text, Action action) => menu.Items.Add(text, null, (_, _) => BeginInvoke(new Action(action)));
         Item("Output folder", OpenRFolder);
         Item("Set up R...", () => R.RController.UserMightHaveInstalledR());
@@ -90,7 +97,6 @@ public partial class frmScript
             language.DropDownItems.Add(item);
         }
         menu.Items.Add(language);
-        menu.Closed += (_, _) => menu.Dispose();
         menu.Show(InteractiveConsole, InteractiveConsole.PointToClient(Cursor.Position));
     }
 
