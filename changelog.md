@@ -2,6 +2,12 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.25]
+
+### Fixed
+- In the R window, a click on the title bar, the main menu or a document tab while the More menu was open could close StatsDirect with the error "Cannot access a disposed object", and unsaved work was lost. The menu now closes as it should.
+- A report's right-click menu no longer stays on screen after the report is closed. A right-click that was still being prepared when the report closed no longer shows a menu.
+
 ##[v5.3.24] 2026-11-29
 
 ### Added
