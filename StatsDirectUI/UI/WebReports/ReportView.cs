@@ -360,6 +360,15 @@ internal sealed class ReportView : UserControl
     }
 
     private ContextMenuStrip contextMenu;
+    private int contextMenuRequest;
+
+    // The menu belongs to the report: it goes when the next one is shown or the report closes. An open one is closed first.
+    private void RetireContextMenu()
+    {
+        if (contextMenu is { IsDisposed: false, Visible: true }) contextMenu.Close();
+        contextMenu?.Dispose();
+        contextMenu = null;
+    }
 
     /// <summary>
     /// The program's own context menu in place of the browser's: the editor's clipboard commands, the selection of the result under the
@@ -369,9 +378,15 @@ internal sealed class ReportView : UserControl
     {
         e.Handled = true;
         var deferral = e.GetDeferral();
+        // The editor is asked twice before the menu can be shown. No menu for a report that closed meanwhile (its menu would
+        // stay on screen with commands for a report that is gone), nor for a right-click that a later one has overtaken.
+        int request = ++contextMenuRequest;
+        bool Closed() => Disposing || IsDisposed;
+        bool Stale() => Closed() || request != contextMenuRequest;
         try
         {
             var target = await CallAsync("contextTarget");
+            if (Stale()) return;
             bool selection = target.ValueKind == JsonValueKind.Object && target.TryGetProperty("hasSelection", out var s) && s.ValueKind == JsonValueKind.True;
             bool editable = target.ValueKind == JsonValueKind.Object && target.TryGetProperty("editable", out var ed) && ed.ValueKind == JsonValueKind.True;
             string resultId = target.ValueKind == JsonValueKind.Object && target.TryGetProperty("resultId", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
@@ -380,8 +395,9 @@ internal sealed class ReportView : UserControl
             bool chart = target.ValueKind == JsonValueKind.Object && target.TryGetProperty("chart", out var ch) && ch.ValueKind == JsonValueKind.True;
             bool vector = chart && target.TryGetProperty("chartKind", out var ck) && ck.ValueKind == JsonValueKind.String && ck.GetString() == "svg";
             string continueInR = await ContinueInRTextAsync(resultId, hasRecord);
+            if (Stale()) return;
             // the menu lives until the next right-click: an item's click is handled after the menu has closed
-            contextMenu?.Dispose();
+            RetireContextMenu();
             var menu = contextMenu = new ContextMenuStrip();
             void Run(Func<Task> action) => _ = action().ContinueWith(t => { if (t.Exception != null) Notice?.Invoke(t.Exception.GetBaseException().Message); }, TaskScheduler.FromCurrentSynchronizationContext());
             void Try(Action action) { try { action(); } catch (Exception ex) { Notice?.Invoke(ex.Message); } }
@@ -405,7 +421,8 @@ internal sealed class ReportView : UserControl
             }
             menu.Show(Cursor.Position);
         }
-        catch (Exception ex) { Notice?.Invoke(ex.Message); }
+        // closing the report cancels what the editor was asked: that is not a failure to report
+        catch (Exception ex) { if (!Closed()) Notice?.Invoke(ex.Message); }
         finally { deferral.Complete(); }
     }
 
@@ -437,7 +454,7 @@ internal sealed class ReportView : UserControl
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { ready.TrySetCanceled(); foreach (var p in requests.Values) p.TrySetCanceled(); requests.Clear(); }
+        if (disposing) { RetireContextMenu(); ready.TrySetCanceled(); foreach (var p in requests.Values) p.TrySetCanceled(); requests.Clear(); }
         base.Dispose(disposing);
     }
 }

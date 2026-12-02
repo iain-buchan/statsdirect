@@ -33,7 +33,7 @@ internal static partial class Program
         {
             if (args.Contains("--office-svg-only")) { await CheckOfficeSvgClipboard(); }
             else if (args.Contains("--notebook-only")) { await CheckNotebook(); await CheckNotebookImport(); }
-            else if (args.Contains("--context-menu-only")) { await CheckRealContextMenu(); }
+            else if (args.Contains("--context-menu-only")) { await CheckRealContextMenu(); await CheckMenuLifetime(form); }
             else if (args.Contains("--conversation-only")) { await CheckConversation(); }
             else
             {
@@ -41,6 +41,7 @@ internal static partial class Program
                 await CheckSvgImportIsolation();
                 await CheckImportedUrlAttributes();
                 await CheckReportSanitizerParity();
+                if (!args.Contains("--svg-import-only")) await CheckMenuLifetime(form);
             }
             Console.WriteLine($"PASS {checks} Windows WebView2 checks"); exit = 0;
         }
