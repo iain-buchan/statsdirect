@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.25]
+##[v5.3.25] 2026-12-02
 
 ### Changed
 - The Help page for AI Assist in the worksheet is brought up to date for StatsDirect for Mac: its sharing options, the example workbook, reading a report, the method selection cards and adding R output to a report. Nothing changes for Windows.
