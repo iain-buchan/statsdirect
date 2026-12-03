@@ -11,6 +11,18 @@ internal sealed partial class ScriptAIPane
 
     private sealed record AnalysisClarification(string Dimension, string Question, ClarificationOption[] Options)
     {
+        internal string Investigation { get; init; }
+        internal bool IntervalScaleConfirmed { get; init; }
+
+        internal ClarificationOption MatchTypedAnswer(string text)
+        {
+            var answer = Options.FirstOrDefault(option => text.Equals(option.Label, StringComparison.OrdinalIgnoreCase)
+                || text.Equals(option.Answer, StringComparison.OrdinalIgnoreCase));
+            if (answer != null || Dimension != "scale") return answer;
+            return text.TrimEnd('.').ToLowerInvariant() is "interval" or "ratio" or "interval/ratio" or "interval / ratio"
+                or "interval or ratio" ? Options.First(option => option.Id == "interval") : null;
+        }
+
         internal static AnalysisClarification Create(string dimension) => dimension switch
         {
             // The questions, headings and definitions of the Help's Statistical Method Selection (methods/method_selection.htm
@@ -261,7 +273,9 @@ internal sealed partial class ScriptAIPane
 
     private WorksheetAction VisibleWorksheetAction =>
         WorksheetMode && pending == null && !service.Tutor.Disabled
-            ? worksheetAction is { ReportId: not null } ? worksheetAction : workbookHasData ? worksheetAction ?? chooseMethod : emptyWorkbook
+            ? worksheetAction is { ReportId: not null } ? worksheetAction
+                : workbookHasData ? worksheetAction ?? (chat?.Messages.Count == 0 ? chooseMethod : null)
+                : emptyWorkbook
             : null;
 
     private const string ReportNotReadReply = "I have not read the report.";
@@ -307,10 +321,10 @@ internal sealed partial class ScriptAIPane
     private bool RefreshWorksheetContents()
     {
         bool hasData = script is frmSpreadsheetGear grid && grid.HasWorkbookData();
+        browseMethods.Available = WorksheetMode && hasData;
         if (WorksheetMode)
         {
-            questionCaption.Text = hasData ? "Ask a question about your data" : "Ask a question";
-            Composer.AccessibleName = questionCaption.Text;
+            Composer.AccessibleName = hasData ? "Your reply about this workbook" : "Your reply";
         }
         if (workbookHasData == hasData) return false;
         workbookHasData = hasData;
@@ -405,7 +419,31 @@ internal sealed partial class ScriptAIPane
         return updated with { Interval = interval };
     }
 
-    private void ChooseWorksheetAction(string token, string choice)
+    private bool TryAnswerTypedWorksheetClarification(string text)
+    {
+        if (service.Tutor.DataSharingDisabled || VisibleWorksheetAction is not { Kind: "clarify", ReportId: null })
+            return false;
+
+        if (RefreshWorksheetGuidance()) Render();
+        var action = VisibleWorksheetAction;
+        if (action?.Clarification is not { } clarification || clarification.MatchTypedAnswer(text) is not { } answer)
+            return false;
+        // Only interpret a typed answer that moves the local guide forward. Other messages go through the ordinary
+        // send path, including its sharing checks and preserving the draft when the question cannot be sent.
+        bool local = clarification.Dimension switch
+        {
+            "goal" => answer.Id is "independent" or "within",
+            "scale" => answer.Id == "interval" && clarification.Investigation is null or "independent" or "within",
+            _ => false
+        };
+        if (!local) return false;
+        ApplyWorksheetAction(action.Token, answer.Id, typed: true);
+        return true;
+    }
+
+    private void ChooseWorksheetAction(string token, string choice) => ApplyWorksheetAction(token, choice);
+
+    private void ApplyWorksheetAction(string token, string choice, bool typed = false)
     {
         if (disposed || !IsOpen || script is not frmSpreadsheetGear grid || grid.IsDisposed || grid.Disposing
             || grid.MdiParent is not frmMain main) return;
@@ -441,7 +479,7 @@ internal sealed partial class ScriptAIPane
             switch (action.Kind, choice)
             {
                 case ("compare", "browse"):
-                    BrowseWorksheetMethods(action, grid, main);
+                    BrowseWorksheetMethods();
                     return;
                 case ("compare", "guide"):
                     // The Help's first question comes from StatsDirect itself. Under a policy that restricts data sharing the
@@ -492,7 +530,6 @@ internal sealed partial class ScriptAIPane
                 case ("independent-interval", "paired") when action.Interval.PairingQuestion != null:
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
                     var pairedInstead = new IntervalDecision(true);
-                    if (chat != null) chat.Goal = "within";
                     worksheetAction = WithCurrentWorksheetSelection(
                         new WorksheetAction(pairedInstead.Kind, action.Source, Interval: pairedInstead), newCard: true);
                     break;
@@ -506,35 +543,44 @@ internal sealed partial class ScriptAIPane
                     var answer = action.Clarification.Options.FirstOrDefault(option => option.Id == choice);
                     if (answer == null || service.Tutor.DataSharingDisabled) return;
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
-                    string dimension = action.Clarification.Dimension;
-                    if (dimension == "goal") chat.Goal = answer.Id;
+                    if (typed) { Composer.Clear(); chat.Draft = ""; }
+                    var clarification = action.Clarification;
+                    string dimension = clarification.Dimension;
                     // StatsDirect follows the Help's tree itself for the two comparisons: the investigation, the measurement
                     // scale, then the size and distribution card, which uses the selection as it is now (the user may select
                     // cells between questions). The assistant takes over where the tree needs judgement.
                     if (dimension == "goal" && answer.Id is "independent" or "within")
                     {
+                        if (clarification.IntervalScaleConfirmed)
+                        {
+                            ShowIntervalDecision(action.Source, answer.Answer, answer.Id);
+                            break;
+                        }
                         AddLocalExchange(answer.Answer, "Select a measurement scale for the outcome. Choose one of the answers below.");
                         worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
-                            Clarification: AnalysisClarification.Create("scale")), newCard: true);
+                            Clarification: AnalysisClarification.Create("scale") with { Investigation = answer.Id }), newCard: true);
                         break;
                     }
-                    if (dimension == "scale" && answer.Id == "interval" && chat.Goal is "independent" or "within")
+                    if (dimension == "scale" && answer.Id == "interval")
                     {
-                        var twoSamples = new IntervalDecision(chat.Goal == "within");
-                        var twoSampleCard = WithCurrentWorksheetSelection(new WorksheetAction(twoSamples.Kind, action.Source, Interval: twoSamples), newCard: true);
-                        bool read = twoSampleCard.Interval is { Pairs: not null } or { Columns: not null };
-                        AddLocalExchange(answer.Answer, (twoSamples.Paired
-                                ? "The card below follows the Help's method selection for a comparison of response of a group under different conditions, measured on an interval or ratio scale."
-                                : "The card below follows the Help's method selection for a comparison of two independent groups, measured on an interval or ratio scale.")
-                            + (read ? " It has checked your two selected columns on your computer." : " Select the two columns of measurements and it will check them on your computer."));
-                        worksheetAction = twoSampleCard;
-                        break;
+                        if (clarification.Investigation is "independent" or "within")
+                        {
+                            ShowIntervalDecision(action.Source, answer.Answer, clarification.Investigation);
+                            break;
+                        }
+                        if (clarification.Investigation == null)
+                        {
+                            AddLocalExchange(answer.Answer, "The measurement scale is set. What sort of investigation are you tackling?");
+                            worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
+                                Clarification: AnalysisClarification.Create("goal") with { IntervalScaleConfirmed = true }), newCard: true);
+                            break;
+                        }
                     }
                     // "I'm not sure" takes the relevant page of the Help's Statistical Method Selection with it.
                     string[] helpTopics = answer.Id != "unsure" ? null : dimension switch
                     {
                         "goal" => ["methods/method_selection.htm"],
-                        "scale" => [chat.Goal switch
+                        "scale" => [clarification.Investigation switch
                         {
                             "within" => "methods/comparison_response_different_conditions.htm",
                             "association" => "methods/relationship_two_variables_measured_on_same_group.htm",
@@ -545,7 +591,8 @@ internal sealed partial class ScriptAIPane
                     };
                     ClearWorksheetAnalysis();
                     Render();
-                    _ = SendAsync(answer.Answer, isClarificationReply: true, helpTopics: helpTopics);
+                    _ = SendAsync(answer.Answer, isClarificationReply: true, helpTopics: helpTopics,
+                        methodInvestigation: dimension == "goal" ? answer.Id : clarification.Investigation);
                     return;
                 case ("confirm", "change") when action.Design != null:
                     worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("choose", action.Source));
@@ -570,6 +617,17 @@ internal sealed partial class ScriptAIPane
         }
     }
 
+    private void ShowIntervalDecision(WorksheetAnalysisTarget source, string answer, string investigation)
+    {
+        var decision = new IntervalDecision(investigation == "within");
+        worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction(decision.Kind, source, Interval: decision), newCard: true);
+        bool read = worksheetAction.Interval is { Pairs: not null } or { Columns: not null };
+        AddLocalExchange(answer, (decision.Paired
+                ? "The card below follows the Help's method selection for a comparison of response of a group under different conditions, measured on an interval or ratio scale."
+                : "The card below follows the Help's method selection for a comparison of two independent groups, measured on an interval or ratio scale.")
+            + (read ? " It has checked your two selected columns on your computer." : " Select the two columns of measurements and it will check them on your computer."));
+    }
+
     /// <summary>
     /// A step of the Help's tree that StatsDirect takes itself: the user's choice and StatsDirect's next question join the
     /// conversation, so that a later question to the assistant carries them. Nothing is sent now.
@@ -590,22 +648,32 @@ internal sealed partial class ScriptAIPane
     private static WorksheetCommand FindWorksheetCommand(frmMain main, string operation) =>
         main.WorksheetCommands().FirstOrDefault(method => method.Operation == operation && method.CanRun);
 
-    private void BrowseWorksheetMethods(WorksheetAction action, frmSpreadsheetGear grid, frmMain main)
+    private void BrowseWorksheetMethods()
     {
-        var source = grid.CaptureWorksheetAnalysisTarget();
+        if (disposed || !IsOpen || pending != null || service.Tutor.Disabled || !workbookHasData
+            || script is not frmSpreadsheetGear grid || grid.IsDisposed || grid.Disposing
+            || grid.MdiParent is not frmMain main || main.InOperation || main.LearningCalculationRunning) return;
+        var action = VisibleWorksheetAction;
         var conversation = chat;
-        main.ChooseWorksheetCommand(command =>
+        if (main.ActiveMdiChild != grid) grid.Activate();
+        if (main.ActiveMdiChild != grid || script != grid || conversation != chat) return;
+        try
         {
-            if (disposed || !IsOpen || conversation != chat || grid != script
-                || !ReferenceEquals(action, VisibleWorksheetAction)) return;
-            try
+            var source = grid.CaptureWorksheetAnalysisTarget();
+            main.ChooseWorksheetCommand(command =>
             {
-                worksheetAction = ConfirmWorksheetAnalysis(source, command);
-                status.Text = "";
-            }
-            catch (InvalidOperationException ex) { status.Text = ex.Message; }
-            Render();
-        });
+                if (disposed || !IsOpen || pending != null || conversation != chat || grid != script
+                    || !ReferenceEquals(action, VisibleWorksheetAction)) return;
+                try
+                {
+                    worksheetAction = ConfirmWorksheetAnalysis(source, command);
+                    status.Text = "";
+                }
+                catch (InvalidOperationException ex) { status.Text = ex.Message; }
+                Render();
+            });
+        }
+        catch (InvalidOperationException ex) { status.Text = ex.Message; }
     }
 
     private bool ClearWorksheetAnalysis()

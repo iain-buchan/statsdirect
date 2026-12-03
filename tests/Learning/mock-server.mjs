@@ -187,17 +187,27 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
      ]);
      const worksheetClarification=clarificationSteps.has(question) && request.conversation.some(message=>
        message.role==='user' && message.text===clarificationStart);
+     const worksheetScaleDesigns=new Map([
+       ['I measured each patient before and after. Which analysis should I use?','paired'],
+       ['Remind me what interval or ratio means for these measurements.',null],
+       ['I have two unrelated patient groups. Which analysis should I use?','independent'],
+       ['Which analysis should I use for this outcome?',null]
+     ]);
      const analysisDemo=question==='Compare my two paired measurements using a paired t test';
      if(question==='TRE_WORKSHEET_ANALYSIS_R_EXAMPLE') {
        answer='This fictional example illustrates the method.\n```r\nt.test(c(6, 9, 12), c(5, 7, 8), paired = TRUE)\n```';
-     } else if(question.startsWith('TRE_WORKSHEET_ANALYSIS_') || analysisDemo || worksheetClarification) {
+     } else if(question.startsWith('TRE_WORKSHEET_ANALYSIS_') || analysisDemo || worksheetClarification || worksheetScaleDesigns.has(question)) {
        const call=(tool,args)=>new Promise(resolve=>{
          const rid='tool-'+(++sequence);
          responses.set(rid,resolve);
          out({id:rid,method:'item/tool/call',params:{threadId:p.threadId,turnId:id,callId:'call-'+sequence,tool,arguments:args}});
        });
        const tools=threadTools.get(p.threadId).map(t=>t.name);
-       if(worksheetClarification) {
+       if(worksheetScaleDesigns.has(question)) {
+         const design=worksheetScaleDesigns.get(question);
+         const scale=await call('statsdirect_clarify_worksheet_analysis',design ? {dimension:'scale',design} : {dimension:'scale'});
+         answer=JSON.stringify({scaleAccepted:scale.success});
+       } else if(worksheetClarification) {
          const dimension=clarificationSteps.get(question);
          const clarify='statsdirect_clarify_worksheet_analysis';
          if(dimension) {

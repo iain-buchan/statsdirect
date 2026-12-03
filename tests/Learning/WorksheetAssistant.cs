@@ -55,6 +55,7 @@ internal static partial class Program
         {
             await TestWorksheetAssistant(main, service, level => policy = level, trace);
             await TestWorksheetConsentAcrossPanes(main, service, trace);
+            await TestSameNamedWorksheetConsent(main, service, trace);
             await TestWorksheetExampleSharing(main, service, trace);
             await TestWorksheetActivationFromCommands(main, service, trace);
         }
@@ -382,12 +383,12 @@ internal static partial class Program
             await service.Tutor.RefreshAccountAsync();
             await Wait(() => service.Tutor.Email == "mock@example.invalid", "the worksheet assistant test is connected to a mock account");
             pane = await OpenWorksheetAssistant(main, service, grid);
-            Check(pane.Composer.Text.Length == 0 && pane.ShareWorkbook.Visible && pane.ShareWorkbook.Enabled
+            Check(pane.Composer.Text.Length == 0 && pane.SharingOptions.Visible && !pane.ShareWorkbook.Visible
                 && pane.ShareWorkbook.Text == $"Share open workbook data ({grid.Text})" && !pane.ShareWorkbook.Checked
-                && pane.Acknowledge.Visible && !pane.Acknowledge.Enabled && !pane.Acknowledge.Checked,
-                "the worksheet pane names its workbook and displays the same sharing and confirmation controls as Script AI");
-            Check(((Label)Field(pane, "warning")).Text == "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text."
-                && pane.Acknowledge.Text == "I confirm this workbook does not contain person identifiable information.",
+                && !pane.Acknowledge.Visible && !pane.Acknowledge.Enabled && !pane.Acknowledge.Checked,
+                "the worksheet pane names its workbook and starts with sharing details closed");
+            Check(((Label)Field(pane, "warning")).Text == "Remove names, IDs and anything else that could identify someone before sharing."
+                && pane.Acknowledge.Text == "This workbook contains no information that identifies people.",
                 "the worksheet pane gives the short notice and the one-workbook confirmation");
             await pane.Transcript.SettledAsync();
             Check((await pane.Transcript.TextAsync()).Contains(WorksheetOpeningText, StringComparison.Ordinal)

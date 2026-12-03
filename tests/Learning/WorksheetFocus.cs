@@ -59,7 +59,8 @@ internal static partial class Program
                 original.Id(), original.Text, sample, example.Id(), example.Text);
 
             var heading = ((UserControl)Field(pane, "view")).Controls.OfType<ToolStrip>().Single();
-            heading.Items.OfType<ToolStripButton>().Single(item => item.Text == "Pop out").PerformClick();
+            var more = heading.Items.OfType<ToolStripDropDownButton>().Single(item => item.Text == "More");
+            more.DropDownItems.OfType<ToolStripMenuItem>().Single(item => item.Text == "Pop out").PerformClick();
             await Wait(() => session.Window is { Visible: true }, "the user pops out the worksheet assistant");
             var floating = session.Window;
             string path = Path.Combine(root, "focus-import.csv");
@@ -77,7 +78,7 @@ internal static partial class Program
             await CheckUnsharedWorksheetTurn(pane, trace, "WORKSHEET_AI_FOCUS_IMPORTED_UNSHARED",
                 original.Id(), original.Text, sample, imported.Id(), "IMPORTED_WORKSHEET_CELL");
 
-            heading.Items.OfType<ToolStripButton>().Single(item => item.Text == "Dock").PerformClick();
+            more.DropDownItems.OfType<ToolStripMenuItem>().Single(item => item.Text == "Dock").PerformClick();
             await Wait(() => session.IsDocked, "the user docks the worksheet assistant again");
             original.Activate();
             await CheckWorksheetPaneBinding(main, pane, original, shared: true);

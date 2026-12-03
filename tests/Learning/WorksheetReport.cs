@@ -9,6 +9,10 @@ internal static partial class Program
     {
         var console = script.InteractiveConsole;
         await console.Ready.WaitAsync(TimeSpan.FromSeconds(40));
+        // Cairo opens automatic SVGs through a native Windows path. Give the fixture a
+        // short, isolated output directory independent of the checkout and log location.
+        console.WorkingDirectory = Path.Combine(root, "worksheet-r");
+        Directory.CreateDirectory(console.WorkingDirectory);
         var browser = console.Browser.CoreWebView2;
         string reportNotice = "";
         console.Notice += message => reportNotice = message;
@@ -27,7 +31,15 @@ internal static partial class Program
         {
             int completed = CompletedRuns();
             await console.SubmitAsync(source, "script");
-            await Wait(() => console.NativeState == "ready" && CompletedRuns() > completed, description, 30000);
+            try { await Wait(() => console.NativeState == "ready" && CompletedRuns() > completed, description, 30000); }
+            catch (Exception error)
+            {
+                string events = string.Join(Environment.NewLine, console.History.TakeLast(12).Select(entry =>
+                    string.Join(" ", entry.EnumerateObject().Where(property => property.Name is "type" or "status" or "state" or "text")
+                        .Select(property => property.Value.ToString().Limit(500)))));
+                throw new InvalidOperationException($"{description} (R state: {console.NativeState}; source length: {source.Length}; " +
+                    $"completed runs: {CompletedRuns()}; last notice: {reportNotice}){Environment.NewLine}{events}", error);
+            }
         }
 
         async Task AddOutput(frmReportWebView report, int expectedCount)

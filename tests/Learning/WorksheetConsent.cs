@@ -4,6 +4,52 @@ using System.Text.Json.Nodes;
 
 internal static partial class Program
 {
+    private static async Task TestSameNamedWorksheetConsent(frmMain main, LearningService service, string trace)
+    {
+        const string name = "Same named worksheet";
+        const string firstValue = "FIRST_SAME_NAMED_WORKBOOK";
+        var first = (frmSpreadsheetGear)main.CreateGrid(name);
+        first.Path = Path.Combine(root, "first-study", name + ".xlsx");
+        var second = (frmSpreadsheetGear)main.CreateGrid(name);
+        second.Path = Path.Combine(root, "second-study", name + ".xlsx");
+        try
+        {
+            service.RevokeAISharing();
+            WithWorksheet((SpreadsheetGear.Windows.Forms.WorkbookView)Field(first, "workbookView"), sheet =>
+            {
+                sheet.Cells["A1"].Value = "Value";
+                sheet.Cells["A2"].Value = firstValue;
+                return true;
+            });
+            var pane = await OpenWorksheetAssistant(main, service, first);
+            first.Activate();
+            ClickWorksheetSharingOptions(pane);
+            Check(pane.ShareWorkbook.Visible && pane.ShareWorkbook.Text.Contains(first.Path, StringComparison.Ordinal)
+                && !pane.ShareWorkbook.Text.Contains(second.Path, StringComparison.Ordinal),
+                "the sharing options identify the first of two same-named worksheets by its full location");
+            pane.ShareWorkbook.Checked = true;
+            pane.Acknowledge.Checked = true;
+            int before = WorksheetAnalysisDataTraffic(trace).Length;
+            await CheckConfirmedWorkbookRead(pane, first, firstValue, trace, "SAME_NAME_CONFIRMED_FIRST_WORKBOOK");
+            Check(WorksheetAnalysisDataTraffic(trace).Skip(before).All(line =>
+                !line.Contains("first-study", StringComparison.Ordinal) && !line.Contains("second-study", StringComparison.Ordinal)),
+                "the disambiguating location is shown locally and not sent to the assistant");
+
+            second.Activate();
+            await Wait(() => ReferenceEquals(Field(pane, "script"), second), "the chat follows the second same-named workbook");
+            ClickWorksheetSharingOptions(pane);
+            Check(pane.ShareWorkbook.Text.Contains(second.Path, StringComparison.Ordinal) && !pane.ShareWorkbook.Checked
+                && !pane.Acknowledge.Checked && !service.Sharing.Accepts([second.Id()]),
+                "the second same-named workbook shows its own location and requires its own approval");
+        }
+        finally
+        {
+            service.RevokeAISharing();
+            CloseTestDocument(second);
+            CloseTestDocument(first);
+        }
+    }
+
     private static async Task TestWorksheetConsentAcrossPanes(frmMain main, LearningService service, string trace)
     {
         const string workbookValue = "CONSENT_WORKBOOK_CELL";
@@ -54,7 +100,7 @@ internal static partial class Program
                     source.Name + " confirmation grants only that document even when the workbook was last active");
                 pane = await OpenWorksheetAssistant(main, service, workbook);
                 Check(acknowledgment.StartsWith("I have checked the documents selected above contain no person identifiers.", StringComparison.Ordinal)
-                    && pane.Acknowledge.Text == "I confirm this workbook does not contain person identifiable information.",
+                    && pane.Acknowledge.Text == "This workbook contains no information that identifies people.",
                     source.Name + " assistance confirms the documents selected, and worksheet assistance confirms its one workbook");
                 CheckWorksheetSharing(pane, service, workbook, trace, allow: false);
                 Check(service.Sharing.Accepts([source.Document.Id()]),
@@ -63,7 +109,7 @@ internal static partial class Program
                 await CheckConfirmedWorkbookRead(pane, workbook, workbookValue, trace, source.Name + "_THEN_CONFIRMED_WORKBOOK");
 
                 service.RevokeAISharing();
-                Check(pane.ShareWorkbook.Visible && !pane.ShareWorkbook.Checked && pane.Send.Enabled
+                Check(pane.SharingOptions.Visible && !pane.ShareWorkbook.Checked && pane.Send.Enabled
                     && !service.Sharing.Accepts([workbook.Id()]),
                     "revoking consent in the worksheet unchecks sharing and leaves questions enabled");
                 CheckWorksheetSharing(pane, service, workbook, trace);
@@ -97,7 +143,7 @@ internal static partial class Program
                 await OpenSource();
                 service.RevokeAISharing();
                 pane = await OpenWorksheetAssistant(main, service, workbook);
-                Check(pane.ShareWorkbook.Visible && !pane.ShareWorkbook.Checked && pane.Send.Enabled
+                Check(pane.SharingOptions.Visible && !pane.ShareWorkbook.Checked && pane.Send.Enabled
                     && !service.Sharing.Accepts([workbook.Id()]),
                     "returning from " + source.Name + " after revocation unchecks worksheet sharing and leaves questions enabled");
             }
@@ -236,7 +282,7 @@ internal static partial class Program
         string[] before = WorksheetAnalysisDataTraffic(trace);
         pane.ShareWorkbook.Checked = true;
         Check(ReferenceEquals(Field(pane, "script"), workbook)
-            && pane.ShareWorkbook.Visible && pane.Acknowledge.Visible && pane.Acknowledge.Enabled
+            && (reuse || (pane.ShareWorkbook.Visible && pane.Acknowledge.Visible)) && pane.Acknowledge.Enabled
             && pane.Acknowledge.Checked == reuse && pane.Send.Enabled == reuse
             && service.Sharing.Accepts([workbook.Id()]) == reuse,
             reuse ? "the sharing checkbox restores the named workbook's existing confirmation"
