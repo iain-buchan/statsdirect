@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.26]
+##[v5.3.26] 2026-12-03
 
 ### Changed
 - AI Assist in the worksheet has a new layout. The workbook and your selection are shown at the top, the conversation scrolls in the middle, and Your reply with Send stays at the bottom. Enter sends and Shift+Enter adds a line. Stop takes the place of Send while a reply is in progress.
