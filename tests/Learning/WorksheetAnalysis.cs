@@ -1271,14 +1271,22 @@ internal static partial class Program
         await ClickWorksheetAction(pane, "independent");
         await WaitForWorksheetAction(pane, "clarify", scales);
         int turnsBeforeOrdinal = Turns();
-        await ClickWorksheetAction(pane, "ordinal");
-        await WaitForWorksheetAction(pane, "clarify", designs);
-        var handedOver = LastWorksheetRequest(trace).A("conversation");
+        var (ordinal, ordinalTools) = await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "ordinal"),
+            "an ordinal scale goes to the assistant");
+        var handedOver = ordinal.A("conversation");
         Check(Turns() == turnsBeforeOrdinal + 1 && handedOver.Last().S("text") == "My outcome is measured on an ordinal scale."
             && handedOver.Any(message => message.S("text") == "My investigation is a comparison of two independent groups."),
             "an ordinal scale goes to the assistant, with the investigation chosen on StatsDirect's own card in the conversation");
+        const string separateGroups = "The observations come from separate, independent groups.";
+        Check(ConfirmedStudyDetails(ordinal).SequenceEqual(["My investigation is a comparison of two independent groups.",
+                "My outcome is measured on an ordinal scale.", separateGroups])
+            && ordinalTools.Select(tool => tool.S("state")).SequenceEqual(["failed", "failed", "already_answered"])
+            && ordinalTools[^1].S("answer") == separateGroups && await WorksheetActionSnapshot(pane) == null,
+            "a comparison of two independent groups settles the study design, so the design card is not shown for it");
         Check(!LastWorksheetRequest(trace).S("referenceContext").Contains("methodSelectionHelp", StringComparison.Ordinal),
             "an ordinary answer carries no Help page");
+
+        await CheckWorksheetAnsweredDetails(pane, trace, chooseRange, goals, scales, designs);
 
         // "I'm not sure" on either card takes the relevant page of the Help's Statistical Method Selection with it.
         async Task<JsonNode> Unsure(string label)
@@ -1372,6 +1380,154 @@ internal static partial class Program
                 ? documents[0]["worksheet"].S("selection").Replace("$", "", StringComparison.Ordinal)
                 : "";
         }
+    }
+
+    private static string[] ConfirmedStudyDetails(JsonNode request) =>
+        JsonNode.Parse(request.S("referenceContext")).A("confirmedStudyDetails").Select(detail => detail.GetValue<string>()).ToArray();
+
+    /// <summary>
+    /// One turn of the worksheet assistant started by a click or a typed question: the request it received and what the
+    /// worksheet tools answered during the turn, read from the mock's trace ("failed" stands for a refused call).
+    /// </summary>
+    private static async Task<(JsonNode Request, JsonNode[] Tools)> WorksheetCardTurn(ScriptAIPane pane, string trace, Func<Task> act, string label)
+    {
+        int before = WorksheetAnalysisDataTraffic(trace).Length, turns = WorksheetTurns(trace);
+        await act();
+        await Wait(() => Field(pane, "pending") == null && WorksheetTurns(trace) == turns + 1, label);
+        var tools = WorksheetAnalysisDataTraffic(trace).Skip(before).Select(line => JsonNode.Parse(line)["result"])
+            .Where(result => result?["contentItems"] != null)
+            .Select(result => result.B("success") ? JsonNode.Parse(result.A("contentItems")[0].S("text")) : new JsonObject { ["state"] = "failed" })
+            .ToArray();
+        return (LastWorksheetRequest(trace), tools);
+    }
+
+    /// <summary>
+    /// Answers given on the buttons stay with the method selection in hand, as in StatsDirect for Mac (its
+    /// clarificationProgress check): they go with the next question as confirmed study details, a card for a detail that is
+    /// already answered is not shown again, and the size and distribution card is kept for an interval or ratio comparison.
+    /// </summary>
+    private static async Task CheckWorksheetAnsweredDetails(ScriptAIPane pane, string trace, Action<string> chooseRange,
+        string[] goals, string[] scales, string[] designs)
+    {
+        const string pairedGoal = "My investigation is a comparison of response of a group under different conditions.";
+        const string pairedDesign = "The measurements are matched on the same people or units.";
+        const string nominalScale = "My outcome is measured on a nominal scale without order.";
+        const string intervalScale = "My outcome is measured on an interval or ratio scale.";
+        const string associationGoal = "My investigation is the relationship between two variables measured on the same group.";
+        const string repeatedDesign = "The observations are repeated over more than two occasions or grouped within clusters. Ask which applies if needed.";
+        static string[] States(JsonNode[] tools) => tools.Select(tool => tool.S("state")).ToArray();
+        static bool NoCardShown(JsonNode[] tools) => tools.All(tool => tool.S("message").StartsWith("No card was shown.", StringComparison.Ordinal));
+        Task<(JsonNode Request, JsonNode[] Tools)> Typed(string text, string label) => WorksheetCardTurn(pane, trace, async () =>
+        {
+            pane.Composer.Text = text;
+            await pane.SendAsync();
+        }, label);
+        ScriptAIPane.MethodAnswers Answers() => (ScriptAIPane.MethodAnswers)Field(Field(pane, "chat"), "MethodAnswers");
+
+        pane.NewConversation();
+        chooseRange("A1");
+        await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+        await ClickWorksheetAction(pane, "guide");
+        await WaitForWorksheetAction(pane, "clarify", goals);
+        await ClickWorksheetAction(pane, "within");
+        await WaitForWorksheetAction(pane, "clarify", scales);
+        var (nominal, nominalTools) = await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "nominal"),
+            "paired unordered categories go to the assistant");
+        string shown = await pane.Transcript.TextAsync();
+        Check(ConfirmedStudyDetails(nominal).SequenceEqual([pairedGoal, nominalScale, pairedDesign])
+            && JsonNode.Parse(nominal.S("referenceContext")).A("methodSelectionHelp").Select(page => page.S("topic"))
+                .SequenceEqual(["methods/methods_paired_nominal_without_order.htm"]),
+            "paired unordered categories reach the assistant with the investigation, scale and pairing as confirmed study details and their Help page");
+        Check(States(nominalTools).SequenceEqual(["already_answered", "already_answered", "already_answered", "not_applicable"])
+            && nominalTools.Select(tool => tool.S("answer")).SequenceEqual([pairedDesign, pairedGoal, nominalScale, nominalScale])
+            && NoCardShown(nominalTools),
+            "a card for a detail already answered is not shown again, and the interval card is refused for unordered categories");
+        Check(await WorksheetActionSnapshot(pane) == null
+            && shown.Contains("Do both conditions use the same categories? If so, how many categories are possible?", StringComparison.Ordinal)
+            && !shown.Contains("Please select the study design shown below.", StringComparison.Ordinal),
+            "a reply that points to a card that was not shown is replaced by StatsDirect's own question about the categories");
+
+        var (detail, detailTools) = await Typed("Yes, both conditions use the same two categories.", "a typed detail goes to the assistant");
+        shown = await pane.Transcript.TextAsync();
+        Check(ConfirmedStudyDetails(detail).SequenceEqual([pairedGoal, nominalScale, pairedDesign])
+            && States(detailTools).SequenceEqual(["already_answered"]) && detailTools[0].S("answer") == pairedGoal
+            && await WorksheetActionSnapshot(pane) == null
+            && shown.Contains("The paired design and scale still apply.", StringComparison.Ordinal),
+            "a typed detail continues the method selection with the confirmed details and without reopening an answered card");
+
+        var (restart, restartTools) = await Typed("TRE_METHOD_SELECTION_RESTART", "a new typed question goes to the assistant");
+        Check(ConfirmedStudyDetails(restart).Length == 0 && States(restartTools).SequenceEqual(["awaiting_clarification"]),
+            "a new typed question starts a fresh method selection, so its cards are offered again");
+        await WaitForWorksheetAction(pane, "clarify", goals);
+        var (association, associationTools) = await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "association"),
+            "a relationship between two variables goes to the assistant");
+        Check(ConfirmedStudyDetails(association).SequenceEqual([associationGoal])
+            && States(associationTools).SequenceEqual(["awaiting_clarification"]),
+            "the new investigation replaces the earlier answers and its scale card is shown");
+        await WaitForWorksheetAction(pane, "clarify", scales);
+        var (unordered, unorderedTools) = await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "nominal"),
+            "unordered categories in a relationship go to the assistant");
+        shown = await pane.Transcript.TextAsync();
+        Check(ConfirmedStudyDetails(unordered).SequenceEqual([associationGoal, nominalScale])
+            && JsonNode.Parse(unordered.S("referenceContext"))["methodSelectionHelp"] == null
+            && States(unorderedTools).SequenceEqual(["already_answered"]) && unorderedTools[0].S("answer") == associationGoal
+            && await WorksheetActionSnapshot(pane) == null
+            && shown.Contains("How is the other variable measured?", StringComparison.Ordinal)
+            && !shown.Contains("Could you select the investigation goal shown in the chat?", StringComparison.Ordinal),
+            "for a relationship with unordered categories StatsDirect asks specifically about the other variable");
+
+        // The size and distribution card is not offered for a relationship or an agreement question.
+        var (continued, continuedTools) = await Typed("TRE_METHOD_SELECTION_RESTART", "a typed reply to StatsDirect's question goes to the assistant");
+        Check(ConfirmedStudyDetails(continued).SequenceEqual([associationGoal, nominalScale])
+            && States(continuedTools).SequenceEqual(["already_answered"]) && await WorksheetActionSnapshot(pane) == null,
+            "a typed reply to a question about a remaining detail keeps the confirmed details");
+        pane.NewConversation();
+        chooseRange("A1");
+        var (fresh, freshTools) = await Typed("TRE_METHOD_SELECTION_RESTART", "the first question of a new conversation goes to the assistant");
+        Check(ConfirmedStudyDetails(fresh).Length == 0 && States(freshTools).SequenceEqual(["awaiting_clarification"]),
+            "a new conversation starts without confirmed details");
+        await WaitForWorksheetAction(pane, "clarify", goals);
+        await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "association"), "the relationship goes to the assistant again");
+        await WaitForWorksheetAction(pane, "clarify", scales);
+        var (related, relatedTools) = await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "interval"),
+            "an interval scale in a relationship goes to the assistant");
+        Check(ConfirmedStudyDetails(related).SequenceEqual([associationGoal, intervalScale])
+            && States(relatedTools).SequenceEqual(["not_applicable"]) && relatedTools[0]["answer"] == null && NoCardShown(relatedTools)
+            && relatedTools[0].S("message").Contains("association or agreement method", StringComparison.Ordinal)
+            && await WorksheetActionSnapshot(pane) == null,
+            "the size and distribution card is not offered for a relationship between two variables");
+
+        // Repeated or grouped observations need a more specific question than the card for two samples.
+        var (_, designTools) = await Typed("TRE_METHOD_SELECTION_DESIGN", "a question about the design goes to the assistant");
+        Check(States(designTools).SequenceEqual(["awaiting_clarification"]), "the study design card is shown while the design is open");
+        await WaitForWorksheetAction(pane, "clarify", designs);
+        var (repeated, repeatedTools) = await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "repeated"),
+            "repeated or grouped observations go to the assistant");
+        Check(ConfirmedStudyDetails(repeated).SequenceEqual([repeatedDesign])
+            && States(repeatedTools).SequenceEqual(["not_applicable", "already_answered"]) && NoCardShown(repeatedTools)
+            && repeatedTools[0].S("message").Contains("repetitions or clusters", StringComparison.Ordinal)
+            && repeatedTools[1].S("answer") == repeatedDesign && await WorksheetActionSnapshot(pane) == null,
+            "the card for two samples is not offered for repeated or grouped observations");
+
+        // The answer to the pairing question on the independent card replaces the investigation chosen before it.
+        pane.NewConversation();
+        chooseRange(PairedSelection);
+        await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+        await ClickWorksheetAction(pane, "guide");
+        await WaitForWorksheetAction(pane, "clarify", goals);
+        await ClickWorksheetAction(pane, "independent");
+        await WaitForWorksheetAction(pane, "clarify", scales);
+        await ClickWorksheetAction(pane, "interval");
+        await WaitForWorksheetAction(pane, "independent-interval", ["check", "paired"]);
+        Check(Answers().Details().SequenceEqual(["My investigation is a comparison of two independent groups.", intervalScale,
+                "The observations come from separate, independent groups."]),
+            "the answers on StatsDirect's own cards are kept with the conversation");
+        await ClickWorksheetAction(pane, "paired");
+        await WaitForWorksheetEvidence(pane, "paired-interval", "5 complete pairs");
+        Check(Answers().Details().SequenceEqual([pairedGoal, intervalScale, pairedDesign]),
+            "answering that the two columns are paired replaces the investigation and keeps the interval or ratio scale");
+        pane.NewConversation();
+        Check(Answers().Details().Length == 0, "a new conversation starts without recorded answers");
     }
 
     /// <summary>
@@ -1986,6 +2142,9 @@ internal static partial class Program
         Check(HasAll(prompt, "without repeating the card's question or listing the same choices in prose",
                 "Go straight to that card even if the goal, scale and pairing were established in separate turns.",
                 "For paired unordered categories, establish whether both measurements use the same categories",
+                "When the reference contains confirmed study details from the worksheet buttons",
+                "An already_answered or not_applicable tool result means no card was shown.",
+                "Do not tell the user to select an answer from a card that the app did not show.",
                 "Never claim a calculation ran or a report was updated from method selection alone.",
                 "Leave method proposals and method-selection prompts out of result interpretations and R alternatives."),
             "the worksheet prompt does not repeat a card in prose and keeps method prompts out of interpretations and R alternatives");

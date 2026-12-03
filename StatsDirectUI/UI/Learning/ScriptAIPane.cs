@@ -65,6 +65,9 @@ internal sealed partial class ScriptAIPane : IDisposable
         // The reports whose analysis results the user has said AI Assist may read, by document ID. A new conversation
         // starts without any, and turning the workbook's sharing off forgets them, so that StatsDirect asks again.
         internal readonly HashSet<string> ReportsAllowed = new();
+        // The answers given on the worksheet buttons for the method selection in hand, and whether the assistant's last
+        // reply asked for a further detail, which a typed answer then continues. StatsDirect for Mac does the same.
+        internal MethodAnswers MethodAnswers = new(); internal bool AwaitsMethodDetail;
         private bool shareWorkbook;
         internal bool ShareWorkbook { get => shareWorkbook; set { shareWorkbook = value; if (!value) ReportsAllowed.Clear(); } }
     }
@@ -555,7 +558,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         return true;
     }
     internal async Task SendAsync(string choiceAnswer = null, bool isClarificationReply = false, string[] helpTopics = null,
-        string methodInvestigation = null)
+        string methodInvestigation = null, MethodAnswers methodAnswers = null)
     {
         if (pending != null || service.ConnectingTutor || chat == null || script?.IsDisposed != false) return;
         if (service.Tutor.Disabled) { status.Text = ChatGPTTutor.PolicyMessage; UpdateControls(); return; }
@@ -593,6 +596,16 @@ internal sealed partial class ScriptAIPane : IDisposable
         bool reportMode = ReportMode;
         string investigation = methodInvestigation ?? worksheetAction?.Clarification?.Investigation;
         ClearWorksheetAnalysis();
+        // A typed answer to the assistant's question about a remaining detail continues the method selection in hand. Any
+        // other typed question starts a fresh one. The recorded answers never travel under a policy that restricts data
+        // sharing. StatsDirect for Mac does the same (WorksheetAIPane.swift, submit).
+        bool typed = choiceAnswer == null;
+        var continuation = methodAnswers ?? (typed && current.AwaitsMethodDetail ? current.MethodAnswers : null);
+        var confirmedAnswers = guidanceOnly || !worksheetMode ? null : continuation?.Copy();
+        if (confirmedAnswers != null) current.MethodAnswers = confirmedAnswers;
+        else if (typed || question == GuidanceQuestion) current.MethodAnswers = new();
+        current.AwaitsMethodDetail = false;
+        bool declinedRedundantCard = false;
         QuestionContext context = null;
         frmReportWebView reportToAsk = null;
         JsonObject AssistantMessage(string message)
@@ -634,6 +647,9 @@ internal sealed partial class ScriptAIPane : IDisposable
             string helpDirectory = Configuration.SDConfiguration.HelpDirectory;
             if (worksheetMode)
             {
+                // The answers given on the worksheet buttons go with the question, so that the assistant moves on from them.
+                if (confirmedAnswers?.Details() is { Length: > 0 } confirmedDetails)
+                    initial["confirmedStudyDetails"] = new JsonArray(confirmedDetails.Select(detail => (JsonNode)detail).ToArray());
                 if (workbookHasData && !current.Messages.Any(message => message.S("role") == "assistant"))
                 {
                     initial["openingQuestion"] = WorksheetOpeningQuestion;
@@ -737,7 +753,6 @@ internal sealed partial class ScriptAIPane : IDisposable
                     context.Check();
                     if (analysisTarget == null || guidanceOnly || service.Tutor.DataSharingDisabled)
                         throw new InvalidOperationException("Choose an active worksheet before offering analysis choices.");
-                    if (stagedAnalysis != null) throw new InvalidOperationException("A worksheet action is already waiting.");
                     if (args.Any(pair => pair.Key is not ("dimension" or "design")) || args["dimension"] is not JsonValue dimensionValue
                         || !dimensionValue.TryGetValue<string>(out var dimension))
                         throw new ArgumentException("Choose goal, scale or design.");
@@ -747,11 +762,25 @@ internal sealed partial class ScriptAIPane : IDisposable
                         && (dimension != "scale" || designNode is not JsonValue designValue
                             || !designValue.TryGetValue(out statedDesign) || statedDesign is not ("paired" or "independent")))
                         throw new ArgumentException("Include paired or independent design only when asking about measurement scale.");
+                    // A detail the user has already answered on a button is not asked again: no card is shown and the
+                    // assistant gets the answer back. StatsDirect for Mac does the same.
+                    if (confirmedAnswers?.Answer(dimension) is { } confirmedAnswer)
+                    {
+                        declinedRedundantCard = true;
+                        return Task.FromResult<JsonNode>(new JsonObject
+                        {
+                            ["state"] = "already_answered",
+                            ["answer"] = confirmedAnswer,
+                            ["message"] = "No card was shown. Use this confirmed answer and continue with the next relevant detail or method."
+                        });
+                    }
+                    if (stagedAnalysis != null) throw new InvalidOperationException("A worksheet action is already waiting.");
                     if (dimension == "scale")
                         clarification = clarification with
                         {
-                            Investigation = investigation is "within" or "independent" or "association" or "agreement" ? investigation
-                                : statedDesign == "paired" ? "within" : statedDesign
+                            Investigation = confirmedAnswers?.Value("goal")
+                                ?? (investigation is "within" or "independent" or "association" or "agreement" ? investigation
+                                    : statedDesign == "paired" ? "within" : statedDesign)
                         };
                     stagedAnalysis = new WorksheetAction("clarify", CaptureCurrentGuidanceTarget(analysisTarget), Clarification: clarification);
                     return Task.FromResult<JsonNode>(new JsonObject
@@ -766,14 +795,30 @@ internal sealed partial class ScriptAIPane : IDisposable
                     if (analysisTarget == null || service.Tutor.Disabled)
                         throw new InvalidOperationException("Choose an active worksheet before offering a study-design choice.");
                     if (stagedAnalysis != null) throw new InvalidOperationException("A worksheet action is already waiting.");
-                    IntervalDecision interval = null;
-                    if (args.Count != 0)
+                    string requestedDesign = null;
+                    if (args.Count != 0 && (args.Count != 1 || args["design"] is not JsonValue designValue
+                        || !designValue.TryGetValue(out requestedDesign) || requestedDesign is not ("paired" or "independent")))
+                        throw new ArgumentException("Omit design or set it to paired or independent.");
+                    // The size and distribution card belongs to an interval or ratio comparison of two groups or two sets of
+                    // measurements. Against answers the user gave on the buttons it is not shown. StatsDirect for Mac does the same.
+                    static JsonNode NotApplicable(string message, string answer = null)
                     {
-                        if (args.Count != 1 || args["design"] is not JsonValue designValue
-                            || !designValue.TryGetValue<string>(out var design) || design is not ("paired" or "independent"))
-                            throw new ArgumentException("Omit design or set it to paired or independent.");
-                        interval = new IntervalDecision(design == "paired");
+                        var declined = new JsonObject { ["state"] = "not_applicable" };
+                        if (answer != null) declined["answer"] = answer;
+                        declined["message"] = message;
+                        return declined;
                     }
+                    if (confirmedAnswers?.Answer("scale") is { } confirmedScale && confirmedAnswers.Value("scale") != "interval")
+                    {
+                        declinedRedundantCard = true;
+                        return Task.FromResult(NotApplicable("No card was shown. Use the confirmed scale and ask only for details relevant to that scale.", confirmedScale));
+                    }
+                    if (confirmedAnswers?.Value("goal") is "association" or "agreement")
+                        return Task.FromResult(NotApplicable("No card was shown. Use the confirmed goal to continue with an association or agreement method."));
+                    string cardDesign = confirmedAnswers?.Value("design") ?? requestedDesign;
+                    if (cardDesign is not (null or "paired" or "independent"))
+                        return Task.FromResult(NotApplicable("No card was shown. The confirmed design needs a more specific question about repetitions or clusters."));
+                    IntervalDecision interval = cardDesign == null ? null : new IntervalDecision(cardDesign == "paired");
                     stagedAnalysis = new WorksheetAction(interval?.Kind ?? "choose", CaptureCurrentGuidanceTarget(analysisTarget), Interval: interval);
                     return Task.FromResult<JsonNode>(new JsonObject
                     {
@@ -853,7 +898,17 @@ internal sealed partial class ScriptAIPane : IDisposable
             context.Check();
             // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
             if (reportToAsk != null) AskToReadReport();
-            else current.Messages.Add(AssistantMessage(reply.Text));
+            else
+            {
+                string replyText = reply.Text;
+                // A fixed nominal answer leads to StatsDirect's own follow-up question when the assistant tried to repeat a
+                // card, as in StatsDirect for Mac. It is not repeated after the user has answered it in text.
+                if (!typed && declinedRedundantCard && stagedAnalysis == null && !context.HasWorksheetReads
+                    && ConversationRScript.Blocks(replyText).Length == 0 && confirmedAnswers?.NextNominalQuestion is { } nextQuestion)
+                    replyText = nextQuestion;
+                current.AwaitsMethodDetail = stagedAnalysis == null && confirmedAnswers != null && replyText.Contains('?');
+                current.Messages.Add(AssistantMessage(replyText));
+            }
             partial = "";
             if (chat == current && script == origin && IsOpen)
             {

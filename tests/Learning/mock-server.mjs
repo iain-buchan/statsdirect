@@ -194,7 +194,37 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
        ['Which analysis should I use for this outcome?',null]
      ]);
      const analysisDemo=question==='Compare my two paired measurements using a paired t test';
-     if(question==='TRE_WORKSHEET_ANALYSIS_R_EXAMPLE') {
+     // Method selection progress, as in StatsDirect for Mac: a card for a detail the user has already answered on a button
+     // is not shown again, and the tool returns the confirmed answer. The fixture reads the tool results from the trace.
+     const nominalScale='My outcome is measured on a nominal scale without order.';
+     const intervalScale='My outcome is measured on an interval or ratio scale.';
+     const associationGoal='My investigation is the relationship between two variables measured on the same group.';
+     const repeatedDesign='The observations are repeated over more than two occasions or grouped within clusters. Ask which applies if needed.';
+     const selectionRestart='TRE_METHOD_SELECTION_RESTART',selectionDesign='TRE_METHOD_SELECTION_DESIGN';
+     const pairedCategories='Yes, both conditions use the same two categories.';
+     const confirmedDetails=()=>{try{return JSON.parse(request.referenceContext).confirmedStudyDetails??[];}catch{return [];}};
+     if([nominalScale,associationGoal,repeatedDesign,selectionRestart,selectionDesign,pairedCategories].includes(question)
+       || (question===intervalScale && confirmedDetails().includes(associationGoal))) {
+       const call=(tool,args)=>new Promise(resolve=>{
+         const rid='tool-'+(++sequence);
+         responses.set(rid,resolve);
+         out({id:rid,method:'item/tool/call',params:{threadId:p.threadId,turnId:id,callId:'call-'+sequence,tool,arguments:args}});
+       });
+       const clarify=dimension=>call('statsdirect_clarify_worksheet_analysis',{dimension});
+       const tTest=args=>call('statsdirect_choose_worksheet_t_test',args);
+       if(question===selectionRestart) { await clarify('goal'); answer='What sort of investigation are you tackling?'; }
+       else if(question===selectionDesign) { await clarify('design'); answer='How were the observations collected?'; }
+       else if(question===associationGoal) { await clarify('scale'); answer='Select a measurement scale for the outcome.'; }
+       else if(question===pairedCategories) { await clarify('goal'); answer='The paired design and scale still apply.'; }
+       else if(question===repeatedDesign) { await tTest({design:'paired'}); await clarify('design'); answer='Tell me about the repetitions or clusters.'; }
+       else if(question===intervalScale) { await tTest({}); answer='A relationship between two interval variables needs a different method.'; }
+       else if(confirmedDetails().includes(associationGoal)) { await clarify('goal'); answer='Could you select the investigation goal shown in the chat?'; }
+       else {
+         for(const dimension of ['design','goal','scale']) await clarify(dimension);
+         await tTest({design:'paired'});
+         answer='Please select the study design shown below.';
+       }
+     } else if(question==='TRE_WORKSHEET_ANALYSIS_R_EXAMPLE') {
        answer='This fictional example illustrates the method.\n```r\nt.test(c(6, 9, 12), c(5, 7, 8), paired = TRUE)\n```';
      } else if(question.startsWith('TRE_WORKSHEET_ANALYSIS_') || analysisDemo || worksheetClarification || worksheetScaleDesigns.has(question)) {
        const call=(tool,args)=>new Promise(resolve=>{
