@@ -1193,8 +1193,10 @@ internal static partial class Program
                 && scale.S("text").Contains("Nominal without order", StringComparison.Ordinal)
                 && scale.S("text").Contains("Dichotomous", StringComparison.Ordinal)
                 && scale.S("text").Contains("e.g. pain score from a questionnaire", StringComparison.Ordinal)
+                && scale.S("text").Contains("Choose this for continuous measurements such as blood pressure. An interval scale is", StringComparison.Ordinal)
+                && scale.S("text").Contains("e.g. temperature in kelvin.", StringComparison.Ordinal)
                 && !scale.S("text").Contains("Numeric measurement", StringComparison.Ordinal) && Turns() == turnsBefore,
-                "the second question is the Help's measurement scales with their definitions, again without the assistant");
+                "the second question is the Help's measurement scales with their definitions and its line for continuous measurements, again without the assistant");
             chooseRange(PairedSelection);
             await CheckWorksheetSelectionLabel(pane, "Selection: Fictional data!" + PairedSelection);
             await WaitForWorksheetAction(pane, "clarify", scales);

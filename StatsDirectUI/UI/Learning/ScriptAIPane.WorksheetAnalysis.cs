@@ -44,7 +44,8 @@ internal sealed partial class ScriptAIPane
             "scale" => new(dimension, "Select a measurement scale",
             [
                 new("interval", "Interval or ratio", "My outcome is measured on an interval or ratio scale.",
-                    "An interval scale is a scale with a fixed and defined interval e.g. temperature in degrees Celsius. Ratio scales possess all properties of interval scales plus an absolute zero point e.g. temperature in degrees Kelvin."),
+                    // The first sentence is the Help's guidance for users who look for Continuous (Iain's approved note of 3 December 2026); StatsDirect for Mac shows the same words.
+                    "Choose this for continuous measurements such as blood pressure. An interval scale is a scale with a fixed and defined interval e.g. temperature in degrees Celsius. Ratio scales possess all properties of interval scales plus an absolute zero point e.g. temperature in kelvin."),
                 new("ordinal", "Ordinal", "My outcome is measured on an ordinal scale.",
                     "Scale for ordering subjects from low to high with any ties attributed to lack of measurement sensitivity e.g. pain score from a questionnaire."),
                 new("nominal-ordered", "Nominal with order", "My outcome is measured on a nominal scale with order.",
