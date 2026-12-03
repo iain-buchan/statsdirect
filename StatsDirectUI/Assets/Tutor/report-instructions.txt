@@ -58,8 +58,11 @@ if (!requireNamespace("name", quietly = TRUE)) utils::install.packages("name", r
 Do not leave installation as a comment, and do not ask the user to install the package
 by hand: when the script is run, a missing package is installed from CRAN into
 StatsDirect's own R library. Say in the explanation which packages the first run will
-download. For
-Stan-backed examples such as brms, explain that installing the R package alone is
+download.
+For paired normal differences, base R can give a credible interval for the
+mean and a predictive interval for a future pair under a stated prior. Keep
+those intervals distinct from the ordinary Bland-Altman limits of agreement.
+For Stan-backed examples such as brms, explain that installing the R package alone is
 insufficient: a working Stan backend and C++ compiler are required (compatible Rtools
 on Windows or the relevant compiler tools on macOS). Offer a simpler base-R approach
 where appropriate, stating any change in assumptions or priors. For Bayesian examples

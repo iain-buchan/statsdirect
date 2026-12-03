@@ -1870,6 +1870,9 @@ internal static partial class Program
         foreach (string name in new[] { "instructions.txt", "report-instructions.txt", "script-instructions.txt" })
             Check(HasPackageRule(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Tutor", name))),
                 $"{name} has R code install a missing package when it is run and never leaves the install line as a comment");
+        Check(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Tutor", "report-instructions.txt"))
+                .Contains("base R can give a credible interval for the", StringComparison.Ordinal),
+            "the report instructions offer base R for a Bayesian look at paired normal differences");
     }
 
     private static void CheckWorksheetMethodSelectionContext(string trace, bool openingQuestion, bool guidanceOnly, params string[] privateTexts)
@@ -1942,6 +1945,9 @@ internal static partial class Program
             "the prompt grounds StatsDirect guidance in its manual and uses general statistics and R knowledge when useful");
         Check(HasPackageRule(prompt),
             "the worksheet prompt has R code install a missing package when it is run and never leaves the install line as a comment");
+        Check(prompt.Contains("credible interval and direction probability in base R with qt and pt", StringComparison.Ordinal)
+            && prompt.Contains("Use a Bayes factor when a comparison of hypotheses is wanted", StringComparison.Ordinal),
+            "the worksheet prompt offers base R for a paired Bayesian alternative and keeps a Bayes factor for comparing hypotheses");
         Check(prompt.Contains("only the workbook named in the Share open workbook data checkbox", StringComparison.Ordinal)
             && prompt.Contains("the user brings it to the front and the chat follows", StringComparison.Ordinal)
             && prompt.Contains("without asking the user to tick or confirm the checkbox again", StringComparison.Ordinal)

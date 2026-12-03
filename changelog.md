@@ -11,6 +11,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - The privacy notice and confirmation for sharing a workbook are shorter: "Remove names, IDs and anything else that could identify someone before sharing." and "This workbook contains no information that identifies people."
 - When AI Assist helps you choose a method, you can type an answer such as Interval or ratio instead of choosing its button. After you choose the investigation and an interval or ratio scale, the sample size and distribution card follows without asking again. Help me choose a method and Browse methods leave the conversation once it has started. When you choose Continue to analysis, AI Assist says that the method's setup is open at the top of the window and to choose Run.
 - The Help page for AI Assist in the worksheet describes the new layout.
+- For a Bayesian alternative to a paired analysis, AI Assist in the worksheet and in reports is guided to R's own functions first, as in StatsDirect for Mac, so the R code usually needs no extra package.
 
 ### Fixed
 - When R code from AI Assist needs a package that is not part of R itself, the code now checks for the package and installs it from CRAN into StatsDirect's own R library when you run the script, and the reply says which packages the first run will download. Before, the install line was written as a comment, so the script stopped with "there is no package called" until you installed the package yourself. This applies to AI Assist in the worksheet, in reports and in R scripts, and to the Learning tutor.
