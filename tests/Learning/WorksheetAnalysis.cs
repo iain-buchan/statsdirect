@@ -58,6 +58,7 @@ internal static partial class Program
             pane = await OpenWorksheetAssistant(main, service, grid);
             Check(tutor.DataSharingDisabled && !pane.ShareWorkbook.Enabled && !pane.Acknowledge.Visible && pane.Send.Enabled,
                 "level 2 locks worksheet sharing and hides confirmation while leaving Send available");
+            await CheckWorksheetReplyLayout(pane, service, grid, trace, level => securityLevel = level);
 
             var paneView = (Control)Field(pane, "view");
             var aiStatus = paneView.Controls.Find("aiStatus", true).Single();
@@ -81,6 +82,12 @@ internal static partial class Program
                 && initialTraffic.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
                 "browsing and staging commands from three Analyse picker categories run nothing and send nothing");
             await CheckChooseMethodOpening(pane);
+            pane.Composer.Text = "What does paired mean?";
+            await pane.SendAsync();
+            await pane.Transcript.SettledAsync();
+            Check(await WorksheetActionSnapshot(pane) == null,
+                "an ordinary answer does not bring the starter method buttons back");
+            pane.NewConversation();
             var designReply = await WorksheetReply(pane, "TRE_WORKSHEET_ANALYSIS_DESIGN");
             Check(designReply["pending"].S("state") == "awaiting_design",
                 "the model offers study-design choices when comparing quantitative means");
@@ -222,7 +229,9 @@ internal static partial class Program
                 "switching workbooks dismisses the staged method and rejects Continue with its old token");
             grid.Activate();
             await CheckWorksheetPaneBinding(main, pane, grid, shared: false);
-            await WaitForWorksheetAction(pane, "compare");
+            await pane.Transcript.SettledAsync();
+            Check(await WorksheetActionSnapshot(pane) == null,
+                "returning to an existing conversation does not show the starter method buttons again");
             await WorksheetReply(pane, "TRE_WORKSHEET_ANALYSIS_RESTAGED");
             await CheckWorksheetConfirmation(pane, "Paired Student t test", PairedSelection, "A new report");
             beforeApproval = WorksheetAnalysisDataTraffic(trace);
@@ -233,6 +242,9 @@ internal static partial class Program
             await CheckWorksheetPairedResult(chosen, 1);
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, chosen) && pane.WorksheetMode,
                 "opening the new result leaves the source worksheet conversation visible");
+            await pane.Transcript.SettledAsync();
+            Check(await WorksheetActionSnapshot(pane) == null,
+                "after Continue opens a native analysis the starter method buttons stay retired");
             Check(beforeApproval.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
                 "confirming and running on local data sends no additional question or result");
 
@@ -342,7 +354,8 @@ internal static partial class Program
             pane.Composer.Text = "TRE_WORKSHEET_ANALYSIS_R_EXAMPLE";
             await pane.SendAsync();
             await pane.Transcript.SettledAsync();
-            await CheckChooseMethodOpening(pane);
+            Check(await WorksheetActionSnapshot(pane) == null,
+                "an answer with R code leaves the starter method buttons retired");
             Check(await browser.ExecuteScriptAsync("""
                 (() => {
                     const section = [...document.querySelectorAll('.message.assistant:not(.worksheet-analysis)')].at(-1)?.querySelector('details.r-code-disclosure');
@@ -1170,6 +1183,61 @@ internal static partial class Program
                 && !shown.Contains("quantitative", StringComparison.OrdinalIgnoreCase) && !main.InOperation,
                 "after " + goalChoice + " and an interval or ratio scale, the " + kind + " card checks the two columns selected between the questions, with no question to the assistant");
         }
+        foreach (var (goalChoice, typedScale, kind, count) in new[]
+        {
+            ("within", "Interval or ratio", "paired-interval", "5 complete pairs"),
+            ("independent", "Interval/ratio", "independent-interval", "Column 1: n = 5")
+        })
+        {
+            pane.NewConversation();
+            chooseRange(PairedSelection);
+            await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+            int beforeTypedScale = Turns();
+            await ClickWorksheetAction(pane, "guide");
+            await WaitForWorksheetAction(pane, "clarify", goals);
+            await ClickWorksheetAction(pane, goalChoice);
+            await WaitForWorksheetAction(pane, "clarify", scales);
+
+            pane.Composer.Text = typedScale;
+            await pane.SendAsync();
+            await WaitForWorksheetEvidence(pane, kind, count, "Shapiro–Wilk");
+            Check(pane.Composer.Text.Length == 0 && Turns() == beforeTypedScale,
+                "typing " + typedScale + " after " + goalChoice + " answers the pending scale card without a provider turn");
+        }
+        const string pairedInProse = "I measured each patient before and after. Which analysis should I use?";
+        const string unknownDesign = "Which analysis should I use for this outcome?";
+        foreach (var (prompt, kind, count) in new[]
+        {
+            (pairedInProse, "paired-interval", "5 complete pairs"),
+            ("I have two unrelated patient groups. Which analysis should I use?", "independent-interval", "Column 1: n = 5"),
+            (unknownDesign, "paired-interval", "5 complete pairs")
+        })
+        {
+            // Keep the previous independent comparison in this conversation for the first prose case.
+            // A subsequent question about a new scale card must keep its paired design.
+            if (prompt != pairedInProse) pane.NewConversation();
+            chooseRange(PairedSelection);
+            var scaleReply = await WorksheetReply(pane, prompt);
+            Check(scaleReply.B("scaleAccepted"), "the assistant can ask for a scale directly for: " + prompt);
+            await WaitForWorksheetAction(pane, "clarify", scales);
+            if (prompt == pairedInProse)
+            {
+                var followUp = await WorksheetReply(pane, "Remind me what interval or ratio means for these measurements.");
+                Check(followUp.B("scaleAccepted"), "the assistant explains the new scale card in the existing conversation");
+                await WaitForWorksheetAction(pane, "clarify", scales);
+            }
+            int beforeIntervalChoice = Turns();
+            await ClickWorksheetAction(pane, "interval");
+            if (prompt == unknownDesign)
+            {
+                await WaitForWorksheetAction(pane, "clarify", goals);
+                Check(Turns() == beforeIntervalChoice, "a confirmed interval scale with unknown design asks for the investigation locally");
+                await ClickWorksheetAction(pane, "within");
+            }
+            await WaitForWorksheetEvidence(pane, kind, count, "Shapiro–Wilk");
+            Check(Turns() == beforeIntervalChoice && !main.InOperation && await WorksheetAnalysisResultCount(report) == beforeResults,
+                "the assistant's scale card advances to the " + kind + " diagnostics without repeating the scale, sending another turn or running a test");
+        }
         pane.NewConversation();
         chooseRange("A1");
         await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
@@ -1361,6 +1429,10 @@ internal static partial class Program
             var pane = await OpenWorksheetAssistant(main, service, example);
             Check(pane.ShareWorkbook.Checked && pane.Acknowledge.Checked && !service.Sharing.Accepts([example.Id()]),
                 "the example starts with automatic sharing and without manual confirmation");
+            Check(pane.SharingOptions.Visible && pane.SharingOptions.Text == "Sharing the public Example workbook"
+                && !((Control)Field(pane, "sharing")).Visible
+                && !((Label)Field(pane, "status")).Text.Contains("public Example workbook", StringComparison.Ordinal),
+                "the unchanged example shows one short sharing notice without a privacy disclosure");
 
             var workbookReply = await WorksheetReply(pane, "WORKSHEET_AI_EXAMPLE_ORIGINAL");
             Check(workbookReply.B("read") && !service.Sharing.Accepts([example.Id()]),
@@ -1583,7 +1655,7 @@ internal static partial class Program
     private static async Task CheckWorksheetPickerConfirmation(frmMain main, ScriptAIPane pane, string query, string operation, bool reportExpected,
         frmReportWebView reportDestination = null)
     {
-        await WaitForWorksheetAction(pane, "compare");
+        await pane.Transcript.SettledAsync();
         var toolbar = (ToolStrip)Field(main, "toolStrip");
         var analyse = (ToolStripDropDownButton)toolbar.Items["analyseToolStripButton"];
         var picker = analyse.DropDown;
@@ -1591,7 +1663,14 @@ internal static partial class Program
         var search = (TextBox)content.Controls.Find("worksheetCommandSearch", true).Single();
         var results = (TreeView)content.Controls.Find("worksheetCommandResults", true).Single();
         var source = (frmSpreadsheetGear)Field(pane, "script");
-        await ClickWorksheetAction(pane, "browse");
+        if ((await WorksheetActionSnapshot(pane)).S("kind") == "compare")
+            await ClickWorksheetAction(pane, "browse");
+        else
+        {
+            var browse = (ToolStripMenuItem)Field(pane, "browseMethods");
+            Check(browse.Available && browse.Enabled, "Browse methods remains available from More in an existing conversation");
+            browse.PerformClick();
+        }
         await Wait(() => picker.Visible && ReferenceEquals(main.ActiveMdiChild, source),
             "Choose a method activates the conversation's worksheet and opens its Analyse picker");
         search.Text = query;

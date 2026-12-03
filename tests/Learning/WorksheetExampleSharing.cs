@@ -31,14 +31,15 @@ internal static partial class Program
         {
             await Wait(() => ReferenceEquals(Field(following, "script"), followed) && followed.IsDistributedExample
                 && following.ShareWorkbook.Checked && following.Acknowledge.Checked && !service.Sharing.Accepts([followed.Id()])
-                && ((Label)Field(following, "status")).Text == "The example workbook is shared, because it holds example data only.",
+                && following.SharingOptions.Text == "Sharing the public Example workbook",
                 "an open AI Assist pane that follows the example workbook ticks both boxes once the example has loaded, and says why");
             following.ShareWorkbook.Checked = false;
             var followedView = (WorkbookView)Field(followed, "workbookView");
             WithWorksheet(followedView, sheet => { followedView.RangeSelection = sheet.Cells["B2"]; return true; });
             await Task.Delay(300);
             Check(!following.ShareWorkbook.Checked, "after the user unticks sharing for the example, the pane does not tick it again");
-            Check(((Label)Field(following, "status")).Text.Length == 0, "unticking example sharing clears the automatic sharing notice");
+            Check(following.SharingOptions.Text.StartsWith("Workbook not shared", StringComparison.Ordinal),
+                "unticking example sharing clears the automatic sharing notice");
             blank.Activate();
             await Wait(() => ReferenceEquals(Field(following, "script"), blank), "the pane follows the blank workbook again");
             Check(!following.ShareWorkbook.Checked && !following.Acknowledge.Checked && !service.Sharing.Accepts([blank.Id()]),
@@ -56,20 +57,31 @@ internal static partial class Program
             var pane = await OpenWorksheetAssistant(main, service, example);
             var status = (Label)Field(pane, "status");
             Check(pane.ShareWorkbook.Checked && pane.Acknowledge.Checked && !service.Sharing.Accepts([example.Id()])
-                && status.Text == "The example workbook is shared, because it holds example data only.",
+                && pane.SharingOptions.Text == "Sharing the public Example workbook",
                 "AI Assist starts with the unchanged example workbook confirmed only in its own conversation, and says why");
 
             var pristineReply = await WorksheetReply(pane, "WORKSHEET_AI_EXAMPLE_ORIGINAL");
             Check(pristineReply.B("read") && !service.Sharing.Accepts([example.Id()]),
                 "the mock can read the unchanged example without granting session-wide sharing");
 
+            const string waitingQuestion = "WORKSHEET_AI_FOCUS_GATED_EXAMPLE_EDIT";
+            pane.Composer.Text = waitingQuestion;
+            var pending = pane.SendAsync();
+            await WaitForWorksheetTurn(trace, waitingQuestion);
+            Check(((Button)Field(pane, "stop")).Visible, "the Example workbook has an active reply when the user edits it");
+            int beforeEdit = WorksheetAnalysisDataTraffic(trace).Length;
             var view = (WorkbookView)Field(example, "workbookView");
-            WithWorksheet(view, sheet => { sheet.Cells["A2"].Value = "Entered by the user"; return true; });
+            const string privateEdit = "FICTIONAL_EXAMPLE_EDIT_DURING_REPLY";
+            WithWorksheet(view, sheet => { sheet.Cells["A2"].Value = privateEdit; return true; });
             await Wait(() => !example.IsDistributedExample && !pane.ShareWorkbook.Checked && !pane.Acknowledge.Checked
                 && !service.Sharing.Accepts([example.Id()]),
                 "changing the example workbook turns its sharing off and withdraws the confirmation");
+            await pending.WaitAsync(TimeSpan.FromSeconds(15));
+            Check(pane.Composer.Text == waitingQuestion && WorksheetAnalysisDataTraffic(trace).Skip(beforeEdit)
+                .All(line => !line.Contains(privateEdit, StringComparison.Ordinal)),
+                "editing during a reply keeps the question and sends none of the edited data");
             Check(status.Text == "The example workbook has changed, so its sharing is off. Check its data and confirm sharing again.",
-                "the pane says that the example workbook has changed and must be confirmed again");
+                "the pane retains the explanation after the active reply stops");
             pane.ShareWorkbook.Checked = true;
             Check(!pane.Acknowledge.Checked && !service.Sharing.Accepts([example.Id()]),
                 "sharing the changed example again takes the user's own confirmation");
@@ -94,7 +106,8 @@ internal static partial class Program
             pane.NewConversation();
             Check(!pane.ShareWorkbook.Checked && !pane.Acknowledge.Checked && !service.Sharing.Accepts([changed.Id()]),
                 "New conversation clears the example approval");
-            Check(((Label)Field(pane, "status")).Text.Length == 0, "New conversation clears the automatic sharing notice");
+            Check(pane.SharingOptions.Text.StartsWith("Workbook not shared", StringComparison.Ordinal),
+                "New conversation clears the automatic sharing notice");
             const string cell = "FICTIONAL_CELL_AFTER_NEW_CONVERSATION";
             var view = (WorkbookView)Field(changed, "workbookView");
             WithWorksheet(view, sheet => { sheet.Cells["A2"].Value = cell; return true; });

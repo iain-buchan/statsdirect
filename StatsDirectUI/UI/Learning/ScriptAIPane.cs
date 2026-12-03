@@ -21,8 +21,9 @@ internal sealed partial class ScriptAIPane : IDisposable
     private readonly LearningService service;
     private readonly UserControl view = new() { Dock = DockStyle.Fill, Font = new Font("Arial", 10) };
     private readonly ToolPaneSession session;
-    private readonly Panel viewport = new() { Dock = DockStyle.Fill, AutoScroll = true };
-    private readonly TableLayoutPanel layout = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 10, Padding = new Padding(8) };
+    private readonly Panel viewport = new() { Dock = DockStyle.Fill, AutoScroll = true, TabIndex = 1 };
+    private readonly TableLayoutPanel layout = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 3, Padding = new Padding(8) };
+    private readonly TableLayoutPanel footer = new() { Dock = DockStyle.Bottom, ColumnCount = 1, RowCount = 4, Padding = new Padding(8, 0, 8, 6), TabIndex = 2 };
     private readonly FlowLayoutPanel sharing = new() { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
     internal readonly ConversationView Transcript;   // the conversation as a page: Markdown rendered, code blocks with their buttons
     internal readonly TextBox Composer = new() { Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, WordWrap = true, MaxLength = 4000, AccessibleName = "Question for the script assistant" };
@@ -30,20 +31,22 @@ internal sealed partial class ScriptAIPane : IDisposable
     internal readonly CheckBox ShareWorkbook = new() { AutoSize = true, Text = ShareWorkbookLabel };
     internal readonly CheckBox Acknowledge = new() { AutoSize = true };
     internal readonly Button Send = new() { AutoSize = true, Text = "Send" };
-    private readonly Button stop = new() { AutoSize = true, Text = "Stop", Enabled = false }, connection = new() { AutoSize = true, Text = "Use my ChatGPT" };
+    private readonly Button stop = new() { AutoSize = true, Text = "Stop", Visible = false, Enabled = false };
+    private readonly ToolStripMenuItem connection = new("ChatGPT connection…");
+    private readonly ToolStripMenuItem browseMethods = new("Browse methods") { Available = false };
     private readonly Label replyActivity = new()
     {
         Name = "aiReplyActivity", AutoSize = true, Text = "Reply in progress…", Visible = false, Margin = new Padding(6, 7, 3, 3)
     };
-    internal readonly LinkLabel SharingOptions = new() { AutoSize = true, Text = "Sharing for this session ▾", Dock = DockStyle.Fill };
-    private readonly Label status = new() { Name = "aiStatus", AutoSize = true, Dock = DockStyle.Fill, AccessibleName = "AI status" };
-    private readonly Label conversationCaption = new() { Name = "conversationCaption", AutoSize = true, Text = "Conversation", Dock = DockStyle.Fill };
+    internal readonly LinkLabel SharingOptions = new() { Dock = DockStyle.Fill, Text = "Sharing for this session ▾", Margin = new Padding(6, 7, 3, 3) };
+    private readonly Label status = new() { Name = "aiStatus", AutoSize = true, AutoEllipsis = true, Visible = false, Dock = DockStyle.Fill, AccessibleName = "AI status" };
     private readonly FlowLayoutPanel replyCodeActions = new() { Name = "replyRCodeActions", AutoSize = true, Dock = DockStyle.Fill };
     private readonly Button openCode = new() { AutoSize = true };
     private readonly Button copyCode = new() { AutoSize = true, Text = "Copy R code" };
     private readonly Label warning = new() { AutoSize = true };
-    private readonly Label questionCaption = new() { AutoSize = true, Dock = DockStyle.Fill };
-    private readonly Label worksheetSelection = new() { Name = "worksheetSelection", AutoSize = true, Dock = DockStyle.Fill, ForeColor = SystemColors.GrayText };
+    private readonly Label questionCaption = new() { Text = "Your reply", AutoSize = true, Dock = DockStyle.Fill };
+    private readonly Label worksheetSelection = new() { Name = "worksheetSelection", AutoEllipsis = true, Dock = DockStyle.Top,
+        Padding = new Padding(8, 0, 8, 3), ForeColor = SystemColors.GrayText, UseMnemonic = false };
     private readonly Dictionary<string, Conversation> conversations = new();
     private StatsDirectForm script;
     private readonly ToolStripLabel title = new("Script AI");
@@ -52,13 +55,13 @@ internal sealed partial class ScriptAIPane : IDisposable
     private Conversation renderedChat;
     private CancellationTokenSource pending;
     private frmSpreadsheetGear nextWorksheet;
-    private bool refreshing, disposed;
+    private bool refreshing, disposed, sharingExpanded;
     private HashSet<string> openWorkbookIds;
     private string partial = "";
     internal bool IsOpen => session.IsVisible;
     private sealed class Conversation
     {
-        internal JsonArray Messages = new(); internal string Draft = "", Goal; internal bool ShareScript, WorksheetHistoryShared, ExampleShared, ExampleOffered;
+        internal JsonArray Messages = new(); internal string Draft = ""; internal bool ShareScript, WorksheetHistoryShared, ExampleShared, ExampleOffered;
         // The reports whose analysis results the user has said AI Assist may read, by document ID. A new conversation
         // starts without any, and turning the workbook's sharing off forgets them, so that StatsDirect asks again.
         internal readonly HashSet<string> ReportsAllowed = new();
@@ -94,26 +97,54 @@ internal sealed partial class ScriptAIPane : IDisposable
         };
         Transcript.Notice += text => { if (!disposed) status.Text = text; };
         Transcript.WorksheetActionRequested += ChooseWorksheetAction;
-        var heading = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top };
-        var pop = new ToolStripButton("Pop out"); var close = new ToolStripButton("Close");
-        heading.Items.AddRange([title, new ToolStripButton("New conversation", null, (_, _) => NewConversation()), pop, close]);
-        for (int row = 0; row < 10; row++) layout.RowStyles.Add(new RowStyle(row == 8 ? SizeType.Percent : row == 4 ? SizeType.Absolute : SizeType.AutoSize, row == 8 ? 100 : row == 4 ? 100 : 0));
-        layout.Controls.Add(connection, 0, 0); layout.Controls.Add(SharingOptions, 0, 1);
-        sharing.Controls.AddRange([warning, ShareScript, ShareWorkbook, Acknowledge]); layout.Controls.Add(sharing, 0, 2);
-        var questionHeading = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
-        questionHeading.Controls.Add(questionCaption, 0, 0);
-        questionHeading.Controls.Add(worksheetSelection, 0, 1);
-        layout.Controls.Add(questionHeading, 0, 3);
-        layout.Controls.Add(Composer, 0, 4);
-        var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        actions.Controls.AddRange([Send, stop, replyActivity]); layout.Controls.Add(actions, 0, 5); layout.Controls.Add(status, 0, 6);
-        layout.Controls.Add(conversationCaption, 0, 7);
-        Transcript.AccessibleName = "AI conversation"; layout.Controls.Add(Transcript, 0, 8);
-        replyCodeActions.Controls.AddRange([copyCode, openCode]); layout.Controls.Add(replyCodeActions, 0, 9);
-        viewport.Controls.Add(layout); view.Controls.Add(viewport); view.Controls.Add(heading);
+        var heading = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top, TabIndex = 0, TabStop = true };
+        var pop = new ToolStripMenuItem("Pop out");
+        var more = new ToolStripDropDownButton("More") { Alignment = ToolStripItemAlignment.Right, Overflow = ToolStripItemOverflow.Never };
+        more.DropDownItems.AddRange([new ToolStripMenuItem("New conversation", null, (_, _) => NewConversation()), browseMethods, pop,
+            new ToolStripSeparator(), connection]);
+        var close = new ToolStripButton("Close") { Alignment = ToolStripItemAlignment.Right, Overflow = ToolStripItemOverflow.Never };
+        heading.Items.AddRange([title, close, more]);
+
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        sharing.Controls.AddRange([warning, ShareScript, ShareWorkbook, Acknowledge]);
+        layout.Controls.Add(sharing, 0, 0);
+        Transcript.AccessibleName = "AI conversation";
+        layout.Controls.Add(Transcript, 0, 1);
+        replyCodeActions.Controls.AddRange([copyCode, openCode]);
+        layout.Controls.Add(replyCodeActions, 0, 2);
+        viewport.Controls.Add(layout);
+
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.RowStyles.Add(new RowStyle(SizeType.Absolute));
+        footer.RowStyles.Add(new RowStyle(SizeType.Absolute));
+        footer.RowStyles.Add(new RowStyle(SizeType.Absolute));
+        footer.RowStyles.Add(new RowStyle(SizeType.Absolute));
+        footer.Controls.Add(questionCaption, 0, 0);
+        footer.Controls.Add(Composer, 0, 1);
+        var actions = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 3, RowCount = 2 };
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        actions.RowStyles.Add(new RowStyle(SizeType.Absolute));
+        actions.RowStyles.Add(new RowStyle(SizeType.Absolute));
+        actions.Controls.Add(Send, 0, 0);
+        actions.Controls.Add(stop, 1, 0);
+        actions.Controls.Add(SharingOptions, 2, 0);
+        actions.Controls.Add(replyActivity, 0, 1);
+        actions.SetColumnSpan(replyActivity, 3);
+        footer.Controls.Add(actions, 0, 2);
+        footer.Controls.Add(status, 0, 3);
+        view.Controls.AddRange([viewport, footer, worksheetSelection, heading]);
+        // WinForms uses device pixels for the initial floating minimum even when the form uses DPI scaling.
+        int DpiPixels(int logical) => (logical * main.DeviceDpi + 95) / 96;
         session = new ToolPaneSession(main, view, "Script AI", DockStyle.Right, 440, new Size(500, 760),
-            (floating, canDock) => { pop.Text = floating ? "Dock" : "Pop out"; pop.Enabled = !floating || canDock; }, () => Composer.Focus(), text => status.Text = text, minimumDockLength: 330);
+            (floating, canDock) => { pop.Text = floating ? "Dock" : "Pop out"; pop.Enabled = !floating || canDock; }, () => Composer.Focus(), text => status.Text = text,
+            minimumDockLength: 330, minimumWindowSize: new Size(DpiPixels(330), DpiPixels(310)));
         pop.Click += async (_, _) => await session.ToggleModeAsync(); close.Click += (_, _) => Hide();
+        browseMethods.Click += (_, _) => BrowseWorksheetMethods();
         connection.Click += async (_, _) => { try { await service.ConfigureTutorAsync(view); } catch (Exception ex) { status.Text = ex.Message; } };
         ShareScript.CheckedChanged += (_, _) => ScopeChanged(); ShareWorkbook.CheckedChanged += (_, _) => ScopeChanged();
         Acknowledge.CheckedChanged += (_, _) => {
@@ -128,8 +159,9 @@ internal sealed partial class ScriptAIPane : IDisposable
                 // The user's own confirmation replaces the automatic one of an unchanged example workbook.
                 if (chat != null) chat.ExampleShared = false;
                 service.Sharing.Approve(documents.Select(d => d.Id()));
-                if (!WorksheetMode) sharing.Visible = false;
-                if (status.Text == "Review the selected content and confirm sharing for this session." || status.Text == "The open workbooks changed. Review their data and confirm sharing again.") status.Text = "";
+                sharingExpanded = false;
+                if (status.Text is ExampleChangedNotice or "Review the selected content and confirm sharing for this session."
+                    or "The open workbooks changed. Review their data and confirm sharing again.") status.Text = "";
                 Composer.Focus();
             }
             else if (WorksheetMode)
@@ -143,15 +175,53 @@ internal sealed partial class ScriptAIPane : IDisposable
             else service.RevokeAISharing();
             UpdateControls();
         };
-        SharingOptions.LinkClicked += (_, _) => { sharing.Visible = !sharing.Visible; UpdateControls(); };
+        SharingOptions.LinkClicked += (_, _) =>
+        {
+            if (service.Tutor.DataSharingDisabled || pending != null) return;
+            if (WorksheetMode) UpdateScopeTitle();
+            sharingExpanded = !sharing.Visible;
+            UpdateControls();
+            if (!sharing.Visible) return;
+            viewport.ScrollControlIntoView(sharing);
+            if (ShareWorkbook.Checked && !Acknowledge.Checked) Acknowledge.Focus();
+            else if (WorksheetMode) ShareWorkbook.Focus();
+        };
         Send.Click += async (_, _) => await SendAsync(); stop.Click += (_, _) => Stop();
         Composer.KeyDown += (_, e) => { if (ComposerKey(e.KeyData)) { e.SuppressKeyPress = true; e.Handled = true; } };
         copyCode.Click += (_, _) => { string code = LastCode(); if (code.Length > 0) Clipboard.SetText(code); else status.Text = "The last reply contains no R code block."; };
         openCode.Click += async (_, _) => await OpenCodeAsync(LastReply(), -1, openCode.Text == RunCodeLabel);
+        var detail = new ToolTip();
+        const string replyKeys = "Enter sends. Shift+Enter adds a line.";
+        detail.SetToolTip(questionCaption, replyKeys);
+        Composer.AccessibleDescription = replyKeys;
+        worksheetSelection.TextChanged += (_, _) => { if (!disposed) detail.SetToolTip(worksheetSelection, worksheetSelection.Text); };
+        view.Disposed += (_, _) => detail.Dispose();
+        status.TextChanged += (_, _) =>
+        {
+            if (disposed) return;
+            status.Visible = status.Text.Length != 0;
+            detail.SetToolTip(status, status.Text);
+            FitContent();
+        };
         void FitContent()
         {
             int width = Math.Max(120, viewport.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - layout.Padding.Horizontal - 12);
-            warning.MaximumSize = status.MaximumSize = questionCaption.MaximumSize = worksheetSelection.MaximumSize = SharingOptions.MaximumSize = new Size(width, 0);
+            warning.MaximumSize = new Size(width, 0);
+            int fixedWidth = Math.Max(120, view.ClientSize.Width - footer.Padding.Horizontal - 12);
+            var command = pending == null ? Send : stop;
+            var commandSize = command.GetPreferredSize(Size.Empty);
+            int sharingWidth = Math.Max(1, fixedWidth - commandSize.Width - command.Margin.Horizontal - SharingOptions.Margin.Horizontal);
+            int sharingHeight = TextRenderer.MeasureText(SharingOptions.Text, SharingOptions.Font,
+                new Size(sharingWidth, int.MaxValue), TextFormatFlags.WordBreak).Height;
+            // AutoSize can measure a label before the percent column wraps it. Reserve the wrapped height explicitly.
+            questionCaption.MaximumSize = replyActivity.MaximumSize = new Size(fixedWidth, 0);
+            int controlsHeight = Math.Max(commandSize.Height + command.Margin.Vertical, sharingHeight + SharingOptions.Margin.Vertical);
+            int progressHeight = pending == null ? 0 : replyActivity.GetPreferredSize(new Size(fixedWidth, 0)).Height + replyActivity.Margin.Vertical;
+            actions.RowStyles[0].Height = controlsHeight;
+            actions.RowStyles[1].Height = progressHeight;
+            footer.RowStyles[2].Height = controlsHeight + progressHeight;
+            worksheetSelection.Height = worksheetSelection.Font.Height + worksheetSelection.Padding.Vertical;
+            status.MaximumSize = new Size(fixedWidth, status.Font.Height * 3 + 8);
             // AutoSize checkboxes can clip wrapped text at high DPI. Measure the full label
             // and keep a scrollable minimum height for the conversation in small panes.
             foreach (var box in new[] { ShareScript, ShareWorkbook, Acknowledge })
@@ -160,11 +230,22 @@ internal sealed partial class ScriptAIPane : IDisposable
                 int glyph = Math.Max(24, box.Font.Height);
                 box.Size = new Size(width, Math.Max(glyph, TextRenderer.MeasureText(box.Text, box.Font, new Size(Math.Max(1, width - glyph), int.MaxValue), TextFormatFlags.WordBreak).Height) + 8);
             }
-            layout.RowStyles[4].Height = Composer.Font.Height * 3 + 12;
+            int replyLines = view.ClientSize.Height < Composer.Font.Height * 15 ? 2 : 3;
+            int captionHeight = questionCaption.PreferredHeight + questionCaption.Margin.Vertical;
+            int replyHeight = Composer.Font.Height * replyLines + 12;
+            int statusHeight = status.Text.Length == 0 ? 0 : status.PreferredHeight + status.Margin.Vertical;
+            footer.RowStyles[0].Height = captionHeight;
+            footer.RowStyles[1].Height = replyHeight;
+            footer.RowStyles[3].Height = statusHeight;
+            footer.Height = footer.Padding.Vertical + captionHeight + replyHeight + controlsHeight + progressHeight + statusHeight;
             Transcript.MinimumSize = new Size(0, Transcript.Font.Height * 4 + 12);
-            layout.MinimumSize = new Size(0, viewport.ClientSize.Height);
         }
-        viewport.ClientSizeChanged += (_, _) => FitContent(); view.FontChanged += (_, _) => FitContent();
+        // Docking the footer resizes the viewport. Do not change the footer's height from within that dock layout.
+        view.ClientSizeChanged += (_, _) => FitContent();
+        view.FontChanged += (_, _) => FitContent();
+        viewport.ClientSizeChanged += (_, _) => layout.MinimumSize = new Size(0, viewport.ClientSize.Height);
+        layout.MinimumSize = new Size(0, viewport.ClientSize.Height);
+        Send.TextChanged += (_, _) => FitContent(); Send.VisibleChanged += (_, _) => FitContent(); SharingOptions.TextChanged += (_, _) => FitContent();
         foreach (var box in new[] { ShareScript, ShareWorkbook, Acknowledge }) box.TextChanged += (_, _) => FitContent();
         FitContent();
     }
@@ -207,31 +288,28 @@ internal sealed partial class ScriptAIPane : IDisposable
             // The example workbook as distributed holds the published example data only, so its conversation starts with
             // sharing on and confirmed. A change to the workbook withdraws that (ReviewExampleSharing). An open pane follows
             // a new window before its file loads, so the contents' arrival starts the sharing too (QueueWorksheetRefresh).
-            bool exampleShared = StartExampleSharing();
+            StartExampleSharing();
             bool exampleChanged = ReviewExampleSharing(announce: false);
             if (WorksheetMode && !HasSharingApproval([document])) chat.ShareWorkbook = false;
-            if (exampleShared) status.Text = ExampleSharedNotice;
-            else if (exampleChanged) status.Text = ExampleChangedNotice;
+            if (exampleChanged) status.Text = ExampleChangedNotice;
             refreshing = true; Composer.Text = chat.Draft; ShareScript.Checked = chat.ShareScript; ShareWorkbook.Checked = chat.ShareWorkbook; refreshing = false;
             if (!WorksheetMode) { service.ShareAIDocument = ShareScript.Checked; service.ShareAIWorkbook = ShareWorkbook.Checked; }
-            sharing.Visible = !WorksheetMode; partial = "";
+            sharingExpanded = !WorksheetMode; partial = "";
         }
         focusedResultId = resultId;
         UpdateScopeTitle();
         ShareScript.Visible = !WorksheetMode;
-        conversationCaption.Visible = !WorksheetMode;
         ShareScript.Text = ReportMode ? "Share this report and its displayed results" : "Share this script and its output";
         UpdateCodeAction();
         // The worksheet pane shares one named workbook, so its notice and confirmation speak of that workbook alone.
         warning.Text = WorksheetMode
-            ? "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text."
+            ? "Remove names, IDs and anything else that could identify someone before sharing."
             : "Workbook sharing includes every open workbook. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.";
         Acknowledge.Text = WorksheetMode
-            ? "I confirm this workbook does not contain person identifiable information."
+            ? "This workbook contains no information that identifies people."
             : "I have checked the documents selected above contain no person identifiers. Remember this confirmation for those documents during this session.";
         if (!WorksheetMode)
         {
-            questionCaption.Text = "Your question (Enter sends; Shift+Enter adds a line)";
             Composer.AccessibleName = ReportMode ? "Question for the report assistant" : "Question for the script assistant";
         }
         RefreshWorksheetContents();
@@ -249,7 +327,19 @@ internal sealed partial class ScriptAIPane : IDisposable
     {
         title.Text = WorksheetMode ? "Worksheet AI — " + WorksheetName.Limit(24) : ReportMode ? "Report AI" : "Script AI";
         session.SetTitle(WorksheetMode ? "Worksheet AI — " + WorksheetName : title.Text);
-        ShareWorkbook.Text = WorksheetMode ? ShareWorkbookLabel + " (" + WorksheetName + ")" : ShareWorkbookLabel;
+        if (!WorksheetMode)
+        {
+            title.ToolTipText = title.Text;
+            ShareWorkbook.Text = ShareWorkbookLabel;
+            return;
+        }
+        string name = WorksheetName;
+        // The display name can be identical for files in different folders. Show the full path when asking the user to share one.
+        bool duplicate = script.Path != null && service.Documents.OfType<frmSpreadsheetGear>()
+            .Any(grid => grid != script && !grid.IsDisposed && !grid.Disposing && grid.MdiParent != null
+                && string.Equals(grid.Text.Trim(), name, StringComparison.OrdinalIgnoreCase));
+        title.ToolTipText = duplicate ? script.Path : name;
+        ShareWorkbook.Text = ShareWorkbookLabel + " (" + (duplicate ? script.Path : name) + ")";
     }
 
     private void WorksheetTitleChanged(object sender, EventArgs e)
@@ -294,11 +384,11 @@ internal sealed partial class ScriptAIPane : IDisposable
         }
         if (WorksheetMode) TurnOffWorksheetSharing();
         SyncAcceptance();
-        sharing.Visible = !WorksheetMode;
+        sharingExpanded = !WorksheetMode;
         UpdateControls();
     }
 
-    private const string ExampleSharedNotice = "The example workbook is shared, because it holds example data only.";
+    private const string ExampleSharedNotice = "Sharing the public Example workbook";
     private const string ExampleChangedNotice = "The example workbook has changed, so its sharing is off. Check its data and confirm sharing again.";
 
     /// <summary>
@@ -323,7 +413,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         ShareWorkbook.Checked = true;
         refreshing = false;
         SyncAcceptance();
-        status.Text = ExampleSharedNotice;
+        sharingExpanded = false;
         UpdateControls();
     }
 
@@ -361,6 +451,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         ShareWorkbook.Checked = false;
         refreshing = false;
         if (chat != null) chat.ShareWorkbook = false;
+        sharingExpanded = false;
     }
     private frmSpreadsheetGear AutomaticallySharedExample =>
         chat?.ExampleShared == true && script is frmSpreadsheetGear { IsDistributedExample: true } example ? example : null;
@@ -378,6 +469,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     private void ScopeChanged()
     {
         if (refreshing || service.Tutor.DataSharingDisabled) return;
+        bool worksheetCheckboxFocused = WorksheetMode && ShareWorkbook.Focused;
         if (WorksheetMode)
         {
             Stop();
@@ -389,9 +481,10 @@ internal sealed partial class ScriptAIPane : IDisposable
             service.ShareAIWorkbook = ShareWorkbook.Checked;
         }
         SyncAcceptance();
-        if (!WorksheetMode) sharing.Visible = !Acknowledge.Checked;
+        sharingExpanded = WorksheetMode ? ShareWorkbook.Checked && !Acknowledge.Checked : !Acknowledge.Checked;
         if (chat != null) { chat.ShareScript = ShareScript.Checked; chat.ShareWorkbook = ShareWorkbook.Checked; }
         UpdateControls();
+        if (worksheetCheckboxFocused && !sharing.Visible) SharingOptions.Focus();
     }
     internal void UpdateConnection()
     {
@@ -405,15 +498,19 @@ internal sealed partial class ScriptAIPane : IDisposable
         bool busy = pending != null, disabled = securityLevel == AISecurityLevel.AIRestricted, sharingRestricted = securityLevel != AISecurityLevel.Unrestricted;
         var documents = SharedDocuments;
         bool share = !sharingRestricted && documents.Length > 0;
-        if (status.Text == ExampleSharedNotice && (!share || AutomaticallySharedExample == null)) status.Text = "";
+        bool approved = share && HasSharingApproval(documents), needsApproval = share && !approved;
         bool connecting = !disabled && service.ConnectingTutor;
-        Send.Enabled = !busy && !disabled && !connecting && (!share || HasSharingApproval(documents));
-        Send.Text = connecting ? "Connecting…" : !disabled && service.Tutor.Email == null ? "Use my ChatGPT" : "Send";
+        Send.Enabled = !busy && !disabled && !connecting && !needsApproval;
+        Send.Text = connecting ? "Connecting…" : !disabled && service.Tutor.Email == null
+            ? service.Tutor.LoginUrl != null ? "Finish ChatGPT sign-in…" : "Use my ChatGPT"
+            : "Send";
+        Send.Visible = !busy;
         stop.Enabled = busy;
-        replyActivity.Visible = busy;
+        stop.Visible = replyActivity.Visible = busy;
         connection.Text = disabled ? ChatGPTTutor.RestrictedLabel : connecting ? "Connecting to ChatGPT…"
             : service.Tutor.Email != null ? "ChatGPT connection…" : service.Tutor.LoginUrl != null ? "Finish ChatGPT sign-in…" : "Use my ChatGPT";
         connection.Enabled = !busy && !disabled && !connecting;
+        browseMethods.Enabled = !busy && !disabled;
         ShareWorkbook.Enabled = !busy && !sharingRestricted;
         Acknowledge.Enabled = !busy && share;
         ShareScript.Enabled = !WorksheetMode && ShareWorkbook.Enabled;
@@ -423,12 +520,20 @@ internal sealed partial class ScriptAIPane : IDisposable
         // when the last reply holds none, so that they never look active with nothing to do.
         copyCode.Enabled = openCode.Enabled = !busy && !WorksheetMode && LastCode().Length > 0;
         SharingOptions.Enabled = !busy && !sharingRestricted;
-        SharingOptions.Visible = !WorksheetMode || sharingRestricted;
-        if (WorksheetMode || sharingRestricted) sharing.Visible = !sharingRestricted;
+        bool showSharing = !sharingRestricted && (sharingExpanded || WorksheetMode && needsApproval);
+        sharing.Visible = showSharing;
+        warning.Visible = !WorksheetMode || needsApproval;
+        Acknowledge.Visible = !WorksheetMode || share;
         if (disabled) SharingOptions.Text = ChatGPTTutor.PolicyMessage;
+        else if (sharingRestricted && WorksheetMode)
+            SharingOptions.Text = "Workbook sharing disabled by your organisation. Send shares your question with OpenAI.";
         else if (sharingRestricted) SharingOptions.Text = ChatGPTTutor.DataSharingPolicyMessage;
-        else if (!WorksheetMode)
-            SharingOptions.Text = sharing.Visible ? "Sharing for this session ▾" : share
+        else if (WorksheetMode)
+            SharingOptions.Text = approved && AutomaticallySharedExample != null ? ExampleSharedNotice
+                : needsApproval ? "Confirm workbook sharing"
+                : (approved ? "Workbook shared" : "Workbook not shared") + (showSharing ? " ▴" : " ▾");
+        else
+            SharingOptions.Text = showSharing ? "Sharing for this session ▴" : share
                 ? Acknowledge.Checked ? "Confirmed: " + (ShareScript.Checked ? (ReportMode ? "report " : "script/output ") : "") + (ShareWorkbook.Checked ? "+ all open workbooks " : "") + "· Review sharing ▸" : "Review sharing ▸"
                 : "Question only · Sharing options ▸";
     }
@@ -449,10 +554,12 @@ internal sealed partial class ScriptAIPane : IDisposable
         _ = SendAsync();
         return true;
     }
-    internal async Task SendAsync(string choiceAnswer = null, bool isClarificationReply = false, string[] helpTopics = null)
+    internal async Task SendAsync(string choiceAnswer = null, bool isClarificationReply = false, string[] helpTopics = null,
+        string methodInvestigation = null)
     {
         if (pending != null || service.ConnectingTutor || chat == null || script?.IsDisposed != false) return;
         if (service.Tutor.Disabled) { status.Text = ChatGPTTutor.PolicyMessage; UpdateControls(); return; }
+        if (choiceAnswer == null && WorksheetMode && TryAnswerTypedWorksheetClarification(Composer.Text.Trim())) return;
         var origin = script;
         var current = chat;
         if (service.Tutor.Email == null)
@@ -484,6 +591,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         }
         using var request = new CancellationTokenSource(); pending = request;
         bool reportMode = ReportMode;
+        string investigation = methodInvestigation ?? worksheetAction?.Clarification?.Investigation;
         ClearWorksheetAnalysis();
         QuestionContext context = null;
         frmReportWebView reportToAsk = null;
@@ -501,7 +609,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             partial = "";
             if (chat == current && script == origin && IsOpen) worksheetAction = ReportPermissionCard(reportToAsk);
         }
-        if (!worksheetMode) sharing.Visible = false;
+        if (!worksheetMode) sharingExpanded = false;
         UpdateControls();
         try
         {
@@ -569,8 +677,12 @@ internal sealed partial class ScriptAIPane : IDisposable
                             new() { ["design"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("paired", "independent") } }));
                         if (!guidanceOnly)
                             tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetClarificationTool,
-                                "Show a fixed set of clickable answers for the next missing detail: goal, outcome scale or study design. Wait for the user's answer before proposing a method. Does not inspect the worksheet or run an analysis.",
-                                new() { ["dimension"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("goal", "scale", "design") } }, "dimension"));
+                                "Show clickable answers for the next missing detail: goal, outcome scale or study design. When asking for the scale, pass design only if the user already stated that the comparison is paired or independent. Wait for the answer. Does not inspect the worksheet or run an analysis.",
+                                new()
+                                {
+                                    ["dimension"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("goal", "scale", "design") },
+                                    ["design"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("paired", "independent") }
+                                }, "dimension"));
                     }
                 }
             }
@@ -579,7 +691,8 @@ internal sealed partial class ScriptAIPane : IDisposable
             current.Messages.Add(new JsonObject { ["role"] = "user", ["text"] = question, ["rSource"] = context.RSource });
             if (choiceAnswer == null) { Composer.Clear(); current.Draft = ""; }
             partial = ""; Render();
-            status.Text = guidanceOnly ? "Sending your question…" : approved.Length == 0 ? "Sending the question and conversation only…" : "Sending the confirmed context…";
+            status.Text = WorksheetMode ? "" : guidanceOnly ? "Sending your question…" : approved.Length == 0
+                ? "Sending the question and conversation only…" : "Sending the confirmed context…";
 
             Task<JsonNode> CallTool(string name, JsonObject args)
             {
@@ -625,10 +738,21 @@ internal sealed partial class ScriptAIPane : IDisposable
                     if (analysisTarget == null || guidanceOnly || service.Tutor.DataSharingDisabled)
                         throw new InvalidOperationException("Choose an active worksheet before offering analysis choices.");
                     if (stagedAnalysis != null) throw new InvalidOperationException("A worksheet action is already waiting.");
-                    if (args.Count != 1 || args["dimension"] is not JsonValue dimensionValue
+                    if (args.Any(pair => pair.Key is not ("dimension" or "design")) || args["dimension"] is not JsonValue dimensionValue
                         || !dimensionValue.TryGetValue<string>(out var dimension))
                         throw new ArgumentException("Choose goal, scale or design.");
                     var clarification = AnalysisClarification.Create(dimension);
+                    string statedDesign = null;
+                    if (args.TryGetPropertyValue("design", out var designNode)
+                        && (dimension != "scale" || designNode is not JsonValue designValue
+                            || !designValue.TryGetValue(out statedDesign) || statedDesign is not ("paired" or "independent")))
+                        throw new ArgumentException("Include paired or independent design only when asking about measurement scale.");
+                    if (dimension == "scale")
+                        clarification = clarification with
+                        {
+                            Investigation = investigation is "within" or "independent" or "association" or "agreement" ? investigation
+                                : statedDesign == "paired" ? "within" : statedDesign
+                        };
                     stagedAnalysis = new WorksheetAction("clarify", CaptureCurrentGuidanceTarget(analysisTarget), Clarification: clarification);
                     return Task.FromResult<JsonNode>(new JsonObject
                     {
@@ -760,7 +884,8 @@ internal sealed partial class ScriptAIPane : IDisposable
                 partial = "";
                 if (Composer.Text.Length == 0) Composer.Text = question;
                 Render();
-                status.Text = stopped ? "Reply stopped. Your question is kept here." : ex.Message;
+                if (!stopped || status.Text != ExampleChangedNotice)
+                    status.Text = stopped ? "Reply stopped. Your question is kept here." : ex.Message;
             }
         }
         finally
@@ -820,7 +945,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         refreshing = true;
         Composer.Clear(); ShareScript.Checked = chat.ShareScript; ShareWorkbook.Checked = chat.ShareWorkbook;
         refreshing = false;
-        partial = ""; SyncAcceptance(); sharing.Visible = !WorksheetMode && !Acknowledge.Checked; Render(); UpdateControls();
+        partial = ""; status.Text = ""; SyncAcceptance(); sharingExpanded = !WorksheetMode && !Acknowledge.Checked; Render(); UpdateControls();
     }
     private void ScriptClosed(object sender, FormClosedEventArgs e)
     {

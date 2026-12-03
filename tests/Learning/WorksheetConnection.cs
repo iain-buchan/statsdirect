@@ -30,7 +30,7 @@ internal static partial class Program
         {
             await Wait(() => Requests("account/read") == 1, "the explicit ChatGPT connection starts one account check");
             var pane = await OpenWorksheetAssistant(main, service, grid);
-            var connect = (Button)Field(pane, "connection");
+            var connect = (ToolStripMenuItem)Field(pane, "connection");
             pane.Composer.Text = draft;
             await CheckWaiting(pane, connect, 1);
 
@@ -50,7 +50,7 @@ internal static partial class Program
                 && Requests("account/login/start") == 0 && Requests("turn/start") == 0,
                 "a successful connection preserves the draft without opening sign-in or sending a question");
 
-            async Task CheckWaiting(ScriptAIPane assistant, Button button, int accountReads)
+            async Task CheckWaiting(ScriptAIPane assistant, ToolStripMenuItem button, int accountReads)
             {
                 Check(!button.Enabled && button.Text == "Connecting to ChatGPT…" &&
                     !assistant.Send.Enabled && assistant.Send.Text == "Connecting…",

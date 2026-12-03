@@ -127,10 +127,13 @@ internal static partial class Program
         var script=service.Documents.OfType<frmScript>().Last();service.ShowScriptAI(script);await Task.Delay(100);
         var pane=(ScriptAIPane)Field(service,"ai");
         var paneView=(Control)Field(pane,"view");
+        var viewport=(Panel)Field(pane,"viewport");
         static int Top(Control c)=>c.PointToScreen(Point.Empty).Y;
         void CheckComposerOrder(string mode)
         {
-            Check(Top(pane.SharingOptions)<Top(pane.Composer)&&Top(pane.Composer)+pane.Composer.Height<=Top(pane.Send)&&Top(pane.Send)+pane.Send.Height<Top(pane.Transcript),mode+": sharing, question and Send precede the conversation");
+            Check(viewport.Contains(pane.Transcript)&&Top(viewport)+viewport.Height<=Top(pane.Composer)
+                &&Top(pane.Composer)+pane.Composer.Height<=Top(pane.Send)&&!viewport.Contains(pane.SharingOptions),
+                mode+": fixed reply editor, Send and sharing state follow the conversation");
             Check(paneView.ClientRectangle.Contains(paneView.RectangleToClient(pane.Composer.RectangleToScreen(pane.Composer.ClientRectangle)))&&pane.Transcript.Height>=80,mode+": composer is visible with room for replies (pane "+paneView.Size+", question "+pane.Composer.Bounds+", replies "+pane.Transcript.Bounds+")");
         }
         void CapturePane(string name){using var bitmap=new Bitmap(paneView.Width,paneView.Height);paneView.DrawToBitmap(bitmap,paneView.ClientRectangle);bitmap.Save(Path.Combine(artifacts,name+".png"));}
@@ -153,11 +156,10 @@ internal static partial class Program
         await session.ToggleModeAsync();await Task.Delay(60);CheckComposerOrder("floating AI");
         CapturePane("script-ai-floating");
         session.Window.ClientSize=new Size((int)(360*session.Window.DeviceDpi/96f),(int)(420*session.Window.DeviceDpi/96f));await Task.Delay(60);
-        var viewport=(Panel)Field(pane,"viewport");
-        Check(!viewport.HorizontalScroll.Visible&&viewport.VerticalScroll.Visible&&pane.Acknowledge.Height>pane.Acknowledge.Font.Height*2,"small AI pane wraps confirmation text and scrolls vertically without clipping");
+        Check(!viewport.HorizontalScroll.Visible&&pane.Acknowledge.Height>pane.Acknowledge.Font.Height*2,"small AI pane wraps confirmation text without horizontal clipping");
         viewport.ScrollControlIntoView(pane.Transcript);await Task.Delay(20);
         Check(viewport.RectangleToScreen(viewport.ClientRectangle).IntersectsWith(pane.Transcript.RectangleToScreen(pane.Transcript.ClientRectangle)),"conversation remains reachable in a small AI window");
-        viewport.ScrollControlIntoView(pane.Composer);pane.Composer.Focus();CapturePane("script-ai-small");
+        pane.Composer.Focus();CapturePane("script-ai-small");
         await session.ToggleModeAsync();await Task.Delay(60);
         Check(pane.Composer.Text=="Keep this question while moving the pane."&&(await pane.Transcript.TextAsync()).Contains("Mock answer")&&pane.Composer.Focused,"dock and pop-out preserve the draft, replies and typing focus");
         // a workbook opened after sharing was confirmed: Send says the open workbooks changed, not the general reminder
