@@ -235,7 +235,17 @@ internal static partial class Program
             await WorksheetReply(pane, "TRE_WORKSHEET_ANALYSIS_RESTAGED");
             await CheckWorksheetConfirmation(pane, "Paired Student t test", PairedSelection, "A new report");
             beforeApproval = WorksheetAnalysisDataTraffic(trace);
+            var continued = (JsonArray)Field(Field(pane, "chat"), "Messages");
+            int beforeContinue = continued.Count;
             await ContinueWorksheetAnalysis(main, pane, "Paired Student t test");
+            // The card goes when the setup opens. The conversation must then say where the analysis is and what to do,
+            // or it ends on "the card below" with nothing below it.
+            Check(continued.Count == beforeContinue + 2
+                && continued[^2]["role"].GetValue<string>() == "user" && continued[^2]["text"].GetValue<string>() == "Continue to analysis."
+                && continued[^1]["role"].GetValue<string>() == "assistant"
+                && continued[^1]["text"].GetValue<string>().StartsWith("The Paired Student t test setup is open at the top of the StatsDirect window.", StringComparison.Ordinal)
+                && continued[^1]["text"].GetValue<string>().Contains("choose Run", StringComparison.Ordinal),
+                "after Continue to analysis the conversation says that the method's setup is open and to choose Run");
             await Wait(() => main.MdiChildren.OfType<frmReportWebView>().Count() == 1,
                 "confirming the inline proposal creates a report when none was open");
             var chosen = main.MdiChildren.OfType<frmReportWebView>().Single();
@@ -279,9 +289,12 @@ internal static partial class Program
                 "refusing Continue leaves the confirmation available without starting an analysis");
             grid.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, grid), "the source worksheet is active again");
+            int beforeRefusal = ((JsonArray)Field(Field(pane, "chat"), "Messages")).Count;
             await ClickWorksheetAction(pane, "continue");
             await Wait(() => aiStatus.Text.Contains("destination", StringComparison.OrdinalIgnoreCase),
                 "Continue refuses a report destination changed since the confirmation was shown");
+            Check(((JsonArray)Field(Field(pane, "chat"), "Messages")).Count == beforeRefusal,
+                "a refused Continue adds nothing to the conversation");
             Check(await WorksheetAnalysisResultCount(chosen) == 1 && await WorksheetAnalysisResultCount(other) == 0,
                 "a changed destination leaves both reports unchanged");
 

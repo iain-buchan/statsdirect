@@ -9,7 +9,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - New conversation, Browse methods, Pop out and ChatGPT connection are on a More menu at the top of the AI Assist pane. Browse methods is there throughout a conversation when the workbook has data.
 - Workbook sharing in AI Assist is one control beside Send. It reads Workbook not shared, Confirm workbook sharing, Workbook shared or Sharing the public Example workbook, and opens the sharing options. The options close when you confirm. If two open workbooks have the same name, the options show the file's location.
 - The privacy notice and confirmation for sharing a workbook are shorter: "Remove names, IDs and anything else that could identify someone before sharing." and "This workbook contains no information that identifies people."
-- When AI Assist helps you choose a method, you can type an answer such as Interval or ratio instead of choosing its button. After you choose the investigation and an interval or ratio scale, the sample size and distribution card follows without asking again. Help me choose a method and Browse methods leave the conversation once it has started.
+- When AI Assist helps you choose a method, you can type an answer such as Interval or ratio instead of choosing its button. After you choose the investigation and an interval or ratio scale, the sample size and distribution card follows without asking again. Help me choose a method and Browse methods leave the conversation once it has started. When you choose Continue to analysis, AI Assist says that the method's setup is open at the top of the window and to choose Run.
 - The Help page for AI Assist in the worksheet describes the new layout.
 
 ##[v5.3.25] 2026-12-02

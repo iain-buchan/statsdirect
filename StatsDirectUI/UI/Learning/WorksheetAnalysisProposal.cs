@@ -35,6 +35,11 @@ internal sealed class WorksheetAnalysisProposal
     internal string Inputs { get; }
     internal string DestinationTitle { get; }
     internal string Effect { get; }
+    /// <summary>What AI Assist says once Continue to analysis has opened the method, in place of the confirmation card.</summary>
+    internal string OpenedNotice => command.Operation.Length == 0
+        ? $"The {MethodName} calculator is open in StatsDirect. Ask here if you would like help with it."
+        : $"The {MethodName} setup is open at the top of the StatsDirect window. Check its options and choose Run. "
+            + "StatsDirect asks for any other data or settings it needs. Ask here if you would like help with the result.";
 
     internal WorksheetAnalysisProposal(WorksheetAnalysisTarget target, WorksheetCommand command)
     {

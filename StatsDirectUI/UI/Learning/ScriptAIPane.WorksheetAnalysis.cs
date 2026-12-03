@@ -598,10 +598,24 @@ internal sealed partial class ScriptAIPane
                     worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("choose", action.Source));
                     break;
                 case ("confirm", "continue"):
-                    // Retire the token before native controls can open a modal message loop.
+                    // Retire the token before native controls can open a modal message loop. The conversation says where the
+                    // analysis has gone and what to do there, so that it does not end on a card that is no longer shown.
                     ClearWorksheetAnalysis();
+                    var opening = chat;
+                    JsonObject[] opened = opening == null ? [] :
+                    [
+                        new() { ["role"] = "user", ["text"] = "Continue to analysis." },
+                        new() { ["role"] = "assistant", ["text"] = action.Proposal.OpenedNotice, ["worksheetReads"] = new JsonArray() }
+                    ];
+                    foreach (var message in opened) opening.Messages.Add(message);
                     Render();
-                    action.Proposal.Open();
+                    try { action.Proposal.Open(); }
+                    catch (InvalidOperationException)
+                    {
+                        // Nothing opened, so the two lines come back out. The reason is shown as usual.
+                        foreach (var message in opened) opening.Messages.Remove(message);
+                        throw;
+                    }
                     return;
                 default:
                     return;
