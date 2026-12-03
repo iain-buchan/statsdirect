@@ -474,6 +474,9 @@ internal static partial class Program
             Check(reply["pending"].S("state") == "awaiting_distribution"
                 && !reply.B("invalidDesign") && !reply.B("extraDesign"),
                 "the model can open the distribution decision directly for an already-matched design");
+            Check(reply["pending"].S("message").Contains("Shapiro–Wilk test of normality", StringComparison.Ordinal)
+                && reply["pending"].S("message").Contains("Do not ask the user whether the data are normally distributed.", StringComparison.Ordinal),
+                "the assistant is told that the card runs the normality check itself, so that it offers the check and does not ask");
             await WaitForWorksheetAction(pane, "paired-interval");
         }
 
@@ -1199,6 +1202,7 @@ internal static partial class Program
         foreach (var (goalChoice, typedScale, kind, count) in new[]
         {
             ("within", "Interval or ratio", "paired-interval", "5 complete pairs"),
+            ("within", "Continuous", "paired-interval", "5 complete pairs"),
             ("independent", "Interval/ratio", "independent-interval", "Column 1: n = 5")
         })
         {
@@ -2145,6 +2149,9 @@ internal static partial class Program
                 "Go straight to that card even if the goal, scale and pairing were established in separate turns.",
                 "For paired unordered categories, establish whether both measurements use the same categories",
                 "When the reference contains confirmed study details from the worksheet buttons",
+                "If the user says the measurements are continuous, take that as an interval or ratio scale.",
+                "stage that method without first asking about the goal, scale or design",
+                "do not ask the user whether the data are normally distributed",
                 "An already_answered or not_applicable tool result means no card was shown.",
                 "Do not tell the user to select an answer from a card that the app did not show.",
                 "Never claim a calculation ran or a report was updated from method selection alone.",

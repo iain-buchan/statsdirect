@@ -825,7 +825,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                         ["state"] = interval == null ? "awaiting_design" : "awaiting_distribution",
                         ["message"] = interval == null
                             ? "Ask the user to choose “Same people or units” or “Separate groups” in the chat."
-                            : "The decision card lets the user check their selection locally and choose a branch. Ask them to review the card."
+                            : "The decision card is shown. It checks the two selected columns on the user's computer, with a Shapiro–Wilk test of normality for smaller samples, and suggests a branch. If two columns are not selected, ask the user to select them and choose the card's Check button. Do not ask the user whether the data are normally distributed. Ask them to review the card."
                     });
                 }
                 if (worksheetMode && name == ChatGPTTutor.WorksheetAnalysisTool)

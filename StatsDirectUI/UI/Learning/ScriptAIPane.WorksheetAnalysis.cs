@@ -19,8 +19,10 @@ internal sealed partial class ScriptAIPane
             var answer = Options.FirstOrDefault(option => text.Equals(option.Label, StringComparison.OrdinalIgnoreCase)
                 || text.Equals(option.Answer, StringComparison.OrdinalIgnoreCase));
             if (answer != null || Dimension != "scale") return answer;
+            // Continuous measurements are on an interval or ratio scale, and many users know that word and not the Help's.
             return text.TrimEnd('.').ToLowerInvariant() is "interval" or "ratio" or "interval/ratio" or "interval / ratio"
-                or "interval or ratio" ? Options.First(option => option.Id == "interval") : null;
+                or "interval or ratio" or "continuous" or "continuous data" or "continuous measurement" or "continuous measurements"
+                ? Options.First(option => option.Id == "interval") : null;
         }
 
         internal static AnalysisClarification Create(string dimension) => dimension switch
