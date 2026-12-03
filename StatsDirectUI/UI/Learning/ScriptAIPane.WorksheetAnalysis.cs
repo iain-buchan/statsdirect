@@ -380,6 +380,70 @@ internal sealed partial class ScriptAIPane
         _ = SendAsync(answer.Answer, isClarificationReply: true);
     }
 
+    /// <summary>
+    /// The analysis that Continue to analysis opened, until an analysis has run. When it is the one that ran, the
+    /// conversation says so in place of the notice that its setup is open and, where AI Assist could read the report on a
+    /// Yes, StatsDirect offers an interpretation with its question about the report. An offer, never an automatic read
+    /// (Iain, 3 December 2026).
+    /// </summary>
+    private sealed record OpenedAnalysis(frmMain Main, Conversation Chat, frmSpreadsheetGear Grid,
+        WorksheetAnalysisProposal Proposal, JsonObject Notice);
+    private OpenedAnalysis openedAnalysis;
+
+    private void FollowOpenedAnalysis(OpenedAnalysis opened)
+    {
+        ForgetOpenedAnalysis();
+        openedAnalysis = opened;
+        opened.Main.AnalysisCompleted += OpenedAnalysisCompleted;
+    }
+
+    private void ForgetOpenedAnalysis()
+    {
+        if (openedAnalysis == null) return;
+        openedAnalysis.Main.AnalysisCompleted -= OpenedAnalysisCompleted;
+        openedAnalysis = null;
+    }
+
+    /// <summary>Runs inside the code that ran the analysis: it only queues the conversation's part and never throws.</summary>
+    private void OpenedAnalysisCompleted(StatsDirect.Templates.Operation completed)
+    {
+        var opened = openedAnalysis;
+        ForgetOpenedAnalysis();
+        if (opened == null || !opened.Proposal.Opened(completed) || disposed || !view.IsHandleCreated) return;
+        try { view.BeginInvoke(new Action(() => ShowCompletedAnalysis(opened))); }
+        catch (InvalidOperationException) { /* The pane is closing. */ }
+    }
+
+    private void ShowCompletedAnalysis(OpenedAnalysis opened)
+    {
+        if (disposed || opened.Main.IsDisposed || opened.Main.Disposing || !opened.Chat.Messages.Contains(opened.Notice)) return;
+        // The line is brought up to date in its conversation even when the pane has moved to another workbook meanwhile.
+        bool shown = IsOpen && chat == opened.Chat && script == opened.Grid;
+        bool noticeIsLast = ReferenceEquals(opened.Chat.Messages[^1], opened.Notice);
+        // The offer needs a report that AI Assist could read on a Yes: a connected assistant and this workbook shared with
+        // its sharing confirmed. It never takes the place of another card or interrupts a reply.
+        bool offer = shown && pending == null && worksheetAction == null && opened.Proposal.HasReportResults
+            && opened.Main.ExistingReportDestination is frmReportWebView
+            && !service.Tutor.Disabled && service.Tutor.Email != null && !service.Tutor.DataSharingDisabled
+            && SharedDocuments is var shared && shared.Contains(opened.Grid) && HasSharingApproval(shared);
+        if (!noticeIsLast && !offer) return;
+        if (noticeIsLast) opened.Notice["text"] = opened.Proposal.CompletedNotice(offer);
+        if (offer)
+            worksheetAction = InterpretationOfferCard((frmReportWebView)opened.Main.ExistingReportDestination, opened.Proposal.MethodName);
+        if (shown) Render();
+    }
+
+    /// <summary>
+    /// StatsDirect's offer to interpret an analysis that has just run: its question about the report with the purpose
+    /// added. Yes and No work as for that question, and Yes also asks the assistant for the interpretation.
+    /// </summary>
+    private static WorksheetAction InterpretationOfferCard(frmReportWebView report, string methodName) =>
+        new("clarify", Clarification: new AnalysisClarification("report",
+            $"May I read the report “{report.Text}” and interpret the results?",
+            [new("yes", "Yes", $"Yes, read the report and interpret the results of the {methodName} analysis."),
+                new("no", "No", "No, do not read the report.")]))
+        { ReportId = report.Id() };
+
     private bool RefreshWorksheetContents()
     {
         bool hasData = script is frmSpreadsheetGear grid && grid.HasWorkbookData();
@@ -690,10 +754,14 @@ internal sealed partial class ScriptAIPane
                     ];
                     foreach (var message in opened) opening.Messages.Add(message);
                     Render();
+                    // An analysis that reports its results is followed until it has run. It can run inside Open.
+                    if (opened.Length == 2 && action.Proposal.WritesToReport)
+                        FollowOpenedAnalysis(new OpenedAnalysis(main, opening, grid, action.Proposal, opened[1]));
                     try { action.Proposal.Open(); }
                     catch (InvalidOperationException)
                     {
                         // Nothing opened, so the two lines come back out. The reason is shown as usual.
+                        ForgetOpenedAnalysis();
                         foreach (var message in opened) opening.Messages.Remove(message);
                         throw;
                     }

@@ -29,6 +29,7 @@ internal sealed class WorksheetAnalysisProposal
 
     private readonly WorksheetCommand command;
     private readonly StatsDirectForm destination;
+    private readonly Operation analysis;
     internal WorksheetAnalysisTarget Source { get; }
     internal string MethodName { get; }
     internal string MenuPath => command.MenuPath;
@@ -40,6 +41,19 @@ internal sealed class WorksheetAnalysisProposal
         ? $"The {MethodName} calculator is open in StatsDirect. Ask here if you would like help with it."
         : $"The {MethodName} setup is open at the top of the StatsDirect window. Check its options and choose Run. "
             + "StatsDirect asks for any other data or settings it needs. Ask here if you would like help with the result.";
+    /// <summary>True when the analysis puts its results or a chart in a report, so that the conversation can say when it has run.</summary>
+    internal bool WritesToReport => analysis != null;
+    /// <summary>True when the analysis writes results as text to a report, which AI Assist can offer to interpret. A chart alone is not read.</summary>
+    internal bool HasReportResults { get; }
+    /// <summary>True when the analysis that has just run to completion is the one this proposal opened.</summary>
+    internal bool Opened(Operation completed) => analysis != null && completed != null
+        && (ReferenceEquals(completed, analysis) || completed.Name == analysis.Name);
+    /// <summary>
+    /// What AI Assist says in place of the opened notice once the analysis has run. The report is not named: the
+    /// conversation is sent with later questions, and a report's title stays on this computer.
+    /// </summary>
+    internal string CompletedNotice(bool offerFollows) => $"The {MethodName} analysis has run. Its results are in the report."
+        + (offerFollows ? "" : " Ask here if you would like help with them.");
 
     internal WorksheetAnalysisProposal(WorksheetAnalysisTarget target, WorksheetCommand command)
     {
@@ -64,6 +78,8 @@ internal sealed class WorksheetAnalysisProposal
         {
             destination = main.ExistingReportDestination;
             DestinationTitle = destination?.Text ?? "A new report";
+            analysis = operation;
+            HasReportResults = HasStep(operation.Steps, step => step is ReportStep);
         }
         bool changesWorksheet = command.Groups[0] == "Data" || HasStep(operation.Steps, step => step is OutputFrameStep);
         Effect = changesWorksheet

@@ -276,6 +276,12 @@ namespace StatsDirect.UI
             finally { worksheetMethodReview = null; }
         }
 
+        /// <summary>
+        /// Raised when an analysis has run to completion, from inside the code that ran it. A handler must not throw and
+        /// must leave any work on the windows until that code has returned.
+        /// </summary>
+        internal event Action<Operation> AnalysisCompleted;
+
         internal void OpenReviewedWorksheetCommand(WorksheetCommand command)
         {
             CheckWorksheetCommandReady();
@@ -1896,7 +1902,11 @@ namespace StatsDirect.UI
                 try
                 {
                     Text = "StatsDirect: " + operation;
-                    return DoOperationInternal(operation, inputParameters, isRedo);
+                    Operation completed = DoOperationInternal(operation, inputParameters, isRedo);
+                    // AI Assist follows an analysis it opened: once it has run, its conversation says where the results are.
+                    if (null != completed)
+                        AnalysisCompleted?.Invoke(completed);
+                    return completed;
                 }
                 catch (InvalidDataException ex)
                 {

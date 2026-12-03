@@ -1021,5 +1021,5 @@ internal sealed partial class ScriptAIPane : IDisposable
         }
         if (script is frmScript rScript) rScript.ScriptLanguageChanged -= ScriptLanguageChanged;
     }
-    public void Dispose() { if (disposed) return; disposed = true; Stop(); UnbindDocument(); session.Dispose(); view.Dispose(); }
+    public void Dispose() { if (disposed) return; disposed = true; ForgetOpenedAnalysis(); Stop(); UnbindDocument(); session.Dispose(); view.Dispose(); }
 }

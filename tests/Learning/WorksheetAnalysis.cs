@@ -237,15 +237,22 @@ internal static partial class Program
             beforeApproval = WorksheetAnalysisDataTraffic(trace);
             var continued = (JsonArray)Field(Field(pane, "chat"), "Messages");
             int beforeContinue = continued.Count;
-            await ContinueWorksheetAnalysis(main, pane, "Paired Student t test");
+            string whileSetupOpen = null;
+            await ContinueWorksheetAnalysis(main, pane, "Paired Student t test",
+                duringSetup: () => whileSetupOpen ??= continued[^1]["text"].GetValue<string>());
             // The card goes when the setup opens. The conversation must then say where the analysis is and what to do,
             // or it ends on "the card below" with nothing below it.
             Check(continued.Count == beforeContinue + 2
                 && continued[^2]["role"].GetValue<string>() == "user" && continued[^2]["text"].GetValue<string>() == "Continue to analysis."
-                && continued[^1]["role"].GetValue<string>() == "assistant"
-                && continued[^1]["text"].GetValue<string>().StartsWith("The Paired Student t test setup is open at the top of the StatsDirect window.", StringComparison.Ordinal)
-                && continued[^1]["text"].GetValue<string>().Contains("choose Run", StringComparison.Ordinal),
+                && continued[^1]["role"].GetValue<string>() == "assistant" && whileSetupOpen != null
+                && whileSetupOpen.StartsWith("The Paired Student t test setup is open at the top of the StatsDirect window.", StringComparison.Ordinal)
+                && whileSetupOpen.Contains("choose Run", StringComparison.Ordinal),
                 "after Continue to analysis the conversation says that the method's setup is open and to choose Run");
+            // Once it has run, that line would be out of date: it says so instead. This workbook is not shared, so
+            // nothing could be read and no interpretation is offered.
+            await Wait(() => continued.Count == beforeContinue + 2 && continued[^1]["text"].GetValue<string>()
+                    == "The Paired Student t test analysis has run. Its results are in the report. Ask here if you would like help with them.",
+                "once the analysis has run, the conversation says so in place of the notice about its setup");
             await Wait(() => main.MdiChildren.OfType<frmReportWebView>().Count() == 1,
                 "confirming the inline proposal creates a report when none was open");
             var chosen = main.MdiChildren.OfType<frmReportWebView>().Single();
@@ -1687,6 +1694,26 @@ internal static partial class Program
         Check(beforeRun.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
             "running the suggested analysis itself never sends the report to the assistant");
 
+        // With the workbook shared, StatsDirect offers the interpretation itself: the line in the conversation does not
+        // name the report, the card does, and nothing is read or sent on the offer or on No.
+        var offered = (JsonArray)Field(Field(pane, "chat"), "Messages");
+        await Wait(() => offered.Last().S("text") == "The Paired Student t test analysis has run. Its results are in the report.",
+            "with the workbook shared, the conversation says that the analysis has run");
+        var offer = await WaitForWorksheetAction(pane, "clarify", ["yes", "no"]);
+        Check(string.Join(" ", offer.S("text").Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
+                == $"May I read the report “{frontTitle}” and interpret the results? Yes No"
+            && offered.All(message => !message.S("text").Contains(frontTitle, StringComparison.Ordinal))
+            && beforeRun.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
+            "StatsDirect offers to interpret the new result with its one-line question about the report, and sends nothing");
+        int turnsBeforeOfferNo = WorksheetTurns(trace);
+        await ClickWorksheetAction(pane, "no");
+        await Wait(() => offered.Last().S("text") == ReportNotReadReply && offered[^2].S("text") == "No, do not read the report.",
+            "StatsDirect itself answers No to the offer in the conversation");
+        await Task.Delay(300);
+        Check(WorksheetTurns(trace) == turnsBeforeOfferNo && beforeRun.SequenceEqual(WorksheetAnalysisDataTraffic(trace))
+            && await WorksheetActionSnapshot(pane) == null,
+            "No to the offer reads nothing, sends nothing and removes the card");
+
         await report.LearningReport.AppendAsync("<p>" + freeText + "</p>", "People's notes", "", 0);
         int reportTurn = WorksheetAnalysisDataTraffic(trace).Length;
         await AskAboutReport(pane, readQuestion, frontTitle,
@@ -1724,6 +1751,34 @@ internal static partial class Program
         reply = await WorksheetReply(pane, readQuestion);
         Check(reply.B("available") && reply["first"].I("total") == 5,
             "Yes is remembered for that report: the next question reads it without asking again");
+
+        // A second analysis from AI Assist into the same report: the offer is made again, and Yes asks the assistant for
+        // the interpretation, which reads the report with the new result first.
+        grid.Activate();
+        await Wait(() => ReferenceEquals(main.ActiveMdiChild, grid), "the user returns to the worksheet for another analysis");
+        chooseRange(PairedSelection);
+        await WorksheetReply(pane, "TRE_WORKSHEET_ANALYSIS_RESULT_START");
+        await CheckWorksheetConfirmation(pane, "Paired Student t test", PairedSelection, frontTitle);
+        await ContinueWorksheetAnalysis(main, pane, "Paired Student t test");
+        await CheckWorksheetPairedResult(report, 7);
+        await Wait(() => ReferenceEquals(main.ActiveMdiChild, report) && pane.WorksheetMode
+                && messages.Last().S("text") == "The Paired Student t test analysis has run. Its results are in the report.",
+            "the second analysis has run into the same report, which is in front");
+        await WaitForWorksheetAction(pane, "clarify", ["yes", "no"]);
+        int offerTurn = WorksheetAnalysisDataTraffic(trace).Length, beforeOfferYes = messages.Count;
+        await ClickWorksheetAction(pane, "yes");
+        await Wait(() => messages.Count == beforeOfferYes + 2 && messages.Last().S("role") == "assistant" && Field(pane, "pending") == null,
+            "Yes to the offer goes to the assistant, which replies");
+        reply = JsonNode.Parse(messages.Last().S("text"));
+        Check(messages[beforeOfferYes].S("role") == "user"
+            && messages[beforeOfferYes].S("text") == "Yes, read the report and interpret the results of the Paired Student t test analysis."
+            && reply.B("available") && reply["first"].I("total") == 6
+            && reply["first"].A("results").First().S("operation") == "TPaired"
+            && reply["first"].A("results").First().S("title") == "Paired Student t test",
+            "Yes to the offer asks for the interpretation, and the assistant reads the report with the new result first");
+        Check(WorksheetAnalysisDataTraffic(trace).Skip(offerTurn)
+                .All(line => privateMarkers.All(marker => !line.Contains(marker, StringComparison.Ordinal))),
+            "the offer and its answer send neither the report's title nor anything but its displayed analysis results");
 
         pane.ShareWorkbook.Checked = false;
         int unsharedTurn = WorksheetAnalysisDataTraffic(trace).Length;
@@ -2152,6 +2207,7 @@ internal static partial class Program
                 "If the user says the measurements are continuous, take that as an interval or ratio scale.",
                 "stage that method without first asking about the goal, scale or design",
                 "do not ask the user whether the data are normally distributed",
+                "When the user accepts StatsDirect's offer to interpret an analysis that has just run, read the report and interpret the latest result of that method in plain language",
                 "An already_answered or not_applicable tool result means no card was shown.",
                 "Do not tell the user to select an answer from a card that the app did not show.",
                 "Never claim a calculation ran or a report was updated from method selection alone.",
@@ -2200,7 +2256,8 @@ internal static partial class Program
         CheckWorksheetMethodSelectionContext(trace, openingQuestion, guidanceOnly: true, PrivateWorksheet, PrivateCell);
     }
 
-    private static async Task ContinueWorksheetAnalysis(frmMain main, ScriptAIPane pane, string method, Func<Task> verifyImmediateResult = null)
+    private static async Task ContinueWorksheetAnalysis(frmMain main, ScriptAIPane pane, string method, Func<Task> verifyImmediateResult = null,
+        Action duringSetup = null)
     {
         bool sawNativeOptions = false;
         int prompts = 0;
@@ -2224,6 +2281,7 @@ internal static partial class Program
                 return;
             }
             sawNativeOptions = true;
+            duringSetup?.Invoke();
             ((Button)Field(main, "cmdCalculate")).PerformClick();
         };
         timer.Start();
