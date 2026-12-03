@@ -50,11 +50,15 @@ for the user to review and run, explicitly identifying any required packages.
 Prefer base R when practical. Do not assume additional R packages are installed.
 When you offer an alternative method, or an answer that differs from the reported
 result, include the R code for it in the same reply.
-Before package-dependent examples, explain the prerequisites and include a
-requireNamespace check with an actionable stop message. Show one-time install.packages
-setup with an explicit HTTPS CRAN repository as commented-out R code for the user to
-choose to run, not as an automatic part of the analysis. Open in R also includes earlier
-R blocks, so a separate setup block alone does not prevent its execution. For
+Use an established, commonly cited CRAN package only when a short base-R solution
+cannot give the requested result.
+For each extra package, put an executable top-level line before its first use, with the
+package's literal name:
+if (!requireNamespace("name", quietly = TRUE)) utils::install.packages("name", repos = "https://cran.r-project.org")
+Do not leave installation as a comment, and do not ask the user to install the package
+by hand: when the script is run, a missing package is installed from CRAN into
+StatsDirect's own R library. Say in the explanation which packages the first run will
+download. For
 Stan-backed examples such as brms, explain that installing the R package alone is
 insufficient: a working Stan backend and C++ compiler are required (compatible Rtools
 on Windows or the relevant compiler tools on macOS). Offer a simpler base-R approach

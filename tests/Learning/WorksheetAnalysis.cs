@@ -1851,6 +1851,27 @@ internal static partial class Program
         return JsonNode.Parse(message[(message.IndexOf('\n') + 1)..])!;
     }
 
+    // What every assistant is told about an R package beyond base R: the code installs a missing one when it is run.
+    private static readonly string[] PackageRule =
+    [
+        "if (!requireNamespace(\"name\", quietly = TRUE)) utils::install.packages(\"name\", repos = \"https://cran.r-project.org\")",
+        "Do not leave installation as a comment",
+        "a missing package is installed from CRAN into",
+        "which packages the first run will"
+    ];
+
+    private static bool HasPackageRule(string instructions) =>
+        PackageRule.All(rule => instructions.Contains(rule, StringComparison.Ordinal))
+        && !instructions.Contains("commented", StringComparison.OrdinalIgnoreCase)
+        && !instructions.Contains("actionable stop", StringComparison.OrdinalIgnoreCase);
+
+    static void TestPackageInstructions()
+    {
+        foreach (string name in new[] { "instructions.txt", "report-instructions.txt", "script-instructions.txt" })
+            Check(HasPackageRule(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Tutor", name))),
+                $"{name} has R code install a missing package when it is run and never leaves the install line as a comment");
+    }
+
     private static void CheckWorksheetMethodSelectionContext(string trace, bool openingQuestion, bool guidanceOnly, params string[] privateTexts)
     {
         var requests = ReadWorksheetTrace(trace).Split('\n', StringSplitOptions.RemoveEmptyEntries)
@@ -1919,6 +1940,8 @@ internal static partial class Program
         Check(prompt.Contains("Ground instructions about StatsDirect in the manual.", StringComparison.Ordinal)
             && prompt.Contains("Draw on general statistical and R knowledge", StringComparison.Ordinal),
             "the prompt grounds StatsDirect guidance in its manual and uses general statistics and R knowledge when useful");
+        Check(HasPackageRule(prompt),
+            "the worksheet prompt has R code install a missing package when it is run and never leaves the install line as a comment");
         Check(prompt.Contains("only the workbook named in the Share open workbook data checkbox", StringComparison.Ordinal)
             && prompt.Contains("the user brings it to the front and the chat follows", StringComparison.Ordinal)
             && prompt.Contains("without asking the user to tick or confirm the checkbox again", StringComparison.Ordinal)
