@@ -1427,8 +1427,12 @@ internal static partial class Program
                 "Help opens the bundled example after the unrelated report already exists");
             example = (frmSpreadsheetGear)main.ActiveMdiChild;
             var pane = await OpenWorksheetAssistant(main, service, example);
-            Check(pane.ShareWorkbook.Checked && pane.Acknowledge.Checked && !service.Sharing.Accepts([example.Id()]),
-                "the example starts with automatic sharing and without manual confirmation");
+            // An open pane can bind to the new MDI child before its workbook loads. The queued
+            // workbook-contents notification applies automatic sharing independently of the transcript.
+            await Wait(() => ReferenceEquals(Field(pane, "script"), example) && example.IsDistributedExample
+                && pane.ShareWorkbook.Checked && pane.Acknowledge.Checked,
+                "the example starts with automatic sharing when the worksheet pane has followed it");
+            Check(!service.Sharing.Accepts([example.Id()]), "the example starts without manual confirmation");
             Check(pane.SharingOptions.Visible && pane.SharingOptions.Text == "Sharing the public Example workbook"
                 && !((Control)Field(pane, "sharing")).Visible
                 && !((Label)Field(pane, "status")).Text.Contains("public Example workbook", StringComparison.Ordinal),
