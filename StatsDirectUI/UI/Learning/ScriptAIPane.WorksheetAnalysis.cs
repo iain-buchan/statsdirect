@@ -19,8 +19,10 @@ internal sealed partial class ScriptAIPane
             var answer = Options.FirstOrDefault(option => text.Equals(option.Label, StringComparison.OrdinalIgnoreCase)
                 || text.Equals(option.Answer, StringComparison.OrdinalIgnoreCase));
             if (answer != null || Dimension != "scale") return answer;
+            // Continuous measurements are on an interval or ratio scale, and many users know that word and not the Help's.
             return text.TrimEnd('.').ToLowerInvariant() is "interval" or "ratio" or "interval/ratio" or "interval / ratio"
-                or "interval or ratio" ? Options.First(option => option.Id == "interval") : null;
+                or "interval or ratio" or "continuous" or "continuous data" or "continuous measurement" or "continuous measurements"
+                ? Options.First(option => option.Id == "interval") : null;
         }
 
         internal static AnalysisClarification Create(string dimension) => dimension switch
@@ -42,7 +44,8 @@ internal sealed partial class ScriptAIPane
             "scale" => new(dimension, "Select a measurement scale",
             [
                 new("interval", "Interval or ratio", "My outcome is measured on an interval or ratio scale.",
-                    "An interval scale is a scale with a fixed and defined interval e.g. temperature in degrees Celsius. Ratio scales possess all properties of interval scales plus an absolute zero point e.g. temperature in degrees Kelvin."),
+                    // The first sentence is the Help's guidance for users who look for Continuous (Iain's approved note of 3 December 2026); StatsDirect for Mac shows the same words.
+                    "Choose this for continuous measurements such as blood pressure. An interval scale is a scale with a fixed and defined interval e.g. temperature in degrees Celsius. Ratio scales possess all properties of interval scales plus an absolute zero point e.g. temperature in kelvin."),
                 new("ordinal", "Ordinal", "My outcome is measured on an ordinal scale.",
                     "Scale for ordering subjects from low to high with any ties attributed to lack of measurement sensitivity e.g. pain score from a questionnaire."),
                 new("nominal-ordered", "Nominal with order", "My outcome is measured on a nominal scale with order.",
@@ -61,6 +64,65 @@ internal sealed partial class ScriptAIPane
                 new("unsure", "I’m not sure", "I am not sure how the observations are related. Help me identify the study design.")
             ]),
             _ => throw new ArgumentException("Choose goal, scale or design.")
+        };
+    }
+
+    /// <summary>
+    /// The answers given on the worksheet buttons for the method selection in hand, kept with the conversation as in
+    /// StatsDirect for Mac (WorksheetAIClarification.Answers). They go with a question as confirmed study details, and a
+    /// card for a detail that is already answered is not shown again.
+    /// </summary>
+    internal sealed class MethodAnswers
+    {
+        private readonly Dictionary<string, string> choices = new();
+
+        internal MethodAnswers Copy()
+        {
+            var copy = new MethodAnswers();
+            foreach (var (dimension, choice) in choices) copy.choices[dimension] = choice;
+            return copy;
+        }
+
+        /// <summary>The chosen answer's ID. The two comparisons also establish the study design.</summary>
+        internal string Value(string dimension) => choices.TryGetValue(dimension, out string choice) ? choice
+            : dimension != "design" ? null
+            : choices.GetValueOrDefault("goal") switch { "within" => "paired", "independent" => "independent", _ => null };
+
+        /// <summary>The chosen answer in the words that joined the conversation.</summary>
+        internal string Answer(string dimension) => dimension is "goal" or "scale" or "design" && Value(dimension) is { } id
+            ? AnalysisClarification.Create(dimension).Options.FirstOrDefault(option => option.Id == id)?.Answer
+            : null;
+
+        internal void Record(string choice, string dimension)
+        {
+            if (dimension == "goal" && choices.GetValueOrDefault("goal") != choice)
+            {
+                // An interval answer can precede the first goal question. A change of an established goal starts a new
+                // investigation.
+                bool keepInterval = !choices.ContainsKey("goal") && choices.GetValueOrDefault("scale") == "interval";
+                choices.Clear();
+                if (keepInterval) choices["scale"] = "interval";
+            }
+            if (choice == "unsure") choices.Remove(dimension);
+            else choices[dimension] = choice;
+        }
+
+        /// <summary>A comparison the user described in prose, which the assistant conveyed with its scale card.</summary>
+        internal void UseComparisonHint(string goal)
+        {
+            if (choices.ContainsKey("goal")) return;
+            if ((goal, choices.GetValueOrDefault("design")) is ("within", null or "paired") or ("independent", null or "independent"))
+                choices["goal"] = goal;
+        }
+
+        internal string[] Details() =>
+            new[] { "goal", "scale", "design" }.Select(Answer).Where(answer => answer != null).ToArray();
+
+        internal string NextNominalQuestion => Value("scale") != "nominal" ? null : Value("goal") switch
+        {
+            "within" => "You’ve selected paired measurements with unordered categories. Do both conditions use the same categories? If so, how many categories are possible?",
+            "association" => "You’ve selected a relationship between two variables, with one measured in unordered categories. How is the other variable measured?",
+            _ => null
         };
     }
 
@@ -278,6 +340,7 @@ internal sealed partial class ScriptAIPane
                 : emptyWorkbook
             : null;
 
+    private const string GuidanceQuestion = "Help me choose a statistical method.";
     private const string ReportNotReadReply = "I have not read the report.";
     private const string WorksheetReadBeforeReportNote = "I have read the worksheet cells listed under Data used.";
 
@@ -317,6 +380,70 @@ internal sealed partial class ScriptAIPane
         Render();
         _ = SendAsync(answer.Answer, isClarificationReply: true);
     }
+
+    /// <summary>
+    /// The analysis that Continue to analysis opened, until an analysis has run. When it is the one that ran, the
+    /// conversation says so in place of the notice that its setup is open and, where AI Assist could read the report on a
+    /// Yes, StatsDirect offers an interpretation with its question about the report. An offer, never an automatic read
+    /// (Iain, 3 December 2026).
+    /// </summary>
+    private sealed record OpenedAnalysis(frmMain Main, Conversation Chat, frmSpreadsheetGear Grid,
+        WorksheetAnalysisProposal Proposal, JsonObject Notice);
+    private OpenedAnalysis openedAnalysis;
+
+    private void FollowOpenedAnalysis(OpenedAnalysis opened)
+    {
+        ForgetOpenedAnalysis();
+        openedAnalysis = opened;
+        opened.Main.AnalysisCompleted += OpenedAnalysisCompleted;
+    }
+
+    private void ForgetOpenedAnalysis()
+    {
+        if (openedAnalysis == null) return;
+        openedAnalysis.Main.AnalysisCompleted -= OpenedAnalysisCompleted;
+        openedAnalysis = null;
+    }
+
+    /// <summary>Runs inside the code that ran the analysis: it only queues the conversation's part and never throws.</summary>
+    private void OpenedAnalysisCompleted(StatsDirect.Templates.Operation completed)
+    {
+        var opened = openedAnalysis;
+        ForgetOpenedAnalysis();
+        if (opened == null || !opened.Proposal.Opened(completed) || disposed || !view.IsHandleCreated) return;
+        try { view.BeginInvoke(new Action(() => ShowCompletedAnalysis(opened))); }
+        catch (InvalidOperationException) { /* The pane is closing. */ }
+    }
+
+    private void ShowCompletedAnalysis(OpenedAnalysis opened)
+    {
+        if (disposed || opened.Main.IsDisposed || opened.Main.Disposing || !opened.Chat.Messages.Contains(opened.Notice)) return;
+        // The line is brought up to date in its conversation even when the pane has moved to another workbook meanwhile.
+        bool shown = IsOpen && chat == opened.Chat && script == opened.Grid;
+        bool noticeIsLast = ReferenceEquals(opened.Chat.Messages[^1], opened.Notice);
+        // The offer needs a report that AI Assist could read on a Yes: a connected assistant and this workbook shared with
+        // its sharing confirmed. It never takes the place of another card or interrupts a reply.
+        bool offer = shown && pending == null && worksheetAction == null && opened.Proposal.HasReportResults
+            && opened.Main.ExistingReportDestination is frmReportWebView
+            && !service.Tutor.Disabled && service.Tutor.Email != null && !service.Tutor.DataSharingDisabled
+            && SharedDocuments is var shared && shared.Contains(opened.Grid) && HasSharingApproval(shared);
+        if (!noticeIsLast && !offer) return;
+        if (noticeIsLast) opened.Notice["text"] = opened.Proposal.CompletedNotice(offer);
+        if (offer)
+            worksheetAction = InterpretationOfferCard((frmReportWebView)opened.Main.ExistingReportDestination, opened.Proposal.MethodName);
+        if (shown) Render();
+    }
+
+    /// <summary>
+    /// StatsDirect's offer to interpret an analysis that has just run: its question about the report with the purpose
+    /// added. Yes and No work as for that question, and Yes also asks the assistant for the interpretation.
+    /// </summary>
+    private static WorksheetAction InterpretationOfferCard(frmReportWebView report, string methodName) =>
+        new("clarify", Clarification: new AnalysisClarification("report",
+            $"May I read the report “{report.Text}” and interpret the results?",
+            [new("yes", "Yes", $"Yes, read the report and interpret the results of the {methodName} analysis."),
+                new("no", "No", "No, do not read the report.")]))
+        { ReportId = report.Id() };
 
     private bool RefreshWorksheetContents()
     {
@@ -486,15 +613,18 @@ internal sealed partial class ScriptAIPane
                     // assistant receives one question at a time, so it is asked as before.
                     if (chat == null || service.Tutor.DataSharingDisabled)
                     {
-                        _ = SendAsync("Help me choose a statistical method.");
+                        _ = SendAsync(GuidanceQuestion);
                         return;
                     }
-                    AddLocalExchange("Help me choose a statistical method.", "What sort of investigation are you tackling? Choose one of the answers below.");
+                    chat.MethodAnswers = new();
+                    chat.AwaitsMethodDetail = false;
+                    AddLocalExchange(GuidanceQuestion, "What sort of investigation are you tackling? Choose one of the answers below.");
                     worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", grid.CaptureWorksheetAnalysisTarget(),
                         Clarification: AnalysisClarification.Create("goal")), newCard: true);
                     break;
                 case ("choose", "paired" or "independent"):
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
+                    RecordDesignChoice(choice, pairingAnswer: false);
                     var interval = new IntervalDecision(choice == "paired");
                     worksheetAction = WithCurrentWorksheetSelection(
                         new WorksheetAction(interval.Kind, action.Source, Interval: interval), newCard: true);
@@ -529,6 +659,7 @@ internal sealed partial class ScriptAIPane
                     break;
                 case ("independent-interval", "paired") when action.Interval.PairingQuestion != null:
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
+                    RecordDesignChoice("paired", pairingAnswer: true);
                     var pairedInstead = new IntervalDecision(true);
                     worksheetAction = WithCurrentWorksheetSelection(
                         new WorksheetAction(pairedInstead.Kind, action.Source, Interval: pairedInstead), newCard: true);
@@ -546,16 +677,26 @@ internal sealed partial class ScriptAIPane
                     if (typed) { Composer.Clear(); chat.Draft = ""; }
                     var clarification = action.Clarification;
                     string dimension = clarification.Dimension;
+                    // The answer joins those already given for this method selection, as in StatsDirect for Mac. A comparison
+                    // the user described in prose, carried by the assistant's scale card, counts once an interval or ratio
+                    // scale is chosen.
+                    var answers = chat.MethodAnswers.Copy();
+                    answers.Record(answer.Id, dimension);
+                    if (dimension == "scale" && answer.Id == "interval" && clarification.Investigation is "independent" or "within")
+                        answers.UseComparisonHint(clarification.Investigation);
                     // StatsDirect follows the Help's tree itself for the two comparisons: the investigation, the measurement
                     // scale, then the size and distribution card, which uses the selection as it is now (the user may select
                     // cells between questions). The assistant takes over where the tree needs judgement.
                     if (dimension == "goal" && answer.Id is "independent" or "within")
                     {
-                        if (clarification.IntervalScaleConfirmed)
+                        if (clarification.IntervalScaleConfirmed || answers.Value("scale") == "interval")
                         {
+                            answers.Record("interval", "scale");
+                            chat.MethodAnswers = answers;
                             ShowIntervalDecision(action.Source, answer.Answer, answer.Id);
                             break;
                         }
+                        chat.MethodAnswers = answers;
                         AddLocalExchange(answer.Answer, "Select a measurement scale for the outcome. Choose one of the answers below.");
                         worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
                             Clarification: AnalysisClarification.Create("scale") with { Investigation = answer.Id }), newCard: true);
@@ -563,45 +704,68 @@ internal sealed partial class ScriptAIPane
                     }
                     if (dimension == "scale" && answer.Id == "interval")
                     {
-                        if (clarification.Investigation is "independent" or "within")
+                        if (answers.Value("goal") is "independent" or "within")
                         {
-                            ShowIntervalDecision(action.Source, answer.Answer, clarification.Investigation);
+                            chat.MethodAnswers = answers;
+                            ShowIntervalDecision(action.Source, answer.Answer, answers.Value("goal"));
                             break;
                         }
-                        if (clarification.Investigation == null)
+                        if (clarification.Investigation == null && answers.Value("goal") == null)
                         {
+                            chat.MethodAnswers = answers;
                             AddLocalExchange(answer.Answer, "The measurement scale is set. What sort of investigation are you tackling?");
                             worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
                                 Clarification: AnalysisClarification.Create("goal") with { IntervalScaleConfirmed = true }), newCard: true);
                             break;
                         }
                     }
-                    // "I'm not sure" takes the relevant page of the Help's Statistical Method Selection with it.
-                    string[] helpTopics = answer.Id != "unsure" ? null : dimension switch
+                    // "I'm not sure" takes the relevant page of the Help's Statistical Method Selection with it. So do paired
+                    // unordered categories, whose page lists what still has to be established.
+                    string investigationSoFar = answers.Value("goal") ?? clarification.Investigation;
+                    string[] helpTopics = (dimension, answer.Id) switch
                     {
-                        "goal" => ["methods/method_selection.htm"],
-                        "scale" => [clarification.Investigation switch
+                        ("goal", "unsure") => ["methods/method_selection.htm"],
+                        ("scale", "unsure") => [investigationSoFar switch
                         {
                             "within" => "methods/comparison_response_different_conditions.htm",
                             "association" => "methods/relationship_two_variables_measured_on_same_group.htm",
                             "agreement" => "agreement/agreement_analyses.htm",
                             _ => "methods/comparison_of_two_independent_groups.htm"
                         }],
+                        ("scale", "nominal") when answers.Value("goal") == "within" => ["methods/methods_paired_nominal_without_order.htm"],
                         _ => null
                     };
                     ClearWorksheetAnalysis();
                     Render();
                     _ = SendAsync(answer.Answer, isClarificationReply: true, helpTopics: helpTopics,
-                        methodInvestigation: dimension == "goal" ? answer.Id : clarification.Investigation);
+                        methodInvestigation: dimension == "goal" ? answer.Id : clarification.Investigation, methodAnswers: answers);
                     return;
                 case ("confirm", "change") when action.Design != null:
                     worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("choose", action.Source));
                     break;
                 case ("confirm", "continue"):
-                    // Retire the token before native controls can open a modal message loop.
+                    // Retire the token before native controls can open a modal message loop. The conversation says where the
+                    // analysis has gone and what to do there, so that it does not end on a card that is no longer shown.
                     ClearWorksheetAnalysis();
+                    var opening = chat;
+                    JsonObject[] opened = opening == null ? [] :
+                    [
+                        new() { ["role"] = "user", ["text"] = "Continue to analysis." },
+                        new() { ["role"] = "assistant", ["text"] = action.Proposal.OpenedNotice, ["worksheetReads"] = new JsonArray() }
+                    ];
+                    foreach (var message in opened) opening.Messages.Add(message);
                     Render();
-                    action.Proposal.Open();
+                    // An analysis that reports its results is followed until it has run. It can run inside Open.
+                    if (opened.Length == 2 && action.Proposal.WritesToReport)
+                        FollowOpenedAnalysis(new OpenedAnalysis(main, opening, grid, action.Proposal, opened[1]));
+                    try { action.Proposal.Open(); }
+                    catch (InvalidOperationException)
+                    {
+                        // Nothing opened, so the two lines come back out. The reason is shown as usual.
+                        ForgetOpenedAnalysis();
+                        foreach (var message in opened) opening.Messages.Remove(message);
+                        throw;
+                    }
                     return;
                 default:
                     return;
@@ -626,6 +790,23 @@ internal sealed partial class ScriptAIPane
                 ? "The card below follows the Help's method selection for a comparison of response of a group under different conditions, measured on an interval or ratio scale."
                 : "The card below follows the Help's method selection for a comparison of two independent groups, measured on an interval or ratio scale.")
             + (read ? " It has checked your two selected columns on your computer." : " Select the two columns of measurements and it will check them on your computer."));
+    }
+
+    /// <summary>
+    /// The study design chosen on a card. After a confirmed interval or ratio scale it settles the investigation too, and an
+    /// explicit change of design replaces a goal carried by the scale card, as in StatsDirect for Mac.
+    /// </summary>
+    private void RecordDesignChoice(string design, bool pairingAnswer)
+    {
+        if (chat == null) return;
+        var answers = chat.MethodAnswers;
+        if (answers.Value("scale") == "interval")
+        {
+            answers.Record(design == "paired" ? "within" : "independent", "goal");
+            answers.Record("interval", "scale");
+            answers.Record(design, "design");
+        }
+        else if (pairingAnswer) answers.Record("within", "goal");
     }
 
     /// <summary>

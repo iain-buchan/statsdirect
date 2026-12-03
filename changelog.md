@@ -2,6 +2,25 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.26]
+
+### Changed
+- AI Assist in the worksheet has a new layout. The workbook and your selection are shown at the top, the conversation scrolls in the middle, and Your reply with Send stays at the bottom. Enter sends and Shift+Enter adds a line. Stop takes the place of Send while a reply is in progress.
+- New conversation, Browse methods, Pop out and ChatGPT connection are on a More menu at the top of the AI Assist pane. Browse methods is there throughout a conversation when the workbook has data.
+- Workbook sharing in AI Assist is one control beside Send. It reads Workbook not shared, Confirm workbook sharing, Workbook shared or Sharing the public Example workbook, and opens the sharing options. The options close when you confirm. If two open workbooks have the same name, the options show the file's location.
+- The privacy notice and confirmation for sharing a workbook are shorter: "Remove names, IDs and anything else that could identify someone before sharing." and "This workbook contains no information that identifies people."
+- When AI Assist helps you choose a method, you can type an answer such as Interval or ratio instead of choosing its button. After you choose the investigation and an interval or ratio scale, the sample size and distribution card follows without asking again. Help me choose a method and Browse methods leave the conversation once it has started. When you choose Continue to analysis, AI Assist says that the method's setup is open at the top of the window and to choose Run.
+- The Help page for AI Assist in the worksheet describes the new layout.
+- For a Bayesian alternative to a paired analysis, AI Assist in the worksheet and in reports is guided to R's own functions first, as in StatsDirect for Mac, so the R code usually needs no extra package.
+- When you have answered one of AI Assist's questions in the worksheet on its buttons (the investigation, the measurement scale or the study design), the answer is kept for the method you are choosing, as in StatsDirect for Mac. You are not shown the same question again, the sample size and distribution card is offered only for an interval or ratio comparison, and for unordered categories AI Assist asks what it still needs to know. A new question that you type, or Help me choose a method, starts afresh.
+- When AI Assist asks for the measurement scale in the worksheet, you can type that your measurements are continuous and it is taken as Interval or ratio. When you ask for a named test on data you identify, such as a paired t test on two columns, AI Assist is guided to set it up without first asking about the scale. It is guided to offer the card's own check of normality on your computer and not to ask you whether the data are normally distributed.
+- When an analysis that you opened from AI Assist in the worksheet has run, the conversation says so. If the workbook is shared with AI Assist, it then offers to interpret the results: it asks “May I read the report … and interpret the results?” and reads nothing unless you answer Yes.
+- AI Assist and the Learning tutor are given the same guidance as in StatsDirect for Mac wherever the two programs work the same way. R code they offer uses the worksheet data you approved, or example data that is clearly labelled, and not placeholder values. For a paired result they check which measurement was subtracted from which before describing an increase or a decrease. In a report, a follow-up that asks for an alternative is taken as a question about the reported analysis. In the worksheet, a reply that shows a card does not repeat the card's question, and suggestions of methods stay out of interpretations of results and R alternatives.
+- When AI Assist asks for the measurement scale in the worksheet, Interval or ratio now says “Choose this for continuous measurements such as blood pressure.” The Help pages for choosing a method say the same, and the measurement scales page explains that continuous describes the values a variable can take and is not a measurement scale. Those pages also say what is counted for the large-sample choice (complete pairs, or the usable observations in each group, above 100) and advise reading the Shapiro-Wilk result with a plot. They have a number of corrections, including a link in the relationship grid that opened the wrong page, and Ratio scale is in the Help index.
+
+### Fixed
+- When R code from AI Assist needs a package that is not part of R itself, the code now checks for the package and installs it from CRAN into StatsDirect's own R library when you run the script, and the reply says which packages the first run will download. Before, the install line was written as a comment, so the script stopped with "there is no package called" until you installed the package yourself. This applies to AI Assist in the worksheet, in reports and in R scripts, and to the Learning tutor.
+
 ##[v5.3.25] 2026-12-02
 
 ### Changed
