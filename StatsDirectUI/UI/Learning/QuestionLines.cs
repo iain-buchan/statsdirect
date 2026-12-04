@@ -241,8 +241,7 @@ internal static class QuestionLines
         foreach (Match limits in calculations)
         {
             if (!topLevel[limits.Index]) continue;
-            // A statement on the line after an open one belongs to it: a continued expression or the body of a header.
-            if (code[limits.Index] != ';' && Unfinished.IsMatch(code[..limits.Index].TrimEnd())) continue;
+            if (FollowsOpenCode(code, limits)) continue;
             string expression = limits.Groups["cutoff"].Value;
             if (!limits.Groups["legacy"].Success && !ScalarCutoff.IsMatch(expression)) continue;
 
@@ -251,7 +250,7 @@ internal static class QuestionLines
             var binding = assignments.LastOrDefault(assignment => assignment.Index < limits.Index
                 && assignment.Groups["reference"].Value == difference);
             if (binding == null || !topLevel[binding.Groups["reference"].Index] || binding.Groups["indexed"].Success
-                || !PairedSubtraction.IsMatch(binding.Groups["value"].Value)) continue;
+                || FollowsOpenCode(code, binding) || !PairedSubtraction.IsMatch(binding.Groups["value"].Value)) continue;
             if (limits.Groups["both"].Success || limits.Groups["legacy"].Success) return true;
 
             string cutoff = string.Concat(expression.Where(c => !char.IsWhiteSpace(c)))
@@ -263,6 +262,13 @@ internal static class QuestionLines
         }
         return false;
     }
+
+    /// <summary>
+    /// A statement on the line after open code belongs to it: a continued expression or the body of a header. This holds
+    /// for the limits and for the assignment of their difference alike.
+    /// </summary>
+    private static bool FollowsOpenCode(string code, Match statement) =>
+        code[statement.Index] is not (';' or '{') && Unfinished.IsMatch(code[..statement.Index].TrimEnd());
 
     private static string MaskRText(string script) => RLiteralOrComment.Replace(script, match =>
     {

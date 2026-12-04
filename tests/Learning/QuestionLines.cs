@@ -207,6 +207,7 @@ internal static partial class Program
             && QuestionLines.ForScript(differences + "f <- function(d)\n  mean(d) + c(-1, 1) * 1.96 * sd(d)", "") == null
             && QuestionLines.ForScript(differences + "f <- \\(d)\n  mean(d) + c(-1, 1) * 1.96 * sd(d)", "") == null
             && QuestionLines.ForScript(differences + "half <- 0.5 *\nmean(d) + c(-1, 1) * 1.96 * sd(d)", "") == null
+            && QuestionLines.ForScript(PairedScript + "d <- before\nif (FALSE)\n  d <- before - after\n" + QuantileAgreement, "") == null
             && QuestionLines.ForScript(differences + "if (x) y <- 1\n" + QuantileAgreement, "") == ScriptAgreementIncluded
             && QuestionLines.ForScript(differences + "y <- if (x) 1 else 2\n\n" + QuantileAgreement, "") == ScriptAgreementIncluded
             && QuestionLines.ForScript(PairedScript + "d <- before - after; " + QuantileAgreement, "") == ScriptAgreementIncluded
