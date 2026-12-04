@@ -2,6 +2,14 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.27]
+
+### Changed
+- When you ask AI Assist in the worksheet or in a report for an alternative to a paired analysis, such as a Bayesian one, it is guided to include the agreement analysis only if your analysis included it, as in StatsDirect for Mac. The R code then draws the agreement plot, prints the limits of agreement and gives an interval for a future pair. When your analysis had no agreement analysis, the plot and the limits are left out unless you ask for them.
+
+### Fixed
+- A menu that was open over a report, the R window, Help, Learning or an AI Assist conversation stayed on screen when you clicked in that page or pressed Escape, and the arrow keys did not move through it. Main menus and right-click menus over these pages now close when you click in the page or press Escape, and the keyboard works in them. Alt followed by the arrow keys now works on the main menu while one of these pages is in use.
+
 ##[v5.3.26] 2026-12-03
 
 ### Changed
