@@ -560,10 +560,33 @@ internal sealed partial class ScriptAIPane : IDisposable
         return true;
     }
     /// <summary>The lines of a question for the newest analysis results of a report the user has allowed. A report that cannot be read here leaves the question as it was.</summary>
-    private static async Task<string> NewestResultLinesAsync(frmReportWebView report)
+    private static async Task<string> NewestResultLinesAsync(frmReportWebView report, QuestionContext context)
     {
-        try { return QuestionLines.ForResults((await ReportAIContext.AnalysisResultsAsync(report, 0)).A("results")); }
+        var view = report.LearningReport;
+        long revision = view.Revision;
+        var main = report.MdiParent;
+        var active = main?.ActiveMdiChild;
+        bool Current() => !report.IsDisposed && !report.Disposing && main != null && report.MdiParent == main
+            && main.ActiveMdiChild == active && view.Revision == revision;
+        JsonNode result;
+        try
+        {
+            var results = await ReportAIContext.AnalysisResultsAsync(report, 0, includeResultIds: true);
+            if (!Current()) return null;
+            result = QuestionLines.ResultForNotes(results.A("results"));
+        }
         catch (Exception error) when (error is not OperationCanceledException) { return null; }
+        if (result == null) return null;
+        string lines = QuestionLines.ForResult(result.S("operation"), result.S("text"));
+        string id = result.S("id");
+        if (id.Length == 0) return lines;
+        try
+        {
+            context.Check();
+            var entry = JsonNode.Parse((await view.RecordAsync(id)).GetRawText()) as JsonObject;
+            return Current() ? QuestionLines.Join(lines, context.ReportSourceNote(entry?["record"])) : null;
+        }
+        catch (Exception error) when (error is not OperationCanceledException) { return Current() ? lines : null; }
     }
     internal async Task SendAsync(string choiceAnswer = null, bool isClarificationReply = false, string[] helpTopics = null,
         string methodInvestigation = null, MethodAnswers methodAnswers = null)
@@ -661,11 +684,11 @@ internal sealed partial class ScriptAIPane : IDisposable
                     .FirstOrDefault(open => !open.IsDisposed && !open.Disposing && open.Id() == current.ReportLastRead);
                 if (allowed != null && current.ReportsAllowed.Contains(allowed.Id()))
                 {
-                    questionLines = await NewestResultLinesAsync(allowed);
+                    questionLines = await NewestResultLinesAsync(allowed, context);
                     context.Check();
                 }
             }
-            else if (!worksheetMode && !guidanceOnly) questionLines = QuestionLines.ForSnapshot(context.Snapshot(origin));
+            else if (!worksheetMode && !guidanceOnly) questionLines = context.QuestionLinesFor(origin);
             if (approved.OfType<frmSpreadsheetGear>().Any()) questionLines = QuestionLines.Join(questionLines, QuestionLines.Data);
             if (report != null)
                 tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetReportResultsTool,

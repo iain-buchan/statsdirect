@@ -7,16 +7,16 @@ namespace StatsDirect.UI.Learning;
 
 internal static class ReportAIContext
 {
-    internal static async Task<JsonObject> AnalysisResultsAsync(frmReportWebView report, int offset)
+    internal static async Task<JsonObject> AnalysisResultsAsync(frmReportWebView report, int offset, bool includeResultIds = false)
     {
-        var results = await report.LearningReport.CallAsync("analysisResults", new { offset });
+        var results = await report.LearningReport.CallAsync("analysisResults", new { offset, includeResultIds });
         return JsonNode.Parse(results.GetRawText()) as JsonObject
             ?? throw new InvalidOperationException("The analysis results could not be read.");
     }
 
     // Only visible text and labels. Native run records, workbook paths and raw
     // analysis inputs must never enter the provider's report snapshot.
-    internal static async Task<JsonObject> SnapshotAsync(frmReportWebView report, string resultId = null)
+    internal static async Task<(JsonObject Snapshot, JsonNode FocusedRecord)> SnapshotAsync(frmReportWebView report, string resultId, bool includeSource)
     {
         var view = report.LearningReport;
         await view.Ready;
@@ -43,16 +43,27 @@ internal static class ReportAIContext
         if (view.Revision != revision) throw new InvalidOperationException("The report changed while it was read. Please send again.");
         snapshot["documentId"] = report.Id(); snapshot["title"] = report.Text.Limit(200); snapshot["kind"] = "report";
         var results = new JsonArray();
+        var focused = (JsonObject)snapshot["focusedResult"];
+        string focusedId = focused.S("id");
+        JsonNode focusedRecord = null;
+        void CaptureFocus(JsonNode entry)
+        {
+            focused["title"] = entry.S("title").Limit(200);
+            focused["operation"] = entry.S("operation");
+            if (includeSource && (string.IsNullOrEmpty(resultId) || resultId == focusedId))
+                focusedRecord = (entry as JsonObject)?["record"];
+        }
         foreach (var id in snapshot.A("resultIDs"))
         {
             var entry = JsonNode.Parse((await view.RecordAsync(id.GetValue<string>())).GetRawText());
             results.Add(new JsonObject { ["id"] = id.DeepClone(), ["title"] = entry.S("title").Limit(200), ["operation"] = entry.S("operation") });
-            if (snapshot["focusedResult"].S("id") == id.GetValue<string>())
-            { snapshot["focusedResult"]["title"] = entry.S("title").Limit(200); snapshot["focusedResult"]["operation"] = entry.S("operation"); }
+            if (focusedId == id.GetValue<string>()) CaptureFocus(entry);
         }
+        if (includeSource && focusedId.Length > 0 && !focused.ContainsKey("operation"))
+            CaptureFocus(JsonNode.Parse((await view.RecordAsync(focusedId)).GetRawText()));
         if (view.Revision != revision) throw new InvalidOperationException("The report changed while it was read. Please send again.");
         snapshot.Remove("resultIDs"); snapshot["results"] = results;
         snapshot["scope"] = "Displayed report text and chart labels only. No chart pixels, hidden run records, original worksheet values or source file paths are included unless displayed in the report. The report may contain user edits.";
-        return snapshot;
+        return (snapshot, focusedRecord);
     }
 }

@@ -92,7 +92,7 @@ internal static class QuestionLines
     // without a leading digit is not read. Tags and non-breaking spaces may stand between the words, as in the Mac's pattern.
     private static readonly Regex Mean = new("mean" + Gap + "of" + Gap + "differences" + Gap + "=" + Gap + @"([-−–]?)" + Gap + "([0-9][0-9.,]*)", AnyCase);
 
-    /// <summary>The lines of one question in their order (agreement, direction, data), a space between them; null when there is none.</summary>
+    /// <summary>The lines of one question in order (agreement, direction, report source range, data), or null if there are none.</summary>
     internal static string Join(params string[] lines)
     {
         var said = lines.Where(line => !string.IsNullOrWhiteSpace(line)).ToArray();
@@ -127,10 +127,15 @@ internal static class QuestionLines
     /// </summary>
     internal static string ForResults(JsonArray results)
     {
+        var result = ResultForNotes(results);
+        return result == null ? null : ForResult(result.S("operation"), result.S("text"));
+    }
+
+    internal static JsonNode ResultForNotes(JsonArray results)
+    {
         foreach (var result in results)
         {
-            string lines = ForResult(result.S("operation"), result.S("text"));
-            if (lines != null || result.S("operation").Length > 0) return lines;
+            if (result.S("operation").Length > 0 || Limits.IsMatch(result.S("text"))) return result;
         }
         return null;
     }

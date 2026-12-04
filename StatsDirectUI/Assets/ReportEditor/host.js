@@ -100,13 +100,14 @@ window.WindowsReport={async run(request){
       case 'extend':extend(request.args.id,request.args.html,request.args.record);changed();value=true;break;
       case 'record':{const e=entryOf(request.args.id);if(!e)throw Error('No such result.');value={title:e.title,operation:e.operation,record:isRecord(e.record)?e.record:null};break;}
       case 'analysisResults':{
-        const {offset}=request.args;
+        const {offset,includeResultIds}=request.args;
         if(!Number.isSafeInteger(offset)||offset<0)throw Error('Choose a non-negative result offset.');
         const analyses=entries.filter(e=>e.operation||isRecord(e.record)||e.title==='R output').reverse();
         const results=analyses.slice(offset,offset+4).map(e=>{
           const block=document.getElementById('result-'+e.id);
           const text=block?.innerText.trim()??'';
-          return {title:e.title.slice(0,200),operation:e.operation.slice(0,200),text:text.slice(0,6000),truncated:text.length>6000};
+          return {title:e.title.slice(0,200),operation:e.operation.slice(0,200),text:text.slice(0,6000),truncated:text.length>6000,
+            ...(includeResultIds?{id:e.id}:{})};
         });
         const next=offset+results.length;
         value={total:analyses.length,offset,nextOffset:next<analyses.length?next:null,results,chartImagesIncluded:false};
