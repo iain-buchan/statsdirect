@@ -400,6 +400,7 @@ internal static partial class Program
             await CheckWorksheetClarification(main, pane, trace, chosen, ChooseRange);
             CheckWorksheetReadLeavesOutBlankEnd(main);
             await CheckExampleReportSharing(main, service, trace);
+            await CheckWorksheetAgreementLine(main, service, grid, trace, level => securityLevel = level);
             await CheckWorksheetReportResults(main, service, grid, chosen, other, trace, ChooseRange, level => securityLevel = level);
 
             securityLevel = AISecurityLevel.DataSharingRestricted;

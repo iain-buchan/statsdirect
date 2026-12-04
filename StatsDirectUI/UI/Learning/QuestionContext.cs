@@ -81,6 +81,9 @@ internal sealed class QuestionContext
         foreach (var report in documents.OfType<frmReportWebView>())
         { reports[report.Id()] = await ReportAIContext.SnapshotAsync(report, resultId); Check(); }
     }
+    /// <summary>The snapshot of a shared script or report that goes with this question, or null: none without sharing.</summary>
+    internal JsonNode Snapshot(StatsDirectForm document) =>
+        scripts.TryGetValue(document.Id(), out var script) ? script : reports.TryGetValue(document.Id(), out var report) ? report : null;
     internal static JsonObject Tool(string name, string description, JsonObject properties, params string[] required) => new() { ["type"] = "function", ["name"] = name, ["description"] = description, ["inputSchema"] = new JsonObject { ["type"] = "object", ["properties"] = properties, ["required"] = new JsonArray(required.Select(s => (JsonNode)JsonValue.Create(s)).ToArray()), ["additionalProperties"] = false } };
     private static JsonObject StringType => new() { ["type"] = "string" };
     private static JsonObject IntegerType => new() { ["type"] = "integer", ["minimum"] = 0 };

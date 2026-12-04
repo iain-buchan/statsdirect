@@ -55,6 +55,7 @@ internal static partial class Program
         {
             await TestWorksheetAssistant(main, service, level => policy = level, trace);
             await TestWorksheetConsentAcrossPanes(main, service, trace);
+            await TestAgreementLineInScriptAndReport(main, service, trace);
             await TestSameNamedWorksheetConsent(main, service, trace);
             await TestWorksheetExampleSharing(main, service, trace);
             await TestWorksheetActivationFromCommands(main, service, trace);
