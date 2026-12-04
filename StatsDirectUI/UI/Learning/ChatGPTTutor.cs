@@ -479,7 +479,7 @@ internal sealed class ChatGPTTutor : IDisposable
             }
             selected.Reverse();
             if (selected.LastOrDefault().S("role") != "user") throw new InvalidOperationException("Enter a question.");
-            // What StatsDirect itself has established for this question (AgreementLine) is said in the question's own text,
+            // What StatsDirect itself has established for this question (QuestionLines) is said in the question's own text,
             // after its first sentence as in StatsDirect for Mac, and never under a policy that restricts data sharing.
             string note = string.IsNullOrWhiteSpace(questionNote) ? "" : " " + questionNote.ReplaceLineEndings(" ").Trim();
             string request = guidanceOnly

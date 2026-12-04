@@ -78,7 +78,7 @@ internal static partial class Program
         var node=Environment.GetEnvironmentVariable("STATSDIRECT_TEST_NODE")??throw new Exception("Set STATSDIRECT_TEST_NODE to an absolute Node executable path.");
         TestSecurityLevelResolution();
         TestPackageInstructions();
-        TestAgreementLines();
+        TestQuestionLines();
         var securityLevel = AISecurityLevel.Unrestricted;
         using var tutor=new ChatGPTTutor(node,Path.Combine(root,"mock-account"),Path.Combine(AppContext.BaseDirectory,"Tutor"),Path.Combine(AppContext.BaseDirectory,"mock-server.mjs"))
         { ReadSecurityLevel = () => securityLevel };
