@@ -81,8 +81,10 @@ internal static class QuestionLines
     private const string Subscript = @"[ \t]*(?:\[\[[^\[\]\r\n;]*\]\]|\[[^\[\]\r\n;]*\])";
     private const string Measurement = RReference + "(?:" + Subscript + ")*";
     private const string Subtraction = Measurement + @"[ \t]*-[ \t]*" + Measurement;
-    private static readonly Regex Assignment = new(RStatementStart + @"(?<reference>" + RReference + ")(?<indexed>(?:"
-        + Subscript + @")+)?[ \t]*" + Assign + @"[ \t]*(?<value>[^;\r\n]*)", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+    // An assignment is also seen straight after an opening brace, and its value stops at one, so that an assignment
+    // inside one-line braces is not missed, even in the value of another assignment.
+    private static readonly Regex Assignment = new(@"(?:^|[;{])[ \t]*(?<reference>" + RReference + ")(?<indexed>(?:"
+        + Subscript + @")+)?[ \t]*" + Assign + @"[ \t]*(?<value>[^;{\r\n]*)", RegexOptions.Multiline | RegexOptions.CultureInvariant);
     private static readonly Regex PairedSubtraction = new(@"^\s*(?:" + Subtraction
         + @"|with\s*\(\s*" + RReference + @"\s*,\s*" + Subtraction + @"\s*\))\s*$", RegexOptions.CultureInvariant);
     private const string Qnorm = @"(?:stats::)?qnorm\s*\(";
@@ -98,10 +100,21 @@ internal static class QuestionLines
     private static readonly Regex SpreadLimits = new(
         RStatementStart + "(?:" + RReference + @"[ \t]*" + Assign + @"\s*)?" + Spread + RStatementEnd,
         RegexOptions.Multiline | RegexOptions.CultureInvariant);
-    private static readonly Regex SpreadTrace = new(@"(?<![\w.$@])" + Spread + @"(?!\s*[*/^])",
+    // A sign in the code that the script works with the spread of its values or draws reference lines. Such a script may
+    // hold limits in a form that is not read here, so it cannot be said to have left agreement out. A standard deviation
+    // scaled by a square root at once (a standard error, or the spread for a future pair) is not such a sign, unless the
+    // root is of a bare number, as in the within-subject standard deviation sd(d) / sqrt(2).
+    private const string Arguments = @"(?>[^()]|\((?>[^()]|\([^()]*\))*\))*";
+    private static readonly Regex SpreadSign = new(
+        @"(?<![\w.])(?:sd\s*\((?!" + Arguments + @"\)\s*[*/]\s*sqrt\s*\((?!\s*[0-9.]+(?:[eE][-+]?[0-9]+)?L?\s*\)))|(?:var|abline|geom_hline)\s*\()",
+        RegexOptions.CultureInvariant);
+    // The code before a statement leaves it open: an operator or a comma at the end, a bare else or repeat, or a header
+    // (if, for, while, function) whose body is the next line.
+    private static readonly Regex Unfinished = new(
+        @"(?:[-+*/^,=~|&<>!:%$@]|\b(?:else|repeat)|(?:\b(?:if|for|while|function)|\\)\s*\((?>[^()]|\((?>[^()]|\([^()]*\))*\))*\))$",
         RegexOptions.CultureInvariant);
     // A trace of agreement, wherever it stands (code, comment, string or output): the word, a Bland–Altman name, or LoA.
-    private static readonly Regex Trace = new(@"agreement|bland(?:[\W_]*|\s+and\s+)altman|(?<![a-z])loa(?![a-z])", AnyCase);
+    private static readonly Regex Trace = new(@"agreement|bland(?:[\W_\d]*|\s+and\s+)altman|(?<![a-z])loa(?![a-z])", AnyCase);
 
     // A recognised plot title survives masking so it can be checked as a named argument, never a standalone string.
     private static readonly Regex RLiteralOrComment = new(
@@ -171,10 +184,12 @@ internal static class QuestionLines
     /// takes precedence over its optional code. The older recipe without a setting defaults to agreement only when it
     /// establishes both inputs.
     /// <para>The line must never say something false (Iain, 4 December 2026). So a paired analysis is said not to include
-    /// agreement only when the script and its output show no trace of agreement. A trace without proof (the words in a
-    /// title built at run time, in a label or in a comment, limits printed in a form that is not read here) gets no
-    /// agreement line: the assistant's instructions then decide, and it reads the script itself. A truncated script or
-    /// output likewise cannot establish absence.</para>
+    /// agreement only when the script and its output show no trace of agreement and its code shows no sign of a spread
+    /// calculation or of reference lines. A trace or a sign without proof (the words in a title built at run time, in a
+    /// label or in a comment, limits printed or worked out in a form that is not read here) gets no agreement line: the
+    /// assistant's instructions then decide, and it reads the script itself. A truncated script or output likewise
+    /// cannot establish absence. Limits written out are proof only as a whole statement of their own at top level, not
+    /// as the body of a header or the rest of an expression left open on the line above.</para>
     /// </summary>
     internal static string ForScript(string script, string output, bool truncated = false)
     {
@@ -203,7 +218,7 @@ internal static class QuestionLines
         bool off = Setting.Matches(code).Any(line => line.Groups[1].Value == "FALSE");
         if (!off && WritesLimits(code)) return ScriptIncluded;
         if (!pairedCall && !pairedOutput) return null;
-        return truncated || Trace.IsMatch(script ?? "") || Trace.IsMatch(output ?? "") || SpreadTrace.IsMatch(code)
+        return truncated || Trace.IsMatch(script ?? "") || Trace.IsMatch(output ?? "") || SpreadSign.IsMatch(code)
             ? null : ScriptNotIncluded;
     }
 
@@ -221,18 +236,21 @@ internal static class QuestionLines
             if (code[i] is '(' or '[' or '{') depth++;
             else if (code[i] is ')' or ']' or '}') depth--;
         }
-        var assignments = Assignment.Matches(code).Where(assignment => topLevel[assignment.Index]).ToArray();
+        var assignments = Assignment.Matches(code);
         var oneSided = new Dictionary<(int Assignment, string Cutoff), char>();
         foreach (Match limits in calculations)
         {
             if (!topLevel[limits.Index]) continue;
+            if (FollowsOpenCode(code, limits)) continue;
             string expression = limits.Groups["cutoff"].Value;
             if (!limits.Groups["legacy"].Success && !ScalarCutoff.IsMatch(expression)) continue;
 
+            // The last assignment of the difference, at any depth, must be the paired subtraction at top level.
             string difference = limits.Groups["difference"].Value;
             var binding = assignments.LastOrDefault(assignment => assignment.Index < limits.Index
                 && assignment.Groups["reference"].Value == difference);
-            if (binding == null || binding.Groups["indexed"].Success || !PairedSubtraction.IsMatch(binding.Groups["value"].Value)) continue;
+            if (binding == null || !topLevel[binding.Groups["reference"].Index] || binding.Groups["indexed"].Success
+                || FollowsOpenCode(code, binding) || !PairedSubtraction.IsMatch(binding.Groups["value"].Value)) continue;
             if (limits.Groups["both"].Success || limits.Groups["legacy"].Success) return true;
 
             string cutoff = string.Concat(expression.Where(c => !char.IsWhiteSpace(c)))
@@ -244,6 +262,13 @@ internal static class QuestionLines
         }
         return false;
     }
+
+    /// <summary>
+    /// A statement on the line after open code belongs to it: a continued expression or the body of a header. This holds
+    /// for the limits and for the assignment of their difference alike.
+    /// </summary>
+    private static bool FollowsOpenCode(string code, Match statement) =>
+        code[statement.Index] is not (';' or '{') && Unfinished.IsMatch(code[..statement.Index].TrimEnd());
 
     private static string MaskRText(string script) => RLiteralOrComment.Replace(script, match =>
     {
