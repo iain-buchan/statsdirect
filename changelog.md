@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.29]
+##[v5.3.29] 2026-12-04
 
 ### Changed
 - When AI Assist gives R code for the agreement analysis, the limits of agreement now follow the confidence level of your analysis, as StatsDirect's own results do, instead of always using 1.96 standard deviations. If AI Assist cannot tell the level, it asks for it. The plot is titled "Mean difference and 95% limits of agreement", with the level of your analysis, and has no legend drawn over it.
