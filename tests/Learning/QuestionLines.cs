@@ -176,6 +176,48 @@ internal static partial class Program
             && QuestionLines.ForScript(test + "d[1] <- 0\n" + QuantileAgreement, "") == null
             && QuestionLines.ForScript(test + QuantileAgreement.Replace("qnorm((1 + level)/2)", "qnorm(c(.025, .975))", StringComparison.Ordinal), "") == null,
             "nested code, a changed element of the difference and a vector of quantiles cannot establish the ordinary paired limits");
+        // Found by the Mac session in its review of pull request 85 (4 December 2026): a paired script that works out the
+        // limits in a form that is not read here, and never names agreement, was still told that it did not include it.
+        const string differences = PairedScript + PairedSubtraction;
+        Check(QuestionLines.ForScript(differences + "m <- mean(d); s <- sd(d)\nlower <- m - 1.96 * s\nupper <- m + 1.96 * s", "") == null
+            && QuestionLines.ForScript(differences + "bias <- mean(d)\nlims <- bias + c(-1.96, 1.96) * sd(d)", "") == null
+            && QuestionLines.ForScript(differences + "half <- 1.96 * sd(d)\nlims <- c(mean(d) - half, mean(d) + half)", "") == null
+            && QuestionLines.ForScript(differences + "lims <- mean(d, na.rm = TRUE) + c(-1, 1) * 1.96 * sd(d, na.rm = TRUE)", "") == null
+            && QuestionLines.ForScript(differences + "lims <- mean(d) + c(-2, 2) * sd(d)", "") == null
+            && QuestionLines.ForScript(differences + "z <- qnorm(0.975)\nlims <- mean(d) + c(-1, 1) * z * sd(d)", "") == null
+            && QuestionLines.ForScript(differences + "lims <- mean(d) + 1.96 * c(-1, 1) * sd(d)", "") == null
+            && QuestionLines.ForScript(differences + "lims <- mean(d) + c(-1, 1) * 1.96 * sqrt(var(d))", "") == null
+            && QuestionLines.ForScript(differences + "plot((before + after)/2, d)\nabline(h = c(-10.9, 123.1), lty = 2)", "") == null
+            && QuestionLines.ForScript(differences + "ggplot(pairs, aes(m, d)) + geom_point() + geom_hline(yintercept = c(-10.9, 123.1))", "") == null
+            && QuestionLines.ForScript(differences + "sw <- sd(d) / sqrt(2)\nrc <- 1.96 * sqrt(2) * sw", "") == null
+            && QuestionLines.ForScript(differences + "sw <- sd(d) / sqrt(2e0)", "") == null
+            && QuestionLines.ForScript(PairedScript + "bland2altman(before, after)", "") == null,
+            "a paired script that shows any sign of a spread calculation or of reference lines is not said to have left agreement out");
+        Check(QuestionLines.ForScript(differences + "summary(d)\nboxplot(d)\nhist(d)\nmean(d)", "") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript(differences + "n <- length(d)\nse <- sd(d) / sqrt(n)", "") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript(differences + "mean(d) + qt(c(0.025, 0.975), length(d) - 1) * sd(d) / sqrt(length(d))", "") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript("# compare the two periods\nprint(wilcox.test(before, after, paired = TRUE))", "") == ScriptAgreementNotIncluded,
+            "a paired script with no such sign, or with only a standard error or an interval scaled by a square root, is still said not to include agreement");
+        Check(QuestionLines.ForScript(differences + "if (FALSE)\n  " + QuantileAgreement, "") == null
+            && QuestionLines.ForScript(differences + "show_limits <- FALSE\nif (show_limits)\n  " + QuantileAgreement, "") == null
+            && QuestionLines.ForScript(differences + "if (a &&\n    b)\n  " + QuantileAgreement, "") == null
+            && QuestionLines.ForScript(differences + "if (FALSE)\n  # skip\n  " + QuantileAgreement, "") == null
+            && QuestionLines.ForScript(differences + "if (x) {\n  print(1)\n} else\n  " + QuantileAgreement, "") == null
+            && QuestionLines.ForScript(differences + "for (i in 1:2)\n  " + QuantileAgreement, "") == null
+            && QuestionLines.ForScript(differences + "f <- function(d)\n  mean(d) + c(-1, 1) * 1.96 * sd(d)", "") == null
+            && QuestionLines.ForScript(differences + "f <- \\(d)\n  mean(d) + c(-1, 1) * 1.96 * sd(d)", "") == null
+            && QuestionLines.ForScript(differences + "half <- 0.5 *\nmean(d) + c(-1, 1) * 1.96 * sd(d)", "") == null
+            && QuestionLines.ForScript(differences + "if (x) y <- 1\n" + QuantileAgreement, "") == ScriptAgreementIncluded
+            && QuestionLines.ForScript(differences + "y <- if (x) 1 else 2\n\n" + QuantileAgreement, "") == ScriptAgreementIncluded
+            && QuestionLines.ForScript(PairedScript + "d <- before - after; " + QuantileAgreement, "") == ScriptAgreementIncluded
+            && QuestionLines.ForScript((differences + "print(summary(d))\n" + QuantileAgreement).Replace("\n", "\r\n", StringComparison.Ordinal), "") == ScriptAgreementIncluded,
+            "limits on the line after an open header or an unfinished expression are not proof, while limits after a finished statement are");
+        Check(QuestionLines.ForScript(differences + "if (logged) {\n  d <- log(before) - log(after)\n}\n" + QuantileAgreement, "") == null
+            && QuestionLines.ForScript(differences + "if (x) { d <- before }\n" + QuantileAgreement, "") == null
+            && QuestionLines.ForScript(differences + "value <- if (TRUE) { d <- before }\nbounds <- mean(d) + c(-1,1) * qnorm(.975) * sd(d)", "") == null
+            && QuestionLines.ForScript(differences + "if (x) { y <- 1 }\n" + QuantileAgreement, "") == ScriptAgreementIncluded
+            && QuestionLines.ForScript(differences + "f <- function(v) { m <- mean(v); m }\n" + QuantileAgreement, "") == ScriptAgreementIncluded,
+            "a difference assigned again inside braces before the limits no longer establishes the paired limits");
         static JsonObject Result(string operation, string text) => new() { ["operation"] = operation, ["text"] = text };
         Check(QuestionLines.ForResults(new JsonArray(Result("", "R output: mean of the differences 2.4"), Result("TPaired", "Mean of differences = 2.4"))) == ReportAgreementNotIncluded + " " + DirectionAbove
             && QuestionLines.ForResults(new JsonArray(Result("", "R output"), Result("", "more R output"), Result("TPaired", "Mean of differences = -2.4\n95% Limits of agreement = 1 to 2"))) == ReportAgreementIncluded + " " + DirectionBelow
