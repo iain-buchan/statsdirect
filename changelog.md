@@ -9,6 +9,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - With a question about an analysis in a report, StatsDirect now tells AI Assist which worksheet, columns and rows the analysis read its data from, when the workbook is shared. AI Assist can then read those data itself, whatever is selected at the time, and is less likely to ask you to select them.
 - For a Bayesian alternative to a paired analysis, AI Assist in the worksheet is guided to a stated default: a normal model for the differences with the reference prior, for which the credible interval for the mean has the same limits as the paired t confidence interval. It states the prior, and uses another if you name one.
 - In the R window, StatsDirect tells AI Assist that your script included the agreement analysis, or did not, only when the script and its output show which. When they do not, it says neither, and AI Assist is guided to ask whether to include the agreement analysis if that matters to your question.
+- The Help page for AI Assist in the worksheet says that, after you run a method opened through AI Assist, the assistant may ask for permission to read the report and offer to interpret the results.
 
 ##[v5.3.28] 2026-12-04
 
