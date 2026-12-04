@@ -175,6 +175,8 @@ namespace StatsDirect.UI
                 if (IsHandleCreated && !IsDisposed)
                     BeginInvoke(new Action(() => calculatorMenuTarget = null));
             };
+            // A report, the R window, Help and Learning are pages of another process: see PageMenus.
+            PageMenus.Watch(mnuMain);
             // Reports and scripts own their document toolbars. This bar serves the worksheet.
             var undoButton = DocumentToolbar.Button("Undo", "undo", (_, _) => EditHistory(false), "Ctrl+Z");
             var redoButton = DocumentToolbar.Button("Redo", "redo", (_, _) => EditHistory(true), "Ctrl+Y");

@@ -71,6 +71,11 @@ internal static partial class Program
             await CheckWorksheetCommandPicker(main);
             return;
         }
+        if (selectedCheck == "menus-over-report")
+        {
+            await CheckMenusOverReport(main);
+            return;
+        }
         if (selectedCheck == "report-destination")
         {
             Call(main, "AddTemplates");
@@ -110,6 +115,7 @@ internal static partial class Program
         await CheckScriptContextMenu(main);
         await CheckLegacyReportOpening(main);
         await CheckReportSaveAs(main, app);
+        await CheckMenusOverReport(main);
         await CheckReportNotebook(main);
         var grid = (Form)Call(main, "CreateGrid");
         await Task.Delay(150); // let the production post-tab activation timer finish

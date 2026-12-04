@@ -45,7 +45,8 @@ internal static partial class Program
         {
             try
             {
-                if (args.Contains("--stress-output", StringComparer.Ordinal)) await CheckHeavyOutput(main, lines: 200_000);
+                if (args.Contains("--page-menus", StringComparer.Ordinal)) await CheckMenusOverPage(main, await NewConsole(main));
+                else if (args.Contains("--stress-output", StringComparer.Ordinal)) await CheckHeavyOutput(main, lines: 200_000);
                 else if (args.Contains("--heavy-output", StringComparer.Ordinal)) await CheckHeavyOutput(main);
                 else if (args.Contains("--rscript-followups", StringComparer.Ordinal))
                 {
@@ -145,6 +146,7 @@ internal static partial class Program
         await CheckStartupHistory(main);
         host.Document.Activate();
         await CheckMoreMenu(main, host);
+        await CheckMenusOverPage(main, host);
         await host.Start(); RememberWorker(host);
         await CheckCommandsAndPrompts(host);
         await CheckStopping(host);
