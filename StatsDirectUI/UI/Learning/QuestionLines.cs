@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -72,19 +73,28 @@ internal static class QuestionLines
     private static readonly Regex Before = new(@"^[ \t]*before[ \t]*(?:<-|=)[ \t]*(?!NULL\b)\S", RegexOptions.Multiline | RegexOptions.CultureInvariant);
     private static readonly Regex After = new(@"^[ \t]*after[ \t]*(?:<-|=)[ \t]*\S", RegexOptions.Multiline | RegexOptions.CultureInvariant);
     private static readonly Regex NullAfter = new(@"^[ \t]*after[ \t]*(?:<-|=)[ \t]*NULL[ \t]*\r?$", RegexOptions.Multiline | RegexOptions.CultureInvariant);
-    private static readonly Regex DifferenceLimits = new(
-        @"(?<![\w.])(?<difference>[a-zA-Z][\w.]*)\s*<-\s*[\w.]+\s*-\s*[\w.]+[ \t]*[\r\n]+\s*"
-        + @"mean\(\s*\k<difference>\s*\)\s*\+\s*c\(\s*-1\.96\s*,\s*1\.96\s*\)\s*\*\s*sd\(\s*\k<difference>\s*\)",
-        RegexOptions.CultureInvariant);
-    // The limits written out: the mean of a variable plus or minus a normal quantile times its standard deviation, as the
-    // assistants' instructions ask for them (qnorm at the analysis's level) or with 1.96. A product or a quotient after
-    // sd() makes it another interval (for a future pair, or for the mean), which is not agreement.
+    private const string RName = @"(?:\p{L}|\.(?![0-9]))[\w.]*";
+    private const string RReference = RName + @"(?:\$" + RName + ")*";
+    private const string RStatementStart = @"(?:^|;)[ \t]*";
+    private const string RStatementEnd = @"[ \t]*(?=;|\r?$)";
+    private const string Assign = @"(?:<-|=(?!=))";
+    private const string Measurement = RReference + @"(?:[ \t]*(?:\[\[[^\[\]\r\n;]*\]\]|\[[^\[\]\r\n;]*\]))*";
+    private const string Subtraction = Measurement + @"[ \t]*-[ \t]*" + Measurement;
+    private static readonly Regex Assignment = new(RStatementStart + @"(?<reference>" + RReference + @")[ \t]*" + Assign
+        + @"[ \t]*(?<value>[^;\r\n]*)", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+    private static readonly Regex PairedSubtraction = new(@"^\s*(?:" + Subtraction
+        + @"|with\s*\(\s*" + RReference + @"\s*,\s*" + Subtraction + @"\s*\))\s*$", RegexOptions.CultureInvariant);
+    private const string Cutoff = @"(?:stats::)?qnorm\s*\((?>[^()]|\((?>[^()]|\([^()]*\))*\))*\)|1\.9[56][0-9]*";
+    private const string Spread = @"(?:base::)?mean\s*\(\s*(?<difference>" + RReference + @")\s*\)\s*(?<sign>[+\-])\s*"
+        + @"(?:(?<legacy>c\s*\(\s*-\s*1\.96\s*,\s*\+?1\.96\s*\))|(?:(?<both>c\s*\(\s*-\s*1\s*,\s*\+?1\s*\))\s*\*\s*)?(?<cutoff>"
+        + Cutoff + @"))\s*\*\s*(?:stats::)?sd\s*\(\s*\k<difference>\s*\)";
     private static readonly Regex SpreadLimits = new(
-        @"(?<![\w.])mean\(\s*(?<difference>[A-Za-z.][\w.$]*)\s*\)\s*[+\-]\s*(?:c\(\s*-\s*1\s*,\s*1\s*\)\s*\*\s*)?"
-        + @"(?:qnorm\((?>[^()]|\((?>[^()]|\([^()]*\))*\))*\)|1\.9[56][0-9]*)\s*\*\s*sd\(\s*\k<difference>\s*\)(?!\s*[*/])",
+        RStatementStart + "(?:" + RReference + @"[ \t]*" + Assign + @"\s*)?" + Spread + RStatementEnd,
+        RegexOptions.Multiline | RegexOptions.CultureInvariant);
+    private static readonly Regex SpreadTrace = new(@"(?<![\w.$@])" + Spread + @"(?!\s*[*/^])",
         RegexOptions.CultureInvariant);
     // A trace of agreement, wherever it stands (code, comment, string or output): the word, a Bland–Altman name, or LoA.
-    private static readonly Regex Trace = new(@"agreement|bland(?:[^a-z]{0,3}|\s+and\s+)altman|(?<![a-z])loa(?![a-z])", AnyCase);
+    private static readonly Regex Trace = new(@"agreement|bland(?:[\W_]*|\s+and\s+)altman|(?<![a-z])loa(?![a-z])", AnyCase);
 
     // A recognised plot title survives masking so it can be checked as a named argument, never a standalone string.
     private static readonly Regex RLiteralOrComment = new(
@@ -156,9 +166,10 @@ internal static class QuestionLines
     /// <para>The line must never say something false (Iain, 4 December 2026). So a paired analysis is said not to include
     /// agreement only when the script and its output show no trace of agreement. A trace without proof (the words in a
     /// title built at run time, in a label or in a comment, limits printed in a form that is not read here) gets no
-    /// agreement line: the assistant's instructions then decide, and it reads the script itself.</para>
+    /// agreement line: the assistant's instructions then decide, and it reads the script itself. A truncated script or
+    /// output likewise cannot establish absence.</para>
     /// </summary>
-    internal static string ForScript(string script, string output)
+    internal static string ForScript(string script, string output, bool truncated = false)
     {
         string code = MaskRText(script ?? "");
         bool pairedCall = HasCall(code, PairedCall, PairedArgument);
@@ -178,24 +189,36 @@ internal static class QuestionLines
         var setting = Setting.Match(inputs);
         if (guarded && setting.Success && (recipePair || pairedOutput))
             return setting.Groups[1].Value == "TRUE" ? ScriptIncluded : ScriptNotIncluded;
-        if (Limits.IsMatch(output ?? "") || HasCall(code, AgreementCall) || HasCall(code, PlotCall, PlotArgument) || DifferenceLimits.IsMatch(code))
+        if (Limits.IsMatch(output ?? "") || HasCall(code, AgreementCall) || HasCall(code, PlotCall, PlotArgument))
             return ScriptIncluded;
         if (recipe) return recipePair ? ScriptIncluded : pairedOutput ? ScriptNotIncluded : null;
         // A setting that turns agreement off may guard the calculation, as in an edited copy of StatsDirect's recipe.
         bool off = Setting.Matches(code).Any(line => line.Groups[1].Value == "FALSE");
         if (!off && WritesLimits(code)) return ScriptIncluded;
         if (!pairedCall && !pairedOutput) return null;
-        return Trace.IsMatch(script ?? "") || Trace.IsMatch(output ?? "") || SpreadLimits.IsMatch(code) ? null : ScriptNotIncluded;
+        return truncated || Trace.IsMatch(script ?? "") || Trace.IsMatch(output ?? "") || SpreadTrace.IsMatch(code)
+            ? null : ScriptNotIncluded;
     }
 
-    /// <summary>Whether the code works out limits of agreement itself: the written-out limits of a variable that is assigned a subtraction.</summary>
+    /// <summary>Both limits must use the same prior difference assignment and cutoff, with no further arithmetic.</summary>
     private static bool WritesLimits(string code)
     {
+        var assignments = Assignment.Matches(code);
+        var oneSided = new Dictionary<(int Assignment, string Cutoff), char>();
         foreach (Match limits in SpreadLimits.Matches(code))
         {
-            if (Regex.IsMatch(code, @"(?<![\w.$@])" + Regex.Escape(limits.Groups["difference"].Value)
-                + @"[ \t]*(?:<-|=(?!=))[^\r\n]*?[\w.\])][ \t]*-[ \t]*[\w.(]", RegexOptions.CultureInvariant))
-                return true;
+            string difference = limits.Groups["difference"].Value;
+            var binding = assignments.LastOrDefault(assignment => assignment.Index < limits.Index
+                && assignment.Groups["reference"].Value == difference);
+            if (binding == null || !PairedSubtraction.IsMatch(binding.Groups["value"].Value)) continue;
+            if (limits.Groups["both"].Success || limits.Groups["legacy"].Success) return true;
+
+            string cutoff = string.Concat(limits.Groups["cutoff"].Value.Where(c => !char.IsWhiteSpace(c)))
+                .Replace("stats::", "", StringComparison.Ordinal);
+            var key = (binding.Index, cutoff);
+            char sign = limits.Groups["sign"].Value[0];
+            if (oneSided.TryGetValue(key, out char other) && other != sign) return true;
+            oneSided[key] = sign;
         }
         return false;
     }
@@ -238,5 +261,5 @@ internal static class QuestionLines
     /// <summary>For the snapshot of a shared document that goes with a question: a report's result in focus, or a script and its output.</summary>
     internal static string ForSnapshot(JsonNode snapshot) => snapshot == null ? null
         : snapshot.S("kind") == "report" ? ForResult(snapshot["focusedResult"].S("operation"), snapshot["focusedResult"].S("text"))
-        : ForScript(snapshot.S("script"), snapshot.S("output"));
+        : ForScript(snapshot.S("script"), snapshot.S("output"), snapshot.B("truncated"));
 }
