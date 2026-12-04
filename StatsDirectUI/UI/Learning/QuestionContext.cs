@@ -17,7 +17,7 @@ internal sealed class QuestionContext
 {
     private readonly StatsDirectForm[] documents;
     private readonly Dictionary<string, int> versions;
-    private readonly Dictionary<string, JsonNode> scripts = new();
+    private readonly Dictionary<string, (JsonNode Snapshot, bool PartialScriptEnd, bool PartialOutputStart)> scripts = new();
     private readonly Dictionary<string, JsonObject> reports = new();
     private readonly Dictionary<string, string> reportSourceNotes = new();
     private readonly AISharingConsent sharing;
@@ -46,8 +46,25 @@ internal sealed class QuestionContext
         this.sharing = guidanceOnly ? null : sharing; sharingRevision = this.sharing?.Revision ?? 0;
         RSource = string.Join("\n\n", this.documents.OfType<frmScript>().Where(s => s.LearningLanguage == "R").Select(s => s.LearningScript));
         versions = this.documents.OfType<frmSpreadsheetGear>().ToDictionary(g => g.Id(), g => g.LearningVersion);
-        foreach (var script in this.documents.OfType<frmScript>()) scripts[script.Id()] = new JsonObject { ["documentId"] = script.Id(), ["title"] = script.Text, ["kind"] = LearningService.Kind(script), ["language"] = script.LearningLanguage, ["script"] = script.LearningScript.Limit(12000), ["output"] = script.LearningOutput.Length > 8000 ? script.LearningOutput[^8000..] : script.LearningOutput, ["truncated"] = script.LearningScript.Length > 12000 || script.LearningOutput.Length > 8000, ["running"] = script.LearningRunning, ["snapshot"] = true };
+        foreach (var script in this.documents.OfType<frmScript>())
+        {
+            const int sourceLimit = 12000, outputLimit = 8000;
+            string source = script.LearningScript, output = script.LearningOutput, id = script.Id();
+            int outputStart = Math.Max(0, output.Length - outputLimit);
+            var snapshot = new JsonObject
+            {
+                ["documentId"] = id, ["title"] = script.Text, ["kind"] = LearningService.Kind(script),
+                ["language"] = script.LearningLanguage, ["script"] = source.Limit(sourceLimit), ["output"] = output[outputStart..],
+                ["truncated"] = source.Length > sourceLimit || outputStart > 0, ["running"] = script.LearningRunning, ["snapshot"] = true
+            };
+            // Keep these boundary flags local. The AI receives the same bounded script and output as before.
+            scripts[id] = (snapshot, CutsLine(source, sourceLimit), CutsLine(output, outputStart));
+        }
     }
+
+    private static bool CutsLine(string text, int index) => index > 0 && index < text.Length
+        && text[index - 1] is not ('\r' or '\n') && text[index] is not ('\r' or '\n');
+
     internal void Check()
     {
         token.ThrowIfCancellationRequested();
@@ -68,7 +85,7 @@ internal sealed class QuestionContext
     }
     internal JsonObject InitialContext(int limit = 28000)
     {
-        var result = Overview(); result["scripts"] = new JsonArray(scripts.Values.Select(s => s.DeepClone()).ToArray());
+        var result = Overview(); result["scripts"] = new JsonArray(scripts.Values.Select(s => s.Snapshot.DeepClone()).ToArray());
         if (reports.Count > 0) result["currentReport"] = reports.Values.First().DeepClone();
         if (result.ToJsonString().Length > limit)
         {
@@ -89,10 +106,15 @@ internal sealed class QuestionContext
     }
     /// <summary>The snapshot of a shared script or report that goes with this question, or null: none without sharing.</summary>
     internal JsonNode Snapshot(StatsDirectForm document) =>
-        scripts.TryGetValue(document.Id(), out var script) ? script : reports.TryGetValue(document.Id(), out var report) ? report : null;
+        scripts.TryGetValue(document.Id(), out var script) ? script.Snapshot : reports.TryGetValue(document.Id(), out var report) ? report : null;
 
-    internal string QuestionLinesFor(StatsDirectForm document) =>
-        QuestionLines.Join(QuestionLines.ForSnapshot(Snapshot(document)), reportSourceNotes.GetValueOrDefault(document.Id()));
+    internal string QuestionLinesFor(StatsDirectForm document)
+    {
+        string id = document.Id();
+        var script = scripts.GetValueOrDefault(id);
+        var lines = QuestionLines.ForSnapshot(Snapshot(document), script.PartialScriptEnd, script.PartialOutputStart);
+        return QuestionLines.Join(lines, reportSourceNotes.GetValueOrDefault(id));
+    }
 
     internal string ReportSourceNote(JsonNode record)
     {
@@ -153,7 +175,7 @@ internal sealed class QuestionContext
         }
         if (name == "statsdirect_read_document")
         {
-            if (scripts.TryGetValue(doc.Id(), out var snapshot)) return snapshot.DeepClone();
+            if (scripts.TryGetValue(doc.Id(), out var snapshot)) return snapshot.Snapshot.DeepClone();
             if (reports.TryGetValue(doc.Id(), out var report)) return report.DeepClone();
         }
         if (name == "statsdirect_open_analysis" && !scriptOnly && doc is frmSpreadsheetGear)

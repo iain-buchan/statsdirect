@@ -78,13 +78,20 @@ internal static class QuestionLines
     private const string RStatementStart = @"(?:^|;)[ \t]*";
     private const string RStatementEnd = @"[ \t]*(?=;|\r?$)";
     private const string Assign = @"(?:<-|=(?!=))";
-    private const string Measurement = RReference + @"(?:[ \t]*(?:\[\[[^\[\]\r\n;]*\]\]|\[[^\[\]\r\n;]*\]))*";
+    private const string Subscript = @"[ \t]*(?:\[\[[^\[\]\r\n;]*\]\]|\[[^\[\]\r\n;]*\])";
+    private const string Measurement = RReference + "(?:" + Subscript + ")*";
     private const string Subtraction = Measurement + @"[ \t]*-[ \t]*" + Measurement;
-    private static readonly Regex Assignment = new(RStatementStart + @"(?<reference>" + RReference + @")[ \t]*" + Assign
-        + @"[ \t]*(?<value>[^;\r\n]*)", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+    private static readonly Regex Assignment = new(RStatementStart + @"(?<reference>" + RReference + ")(?<indexed>(?:"
+        + Subscript + @")+)?[ \t]*" + Assign + @"[ \t]*(?<value>[^;\r\n]*)", RegexOptions.Multiline | RegexOptions.CultureInvariant);
     private static readonly Regex PairedSubtraction = new(@"^\s*(?:" + Subtraction
         + @"|with\s*\(\s*" + RReference + @"\s*,\s*" + Subtraction + @"\s*\))\s*$", RegexOptions.CultureInvariant);
-    private const string Cutoff = @"(?:stats::)?qnorm\s*\((?>[^()]|\((?>[^()]|\([^()]*\))*\))*\)|1\.9[56][0-9]*";
+    private const string Qnorm = @"(?:stats::)?qnorm\s*\(";
+    private const string Normal95 = @"1\.9[56][0-9]*";
+    private const string Cutoff = Qnorm + @"(?>[^()]|\((?>[^()]|\([^()]*\))*\))*\)|" + Normal95;
+    private const string Probability = "(?:" + RReference + @"|[0-9]*\.[0-9]+)";
+    private static readonly Regex ScalarCutoff = new("^(?:" + Qnorm + @"\s*(?:" + Probability + @"|\(\s*1\s*\+\s*"
+        + Probability + @"\s*\)\s*/\s*2|1\s*-\s*\(\s*1\s*-\s*" + Probability + @"\s*\)\s*/\s*2)\s*\)|"
+        + Normal95 + ")$", RegexOptions.CultureInvariant);
     private const string Spread = @"(?:base::)?mean\s*\(\s*(?<difference>" + RReference + @")\s*\)\s*(?<sign>[+\-])\s*"
         + @"(?:(?<legacy>c\s*\(\s*-\s*1\.96\s*,\s*\+?1\.96\s*\))|(?:(?<both>c\s*\(\s*-\s*1\s*,\s*\+?1\s*\))\s*\*\s*)?(?<cutoff>"
         + Cutoff + @"))\s*\*\s*(?:stats::)?sd\s*\(\s*\k<difference>\s*\)";
@@ -203,17 +210,32 @@ internal static class QuestionLines
     /// <summary>Both limits must use the same prior difference assignment and cutoff, with no further arithmetic.</summary>
     private static bool WritesLimits(string code)
     {
-        var assignments = Assignment.Matches(code);
-        var oneSided = new Dictionary<(int Assignment, string Cutoff), char>();
-        foreach (Match limits in SpreadLimits.Matches(code))
+        var calculations = SpreadLimits.Matches(code);
+        if (calculations.Count == 0) return false;
+
+        bool[] topLevel = new bool[code.Length];
+        int depth = 0;
+        for (int i = 0; i < code.Length; i++)
         {
+            topLevel[i] = depth == 0;
+            if (code[i] is '(' or '[' or '{') depth++;
+            else if (code[i] is ')' or ']' or '}') depth--;
+        }
+        var assignments = Assignment.Matches(code).Where(assignment => topLevel[assignment.Index]).ToArray();
+        var oneSided = new Dictionary<(int Assignment, string Cutoff), char>();
+        foreach (Match limits in calculations)
+        {
+            if (!topLevel[limits.Index]) continue;
+            string expression = limits.Groups["cutoff"].Value;
+            if (!limits.Groups["legacy"].Success && !ScalarCutoff.IsMatch(expression)) continue;
+
             string difference = limits.Groups["difference"].Value;
             var binding = assignments.LastOrDefault(assignment => assignment.Index < limits.Index
                 && assignment.Groups["reference"].Value == difference);
-            if (binding == null || !PairedSubtraction.IsMatch(binding.Groups["value"].Value)) continue;
+            if (binding == null || binding.Groups["indexed"].Success || !PairedSubtraction.IsMatch(binding.Groups["value"].Value)) continue;
             if (limits.Groups["both"].Success || limits.Groups["legacy"].Success) return true;
 
-            string cutoff = string.Concat(limits.Groups["cutoff"].Value.Where(c => !char.IsWhiteSpace(c)))
+            string cutoff = string.Concat(expression.Where(c => !char.IsWhiteSpace(c)))
                 .Replace("stats::", "", StringComparison.Ordinal);
             var key = (binding.Index, cutoff);
             char sign = limits.Groups["sign"].Value[0];
@@ -259,7 +281,21 @@ internal static class QuestionLines
     }
 
     /// <summary>For the snapshot of a shared document that goes with a question: a report's result in focus, or a script and its output.</summary>
-    internal static string ForSnapshot(JsonNode snapshot) => snapshot == null ? null
-        : snapshot.S("kind") == "report" ? ForResult(snapshot["focusedResult"].S("operation"), snapshot["focusedResult"].S("text"))
-        : ForScript(snapshot.S("script"), snapshot.S("output"), snapshot.B("truncated"));
+    internal static string ForSnapshot(JsonNode snapshot, bool partialScriptEnd = false, bool partialOutputStart = false)
+    {
+        if (snapshot == null) return null;
+        if (snapshot.S("kind") == "report")
+            return ForResult(snapshot["focusedResult"].S("operation"), snapshot["focusedResult"].S("text"));
+
+        string script = snapshot.S("script");
+        string output = snapshot.S("output");
+        // A clipped source line can hide arithmetic after sd(). A clipped output line can hide a qualifier before a label.
+        if (partialScriptEnd) script = script[..(script.LastIndexOf('\n') + 1)];
+        if (partialOutputStart)
+        {
+            int end = output.IndexOf('\n');
+            output = end < 0 ? "" : output[(end + 1)..];
+        }
+        return ForScript(script, output, snapshot.B("truncated") || partialScriptEnd || partialOutputStart);
+    }
 }
