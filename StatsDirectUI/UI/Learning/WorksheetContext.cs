@@ -46,6 +46,23 @@ internal partial class frmSpreadsheetGear
             ["usedRange"] = workbookView.ActiveWorksheet.UsedRange.Address,
             ["version"] = LearningVersion };
     });
+    internal bool HasVisibleLearningRows(string sheetName, int firstRow, int lastRow) => workbookView.WithLock(() =>
+    {
+        var sheet = workbookView.ActiveWorkbook.Worksheets.Cast<IWorksheet>().SingleOrDefault(item => item.Name == sheetName);
+        return sheet?.Visible == SheetVisibility.Visible && VisibleRows(sheet.Cells, firstRow - 1, lastRow - 1);
+    });
+
+    private static bool VisibleRows(IRange cells, int top, int bottom)
+    {
+        var rows = cells[top, 0, bottom, 0].EntireRow;
+        if (top == bottom) return !rows.Hidden;
+        // SpreadsheetGear's effective height is zero for both manually hidden and filtered-out rows. A block with
+        // equal heights can be checked at once, even for a whole-column selection. Subdivide only mixed-height blocks.
+        if (rows.RowHeightDefined) return rows.RowHeight > 0;
+        int middle = top + (bottom - top) / 2;
+        return VisibleRows(cells, top, middle) && VisibleRows(cells, middle + 1, bottom);
+    }
+
     internal JsonObject LearningRead(JsonObject options, Action<JsonObject> captureEvidence = null) => workbookView.WithLock(() =>
     {
         var book = workbookView.ActiveWorkbook;

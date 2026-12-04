@@ -2210,9 +2210,21 @@ internal static partial class Program
             "the prompt grounds StatsDirect guidance in its manual and uses general statistics and R knowledge when useful");
         Check(HasPackageRule(prompt),
             "the worksheet prompt has R code install a missing package when it is run and never leaves the install line as a comment");
-        Check(prompt.Contains("credible interval and direction probability in base R with qt and pt", StringComparison.Ordinal)
-            && prompt.Contains("Use a Bayes factor when a comparison of hypotheses is wanted", StringComparison.Ordinal),
-            "the worksheet prompt offers base R for a paired Bayesian alternative and keeps a Bayes factor for comparing hypotheses");
+        const string pairedBayesianInstructions = """
+            For a paired Bayesian alternative, use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma, unless the user names another prior, and state the prior.
+            With n >= 2 and sd(d) > 0, the posterior of the mean is Student t with n - 1 degrees of freedom, centred on mean(d) with scale sd(d)/sqrt(n).
+            For a 95% credible interval use mean(d) + qt(c(0.025, 0.975), n - 1) * sd(d)/sqrt(n).
+            The posterior probability that the mean is above zero is pt(mean(d)/(sd(d)/sqrt(n)), n - 1).
+            At the same level, this credible interval has the same limits as the paired t confidence interval.
+            If a posterior predictive interval for a future pair is needed, use mean(d) + qt(c(0.025, 0.975), n - 1) * sd(d) * sqrt(1 + 1/n) at 95%.
+            For another interval level, change the two tail probabilities accordingly.
+            If there are fewer than two complete pairs or the differences are constant, explain that this reference-prior posterior is undefined.
+            For a different prior, derive or simulate the posterior under that model and check the calculation before giving R code.
+            Use the original order of subtraction when interpreting the direction.
+            For a Bayes factor, specify suitable proper priors for the separate hypothesis comparison. The reference prior for estimating the mean does not define it.
+            """;
+        Check(HasAll(prompt, OneLine(pairedBayesianInstructions)),
+            "the worksheet prompt gives the agreed reference-prior paired Bayesian calculations and keeps a Bayes factor for comparing hypotheses");
         // His words of 4 December 2026: "only show the agreement analysis if that option is selected". The words are the Mac's.
         Check(HasAll(prompt,
                 "If the original analysis included agreement (its results give limits of agreement), the R code must also cover individual differences, in the same script",

@@ -11,6 +11,7 @@ internal static partial class Program
     // Direction: which way a paired difference runs, worked out from the result's own mean of the differences. Data: that a
     // shared workbook's data can be read in this turn.
     private const string QuestionLineStart = "For this question:";
+    private const string PairedSourceNote = "For this question: the analysis in the report read its data from the worksheet “Parametric” of the shared workbook: columns A and B, rows 2 to 10. If the question needs those data, read them from there with statsdirect_read_data, whatever is selected now.";
     private const string AgreementDraw = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and confidence is a proportion. If you cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.";
     private const string AgreementLeaveOut = "Leave the Bland–Altman plot and the limits of agreement out of any R code unless the user asks for them.";
     private const string ReportAgreementIncluded = "For this question: the analysis in the report included agreement (its results give limits of agreement). " + AgreementDraw;
@@ -134,6 +135,45 @@ internal static partial class Program
             && QuestionLines.DirectionAbove == DirectionAbove && QuestionLines.DirectionBelow == DirectionBelow
             && QuestionLines.DirectionUnknown == DirectionUnknown && QuestionLines.Data == DataLine,
             "the lines of a question are joined in their order with one space, and none makes no text");
+        TestReportSourceRange();
+    }
+
+    private static void TestReportSourceRange()
+    {
+        string path = Path.Combine(root, "report-source.xlsx");
+        JsonObject Column(int id, int first, int last, bool title = false, string sheet = null) => new()
+        {
+            ["column"] = id, ["rows"] = new JsonArray(first, last), ["hasTitle"] = title, ["sheet"] = sheet,
+            ["contiguousSource"] = true
+        };
+        JsonObject Record(params JsonObject[] columns) => new()
+        {
+            ["source"] = new JsonObject { ["path"] = path },
+            ["inputs"] = new JsonArray(new JsonObject
+            {
+                ["kind"] = "frame", ["path"] = path, ["sheet"] = "Original",
+                ["columns"] = new JsonArray(columns.Cast<JsonNode>().ToArray())
+            })
+        };
+        ReportSourceRange range = ReportSourceRange.FromRecord(Record(Column(2, 1, 10, true, "Parametric"),
+            Column(1, 2, 10, sheet: "Parametric"), Column(2, 2, 10, sheet: "Parametric")));
+        Check(range != null && range.Sheet == "Parametric" && range.Columns.SequenceEqual(new[] { 2, 1 })
+            && range.FirstRow == 2 && range.LastRow == 10,
+            "report provenance removes recorded headings, honours per-column sheet overrides and keeps distinct columns in record order");
+        var legacy = Column(2, 1, 10, true);
+        legacy.Remove("contiguousSource");
+        var filtered = Column(2, 1, 10, true);
+        filtered["contiguousSource"] = false;
+        var unsaved = Record(Column(1, 1, 10, true));
+        unsaved["source"] = new JsonObject { ["file"] = "Example workbook", ["unsaved"] = true };
+        Check(ReportSourceRange.FromRecord(Record(legacy)) == null && ReportSourceRange.FromRecord(Record(filtered)) == null
+            && ReportSourceRange.FromRecord(unsaved) == null
+            && ReportSourceRange.FromRecord(Record(Column(1, 1, 10), Column(2, 2, 10))) == null
+            && ReportSourceRange.FromRecord(Record(Column(1, 1, 10, sheet: "Other"), Column(2, 1, 10))) == null
+            && ReportSourceRange.FromRecord(Record(Column(1, 1, 10, sheet: "Other\r\nsheet"))) == null
+            && ReportSourceRange.FromRecord(Record(Column(1, 1, 10, sheet: "Part “A”"))) == null
+            && ReportSourceRange.FromRecord(Record(Enumerable.Range(1, 33).Select(i => Column(i, 1, 4)).ToArray())) == null,
+            "unknown or fragmented rows, mismatched sheets or row bounds, unsafe sheet names and over 32 columns have no report range");
     }
 
     /// <summary>The question's own text, the one line before the JSON, of the last question the mock assistant received.</summary>
@@ -158,6 +198,29 @@ internal static partial class Program
         return LastQuestionLeadIn(trace);
     }
 
+    private static void EditQuestionLinesSheet(frmSpreadsheetGear workbook, Action<SpreadsheetGear.IWorksheet> edit)
+    {
+        var view = (SpreadsheetGear.Windows.Forms.WorkbookView)Field(workbook, "workbookView");
+        view.GetLock();
+        try { edit(view.ActiveWorksheet); }
+        finally { view.ReleaseLock(); }
+    }
+
+    private static string SaveQuestionLinesWorkbook(frmSpreadsheetGear workbook, string file)
+    {
+        workbook.LoadLearningExample(JsonNode.Parse("""
+            [{"title":"Before","values":[312,242,340,388,296,254,391,402,290]},
+             {"title":"After","values":[300,201,232,312,220,256,328,330,231]}]
+            """).AsArray());
+        EditQuestionLinesSheet(workbook, sheet => sheet.Name = "Parametric");
+        var save = typeof(frmSpreadsheetGear).GetMethod("SaveWorkbookAs", Members);
+        Check((bool)save.Invoke(workbook, [file]), "the fictional paired worksheet is saved under its own path");
+        return PairedQuestionLinesRecord(workbook);
+    }
+
+    private static string PairedQuestionLinesRecord(frmSpreadsheetGear workbook) => RunOnGrid(workbook, "TPaired",
+        new() { ["data"] = "A1:B10", ["gamma"] = .95, ["doAgreement"] = true }).run.Record;
+
     /// <summary>
     /// A script's and a report's own AI Assist: the lines are made from what is shared with the question, and there is none
     /// when nothing is shared.
@@ -171,10 +234,28 @@ internal static partial class Program
         var workbook = (frmSpreadsheetGear)main.CreateGrid("Question lines workbook");
         try
         {
-            workbook.LoadLearningExample(new JsonArray(new JsonObject { ["title"] = "Test data", ["values"] = new JsonArray(12, 24) }));
+            string sourcePath = Path.Combine(root, "question-lines-source.xlsx");
+            string runRecord = SaveQuestionLinesWorkbook(workbook, sourcePath);
+            EditQuestionLinesSheet(workbook, sheet => sheet.Cells["5:5"].EntireRow.Hidden = true);
+            string filteredRecord = PairedQuestionLinesRecord(workbook);
+            EditQuestionLinesSheet(workbook, sheet => sheet.Cells["5:5"].EntireRow.Hidden = false);
+            Check(ReportSourceRange.FromRecord(JsonNode.Parse(runRecord))?.Note([workbook]) == PairedSourceNote
+                && ReportSourceRange.FromRecord(JsonNode.Parse(filteredRecord)) == null,
+                "native capture proves contiguous acquisition and still refuses the earlier filtered run after rows are shown");
+            string copyPath = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "other-question-lines-book")).FullName,
+                Path.GetFileName(sourcePath));
+            File.Copy(sourcePath, copyPath);
+            await WithGrid(main, "Different copy of report source", copy =>
+            {
+                Check(copy.OpenFile(copyPath, false, null)
+                    && ReportSourceRange.FromRecord(JsonNode.Parse(runRecord))?.Note([copy]) == null,
+                    "an opened workbook with the same filename and values at a different path cannot supply the report source note");
+                return Task.CompletedTask;
+            });
+            Select(workbook, "F9");
             await report.LearningReport.Ready.WaitAsync(TimeSpan.FromSeconds(40));
             string plain = await report.LearningReport.AppendAsync(PairedWithoutLimits, "Paired Student t test", "TPaired", 0);
-            string limits = await report.LearningReport.AppendAsync(PairedWithLimits, "Paired Student t test", "TPaired", 0);
+            string limits = await report.LearningReport.AppendAsync(PairedWithLimits, "Paired Student t test", "TPaired", 0, runRecord);
             string other = await report.LearningReport.AppendAsync("<p>Difference between means = 1.2</p>", "Unpaired t test", "TUnpaired", 0);
 
             async Task<string> Ask(StatsDirectForm document, Action open, bool share, bool shareWorkbook, string question)
@@ -217,8 +298,19 @@ internal static partial class Program
                 "with a workbook shared from the R window's AI Assist, the question says that its data can be read in this turn");
             Check(await AskScript(paired, true, "QUESTION_LINES_SCRIPT_AND_WORKBOOK", shareWorkbook: true) == QuestionLeadInWith(ScriptAgreementNotIncluded, DataLine),
                 "with the script and a workbook shared, the script's line comes first and the data line last");
-            Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_AND_WORKBOOK", shareWorkbook: true) == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, DataLine),
-                "with a report and a workbook shared, the lines are in the order agreement, direction, data");
+            Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_AND_WORKBOOK", shareWorkbook: true)
+                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, PairedSourceNote, DataLine),
+                "the focused report and saved workbook send the source note in order even with an unrelated cell selected and a newer result in the report");
+            Check(!LastWorksheetRequest(trace).ToJsonString().Contains("contiguousSource", StringComparison.Ordinal),
+                "the report's private provenance record stays out of the provider request");
+            EditQuestionLinesSheet(workbook, sheet => sheet.Cells["5:5"].EntireRow.Hidden = true);
+            Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_SOURCE_ROW_HIDDEN", shareWorkbook: true)
+                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, DataLine),
+                "the recorded range is omitted when any of its data rows is now hidden");
+            EditQuestionLinesSheet(workbook, sheet => { sheet.Cells["5:5"].EntireRow.Hidden = false; sheet.Name = "Renamed"; });
+            Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_SOURCE_SHEET_RENAMED", shareWorkbook: true)
+                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, DataLine),
+                "renaming the worksheet removes the report source note");
         }
         finally
         {
@@ -317,6 +409,65 @@ internal static partial class Program
             setPolicy(AISecurityLevel.Unrestricted);
             if (pane != null) { pane.UpdateConnection(); pane.NewConversation(); }
             CloseTestDocument(report);
+        }
+        await CheckWorksheetSavedSourceLine(main, service, trace);
+        grid.Activate();
+    }
+
+    private static async Task CheckWorksheetSavedSourceLine(frmMain main, LearningService service, string trace)
+    {
+        const string question = "TRE_WORKSHEET_REPORT_INTERPRET";
+        const string reportTitle = "Saved worksheet, interpretation test";
+        var workbook = (frmSpreadsheetGear)main.CreateGrid("Saved worksheet for report source");
+        var report = (frmReportWebView)main.CreateReport();
+        ScriptAIPane pane = null;
+        try
+        {
+            string path = Path.Combine(root, "worksheet-report-source.xlsx");
+            string record = SaveQuestionLinesWorkbook(workbook, path);
+            Select(workbook, "A1");
+            await report.LearningReport.AppendAsync(PairedWithLimits, "Paired Student t test", "TPaired", 0, record);
+            report.Text = reportTitle;
+            pane = await OpenWorksheetAssistant(main, service, workbook);
+            pane.NewConversation();
+            pane.ShareWorkbook.Checked = true;
+            pane.Acknowledge.Checked = true;
+            report.Activate();
+            await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the report with recorded provenance is in front");
+            await AskAboutReport(pane, question, reportTitle, "a saved matching workbook does not waive report consent");
+            string beforeConsent = LastQuestionLeadIn(trace);
+            Check(beforeConsent.StartsWith(QuestionLeadInWith(DataLine), StringComparison.Ordinal)
+                && !beforeConsent.Contains("the analysis in the report", StringComparison.Ordinal)
+                && !LastWorksheetRequest(trace).ToJsonString().Contains(reportTitle, StringComparison.Ordinal),
+                "before the report's Yes, a question from the saved workbook's current cell sends no report source note");
+            JsonNode result = await AllowReportRead(pane);
+            Check(LastQuestionLeadIn(trace).StartsWith(QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, PairedSourceNote, DataLine), StringComparison.Ordinal)
+                && result["first"].A("results").All(entry => (entry as JsonObject)?["id"] == null),
+                "after Yes the worksheet question sends the exact original range, with no private identifiers in report results");
+            workbook.Activate();
+            await Wait(() => ReferenceEquals(main.ActiveMdiChild, workbook), "the user returns to the saved workbook");
+            Select(workbook, "H20");
+            Check((await SentQuestionLeadIn(pane, trace, question))
+                .StartsWith(QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, PairedSourceNote, DataLine), StringComparison.Ordinal),
+                "the source note uses the same authorised, still-open report and workbook after selection changes");
+            report.Activate();
+            await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the saved workbook's report is back in front");
+            await report.LearningReport.AppendAsync(PairedBelowZero, "Later analysis without provenance", "TPaired", 0);
+            Check((await SentQuestionLeadIn(pane, trace, question))
+                .StartsWith(QuestionLeadInWith(ReportAgreementNotIncluded, DirectionBelow, DataLine), StringComparison.Ordinal),
+                "a later result without provenance cannot borrow the earlier result's range");
+            CloseTestDocument(report);
+            await Wait(() => report.IsDisposed || report.MdiParent == null, "the report has left the live MDI documents");
+            workbook.Activate();
+            await Wait(() => ReferenceEquals(main.ActiveMdiChild, workbook), "the user is back on the saved workbook after closing its report");
+            Check((await SentQuestionLeadIn(pane, trace, question)).StartsWith(QuestionLeadInWith(DataLine), StringComparison.Ordinal),
+                "a closed last-read report contributes neither analysis guidance nor a source range");
+        }
+        finally
+        {
+            if (pane != null) pane.NewConversation();
+            if (!report.IsDisposed && report.MdiParent != null) CloseTestDocument(report);
+            CloseTestDocument(workbook);
         }
     }
 }

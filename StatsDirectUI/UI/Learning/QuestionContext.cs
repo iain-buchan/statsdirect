@@ -19,6 +19,7 @@ internal sealed class QuestionContext
     private readonly Dictionary<string, int> versions;
     private readonly Dictionary<string, JsonNode> scripts = new();
     private readonly Dictionary<string, JsonObject> reports = new();
+    private readonly Dictionary<string, string> reportSourceNotes = new();
     private readonly AISharingConsent sharing;
     private readonly int sharingRevision;
     private readonly ChatGPTTutor tutor;
@@ -79,11 +80,26 @@ internal sealed class QuestionContext
     {
         Check();
         foreach (var report in documents.OfType<frmReportWebView>())
-        { reports[report.Id()] = await ReportAIContext.SnapshotAsync(report, resultId); Check(); }
+        {
+            var (snapshot, focusedRecord) = await ReportAIContext.SnapshotAsync(report, resultId, includeSource: scriptOnly);
+            Check();
+            reports[report.Id()] = snapshot;
+            if (scriptOnly) reportSourceNotes[report.Id()] = ReportSourceNote(focusedRecord);
+        }
     }
     /// <summary>The snapshot of a shared script or report that goes with this question, or null: none without sharing.</summary>
     internal JsonNode Snapshot(StatsDirectForm document) =>
         scripts.TryGetValue(document.Id(), out var script) ? script : reports.TryGetValue(document.Id(), out var report) ? report : null;
+
+    internal string QuestionLinesFor(StatsDirectForm document) =>
+        QuestionLines.Join(QuestionLines.ForSnapshot(Snapshot(document)), reportSourceNotes.GetValueOrDefault(document.Id()));
+
+    internal string ReportSourceNote(JsonNode record)
+    {
+        Check();
+        var approved = documents.OfType<frmSpreadsheetGear>().ToArray();
+        return approved.Length == 0 ? null : ReportSourceRange.FromRecord(record)?.Note(approved);
+    }
     internal static JsonObject Tool(string name, string description, JsonObject properties, params string[] required) => new() { ["type"] = "function", ["name"] = name, ["description"] = description, ["inputSchema"] = new JsonObject { ["type"] = "object", ["properties"] = properties, ["required"] = new JsonArray(required.Select(s => (JsonNode)JsonValue.Create(s)).ToArray()), ["additionalProperties"] = false } };
     private static JsonObject StringType => new() { ["type"] = "string" };
     private static JsonObject IntegerType => new() { ["type"] = "integer", ["minimum"] = 0 };

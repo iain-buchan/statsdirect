@@ -58,16 +58,19 @@ namespace StatsDirect.Templates
             internal readonly int Count, LastValueCount;
             internal readonly bool Positional, CanTrim;
             internal readonly int[] DataRows;
+            private readonly bool sameAcquiredSource, wasFiltered;
             private readonly IncrementalHash prefix;
             private static readonly byte[] Separator = { 10 };
 
-            internal ColumnSnapshot(IVariable variable, bool acquired)
+            internal ColumnSnapshot(IVariable variable, bool acquired, string workbookPath)
             {
                 object[] values = Values(variable);
                 Count = LastValueCount = values.Length;
                 while (LastValueCount > 0 && values[LastValueCount - 1] == null) LastValueCount--;
                 var origin = (WorksheetOrigin)variable.Origin;
                 DataRows = origin.DataRowIndices?.ToArray();
+                sameAcquiredSource = acquired && string.Equals(workbookPath, origin.WorkbookPath, StringComparison.OrdinalIgnoreCase);
+                wasFiltered = origin.WasFiltered;
                 // Only positional acquisition can distinguish an unused blank tail
                 // from explicit missing markers kept by NumericReplaceMissing.
                 Positional = origin.Mode is DataAcquisitionMode.NumericPreserveRows
@@ -105,6 +108,16 @@ namespace StatsDirect.Templates
             }
 
             internal int KeptCount(int rows) => CanTrim ? Math.Min(rows, Count) : Count;
+
+            internal bool ProvesSourceRange(int firstDataRow, int lastDataRow, int count)
+            {
+                if (!sameAcquiredSource || count < 1 || count != lastDataRow - firstDataRow + 1) return false;
+                if (DataRows == null) return !wasFiltered;
+                if (DataRows.Length < count) return false;
+                for (int i = 0; i < count; i++)
+                    if (DataRows[i] != firstDataRow + i) return false;
+                return true;
+            }
         }
 
         private static JsonElement Json(Action<Utf8JsonWriter> write)
@@ -129,10 +142,11 @@ namespace StatsDirect.Templates
                     if (IsPointerFrame(frame) && !padded)
                     {
                         w.WriteString("kind", "frame");
-                        snapshot.Columns = frame.Variables.Select(variable => new ColumnSnapshot(variable, acquired)).ToArray();
+                        string workbookPath = ((WorksheetOrigin)frame.Variables[0].Origin).WorkbookPath;
+                        snapshot.Columns = frame.Variables.Select(variable => new ColumnSnapshot(variable, acquired, workbookPath)).ToArray();
                         WritePointer(w, frame, snapshot.Columns);
                         snapshot.PointerCount = Count(frame);
-                        snapshot.Source = Json(source => WriteSource(source, ((WorksheetOrigin)frame.Variables[0].Origin).WorkbookPath));
+                        snapshot.Source = Json(source => WriteSource(source, workbookPath));
                         snapshot.HeldCount = snapshot.Columns.Sum(c => c.Positional ? c.LastValueCount : c.Count);
                         if (snapshot.HeldCount <= EmbeddingThreshold)
                             snapshot.Held = Json(data =>
@@ -305,21 +319,29 @@ namespace StatsDirect.Templates
                     {
                         ColumnSnapshot acquired = snapshot.Columns[c++];
                         int count = acquired.KeptCount(keptRows);
+                        bool cutoff = count < acquired.Count && acquired.CanTrim;
+                        JsonElement rows = column.GetProperty("rows");
+                        int firstRow = rows[0].GetInt32(), lastRow = rows[1].GetInt32();
+                        bool hasTitle = column.GetProperty("hasTitle").GetBoolean();
+                        if (cutoff)
+                        {
+                            // Filtered observations retain their physical worksheet coordinates.
+                            int end = count > 0 && acquired.DataRows != null && count <= acquired.DataRows.Length
+                                ? acquired.DataRows[count - 1] + 1 : firstRow - 1 + (hasTitle ? 1 : 0) + count;
+                            lastRow = Math.Min(lastRow, end);
+                        }
                         w.WriteStartObject();
                         foreach (JsonProperty p in column.EnumerateObject())
                         {
-                            if (p.Name == "rows" && count < acquired.Count && acquired.CanTrim && p.Value.ValueKind == JsonValueKind.Array && p.Value.GetArrayLength() == 2)
+                            if (p.Name == "rows" && cutoff)
                             {
-                                // Filtered observations retain their physical worksheet coordinates.
-                                int firstRow = p.Value[0].GetInt32(), lastRow = p.Value[1].GetInt32();
-                                bool hasTitle = column.TryGetProperty("hasTitle", out JsonElement title) && title.ValueKind == JsonValueKind.True;
                                 w.WriteStartArray("rows");
                                 w.WriteNumberValue(firstRow);
-                                int end = count > 0 && acquired.DataRows != null && count <= acquired.DataRows.Length
-                                    ? acquired.DataRows[count - 1] + 1 : firstRow - 1 + (hasTitle ? 1 : 0) + count;
-                                w.WriteNumberValue(Math.Min(lastRow, end));
+                                w.WriteNumberValue(lastRow);
                                 w.WriteEndArray();
                             }
+                            else if (p.Name == "contiguousSource" && cutoff)
+                                w.WriteBoolean("contiguousSource", acquired.ProvesSourceRange(firstRow - 1 + (hasTitle ? 1 : 0), lastRow - 1, count));
                             else if (p.Name == "hash" && acquired.CanTrim)
                                 w.WriteString("hash", acquired.HashAt(count));
                             else
@@ -711,6 +733,9 @@ namespace StatsDirect.Templates
                 w.WriteEndArray();
                 w.WriteBoolean("hasTitle", origin.HasTitle);
                 ColumnSnapshot acquired = snapshots[index++];
+                // Local provenance for the optional AI source note. A legacy pointer without this proof still replays.
+                w.WriteBoolean("contiguousSource", acquired.ProvesSourceRange(origin.TopRow + (origin.HasTitle ? 1 : 0),
+                    origin.TopRow + origin.Rows - 1, acquired.Count));
                 w.WriteString("hash", acquired.HashAt(acquired.Count));
                 w.WriteEndObject();
             }
