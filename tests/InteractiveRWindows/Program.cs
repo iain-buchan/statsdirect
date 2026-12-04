@@ -45,7 +45,7 @@ internal static partial class Program
         {
             try
             {
-                if (args.Contains("--page-menus", StringComparer.Ordinal)) await CheckMenusOverPage(main, await NewConsole(main));
+                if (args.Contains("--page-menus", StringComparer.Ordinal)) await CheckMenusOverPage(main, await NewConsole(main), requireAlt: true);
                 else if (args.Contains("--stress-output", StringComparer.Ordinal)) await CheckHeavyOutput(main, lines: 200_000);
                 else if (args.Contains("--heavy-output", StringComparer.Ordinal)) await CheckHeavyOutput(main);
                 else if (args.Contains("--rscript-followups", StringComparer.Ordinal))

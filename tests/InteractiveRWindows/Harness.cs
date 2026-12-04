@@ -117,7 +117,15 @@ internal static partial class Program
         }
         public async Task Finished(int mark, string status = "ok")
         {
-            await Wait(() => Since(mark).Any(e => Kind(e) == "commandFinished") && State == "ready", "R command did not finish: " + Recent(), 25000);
+            try
+            {
+                await Wait(() => Since(mark).Any(e => Kind(e) == "commandFinished") && State == "ready", "R command did not finish.", 25000);
+            }
+            catch (TimeoutException ex)
+            {
+                bool finishedEvent = Since(mark).Any(e => Kind(e) == "commandFinished");
+                throw new TimeoutException($"R command did not finish. Native state: {State}. Command-finished event received: {finishedEvent}. {Recent()}", ex);
+            }
             var finished = Since(mark).Last(e => Kind(e) == "commandFinished");
             if (Text(finished, "status") != status) throw new InvalidOperationException("Expected command status " + status + ": " + Recent());
             await WaitBrowserReady();
