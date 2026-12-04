@@ -96,7 +96,7 @@ internal static partial class Program
             && QuestionLines.ForScript("print('Bland–Altman plot')", "") == null
             && QuestionLines.ForScript("plot(x, y, main = 'Bland–Altman plot was not drawn')", "") == null
             && QuestionLines.ForScript("""x <- r"--(literal "bland.altman.plot(before, after)" example)--" """, "") == null
-            && QuestionLines.ForScript("t.test(before, after, paired = TRUE)", "Limits of agreement were not computed.") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript("t.test(before, after, paired = TRUE)", "Limits of agreement were not computed.") == null
             && QuestionLines.ForScript("x <- 1:5", "<p>99% limits&nbsp;of agreement = -0.2 to 3.5</p>") == ScriptAgreementIncluded,
             "agreement requires recognised executable code or printed endpoints, even if a paired analysis is established");
         // StatsDirect's own paired t script always holds the agreement code and its comments (found by the Mac session, 4
@@ -111,11 +111,43 @@ internal static partial class Program
             && QuestionLines.ForScript("before <- c(1, 2, 4)\nafter <- NULL\nagreement <- TRUE\n" + recipe, "") == null
             && QuestionLines.ForScript(recipe, "") == null,
             "the StatsDirect recipe's setting decides, and the default for a legacy recipe requires two inputs rather than one column of differences");
-        Check(QuestionLines.ForScript(pair + recipe[..recipe.IndexOf('\n')] + "\nt.test(before, after, paired = TRUE)", "") == ScriptAgreementNotIncluded
-            && QuestionLines.ForScript("text <- \"agreement <- TRUE\"\nt.test(before, after, paired = TRUE)", "") == ScriptAgreementNotIncluded
-            && QuestionLines.ForScript("agreement <- TRUE\nt.test(before, after, paired = TRUE)", "") == ScriptAgreementNotIncluded
+        Check(QuestionLines.ForScript(pair + recipe[..recipe.IndexOf('\n')] + "\nt.test(before, after, paired = TRUE)", "") == null
+            && QuestionLines.ForScript("text <- \"agreement <- TRUE\"\nt.test(before, after, paired = TRUE)", "") == null
+            && QuestionLines.ForScript("agreement <- TRUE\nt.test(before, after, paired = TRUE)", "") == null
             && QuestionLines.ForScript("agreement <- FALSE\nt.test(before, after, paired = TRUE)", "95% Limits of agreement = 1 to 2") == ScriptAgreementIncluded,
-            "a copied header or an unused setting in a hand-written script cannot decide whether agreement was included");
+            "a copied header or an unused setting in a hand-written script cannot decide whether agreement was included, and gets no agreement line");
+        // Iain, 4 December 2026: the line must never say something false. Found in the review of pull requests 82 and 83:
+        // ordinary R that follows the assistants' own instructions was told that it did not include agreement.
+        const string test = "d <- before - after\nconfidence <- 0.95\nprint(t.test(before, after, paired = TRUE, conf.level = confidence))\n";
+        const string limits = test + "loa <- mean(d) + c(-1, 1) * qnorm((1 + confidence)/2) * sd(d)\n";
+        Check(QuestionLines.ForScript(limits + "cat(\"Ordinary 95% limits of agreement:\", round(loa[1], 3), \"to\", round(loa[2], 3), \"\\n\")\n"
+                + "plot((before + after)/2, d, main = paste0(\"Mean difference and \", 100 * confidence, \"% limits of agreement\"))",
+                "\tPaired t-test\nOrdinary 95% limits of agreement: -10.869 to 123.091") == ScriptAgreementIncluded
+            && QuestionLines.ForScript(limits + "print(loa)\nggplot(pairs, aes(m, d)) + geom_point() + ggtitle(\"Mean difference and 95% limits of agreement\")",
+                "[1] -10.86867 123.09089") == ScriptAgreementIncluded
+            && QuestionLines.ForScript(limits + "plot((before + after)/2, d, main = sprintf(\"Mean difference and %g%% limits of agreement\", 100 * confidence))", "") == ScriptAgreementIncluded
+            && QuestionLines.ForScript("d <- dat$before - dat$after\nlower <- mean(d) - 1.96 * sd(d)\nupper <- mean(d) + 1.96 * sd(d)", "") == ScriptAgreementIncluded
+            && QuestionLines.ForScript("pairs$d <- with(pairs, before - after)\nbase::mean(pairs$d) + c(-1, 1) * qnorm(1 - (1 - level) / 2) *\n  sd(pairs$d)", "") == ScriptAgreementIncluded
+            && QuestionLines.ForScript("d = x[keep] - y[keep]\nmean(d) + c(-1,1)*1.959964*sd(d)", null) == ScriptAgreementIncluded,
+            "limits written out as the mean of a difference plus or minus a normal quantile times its standard deviation are proof of agreement, however they are printed or titled");
+        Check(QuestionLines.ForScript(test + "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d) / sqrt(length(d))", "") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript(test + "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d) * sqrt(1 + 1/length(d))", "") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript(test + "mean(d) + qt(c(0.025, 0.975), length(d) - 1) * sd(d) * sqrt(1 + 1/length(d))", "") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript("x <- rnorm(20)\nmean(x) + c(-1, 1) * qnorm(0.975) * sd(x)", "") == null
+            && QuestionLines.ForScript("d <- before - after\n# mean(d) + c(-1, 1) * qnorm(0.975) * sd(d)\nshow(\"mean(d) + 1.96 * sd(d)\")", "") == null
+            && QuestionLines.ForScript(test + "mean(before) + c(-1, 1) * 1.96 * sd(before)", "") == null
+            && QuestionLines.ForScript("agreement <- FALSE\n" + limits + "if (isTRUE(agreement)) print(loa)", "") == null,
+            "an interval for the mean or for a future pair, the range of one variable, a comment, a string and a calculation switched off are not proof of agreement");
+        const string call = "t.test(before, after, paired = TRUE)\n";
+        Check(QuestionLines.ForScript(call + "# The Bland-Altman plot and limits of agreement are left out here", "") == null
+            && QuestionLines.ForScript(call + "cat(\"Lower limit of agreement:\", lower, \"\\nUpper limit of agreement:\", upper, \"\\n\")", "Lower limit of agreement: -10.86867\nUpper limit of agreement: 123.0909") == null
+            && QuestionLines.ForScript(call + "plot(m, d, main = ttl)\nabline(h = c(bias, loa_lower, loa_upper), lty = 2)", "") == null
+            && QuestionLines.ForScript(call + "title(main = \"Bland and Altman\")", "") == null
+            && QuestionLines.ForScript(call + "z <- qnorm(0.975)\nmean(d) + c(-1, 1) * z * sd(d)", "95% LoA: -10.9 123.1") == null
+            && QuestionLines.ForScript("x <- 1", "\tPaired t-test\n\nLimits of agreement (95%): -10.869 to 123.091") == null
+            && QuestionLines.ForScript(call + "load(\"pairs.RData\")\nfloat <- 1", "") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript(call, "\tPaired t-test\n\ndata:  before and after") == ScriptAgreementNotIncluded,
+            "a paired script with a trace of agreement that is not proof gets no agreement line, and only one with no trace is said not to include it");
         static JsonObject Result(string operation, string text) => new() { ["operation"] = operation, ["text"] = text };
         Check(QuestionLines.ForResults(new JsonArray(Result("", "R output: mean of the differences 2.4"), Result("TPaired", "Mean of differences = 2.4"))) == ReportAgreementNotIncluded + " " + DirectionAbove
             && QuestionLines.ForResults(new JsonArray(Result("", "R output"), Result("", "more R output"), Result("TPaired", "Mean of differences = -2.4\n95% Limits of agreement = 1 to 2"))) == ReportAgreementIncluded + " " + DirectionBelow

@@ -76,6 +76,15 @@ internal static class QuestionLines
         @"(?<![\w.])(?<difference>[a-zA-Z][\w.]*)\s*<-\s*[\w.]+\s*-\s*[\w.]+[ \t]*[\r\n]+\s*"
         + @"mean\(\s*\k<difference>\s*\)\s*\+\s*c\(\s*-1\.96\s*,\s*1\.96\s*\)\s*\*\s*sd\(\s*\k<difference>\s*\)",
         RegexOptions.CultureInvariant);
+    // The limits written out: the mean of a variable plus or minus a normal quantile times its standard deviation, as the
+    // assistants' instructions ask for them (qnorm at the analysis's level) or with 1.96. A product or a quotient after
+    // sd() makes it another interval (for a future pair, or for the mean), which is not agreement.
+    private static readonly Regex SpreadLimits = new(
+        @"(?<![\w.])mean\(\s*(?<difference>[A-Za-z.][\w.$]*)\s*\)\s*[+\-]\s*(?:c\(\s*-\s*1\s*,\s*1\s*\)\s*\*\s*)?"
+        + @"(?:qnorm\((?>[^()]|\((?>[^()]|\([^()]*\))*\))*\)|1\.9[56][0-9]*)\s*\*\s*sd\(\s*\k<difference>\s*\)(?!\s*[*/])",
+        RegexOptions.CultureInvariant);
+    // A trace of agreement, wherever it stands (code, comment, string or output): the word, a Bland–Altman name, or LoA.
+    private static readonly Regex Trace = new(@"agreement|bland(?:[^a-z]{0,3}|\s+and\s+)altman|(?<![a-z])loa(?![a-z])", AnyCase);
 
     // A recognised plot title survives masking so it can be checked as a named argument, never a standalone string.
     private static readonly Regex RLiteralOrComment = new(
@@ -141,9 +150,13 @@ internal static class QuestionLines
     }
 
     /// <summary>
-    /// Use numeric limits in the output or recognisable agreement code. A paired analysis without either gets the no-agreement
-    /// note. The setting in a recognised StatsDirect paired recipe takes precedence over its optional code. The older
-    /// recipe without a setting defaults to agreement only when it establishes both inputs.
+    /// Use numeric limits in the output or recognisable agreement code. The setting in a recognised StatsDirect paired recipe
+    /// takes precedence over its optional code. The older recipe without a setting defaults to agreement only when it
+    /// establishes both inputs.
+    /// <para>The line must never say something false (Iain, 4 December 2026). So a paired analysis is said not to include
+    /// agreement only when the script and its output show no trace of agreement. A trace without proof (the words in a
+    /// title built at run time, in a label or in a comment, limits printed in a form that is not read here) gets no
+    /// agreement line: the assistant's instructions then decide, and it reads the script itself.</para>
     /// </summary>
     internal static string ForScript(string script, string output)
     {
@@ -168,7 +181,23 @@ internal static class QuestionLines
         if (Limits.IsMatch(output ?? "") || HasCall(code, AgreementCall) || HasCall(code, PlotCall, PlotArgument) || DifferenceLimits.IsMatch(code))
             return ScriptIncluded;
         if (recipe) return recipePair ? ScriptIncluded : pairedOutput ? ScriptNotIncluded : null;
-        return pairedCall || pairedOutput ? ScriptNotIncluded : null;
+        // A setting that turns agreement off may guard the calculation, as in an edited copy of StatsDirect's recipe.
+        bool off = Setting.Matches(code).Any(line => line.Groups[1].Value == "FALSE");
+        if (!off && WritesLimits(code)) return ScriptIncluded;
+        if (!pairedCall && !pairedOutput) return null;
+        return Trace.IsMatch(script ?? "") || Trace.IsMatch(output ?? "") || SpreadLimits.IsMatch(code) ? null : ScriptNotIncluded;
+    }
+
+    /// <summary>Whether the code works out limits of agreement itself: the written-out limits of a variable that is assigned a subtraction.</summary>
+    private static bool WritesLimits(string code)
+    {
+        foreach (Match limits in SpreadLimits.Matches(code))
+        {
+            if (Regex.IsMatch(code, @"(?<![\w.$@])" + Regex.Escape(limits.Groups["difference"].Value)
+                + @"[ \t]*(?:<-|=(?!=))[^\r\n]*?[\w.\])][ \t]*-[ \t]*[\w.(]", RegexOptions.CultureInvariant))
+                return true;
+        }
+        return false;
     }
 
     private static string MaskRText(string script) => RLiteralOrComment.Replace(script, match =>

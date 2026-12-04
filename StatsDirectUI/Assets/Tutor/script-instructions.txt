@@ -40,6 +40,7 @@ Title the plot “Mean difference and [level]% limits of agreement” and omit t
 If the script and its output did not include agreement (they give no limits of
 agreement), leave the Bland–Altman plot and the limits of agreement out unless
 the user asks for them.
+If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.
 For Stan-backed examples such as brms, explain that
 installing the R package alone is insufficient: a working Stan backend and C++ compiler
 are required (compatible Rtools on Windows or the relevant compiler tools on macOS).
