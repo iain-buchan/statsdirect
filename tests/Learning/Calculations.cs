@@ -36,6 +36,12 @@ internal static partial class Program
             RRecipes.Folder=Path.Combine(AppContext.BaseDirectory,"R");
             var script=RScriptWriter.Write(record,"PEFR",FrameReader.Read);
             Check(script.HasRecipe&&!script.DataUnavailable&&script.Text.Contains("312")&&script.Text.Contains("agreement",StringComparison.OrdinalIgnoreCase),"Continue in R resolves the actual sheet values and agreement recipe");
+            var withoutAgreement = JsonNode.Parse(record.GetRawText())!.AsObject();
+            withoutAgreement["parameters"]!["doAgreement"] = false;
+            var pairedOnlyScript = RScriptWriter.Write(JsonSerializer.SerializeToElement(withoutAgreement), "PEFR", FrameReader.Read);
+            Check(QuestionLines.ForScript(script.Text, "") == QuestionLines.ScriptIncluded
+                && QuestionLines.ForScript(pairedOnlyScript.Text, "") == QuestionLines.ScriptNotIncluded,
+                "AI notes recognize the replay writer's two agreement settings in the generated paired R code");
             File.WriteAllText(Path.Combine(artifacts,"learning-pefr.R"),script.Text);
             var r=RController.PreferredRVersion();
             string output=await Task.Run(()=>RController.RunScriptCapturingOutput(script.Text,r));

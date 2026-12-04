@@ -80,11 +80,15 @@ those intervals distinct from the ordinary Bland–Altman limits of agreement.
 If the reported analysis included agreement (its results give limits of
 agreement), the R code must also draw the Bland–Altman plot of each within-pair
 difference against the mean of its pair, with lines for the mean difference and
-the ordinary 95% limits of agreement (the mean difference plus and minus 1.96
-standard deviations of the differences), and print those limits. Do not replace
-the plot or the limits with a sentence. If the reported analysis did not include
-agreement (its results give no limits of agreement), leave the Bland–Altman plot
-and the limits of agreement out unless the user asks for them.
+the ordinary limits of agreement, and print those limits. Do not replace
+the plot or the limits with a sentence.
+Use the agreement confidence level shown in the StatsDirect report or set for this analysis.
+Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and confidence is a proportion.
+If you cannot determine the confidence level, ask for it.
+Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.
+If the reported analysis did not include agreement (its results give no limits
+of agreement), leave the Bland–Altman plot and the limits of agreement out
+unless the user asks for them.
 For Stan-backed examples such as brms, explain that installing the R package alone is
 insufficient: a working Stan backend and C++ compiler are required (compatible Rtools
 on Windows or the relevant compiler tools on macOS). Offer a simpler base-R approach

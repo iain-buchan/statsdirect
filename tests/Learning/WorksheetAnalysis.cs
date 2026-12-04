@@ -2088,6 +2088,14 @@ internal static partial class Program
         "labelled fictional",
     ];
 
+    private static readonly string[] AgreementPlotRules =
+    [
+        "Use the agreement confidence level shown in the StatsDirect report or set for this analysis.",
+        "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and confidence is a proportion.",
+        "If you cannot determine the confidence level, ask for it.",
+        "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
+    ];
+
     private static string OneLine(string text) => System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ");
 
     private static bool HasPackageRule(string instructions) =>
@@ -2115,12 +2123,15 @@ internal static partial class Program
         Check(HasAll(reportRules,
                 "If the reported analysis included agreement (its results give limits of agreement), the R code must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair",
                 "and print those limits. Do not replace the plot or the limits with a sentence.",
-                "If the reported analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them."),
+                "If the reported analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them.")
+            && HasAll(reportRules, AgreementPlotRules),
             "the report instructions have an R alternative draw the agreement plot and print its limits when the report included agreement, and only then");
-        Check(HasAll(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Tutor", "script-instructions.txt")),
+        string scriptRules = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Tutor", "script-instructions.txt"));
+        Check(HasAll(scriptRules,
                 "If the script or its output included agreement (it gives limits of agreement or draws a Bland–Altman plot), R code for an alternative to a paired analysis must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair",
                 "and print those limits. Do not replace the plot or the limits with a sentence.",
-                "If the script and its output did not include agreement (they give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them."),
+                "If the script and its output did not include agreement (they give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them.")
+            && HasAll(scriptRules, AgreementPlotRules),
             "the script instructions have an R alternative draw the agreement plot and print its limits when the script included agreement, and only then");
         Check(HasAll(reportRules,
                 "Treat a follow-up asking for an alternative as a question about the reported analysis",
@@ -2207,7 +2218,8 @@ internal static partial class Program
                 "If the original analysis included agreement (its results give limits of agreement), the R code must also cover individual differences, in the same script",
                 "draw the Bland–Altman plot of each within-pair difference against the mean of its pair",
                 "print those limits, and give a posterior predictive interval for a future pair. Do not replace the plot or the limits with a sentence.",
-                "If the original analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them."),
+                "If the original analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them.")
+            && HasAll(prompt, AgreementPlotRules),
             "the worksheet prompt has an R alternative draw the agreement plot and print its limits when the analysis included agreement, and only then");
         Check(HasAll(prompt, SharedRCodeRules)
             && HasAll(prompt, "Do not present undefined aliases", "define aliases before using them",
