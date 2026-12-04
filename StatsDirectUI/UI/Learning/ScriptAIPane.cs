@@ -65,6 +65,8 @@ internal sealed partial class ScriptAIPane : IDisposable
         // The reports whose analysis results the user has said AI Assist may read, by document ID. A new conversation
         // starts without any, and turning the workbook's sharing off forgets them, so that StatsDirect asks again.
         internal readonly HashSet<string> ReportsAllowed = new();
+        // The report whose results the assistant last read in this conversation, by document ID.
+        internal string ReportLastRead;
         // The answers given on the worksheet buttons for the method selection in hand, and whether the assistant's last
         // reply asked for a further detail, which a typed answer then continues. StatsDirect for Mac does the same.
         internal MethodAnswers MethodAnswers = new(); internal bool AwaitsMethodDetail;
@@ -557,6 +559,12 @@ internal sealed partial class ScriptAIPane : IDisposable
         _ = SendAsync();
         return true;
     }
+    /// <summary>The lines of a question for the newest analysis results of a report the user has allowed. A report that cannot be read here leaves the question as it was.</summary>
+    private static async Task<string> NewestResultLinesAsync(frmReportWebView report)
+    {
+        try { return QuestionLines.ForResults((await ReportAIContext.AnalysisResultsAsync(report, 0)).A("results")); }
+        catch (Exception error) when (error is not OperationCanceledException) { return null; }
+    }
     internal async Task SendAsync(string choiceAnswer = null, bool isClarificationReply = false, string[] helpTopics = null,
         string methodInvestigation = null, MethodAnswers methodAnswers = null)
     {
@@ -640,6 +648,25 @@ internal sealed partial class ScriptAIPane : IDisposable
             // Yes to StatsDirect's own question about that report (Iain's ruling of 29 November 2026).
             var report = worksheetShared ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
             long reportRevision = report?.LearningReport.Revision ?? 0;
+            // What StatsDirect can see for itself is said in the question's own text (QuestionLines): whether the analysis
+            // in hand included agreement and, for a paired t result, which way its difference runs. In the worksheet that
+            // comes from the newest results of a report the user has allowed in this conversation: the report in front or,
+            // with no report in front, the report last read while it is still open. Nothing of a report is used before the
+            // user's Yes. A report or a script with its own AI Assist: from what is shared with the question. With a
+            // workbook shared, the question also says that its data can be read in this turn.
+            string questionLines = null;
+            if (worksheetShared)
+            {
+                var allowed = report ?? origin.MdiParent?.MdiChildren.OfType<frmReportWebView>()
+                    .FirstOrDefault(open => !open.IsDisposed && !open.Disposing && open.Id() == current.ReportLastRead);
+                if (allowed != null && current.ReportsAllowed.Contains(allowed.Id()))
+                {
+                    questionLines = await NewestResultLinesAsync(allowed);
+                    context.Check();
+                }
+            }
+            else if (!worksheetMode && !guidanceOnly) questionLines = QuestionLines.ForSnapshot(context.Snapshot(origin));
+            if (approved.OfType<frmSpreadsheetGear>().Any()) questionLines = QuestionLines.Join(questionLines, QuestionLines.Data);
             if (report != null)
                 tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetReportResultsTool,
                     "Read displayed analysis results from the report in front, newest first. Use only for a question about results. Returns text and method names, with no chart images, original run data or other report content. Use nextOffset for another page. StatsDirect asks the user for permission itself before the first read of a report.",
@@ -876,6 +903,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                 }
                 var results = await ReportAIContext.AnalysisResultsAsync(report, Math.Max(0, offset));
                 CheckReport();
+                current.ReportLastRead = report.Id();
                 return results;
 
                 void CheckReport()
@@ -894,7 +922,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             var reply = await service.Tutor.ConverseAsync(reference, outgoing, tools, true,
                 text => { if (!disposed && pending == request && chat == current) { partial = text; Render(); } },
                 CallTool, request.Token, report: reportMode, guidanceOnly: guidanceOnly, worksheet: worksheetMode,
-                worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null);
+                worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null, questionNote: questionLines);
             context.Check();
             // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
             if (reportToAsk != null) AskToReadReport();
