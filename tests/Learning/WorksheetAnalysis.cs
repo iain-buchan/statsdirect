@@ -2112,6 +2112,11 @@ internal static partial class Program
         Check(HasAll(reportRules, "base R can give a credible interval for the mean"),
             "the report instructions offer base R for a Bayesian look at paired normal differences");
         Check(HasAll(reportRules,
+                "If the reported analysis included agreement (its results give limits of agreement), the R code must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair",
+                "and print those limits. Do not replace the plot or the limits with a sentence.",
+                "If the reported analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them."),
+            "the report instructions have an R alternative draw the agreement plot and print its limits when the report included agreement, and only then");
+        Check(HasAll(reportRules,
                 "Treat a follow-up asking for an alternative as a question about the reported analysis",
                 "include executable R only when the current inputs are available",
                 "include the R code for it in the same reply"),
@@ -2191,6 +2196,13 @@ internal static partial class Program
         Check(prompt.Contains("credible interval and direction probability in base R with qt and pt", StringComparison.Ordinal)
             && prompt.Contains("Use a Bayes factor when a comparison of hypotheses is wanted", StringComparison.Ordinal),
             "the worksheet prompt offers base R for a paired Bayesian alternative and keeps a Bayes factor for comparing hypotheses");
+        // His words of 4 December 2026: "only show the agreement analysis if that option is selected". The words are the Mac's.
+        Check(HasAll(prompt,
+                "If the original analysis included agreement (its results give limits of agreement), the R code must also cover individual differences, in the same script",
+                "draw the Bland–Altman plot of each within-pair difference against the mean of its pair",
+                "print those limits, and give a posterior predictive interval for a future pair. Do not replace the plot or the limits with a sentence.",
+                "If the original analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them."),
+            "the worksheet prompt has an R alternative draw the agreement plot and print its limits when the analysis included agreement, and only then");
         Check(HasAll(prompt, SharedRCodeRules)
             && HasAll(prompt, "Do not present undefined aliases", "define aliases before using them",
                 "keep complete rows together for paired analyses", "reading it does not supply the raw data",
