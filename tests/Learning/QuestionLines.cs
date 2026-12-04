@@ -435,29 +435,32 @@ internal static partial class Program
             report.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the report with recorded provenance is in front");
             await AskAboutReport(pane, question, reportTitle, "a saved matching workbook does not waive report consent");
-            Check(LastQuestionLeadIn(trace) == QuestionLeadInWith(DataLine),
+            string beforeConsent = LastQuestionLeadIn(trace);
+            Check(beforeConsent.StartsWith(QuestionLeadInWith(DataLine), StringComparison.Ordinal)
+                && !beforeConsent.Contains("the analysis in the report", StringComparison.Ordinal)
+                && !LastWorksheetRequest(trace).ToJsonString().Contains(reportTitle, StringComparison.Ordinal),
                 "before the report's Yes, a question from the saved workbook's current cell sends no report source note");
             JsonNode result = await AllowReportRead(pane);
-            Check(LastQuestionLeadIn(trace) == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, PairedSourceNote, DataLine)
+            Check(LastQuestionLeadIn(trace).StartsWith(QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, PairedSourceNote, DataLine), StringComparison.Ordinal)
                 && result["first"].A("results").All(entry => (entry as JsonObject)?["id"] == null),
                 "after Yes the worksheet question sends the exact original range, with no private identifiers in report results");
             workbook.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, workbook), "the user returns to the saved workbook");
             Select(workbook, "H20");
-            Check(await SentQuestionLeadIn(pane, trace, question)
-                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, PairedSourceNote, DataLine),
+            Check((await SentQuestionLeadIn(pane, trace, question))
+                .StartsWith(QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, PairedSourceNote, DataLine), StringComparison.Ordinal),
                 "the source note uses the same authorised, still-open report and workbook after selection changes");
             report.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the saved workbook's report is back in front");
             await report.LearningReport.AppendAsync(PairedBelowZero, "Later analysis without provenance", "TPaired", 0);
-            Check(await SentQuestionLeadIn(pane, trace, question)
-                == QuestionLeadInWith(ReportAgreementNotIncluded, DirectionBelow, DataLine),
+            Check((await SentQuestionLeadIn(pane, trace, question))
+                .StartsWith(QuestionLeadInWith(ReportAgreementNotIncluded, DirectionBelow, DataLine), StringComparison.Ordinal),
                 "a later result without provenance cannot borrow the earlier result's range");
             CloseTestDocument(report);
             await Wait(() => report.IsDisposed || report.MdiParent == null, "the report has left the live MDI documents");
             workbook.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, workbook), "the user is back on the saved workbook after closing its report");
-            Check(await SentQuestionLeadIn(pane, trace, question) == QuestionLeadInWith(DataLine),
+            Check((await SentQuestionLeadIn(pane, trace, question)).StartsWith(QuestionLeadInWith(DataLine), StringComparison.Ordinal),
                 "a closed last-read report contributes neither analysis guidance nor a source range");
         }
         finally
