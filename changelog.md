@@ -6,8 +6,8 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
 ### Changed
 - When you ask AI Assist for an alternative to a paired analysis, such as a Bayesian one, StatsDirect now tells it with your question whether your analysis included the agreement analysis. The R code is then more dependable in drawing the agreement plot and printing the limits of agreement when your analysis had them, and in leaving them out when it did not. This applies in the worksheet for a report you have allowed AI Assist to read, and in a report or the R window when you share it with AI Assist.
-- With a paired t test result, StatsDirect also tells AI Assist that the differences are the first measurement minus the second, so that an increase or a decrease is stated the right way round.
-- When a workbook is shared with AI Assist, StatsDirect tells it with each question that it can read the data itself. AI Assist is then less likely to ask you to select or share data that it can already read, and reads the data before writing R code that uses it.
+- With a paired t test result, StatsDirect also tells AI Assist that the differences are the first measurement minus the second, and which of the two was higher on average, so that an increase or a decrease is stated the right way round.
+- When a workbook is shared with AI Assist, StatsDirect tells it with each question that it can read the data itself. AI Assist is then less likely to ask you to select or share data that it can already read.
 
 ##[v5.3.27] 2026-12-04
 
