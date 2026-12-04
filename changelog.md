@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.27]
+##[v5.3.27] 2026-12-04
 
 ### Changed
 - When you ask AI Assist in the worksheet, in a report or in the R window for an alternative to a paired analysis, such as a Bayesian one, it is guided to include the agreement analysis only if your analysis included it. The R code then draws the agreement plot, prints the limits of agreement and gives an interval for a future pair. When your analysis had no agreement analysis, the plot and the limits are left out unless you ask for them.
