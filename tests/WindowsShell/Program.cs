@@ -48,7 +48,18 @@ internal static partial class Program
                 await Run(main, app); Console.WriteLine($"PASS {checks} production Windows shell checks"); exit = 0;
             }
             catch (Exception ex) { Console.WriteLine("FAIL " + ex); }
-            finally { foreach (var child in main.MdiChildren) child.Dispose(); ((IDisposable)Field(app, "calculator")).Dispose(); main.Close(); }
+            finally
+            {
+                foreach (var child in main.MdiChildren)
+                {
+                    if (exit != 0) Console.WriteLine($"Disposing fixture document {child.GetType().Name}");
+                    child.Dispose();
+                }
+                if (exit != 0) Console.WriteLine("Disposing the fixture calculator");
+                ((IDisposable)Field(app, "calculator")).Dispose();
+                if (exit != 0) Console.WriteLine("Closing the WindowsShell fixture window");
+                main.Close();
+            }
         };
         Application.Run(main);
         if (unhandled > 0) { Console.WriteLine($"FAIL {unhandled} unhandled exception(s) on the UI thread"); return 1; }
@@ -70,6 +81,13 @@ internal static partial class Program
             Call(main, "AddTemplates");
             await CheckWorksheetCommandPicker(main);
             return;
+        }
+        if (selectedCheck is null or "" or "menus-over-report")
+        {
+            var area = Screen.PrimaryScreen!.WorkingArea;
+            main.ShowInTaskbar = true;
+            main.Location = new Point(area.Left + 40, area.Top + 40);
+            main.Activate();
         }
         if (selectedCheck == "menus-over-report")
         {
@@ -108,6 +126,7 @@ internal static partial class Program
             await CheckScriptCharts(main, selectedGrid);
             return;
         }
+        await CheckMenusOverReport(main, requireAlt: selectedCheck != "full-offscreen");
         CheckMainWindowPlacement(main, app);
         await CheckMenuSimplification(main, app);
         await CheckReportDestination(main);
@@ -115,7 +134,6 @@ internal static partial class Program
         await CheckScriptContextMenu(main);
         await CheckLegacyReportOpening(main);
         await CheckReportSaveAs(main, app);
-        await CheckMenusOverReport(main);
         await CheckReportNotebook(main);
         var grid = (Form)Call(main, "CreateGrid");
         await Task.Delay(150); // let the production post-tab activation timer finish
@@ -138,8 +156,11 @@ internal static partial class Program
             "Analysis > Calculator preserves the worksheet selection and entered data");
         await CheckWorkbookTabs(main, grid, workbook);
         await CheckDocumentToolbars(main, grid, workbook);
+        Console.WriteLine("BEGIN worksheet method picker checks");
         await CheckWorksheetCommandPicker(main);
+        Console.WriteLine("BEGIN worksheet R and R+ session checks");
         await CheckWorksheetRSessions(main);
+        Console.WriteLine("BEGIN worksheet R chart checks");
         await CheckScriptCharts(main, grid);
         await CheckScriptChartRuns(main, grid);
         await CheckScriptSvgIsolation(main, grid, Environment.GetEnvironmentVariable("STATSDIRECT_SVG_ARTIFACTS"));
@@ -237,7 +258,10 @@ internal static partial class Program
             Check((string)Get(tutor, "Email") == "\u2212\u03B2@example.org", "the account's email is read from the component as UTF-8");
             var messages = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["role"] = "user", ["text"] = "What are the limits of agreement?" });
             Func<string, System.Text.Json.Nodes.JsonObject, Task<System.Text.Json.Nodes.JsonNode>> noTools = (_, _) => Task.FromResult<System.Text.Json.Nodes.JsonNode>(new System.Text.Json.Nodes.JsonObject());
-            var task = (Task)type.GetMethod("ConverseAsync", Internal)!.Invoke(tutor, new object[] { "{}", messages, new System.Text.Json.Nodes.JsonArray(), true, (Action<string>)(_ => { }), noTools, CancellationToken.None, false, false, false, null })!;
+            var converse = type.GetMethod("ConverseAsync", Internal)!;
+            object[] required = { "{}", messages, new System.Text.Json.Nodes.JsonArray(), true, (Action<string>)(_ => { }), noTools, CancellationToken.None };
+            var arguments = required.Concat(converse.GetParameters().Skip(required.Length).Select(_ => Type.Missing)).ToArray();
+            var task = (Task)converse.Invoke(tutor, arguments)!;
             await task;
             object reply = task.GetType().GetProperty("Result")!.GetValue(task)!;
             Check((string)Get(reply, "Text") == "Limits of agreement: \u221210.9 to 123.1 \u03B2", "a streamed reply with a minus sign and a Greek letter arrives intact");

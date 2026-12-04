@@ -17,17 +17,20 @@ internal static partial class Program
         var content = picker.Items.OfType<ToolStripControlHost>().Single().Control;
         var search = (TextBox)content.Controls.Find("worksheetCommandSearch", true).Single();
         var results = (TreeView)content.Controls.Find("worksheetCommandResults", true).Single();
+        using var grid = (Form)Call(main, "CreateGrid");
 
         async Task OpenPicker()
         {
-            analyse.ShowDropDown();
-            for (int attempt = 0; attempt < 40 && (!picker.Visible || !search.Focused); attempt++)
+            main.Activate();
+            for (int attempt = 0; attempt < 80 && (main.ActiveMdiChild != grid || !analyse.Available); attempt++)
                 await Task.Delay(25);
-            Check(picker.Visible && search.Focused && ReferenceEquals(analyse.DropDown, picker),
-                "the worksheet button opens its integrated picker and focuses search");
+            analyse.ShowDropDown();
+            for (int attempt = 0; attempt < 200 && (!picker.Visible || !search.Focused); attempt++)
+                await Task.Delay(25);
+            Check(main.ActiveMdiChild == grid && picker.Visible && search.Focused && ReferenceEquals(analyse.DropDown, picker),
+                $"the worksheet button opens its integrated picker and focuses search (foreground {PageMenuChecks.IsForeground(main)}, active worksheet {main.ActiveMdiChild == grid}, visible {picker.Visible}, focused {search.Focused})");
         }
 
-        using var grid = (Form)Call(main, "CreateGrid");
         var workbook = (SpreadsheetGear.Windows.Forms.WorkbookView)Field(grid, "workbookView");
         (int Before, int After)[] readings = [(312, 300), (242, 201), (340, 232), (388, 312), (296, 220),
             (254, 256), (391, 328), (402, 330), (290, 231)];

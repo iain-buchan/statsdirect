@@ -12,10 +12,16 @@ internal static partial class Program
             "File offers New R session beside New Data Workbook and New Report, before Open");
         var before = main.MdiChildren.ToHashSet();
         command.PerformClick();
-        await Task.Yield();
-        var created = main.MdiChildren.Where(child => !before.Contains(child)).ToArray();
+        Form[] NewDocuments() => main.MdiChildren.Where(child => !before.Contains(child)).ToArray();
+        var created = NewDocuments();
+        // The document-tab timer can activate the new editor after the click callback returns.
+        for (int attempt = 0; attempt < 80 && (created.Length != 1 || main.ActiveMdiChild != created[0]); attempt++)
+        {
+            await Task.Delay(25);
+            created = NewDocuments();
+        }
         Check(created.Length == 1 && created[0].GetType().Name == "frmScript" && main.ActiveMdiChild == created[0],
-            "File > New R session creates and activates one script editor through the normal document workflow");
+            $"File > New R session creates and activates one script editor through the normal document workflow (new editors {created.Length}, active {main.ActiveMdiChild?.GetType().Name ?? "none"})");
         using var session = created[0];
         var console = RConsole(session);
         await ((Task)Get(console, "Ready")).WaitAsync(TimeSpan.FromSeconds(45));

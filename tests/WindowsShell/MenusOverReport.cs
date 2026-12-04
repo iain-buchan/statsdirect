@@ -5,7 +5,7 @@ internal static partial class Program
 {
     // The fault as it was seen in StatsDirect 5.3.26: a main menu opened over a report stayed on screen through Escape and through a
     // click in the report (see PageMenuChecks).
-    static async Task CheckMenusOverReport(frmMain main)
+    static async Task CheckMenusOverReport(frmMain main, bool requireAlt = true)
     {
         int before = unhandled;
         var report = (Form)Call(main, "CreateReport");
@@ -17,7 +17,7 @@ internal static partial class Program
             report.Activate();
             var pages = new PageMenuChecks(main, (MenuStrip)Field(main, "mnuMain"), (ToolStripMenuItem)Field(main, "fileToolStripMenuItem"), (WebView2)Field(view, "Browser"), "a report",
                 "(()=>{const r=document.querySelector('.report-body p').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2];})()", Check, () => unhandled - before);
-            await pages.MainMenu();
+            await pages.MainMenu(requireAlt);
             Check(unhandled == before && !main.IsDisposed && !report.IsDisposed, "the main menu over a report closes without an error");
         }
         finally { await CloseReportForTest(report); }
