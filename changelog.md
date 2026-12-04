@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.28]
+##[v5.3.28] 2026-12-04
 
 ### Changed
 - When you ask AI Assist for an alternative to a paired analysis, such as a Bayesian one, StatsDirect now tells it with your question whether your analysis included the agreement analysis. The R code is then more dependable in drawing the agreement plot and printing the limits of agreement when your analysis had them, and in leaving them out when it did not. This applies in the worksheet for a report you have allowed AI Assist to read, and in a report or the R window when you share it with AI Assist.
