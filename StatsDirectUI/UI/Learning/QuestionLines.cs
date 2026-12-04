@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -24,7 +25,7 @@ namespace StatsDirect.UI.Learning;
 /// </summary>
 internal static class QuestionLines
 {
-    private const string Draw = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary 95% limits of agreement (the mean difference plus and minus 1.96 standard deviations of the differences), and print those limits. Do not replace the plot or the limits with a sentence.";
+    private const string Draw = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and confidence is a proportion. If you cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.";
     private const string LeaveOut = "Leave the Bland–Altman plot and the limits of agreement out of any R code unless the user asks for them.";
     internal const string ReportIncluded = "For this question: the analysis in the report included agreement (its results give limits of agreement). " + Draw;
     internal const string ReportNotIncluded = "For this question: the analysis in the report did not include agreement. " + LeaveOut;
@@ -38,19 +39,57 @@ internal static class QuestionLines
 
     private const string PairedT = "TPaired";
     private const RegexOptions AnyCase = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-    // The report prints "95% Limits of agreement = ..." at the level of the analysis; a page can break the words apart.
-    private static readonly Regex Limits = new(@"limits\s+of\s+agreement", AnyCase);
-    // Bland–Altman, Bland-Altman, Bland Altman, bland.altman, BlandAltman.
-    private static readonly Regex BlandAltman = new("bland[^a-z]{0,3}altman", AnyCase);
-    // The whole word, as in paired = TRUE or Paired t-test; not unpaired.
-    private static readonly Regex Paired = new(@"\bpaired\b", AnyCase);
-    // The setting line that StatsDirect writes at the head of its own paired t script: agreement <- TRUE or FALSE.
-    private static readonly Regex Setting = new(@"^[ \t]*agreement[ \t]*(?:<-|=)[ \t]*(TRUE|FALSE)\b", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+    private const string Gap = @"(?:\s|&nbsp;|&#160;|<[^>]*>)*";
+    // Require a line displaying two endpoints. A comma followed by whitespace can separate endpoints.
+    // A comma inside a number may be its decimal mark.
+    private const string Endpoint = @"[+\-−–]?(?:[0-9]+(?:[.,\u00A0\u202F][0-9]+)*|[.,][0-9]+)(?:[eE][+\-−]?[0-9]+)?";
+    private const string Percentage = @"[0-9]+(?:[.,][0-9]+)?[ \t]*%";
+    private static readonly Regex Limits = new("^" + Gap + @"(?:[0-9]+(?:[.,][0-9]+)?" + Gap + "%" + Gap + ")?"
+        + "limits" + Gap + "of" + Gap + "agreement" + Gap + "[:=]" + Gap + @"(?:\[|\()?" + Gap + Endpoint
+        + Gap + @"(?:\bto\b|,(?=\s)|;|[–—])" + Gap + Endpoint
+        + @"[ \t]*(?:[\])][ \t]*)?(?:(?:\.|\(no plot: the differences do not vary\))[ \t]*)?(?:</[^>]*>[ \t]*)*\r?$",
+        AnyCase | RegexOptions.Multiline);
+    private static readonly Regex PairedOutput = new(
+        @"^[ \t]*Paired[ \t]+(?:t[- ]test(?:[ \t]+\([^\r\n]*\))?|Wilcoxon signed rank test(?: with continuity correction)?)[ \t]*\r?$",
+        AnyCase | RegexOptions.Multiline);
+
+    private const string CallStart = @"(?<![\w.$@])";
+    private static readonly Regex PairedCall = new(CallStart + @"(?:t\.test|wilcox\.test)\s*\(", RegexOptions.CultureInvariant);
+    private static readonly Regex PairedArgument = new(@"^\s*paired\s*=\s*TRUE\s*$", RegexOptions.CultureInvariant);
+    private static readonly Regex AgreementCall = new(CallStart + @"(?:bland\.altman(?:\.(?:plot|stats))?|blandr\.(?:draw|statistics))\s*\(",
+        RegexOptions.CultureInvariant);
+    private static readonly Regex PlotCall = new(CallStart + @"plot\s*\(", RegexOptions.CultureInvariant);
+    private static readonly Regex PlotTitle = new(
+        @"^(?:Bland(?:\s*[-–—]\s*|\s+)Altman(?:\s+plot)?|Mean difference and " + Percentage + @" limits of agreement)$", AnyCase);
+    private const string MaskedPlotTitle = "\"Bland–Altman plot\"";
+    private static readonly Regex PlotArgument = new("^\\s*main\\s*=\\s*" + MaskedPlotTitle + "\\s*$", RegexOptions.CultureInvariant);
+    private static readonly Regex Setting = new(@"^[ \t]*agreement[ \t]*(?:<-|=)[ \t]*(TRUE|FALSE)[ \t]*\r?$",
+        RegexOptions.Multiline | RegexOptions.CultureInvariant);
+    private static readonly Regex RecipeStart = new(
+        @"^[ \t]*(?:(?<guarded>paired <- !is\.null\(after\))|r <- t\.test\(before, after, paired = TRUE, conf\.level = confidence\))",
+        RegexOptions.Multiline | RegexOptions.CultureInvariant);
+    private const string LimitsLabel = "\"Limits of agreement =\"";
+    private static readonly Regex Before = new(@"^[ \t]*before[ \t]*(?:<-|=)[ \t]*(?!NULL\b)\S", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+    private static readonly Regex After = new(@"^[ \t]*after[ \t]*(?:<-|=)[ \t]*\S", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+    private static readonly Regex NullAfter = new(@"^[ \t]*after[ \t]*(?:<-|=)[ \t]*NULL[ \t]*\r?$", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+    private static readonly Regex DifferenceLimits = new(
+        @"(?<![\w.])(?<difference>[a-zA-Z][\w.]*)\s*<-\s*[\w.]+\s*-\s*[\w.]+[ \t]*[\r\n]+\s*"
+        + @"mean\(\s*\k<difference>\s*\)\s*\+\s*c\(\s*-1\.96\s*,\s*1\.96\s*\)\s*\*\s*sd\(\s*\k<difference>\s*\)",
+        RegexOptions.CultureInvariant);
+
+    // A recognised plot title survives masking so it can be checked as a named argument, never a standalone string.
+    private static readonly Regex RLiteralOrComment = new(
+        """
+        \#[^\r\n]* |
+        \b[rR](?<quote>["'])(?<dashes>-*)(?:\((?s:.*?)\)|\[(?s:.*?)\]|\{(?s:.*?)\})\k<dashes>\k<quote> |
+        (?<quoted>"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*') |
+        [\x60](?:\\[\s\S]|[^\x60\\])*[\x60] |
+        ["'\x60][\s\S]*\z
+        """, RegexOptions.IgnorePatternWhitespace | RegexOptions.CultureInvariant);
     // The paired t result prints "Mean of differences = 56.111111  (n = 9)"; the first such line of the text is read. Only
     // its sign is used and its value is never parsed, so the decimal mark of the user's settings does not matter: a hyphen,
     // a minus sign or an en dash in front is below zero, no digit from 1 to 9 is zero. A number written with a plus sign or
     // without a leading digit is not read. Tags and non-breaking spaces may stand between the words, as in the Mac's pattern.
-    private const string Gap = @"(?:\s|&nbsp;|&#160;|<[^>]*>)*";
     private static readonly Regex Mean = new("mean" + Gap + "of" + Gap + "differences" + Gap + "=" + Gap + @"([-−–]?)" + Gap + "([0-9][0-9.,]*)", AnyCase);
 
     /// <summary>The lines of one question in their order (agreement, direction, data), a space between them; null when there is none.</summary>
@@ -97,18 +136,69 @@ internal static class QuestionLines
     }
 
     /// <summary>
-    /// For a script and its output. StatsDirect's own paired t script holds the agreement code and its comments whether or
-    /// not the run asked for agreement, so its setting line decides when the script has one. Otherwise: limits of agreement
-    /// or a Bland–Altman plot named in the script or its output, agreement was included (a script of StatsDirect saved before
-    /// it wrote the setting ran the agreement code for a pair); a paired analysis without them, it was not; any other script,
-    /// StatsDirect says nothing.
+    /// Use numeric limits in the output or recognisable agreement code. A paired analysis without either gets the no-agreement
+    /// note. The setting in a recognised StatsDirect paired recipe takes precedence over its optional code. The older
+    /// recipe without a setting defaults to agreement only when it establishes both inputs.
     /// </summary>
     internal static string ForScript(string script, string output)
     {
-        var setting = Setting.Match(script ?? "");
-        if (setting.Success) return setting.Groups[1].Value == "TRUE" ? ScriptIncluded : ScriptNotIncluded;
-        string all = script + "\n" + output;
-        return Limits.IsMatch(all) || BlandAltman.IsMatch(all) ? ScriptIncluded : Paired.IsMatch(all) ? ScriptNotIncluded : null;
+        string code = MaskRText(script ?? "");
+        bool pairedCall = HasCall(code, PairedCall, PairedArgument);
+        bool pairedOutput = PairedOutput.IsMatch(output ?? "");
+        var body = RecipeStart.Match(code);
+        bool guarded = body.Groups["guarded"].Success;
+        // Replay scripts omit the recipe's source header. Both shipped bodies calculate and print the same limits,
+        // but only the newer one guards that block with the setting from the replay preamble.
+        bool recipe = body.Success && pairedCall
+            && (!guarded || code.Contains("if (paired && isTRUE(agreement))", StringComparison.Ordinal))
+            && code.Contains("loa <- mean(d) + c(-1, 1) * qnorm((1 + confidence) / 2) * sd(d)", StringComparison.Ordinal)
+            && code.Contains("cat(pct, " + LimitsLabel + ", six(loa[1]), \"\", six(loa[2])", StringComparison.Ordinal);
+        string inputs = recipe ? code[..body.Index] : "";
+        if (recipe && NullAfter.IsMatch(inputs)) return null;
+
+        bool recipePair = recipe && Before.IsMatch(inputs) && After.IsMatch(inputs);
+        var setting = Setting.Match(inputs);
+        if (guarded && setting.Success && (recipePair || pairedOutput))
+            return setting.Groups[1].Value == "TRUE" ? ScriptIncluded : ScriptNotIncluded;
+        if (Limits.IsMatch(output ?? "") || HasCall(code, AgreementCall) || HasCall(code, PlotCall, PlotArgument) || DifferenceLimits.IsMatch(code))
+            return ScriptIncluded;
+        if (recipe) return recipePair ? ScriptIncluded : pairedOutput ? ScriptNotIncluded : null;
+        return pairedCall || pairedOutput ? ScriptNotIncluded : null;
+    }
+
+    private static string MaskRText(string script) => RLiteralOrComment.Replace(script, match =>
+    {
+        if (match.Value[0] == '#') return "";
+        if (match.Value == LimitsLabel) return LimitsLabel;
+        return match.Groups["quoted"].Success && PlotTitle.IsMatch(match.Value.AsSpan(1, match.Length - 2))
+            ? MaskedPlotTitle : "\"\"";
+    });
+
+    // The argument must belong to this call, even with nested expressions or multi-line arguments.
+    private static bool HasCall(string code, Regex call, Regex argument = null)
+    {
+        foreach (Match match in call.Matches(code))
+        {
+            int start = match.Index + match.Length, depth = 0;
+            bool foundArgument = false;
+            for (int i = start; i < code.Length; i++)
+            {
+                char token = code[i];
+                if (depth == 0 && token is ',' or ')')
+                {
+                    foundArgument |= argument?.IsMatch(code.AsSpan(start, i - start)) == true;
+                    if (token == ')')
+                    {
+                        if (argument == null || foundArgument) return true;
+                        break;
+                    }
+                    start = i + 1;
+                }
+                else if (token is '(' or '[' or '{') depth++;
+                else if (token is ')' or ']' or '}') depth--;
+            }
+        }
+        return false;
     }
 
     /// <summary>For the snapshot of a shared document that goes with a question: a report's result in focus, or a script and its output.</summary>

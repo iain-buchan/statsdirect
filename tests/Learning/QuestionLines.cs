@@ -11,7 +11,7 @@ internal static partial class Program
     // Direction: which way a paired difference runs, worked out from the result's own mean of the differences. Data: that a
     // shared workbook's data can be read in this turn.
     private const string QuestionLineStart = "For this question:";
-    private const string AgreementDraw = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary 95% limits of agreement (the mean difference plus and minus 1.96 standard deviations of the differences), and print those limits. Do not replace the plot or the limits with a sentence.";
+    private const string AgreementDraw = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and confidence is a proportion. If you cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.";
     private const string AgreementLeaveOut = "Leave the Bland–Altman plot and the limits of agreement out of any R code unless the user asks for them.";
     private const string ReportAgreementIncluded = "For this question: the analysis in the report included agreement (its results give limits of agreement). " + AgreementDraw;
     private const string ReportAgreementNotIncluded = "For this question: the analysis in the report did not include agreement. " + AgreementLeaveOut;
@@ -35,13 +35,22 @@ internal static partial class Program
     {
         Check(QuestionLines.ForResult("TPaired", "Paired t test\n95% Limits of agreement = -1.4 to 6.2") == ReportAgreementIncluded + " " + DirectionUnknown
             && QuestionLines.ForResult("Agreement", "99% limits of agreement = 1 to 2") == ReportAgreementIncluded
+            && QuestionLines.ForResult("Agreement", "<p><b>90%</b> limits of agreement: −1,4e-2 to +6,2</p>") == ReportAgreementIncluded
+            && QuestionLines.ForResult("TPaired", "90% Limits of agreement = 2 to 2  (no plot: the differences do not vary)") == ReportAgreementIncluded + " " + DirectionUnknown
             && QuestionLines.ForResult("", "R output\nLIMITS\nOF AGREEMENT: -1.4, 6.2") == ReportAgreementIncluded,
             "a result that gives limits of agreement, at any level and however the words are set, has the question say that the analysis included agreement");
+        Check(QuestionLines.ForResult("", "Limits of agreement were not computed.") == null
+            && QuestionLines.ForResult("Agreement", "No limits of agreement: -1.4 to 6.2 would be only an example.") == null
+            && QuestionLines.ForResult("", "Limits of agreement: -1.4 to 6.2 (example only; not calculated)") == null
+            && QuestionLines.ForResult("", "Limits of agreement: -1.4") == null
+            && QuestionLines.ForResult("", @"Limits of agreement: ""-1.4 to 6.2""") == null
+            && QuestionLines.ForResult("", "Limits of agreement: 1,2") == null,
+            "a denial, quoted example or single endpoint is not evidence that the result gives agreement limits");
         Check(QuestionLines.ForResult("TPaired", "Paired t test\nMean of differences = 2.4") == ReportAgreementNotIncluded + " " + DirectionAbove,
             "a paired t result without limits of agreement has the question say that the analysis did not include agreement");
         Check(QuestionLines.ForResult("TPaired", "differences between Before and After").EndsWith(" " + DirectionUnknown, StringComparison.Ordinal)
             && QuestionLines.ForResult("TPaired", "Mean of differences = -2.4\n95% Limits of agreement = 1 to 2") == ReportAgreementIncluded + " " + DirectionBelow
-            && !QuestionLines.ForResult("Agreement", "Mean of differences = 2.4\n95% limits of agreement = 1 to 2").Contains("paired difference", StringComparison.Ordinal),
+            && !QuestionLines.ForResult("Agreement", "Mean of differences = 2.4\n95% limits of agreement = 1 to 2").Contains(PairedDifference, StringComparison.Ordinal),
             "a paired t result, and no other, has the question say which way the paired difference runs");
         Check(QuestionLines.Direction("Mean of differences = 56.111111  (n = 9)") == DirectionAbove
             && QuestionLines.Direction("Mean of differences = -56.111111 (n = 9)") == DirectionBelow
@@ -62,28 +71,55 @@ internal static partial class Program
             && QuestionLines.ForScript("t.test(before, after, paired = TRUE)", "Limits of agreement: -1.4 to 6.2") == ScriptAgreementIncluded
             && QuestionLines.ForScript("plot(m, d, main = \"Bland-Altman plot\")", "") == ScriptAgreementIncluded
             && QuestionLines.ForScript("plot(m, d, main = \"Bland–Altman plot\")", null) == ScriptAgreementIncluded
-            && QuestionLines.ForScript("BlandAltmanLeh::bland.altman.plot(before, after)", "") == ScriptAgreementIncluded,
-            "a script or output that gives limits of agreement or names a Bland–Altman plot has the question say that the analysis included agreement");
+            && QuestionLines.ForScript("plot(m, d, main = 'Mean difference and 90% limits of agreement')", "") == ScriptAgreementIncluded
+            && QuestionLines.ForScript("BlandAltmanLeh::bland.altman.plot(before, after)", "") == ScriptAgreementIncluded
+            && QuestionLines.ForScript("bland.altman.stats(before, after)", "") == ScriptAgreementIncluded
+            && QuestionLines.ForScript("blandr::blandr.statistics(before, after)", "") == ScriptAgreementIncluded,
+            "a script with an agreement calculation or recognised plot call, or numeric limits in its output, gives the agreement note");
         Check(QuestionLines.ForScript("t.test(before, after, paired = TRUE)", "") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript("stats::wilcox.test(before[keep], log(after[keep]),\n  paired = TRUE # signed-rank test\n)", "") == ScriptAgreementNotIncluded
             && QuestionLines.ForScript("t.test(before, after, mu = 0)", "\tPaired t-test\n") == ScriptAgreementNotIncluded,
             "a paired analysis in a script or its output without them has the question say that the analysis did not include agreement");
         Check(QuestionLines.ForScript("t.test(first, second)", "Welch Two Sample t-test") == null
             && QuestionLines.ForScript("# an unpaired comparison\nwilcox.test(first, second)", "") == null
             && QuestionLines.ForScript("", "") == null && QuestionLines.ForScript(null, null) == null,
             "for any other script the question says nothing about agreement");
+        Check(QuestionLines.ForScript("t.test(before, after, paired = FALSE)", "Welch Two Sample t-test") == null
+            && QuestionLines.ForScript("# paired measurements were not used\nt.test(first, second)", "Welch Two Sample t-test") == null
+            && QuestionLines.ForScript("t.test(before, f(paired = TRUE))", "") == null
+            && QuestionLines.ForScript("answer <- 't.test(before, after, paired = TRUE)'", "") == null
+            && QuestionLines.ForScript("agreement <- TRUE\nx <- 1:5", "") == null,
+            "an unpaired test, comment, string or argument to a different function is no evidence of a paired test");
+        Check(QuestionLines.ForScript("x <- c(1, 2)", "Limits of agreement were not computed.") == null
+            && QuestionLines.ForScript("# Bland-Altman analysis left out\nt.test(first, second)", "") == null
+            && QuestionLines.ForScript("print('Bland–Altman plot')", "") == null
+            && QuestionLines.ForScript("plot(x, y, main = 'Bland–Altman plot was not drawn')", "") == null
+            && QuestionLines.ForScript("""x <- r"--(literal "bland.altman.plot(before, after)" example)--" """, "") == null
+            && QuestionLines.ForScript("t.test(before, after, paired = TRUE)", "Limits of agreement were not computed.") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript("x <- 1:5", "<p>99% limits&nbsp;of agreement = -0.2 to 3.5</p>") == ScriptAgreementIncluded,
+            "agreement requires recognised executable code or printed endpoints, even if a paired analysis is established");
         // StatsDirect's own paired t script always holds the agreement code and its comments (found by the Mac session, 4
         // December 2026): the setting line written at its head says what the run asked for.
         string recipe = RRecipes.Recipe("paired-t.R");
+        const string pair = "before <- c(1, 2, 4)\nafter <- c(2, 4, 5)\n";
         Check(recipe.Contains("Limits of agreement =", StringComparison.Ordinal) && recipe.Contains("Bland and Altman", StringComparison.Ordinal)
-            && QuestionLines.ForScript("paired <- TRUE\nagreement <- FALSE\n" + recipe, "") == ScriptAgreementNotIncluded
-            && QuestionLines.ForScript("paired <- TRUE\r\n  agreement = TRUE\r\n" + recipe, "") == ScriptAgreementIncluded
-            && QuestionLines.ForScript("agreement <- FALSE\nt.test(before, after, paired = TRUE)", "95% Limits of agreement = 1 to 2") == ScriptAgreementNotIncluded
-            && QuestionLines.ForScript(recipe, "") == ScriptAgreementIncluded,
-            "in StatsDirect's own paired t script the setting line decides: agreement <- FALSE did not include agreement, TRUE did, and an older script without the setting ran it for a pair");
+            && QuestionLines.ForScript(pair + "agreement <- FALSE\n" + recipe, "") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript(pair + "  agreement = TRUE\r\n" + recipe, "") == ScriptAgreementIncluded
+            && QuestionLines.ForScript(pair + recipe, "") == ScriptAgreementIncluded
+            && QuestionLines.ForScript(pair + "agreement <- NULL\n" + recipe, "") == ScriptAgreementIncluded
+            && QuestionLines.ForScript("before <- c(1, 2, 4)\nafter <- NULL\nagreement <- TRUE\n" + recipe, "") == null
+            && QuestionLines.ForScript(recipe, "") == null,
+            "the StatsDirect recipe's setting decides, and the default for a legacy recipe requires two inputs rather than one column of differences");
+        Check(QuestionLines.ForScript(pair + recipe[..recipe.IndexOf('\n')] + "\nt.test(before, after, paired = TRUE)", "") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript("text <- \"agreement <- TRUE\"\nt.test(before, after, paired = TRUE)", "") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript("agreement <- TRUE\nt.test(before, after, paired = TRUE)", "") == ScriptAgreementNotIncluded
+            && QuestionLines.ForScript("agreement <- FALSE\nt.test(before, after, paired = TRUE)", "95% Limits of agreement = 1 to 2") == ScriptAgreementIncluded,
+            "a copied header or an unused setting in a hand-written script cannot decide whether agreement was included");
         static JsonObject Result(string operation, string text) => new() { ["operation"] = operation, ["text"] = text };
         Check(QuestionLines.ForResults(new JsonArray(Result("", "R output: mean of the differences 2.4"), Result("TPaired", "Mean of differences = 2.4"))) == ReportAgreementNotIncluded + " " + DirectionAbove
             && QuestionLines.ForResults(new JsonArray(Result("", "R output"), Result("", "more R output"), Result("TPaired", "Mean of differences = -2.4\n95% Limits of agreement = 1 to 2"))) == ReportAgreementIncluded + " " + DirectionBelow
             && QuestionLines.ForResults(new JsonArray(Result("", "Limits of agreement: 1, 2"), Result("TPaired", "Mean of differences = 2.4"))) == ReportAgreementIncluded
+            && QuestionLines.ForResults(new JsonArray(Result("", "Limits of agreement were not computed."), Result("TPaired", "Mean of differences = 2.4"))) == ReportAgreementNotIncluded + " " + DirectionAbove
             && QuestionLines.ForResults(new JsonArray(Result("TUnpaired", "Unpaired t test"), Result("TPaired", "95% Limits of agreement = 1 to 2"))) == null
             && QuestionLines.ForResults(new JsonArray(Result("", "R output"))) == null && QuestionLines.ForResults(new JsonArray()) == null,
             "for the worksheet the newest result decides, except that R output which gives no line does not hide the analysis it followed");
@@ -91,7 +127,7 @@ internal static partial class Program
             && QuestionLines.ForSnapshot(new JsonObject { ["kind"] = "report", ["focusedResult"] = new JsonObject { ["operation"] = "TPaired", ["text"] = "Mean of differences = 2.4" } }) == ReportAgreementNotIncluded + " " + DirectionAbove
             && QuestionLines.ForSnapshot(new JsonObject { ["kind"] = "report", ["text"] = "95% Limits of agreement in another result", ["focusedResult"] = new JsonObject { ["operation"] = "TUnpaired", ["text"] = "Unpaired t test" } }) == null
             && QuestionLines.ForSnapshot(new JsonObject { ["kind"] = "report", ["text"] = "A report without a result in focus" }) == null
-            && QuestionLines.ForSnapshot(new JsonObject { ["kind"] = "r", ["script"] = "t.test(before, after, paired = TRUE)", ["output"] = "95% limits of agreement" }) == ScriptAgreementIncluded,
+            && QuestionLines.ForSnapshot(new JsonObject { ["kind"] = "r", ["script"] = "t.test(before, after, paired = TRUE)", ["output"] = "95% limits of agreement = -1.4 to 6.2" }) == ScriptAgreementIncluded,
             "a report's lines come from its result in focus alone, and a script's line from the script and its output");
         Check(QuestionLines.Join() == null && QuestionLines.Join(null, "", " ") == null
             && QuestionLines.Join(ReportAgreementIncluded, null, DataLine) == ReportAgreementIncluded + " " + DataLine
@@ -128,7 +164,7 @@ internal static partial class Program
     /// </summary>
     private static async Task TestQuestionLinesInScriptAndReport(frmMain main, LearningService service, string trace)
     {
-        var withAgreement = service.OpenScript("t.test(before, after, paired = TRUE)\nd <- before - after\n# Bland-Altman plot\nplot((before + after) / 2, d)\n", "Question lines with agreement", false);
+        var withAgreement = service.OpenScript("t.test(before, after, paired = TRUE)\nd <- before - after\nplot((before + after) / 2, d, main = 'Bland–Altman plot')\n", "Question lines with agreement", false);
         var paired = service.OpenScript("t.test(before, after, paired = TRUE)\n", "Question lines paired", false);
         var twoGroups = service.OpenScript("t.test(first, second)\n", "Question lines two groups", false);
         var report = (frmReportWebView)main.CreateReport();
