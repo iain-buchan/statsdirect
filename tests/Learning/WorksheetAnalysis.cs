@@ -2108,6 +2108,18 @@ internal static partial class Program
     private static bool HasAll(string instructions, params string[] rules) =>
         rules.All(rule => OneLine(instructions).Contains(rule, StringComparison.Ordinal));
 
+    private static readonly string[] BayesianIntervalRules =
+    [
+        "Use the interval level the user explicitly requests.",
+        "use the confidence level of the mean difference from a permitted read of that result in this turn or from details the user supplied",
+        "If that result's level is unknown, ask which level to use instead of assuming 95%.",
+        "For a new paired Bayesian analysis with no existing result to match, state and use 95% if the user gives no level.",
+        "the equal-tailed credible interval for the mean has the same limits as the two-sided paired t confidence interval at the same level using the same complete pairs and subtraction order",
+        "Claim a match to the report only when these conditions and its interval level are established from a current permitted read or details the user supplied. Otherwise state the equivalence conditionally.",
+        "Do not infer its level from the agreement limits, a predictive interval, an earlier reply or current analysis settings.",
+        "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits."
+    ];
+
     static void TestPackageInstructions()
     {
         foreach (string name in new[] { "instructions.txt", "report-instructions.txt", "script-instructions.txt" })
@@ -2130,6 +2142,8 @@ internal static partial class Program
             && HasAll(reportRules, AgreementPlotRules),
             "the report instructions have an R alternative draw the agreement plot and print its limits when the report included agreement, and only then");
         string scriptRules = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Tutor", "script-instructions.txt"));
+        Check(HasAll(reportRules, BayesianIntervalRules) && HasAll(scriptRules, BayesianIntervalRules),
+            "Report and Script AI use a supported or requested level for the paired Bayesian interval and qualify any match");
         Check(HasAll(scriptRules,
                 "If the script or its output included agreement (it gives limits of agreement or draws a Bland–Altman plot), R code for an alternative to a paired analysis must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair",
                 "and print those limits. Do not replace the plot or the limits with a sentence.",
@@ -2215,20 +2229,25 @@ internal static partial class Program
         Check(HasPackageRule(prompt),
             "the worksheet prompt has R code install a missing package when it is run and never leaves the install line as a comment");
         const string pairedBayesianInstructions = """
-            For a paired Bayesian alternative, use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma, unless the user names another prior, and state the prior.
             With n >= 2 and sd(d) > 0, the posterior of the mean is Student t with n - 1 degrees of freedom, centred on mean(d) with scale sd(d)/sqrt(n).
-            For a 95% credible interval use mean(d) + qt(c(0.025, 0.975), n - 1) * sd(d)/sqrt(n).
+            Convert the chosen percentage to a proportion level. Set alpha <- 1 - level and tails <- c(alpha/2, 1 - alpha/2). For a credible interval for the mean use mean(d) + qt(tails, n - 1) * sd(d)/sqrt(n).
             The posterior probability that the mean is above zero is pt(mean(d)/(sd(d)/sqrt(n)), n - 1).
-            At the same level, this credible interval has the same limits as the paired t confidence interval.
-            If a posterior predictive interval for a future pair is needed, use mean(d) + qt(c(0.025, 0.975), n - 1) * sd(d) * sqrt(1 + 1/n) at 95%.
-            For another interval level, change the two tail probabilities accordingly.
+            If a posterior predictive interval for a future pair is needed, use mean(d) + qt(tails, n - 1) * sd(d) * sqrt(1 + 1/n) at the chosen level.
             If there are fewer than two complete pairs or the differences are constant, explain that this reference-prior posterior is undefined.
             For a different prior, derive or simulate the posterior under that model and check the calculation before giving R code.
             Use the original order of subtraction when interpreting the direction.
             For a Bayes factor, specify suitable proper priors for the separate hypothesis comparison. The reference prior for estimating the mean does not define it.
             """;
-        Check(HasAll(prompt, OneLine(pairedBayesianInstructions)),
+        Check(HasAll(prompt, OneLine(pairedBayesianInstructions),
+                "use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma")
+            && HasAll(prompt, BayesianIntervalRules),
             "the worksheet prompt gives the agreed reference-prior paired Bayesian calculations and keeps a Bayes factor for comparing hypotheses");
+        Check(HasAll(prompt,
+                "for an alternative to an analysis, including “Show me a Bayesian alternative”, use statsdirect_read_report_results",
+                "StatsDirect asks the user before the first read of a report",
+                "When the user allows the read, answer the original question using the results",
+                "pairedMeanConfidencePercent is the displayed confidence level of that result's mean difference"),
+            "the worksheet prompt applies the report permission flow to alternatives and carries the original question through permission");
         // His words of 4 December 2026: "only show the agreement analysis if that option is selected". The words are the Mac's.
         Check(HasAll(prompt,
                 "If the original analysis included agreement (its results give limits of agreement), the R code must also cover individual differences, in the same script",

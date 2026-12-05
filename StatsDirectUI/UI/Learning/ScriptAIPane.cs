@@ -692,7 +692,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (approved.OfType<frmSpreadsheetGear>().Any()) questionLines = QuestionLines.Join(questionLines, QuestionLines.Data);
             if (report != null)
                 tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetReportResultsTool,
-                    "Read displayed analysis results from the report in front, newest first. Use only for a question about results. Returns text and method names, with no chart images, original run data or other report content. Use nextOffset for another page. StatsDirect asks the user for permission itself before the first read of a report.",
+                    "Read displayed analysis results from the report in front, newest first. Use for a question about results or an alternative to an analysis. Returns text and method names, with no chart images, original run data or other report content. Use nextOffset for another page. StatsDirect asks the user for permission itself before the first read of a report.",
                     new() { ["offset"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0 } }));
             string helpDirectory = Configuration.SDConfiguration.HelpDirectory;
             if (worksheetMode)
