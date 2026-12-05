@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.33]
+##[v5.3.33] 2026-12-05
 
 ### Changed
 - Setup includes the .NET 10.0.15 Desktop security update and the newest WebView2 Runtime installer, and upgrades an older .NET 10 Desktop runtime; the standalone MSI keeps its runtime minimum.
