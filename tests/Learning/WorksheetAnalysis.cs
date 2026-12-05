@@ -2113,9 +2113,11 @@ internal static partial class Program
         "Use the interval level the user explicitly requests.",
         "use the confidence level of the mean difference from a permitted read of that result in this turn or from details the user supplied",
         "If that result's level is unknown, ask which level to use instead of assuming 95%.",
-        "For a new paired Bayesian analysis with no existing result to match, state and use 95% if the user gives no level.",
+        "For a new paired Bayesian analysis with no existing result to match, say in the reply that 95% is used, and use it, if the user gives no level.",
         "the equal-tailed credible interval for the mean has the same limits as the two-sided paired t confidence interval at the same level using the same complete pairs and subtraction order",
         "Otherwise state the equivalence conditionally.",
+        // The Mac's live walkthrough: the reply's own arithmetic gave a 91% interval as a 90% one, and a wrong posterior probability.
+        "State the level of each interval. Quote figures only from a current permitted read, shared output or details the user supplied. Do not work out new figures yourself, such as an interval at a level the report does not show or a posterior probability; say that the R code prints them.",
         "Do not infer its level from the agreement limits, a predictive interval, an earlier reply or current analysis settings.",
         "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits."
     ];
@@ -2264,6 +2266,8 @@ internal static partial class Program
                 "use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma")
             && HasAll(prompt, BayesianIntervalRules) && HasAll(prompt, ReportMatchRule),
             "the worksheet prompt gives the agreed reference-prior paired Bayesian calculations and keeps a Bayes factor for comparing hypotheses");
+        Check(HasAll(prompt, "print those limits, and give a posterior predictive interval for a future pair. For a paired Bayesian alternative, the script must print four results: the credible interval for the mean, the posterior probability that the mean is above zero, the ordinary limits of agreement and the posterior predictive interval for a future pair. Do not replace the plot or the limits with a sentence."),
+            "with agreement, the worksheet prompt names the four results a paired Bayesian script must print");
         Check(HasAll(prompt,
                 "for an alternative to an analysis, including “Show me a Bayesian alternative”, use statsdirect_read_report_results",
                 "StatsDirect asks the user before the first read of a report",
@@ -2274,7 +2278,8 @@ internal static partial class Program
         Check(HasAll(prompt,
                 "If the original analysis included agreement (its results give limits of agreement), the R code must also cover individual differences, in the same script",
                 "draw the Bland–Altman plot of each within-pair difference against the mean of its pair",
-                "print those limits, and give a posterior predictive interval for a future pair. Do not replace the plot or the limits with a sentence.",
+                "print those limits, and give a posterior predictive interval for a future pair.",
+                "Do not replace the plot or the limits with a sentence.",
                 "If the original analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them.",
                 "If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.")
             && HasAll(prompt, AgreementPlotRules),
