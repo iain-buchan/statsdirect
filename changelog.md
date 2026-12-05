@@ -2,6 +2,14 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.32]
+
+### Fixed
+- When you ask AI Assist for a Bayesian alternative to a paired t test, its reply is now guided to quote only figures from results it was allowed to read, shared output or details you gave, and to leave new figures to its R code. Before, the reply could give an interval or a probability that differed from what the R code printed.
+- For a new Bayesian analysis with no earlier result to match, AI Assist is now guided to say in its reply that it uses 95%.
+- When your analysis included agreement, the Bayesian R code from AI Assist in the worksheet is now guided to print the interval for a future pair, which it could leave out, with the credible interval, the probability that the mean is above zero and the limits of agreement.
+- In a report and in the R window, AI Assist is now guided to say that the credible interval matches the paired t interval only when there are at least two pairs whose differences vary. In the R window, it compares with the original result in your shared output or script, and takes a t.test call without conf.level to use R's default 95% level.
+
 ##[v5.3.31] 2026-12-05
 
 ### Fixed
