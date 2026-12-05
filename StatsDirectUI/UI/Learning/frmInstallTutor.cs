@@ -34,7 +34,7 @@ internal sealed class frmInstallTutor : Form
         StartPosition = FormStartPosition.CenterParent; FormBorderStyle = FormBorderStyle.FixedDialog;
         MinimizeBox = MaximizeBox = false; ClientSize = new Size(530, 245);
         var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
-        layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(490, 0), Text = "Setting up ChatGPT for first use. This downloads about 123 MB from OpenAI's official GitHub release and installs it for your Windows account. Your work stays open. Sign-in follows setup." });
+        layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(490, 0), Text = "Setting up ChatGPT for first use. This downloads about 160 MB from OpenAI's official GitHub release and installs it for your Windows account. Your work stays open. Sign-in follows setup." });
         layout.Controls.Add(status); layout.Controls.Add(progress);
         var buttons = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 14, 0, 0) };
         buttons.Controls.AddRange([retry, cancel]); layout.Controls.Add(buttons); Controls.Add(layout);
