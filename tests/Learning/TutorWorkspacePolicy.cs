@@ -142,6 +142,14 @@ internal static partial class Program
                 overrides.Contains("forced_login_method=\"chatgpt\""), description);
         Check(!launch.S("config").Contains("forced_chatgpt_workspace_id", StringComparison.Ordinal),
             "the workspace override is passed on the command line and stays out of the generated tutor config");
+        string config = launch.S("config").Replace("\r\n", "\n");
+        // The model catalogue turns Codex's own sub-agent tools on for the default models whatever [features] says; only [agents] turns them off.
+        Check(config.Contains("\n[agents]\nenabled = false\n", StringComparison.Ordinal),
+            "the tutor config switches off Codex's own sub-agent tools, which the model catalogue would otherwise offer");
+        // Codex's thread goals let the model set an objective that the runtime then goes on pursuing by itself.
+        int features = config.IndexOf("\n[features]\n", StringComparison.Ordinal), after = features < 0 ? -1 : config.IndexOf("\n[", features + 1, StringComparison.Ordinal);
+        Check(features >= 0 && config[features..(after < 0 ? config.Length : after + 1)].Contains("\ngoals = false\n", StringComparison.Ordinal),
+            "the tutor config switches off Codex's thread goals, which would go on pursuing an objective by themselves");
     }
 
     static JsonNode[] WorkspaceProbe(string path)

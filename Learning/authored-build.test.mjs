@@ -61,7 +61,9 @@ before(async () => {
   // Flatten these existing, pinned dependencies into the disposable repository;
   // no junction points back to the developer checkout and no network is used.
   for (const name of ['esbuild', 'dompurify', 'highlight.js', 'katex', 'marked']) await fs.cp(path.join(originalLearning, 'node_modules', name), path.join(learning, 'node_modules', name), { recursive: true, dereference: true });
-  await fs.cp(path.join(originalLearning, 'node_modules/.pnpm/@esbuild+win32-x64@0.25.10/node_modules/@esbuild/win32-x64'), path.join(learning, 'node_modules/@esbuild/win32-x64'), { recursive: true, dereference: true });
+  // esbuild's Windows executable sits in pnpm's store under esbuild's own version.
+  const esbuildVersion = JSON.parse(await fs.readFile(path.join(originalLearning, 'node_modules/esbuild/package.json'), 'utf8')).version;
+  await fs.cp(path.join(originalLearning, 'node_modules/.pnpm/@esbuild+win32-x64@' + esbuildVersion + '/node_modules/@esbuild/win32-x64'), path.join(learning, 'node_modules/@esbuild/win32-x64'), { recursive: true, dereference: true });
   await fs.cp(path.join(originalRepo, 'StatsDirectUI/Assets/Learn'), path.join(root, 'StatsDirectUI/Assets/Learn'), { recursive: true, dereference: true });
   await fs.cp(path.join(originalRepo, 'StatsDirectUI/Assets/Brand'), path.join(root, 'StatsDirectUI/Assets/Brand'), { recursive: true, dereference: true });
   initialOutputs = authoredOutputs.map(file => Buffer.from('prior verified isolated asset: ' + file + '\n'));

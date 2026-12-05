@@ -16,7 +16,7 @@
          -test-operations 2.4 s off, 1.4 s on); a few calculation-heavy analyses take slightly longer the first time they run, and the longest calculations
          change by a few per cent either way (hot loops are re-optimised while they run). Results are the same either way. Measure before changing it. -->
     <RunPostBuildEvent>OnBuildSuccess</RunPostBuildEvent>
-    <Version>5.3.32</Version>
+    <Version>5.3.33</Version>
     <AssemblyTitle>StatsDirect</AssemblyTitle>
     <AssemblyDescription>StatsDirect statistical analysis workbench</AssemblyDescription>
     <Company>StatsDirect Limited</Company>
@@ -66,15 +66,15 @@
     </PackageReference>
     <PackageReference Include="Antlr4.Runtime" Version="4.6.6" />
     <PackageReference Include="ExcelDataReader" Version="3.9.0" />
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
-    <PackageReference Include="Microsoft.CodeAnalysis.VisualBasic" Version="5.9.0" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.VisualBasic" Version="5.12.0" />
     <PackageReference Include="OpenMcdf" Version="3.4.0" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="PresentationFramework" Version="4.6.0" />
     <PackageReference Include="RtfPipe" Version="2.0.7677.4303" />
-    <PackageReference Include="SpreadsheetGear" Version="9.3.85" />
-    <PackageReference Include="SpreadsheetGear.Windows" Version="9.3.85" />
+    <PackageReference Include="SpreadsheetGear" Version="9.3.91" />
+    <PackageReference Include="SpreadsheetGear.Windows" Version="9.3.91" />
   </ItemGroup>
   <ItemGroup>
     <!-- The mapping workbook is a note for whoever maintains the help and does not belong on users' machines. Nor do the build records that
