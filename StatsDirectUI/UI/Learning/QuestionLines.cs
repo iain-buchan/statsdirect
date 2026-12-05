@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -50,6 +51,11 @@ internal static class QuestionLines
         + Gap + @"(?:\bto\b|,(?=\s)|;|[–—])" + Gap + Endpoint
         + @"[ \t]*(?:[\])][ \t]*)?(?:(?:\.|\(no plot: the differences do not vary\))[ \t]*)?(?:</[^>]*>[ \t]*)*\r?$",
         AnyCase | RegexOptions.Multiline);
+    private const string Space = @"[\t\p{Zs}]";
+    // Native paired t output labels the mean's interval separately from the limits of agreement.
+    private static readonly Regex PairedMeanInterval = new("^" + Space + @"*(?<percent>[0-9]+(?:[.,][0-9]+)?)"
+        + Space + "*%" + Space + "*CI" + Space + "*=" + Space + "*" + Endpoint
+        + Space + "+to" + Space + "+" + Endpoint + Space + @"*\r?$", AnyCase | RegexOptions.Multiline);
     private static readonly Regex PairedOutput = new(
         @"^[ \t]*Paired[ \t]+(?:t[- ]test(?:[ \t]+\([^\r\n]*\))?|Wilcoxon signed rank test(?: with continuity correction)?)[ \t]*\r?$",
         AnyCase | RegexOptions.Multiline);
@@ -158,6 +164,15 @@ internal static class QuestionLines
     {
         string agreement = Limits.IsMatch(text ?? "") ? ReportIncluded : operation == PairedT ? ReportNotIncluded : null;
         return agreement == null ? null : Join(agreement, operation == PairedT ? Direction(text) : null);
+    }
+
+    internal static decimal? PairedMeanConfidencePercent(JsonObject result)
+    {
+        if (result.S("operation") != PairedT || result.B("truncated")) return null;
+        var intervals = PairedMeanInterval.Matches(result.S("text"));
+        if (intervals.Count != 1) return null;
+        return decimal.TryParse(intervals[0].Groups["percent"].Value.Replace(',', '.'), NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture, out decimal percent) && percent is > 0 and < 100 ? percent : null;
     }
 
     /// <summary>
