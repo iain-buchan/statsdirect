@@ -46,8 +46,13 @@ const conversation=await build({
   outfile:local('../StatsDirectUI/Assets/Tutor/conversation.js'),write:false,metafile:true,absWorkingDir:learningRoot,
   plugins:[{name:'windows-conversation',setup(b){
     // Preserve the Windows transcript's explicit line breaks while sharing the
-    // sanitized Markdown, equations and code renderer with Learning.
-    b.onLoad({filter:/[\\/]rich-text\.mjs$/},async({path})=>({contents:(await readInput(path)).toString('utf8').replace('mangle:false','breaks:true,mangle:false'),loader:'js'}));
+    // sanitized Markdown, equations and code renderer with Learning. The build
+    // stops if the shared file no longer has the one place this patch expects.
+    b.onLoad({filter:/[\\/]rich-text\.mjs$/},async({path})=>{
+      const source=(await readInput(path)).toString('utf8'),anchor='marked.use({renderer,';
+      if(source.split(anchor).length!==2)throw Error('rich-text.mjs must contain "'+anchor+'" exactly once for the transcript\'s line breaks.');
+      return {contents:source.replace(anchor,'marked.use({breaks:true,renderer,'),loader:'js'};
+    });
     captureRemainingInputs(b);
   }}]
 });

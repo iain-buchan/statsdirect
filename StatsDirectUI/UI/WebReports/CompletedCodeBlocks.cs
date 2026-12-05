@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace StatsDirect.UI.WebReports;
@@ -66,14 +68,61 @@ internal static class CompletedCodeBlocks
     }
 
     /// <summary>
-    /// Which block a click means: the index among the R blocks (or among all blocks) of the block at the page's position when
-    /// its shown text is the text the page sent, otherwise of the first block with that text, otherwise -1.
+    /// Which block a click means (learning-v1.1.13, HOST-CONTRACT.md, Code blocks): an index among the R blocks when
+    /// <paramref name="rOnly"/>, else among all blocks, or -1 for none, when the program says so and uses no other block.
+    /// Open in R and Run (rOnly): the R block at the page's position, only when it shows the text the page sent and the R blocks
+    /// before it show the code the page sent in <paramref name="before"/>, so that the code opened, and the code a script takes
+    /// from that reply, is the code the page showed.  A page that sends no <paramref name="before"/> is matched by position and
+    /// text alone.  The text is never looked for elsewhere: an earlier block with the same text would open a script without the
+    /// code between them.  Copy (not rOnly): by text alone, the first block with that text, when every block with that text
+    /// holds the same code of its own.
     /// </summary>
-    internal static int Find(IReadOnlyList<Block> blocks, int position, string shown, bool rOnly = true)
+    internal static int Find(IReadOnlyList<Block> blocks, int position, string shown, bool rOnly = true, IReadOnlyList<string> before = null)
     {
         var list = rOnly ? blocks.Where(b => b.R).ToList() : blocks.ToList();
-        if (position >= 0 && position < list.Count && list[position].Shown == shown) return position;
-        return list.FindIndex(b => b.Shown == shown);
+        if (!rOnly)
+        {
+            int first = list.FindIndex(b => b.Shown == shown);
+            return first >= 0 && list.All(b => b.Shown != shown || b.Text == list[first].Text) ? first : -1;
+        }
+        if (position < 0 || position >= list.Count || list[position].Shown != shown) return -1;
+        if (before == null) return position;
+        if (before.Count != position) return -1;
+        for (int i = 0; i < position; i++) if (list[i].Shown != before[i]) return -1;
+        return position;
+    }
+
+    /// <summary>
+    /// The page's <c>before</c> field: null when it is absent (an older page, matched by position and text alone); otherwise its
+    /// strings, with <paramref name="valid"/> false when it is not a list of strings, which matches no block.
+    /// </summary>
+    internal static IReadOnlyList<string> Before(JsonElement message, out bool valid)
+    {
+        valid = true;
+        if (!message.TryGetProperty("before", out var sent)) return null;
+        if (sent.ValueKind != JsonValueKind.Array) { valid = false; return null; }
+        var codes = new List<string>();
+        foreach (var code in sent.EnumerateArray())
+        {
+            if (code.ValueKind != JsonValueKind.String) { valid = false; return null; }
+            codes.Add(code.GetString());
+        }
+        return codes;
+    }
+
+    /// <summary>The same for a message read as a <see cref="JsonObject"/>: the Learning page's openRCode.</summary>
+    internal static IReadOnlyList<string> Before(JsonObject message, out bool valid)
+    {
+        valid = true;
+        if (message == null || !message.TryGetPropertyValue("before", out var sent)) return null;
+        if (sent is not JsonArray array) { valid = false; return null; }
+        var codes = new List<string>();
+        foreach (var code in array)
+        {
+            if (code is not JsonValue value || !value.TryGetValue<string>(out var text)) { valid = false; return null; }
+            codes.Add(text);
+        }
+        return codes;
     }
 
     // Removes up to `limit` block-quote markers (spaces, ">", one optional space or tab) from the start of a line.

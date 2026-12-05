@@ -40,14 +40,19 @@ import {richText} from './Shared/Learning/rich-text.mjs';
   let followedTop = null;
   function bind(element) {
     element.querySelectorAll('a').forEach(a=>{if(!/^https?:\/\//i.test(a.getAttribute('href')??''))a.removeAttribute('href');else {a.target='_blank';a.rel='noopener noreferrer';}});
+    const shownCode = button => button.closest('.code-block').querySelector('code').textContent;
     element.querySelectorAll('button[data-code]').forEach(button => button.onclick = () => {
-      const code = button.closest('.code-block').querySelector('code').textContent;
+      const code = shownCode(button);
       // Copy is confirmed by the program: the button says "Copied" only when the program answers that it has copied the block.
       const request = ++requests;
       if (button.dataset.code === 'copy') copying = { request, button };
+      // Open in R and Run also send the code this page shows in each of the message's R blocks before the clicked one, so that
+      // the program uses its own block only where its reading of the reply has that same R code up to the block
+      // (learning-v1.1.13, HOST-CONTRACT.md, Code blocks).
+      const rButtons = [...element.querySelectorAll('button[data-code=open], button[data-code=run]')], blockIndex = rButtons.indexOf(button);
       post({ action: 'code', what: button.dataset.code, code, context, request,
-        messageIndex: [...container.children].indexOf(element),
-        blockIndex: [...element.querySelectorAll('button[data-code=open], button[data-code=run]')].indexOf(button) });
+        messageIndex: [...container.children].indexOf(element), blockIndex,
+        before: rButtons.slice(0, Math.max(blockIndex, 0)).map(shownCode) });
     });
     element.querySelectorAll('a').forEach(a => { if (!/^https?:\/\//i.test(a.getAttribute('href') || '')) a.removeAttribute('href'); });
   }
