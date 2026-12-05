@@ -2,6 +2,15 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.33]
+
+### Changed
+- Setup includes the .NET 10.0.15 Desktop security update and the newest WebView2 Runtime installer, and upgrades an older .NET 10 Desktop runtime; the standalone MSI keeps its runtime minimum.
+- StatsDirect is built with the newest releases of the WebView2 SDK (1.0.4370.26), SpreadsheetGear (9.3.91) and Microsoft's .NET compilers (5.12.0).
+- The report editor, Learning and AI transcript bundles use DOMPurify 3.5.1. Learning uses KaTeX 0.19.1, and the report editor uses docx 9.16.2 for Word export and emf-converter 4.29.1.
+- Setting up ChatGPT now installs OpenAI's Codex app-server 0.174.0, in place of 0.157.1. The download is about 160 MB, and StatsDirect sets it up again the first time you use ChatGPT after this update.
+- StatsDirect now turns off the ChatGPT component's own sub-agent tools and thread goals, which it never used. Before, the component offered them to the model, which could spend turns on them.
+
 ##[v5.3.32] 2026-12-05
 
 ### Fixed
