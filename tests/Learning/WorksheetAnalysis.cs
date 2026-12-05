@@ -2266,7 +2266,9 @@ internal static partial class Program
                 "use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma")
             && HasAll(prompt, BayesianIntervalRules) && HasAll(prompt, ReportMatchRule),
             "the worksheet prompt gives the agreed reference-prior paired Bayesian calculations and keeps a Bayes factor for comparing hypotheses");
-        Check(HasAll(prompt, "print those limits, and give a posterior predictive interval for a future pair. For a paired Bayesian alternative, the script must print four results: the credible interval for the mean, the posterior probability that the mean is above zero, the ordinary limits of agreement and the posterior predictive interval for a future pair. Do not replace the plot or the limits with a sentence."),
+        // The Mac's sentence (7), word for word: it refers to the agreement passage's script, so it cannot reach an analysis without agreement.
+        Check(HasAll(prompt, "print those limits, and give a posterior predictive interval for a future pair. The script must print four results: the credible interval for the mean, the posterior probability that the mean is above zero, the ordinary limits of agreement, and the posterior predictive interval for a future pair. Do not replace the plot or the limits with a sentence.")
+            && !prompt.Contains("For a paired Bayesian alternative, the script must print", StringComparison.Ordinal),
             "with agreement, the worksheet prompt names the four results a paired Bayesian script must print");
         Check(HasAll(prompt,
                 "for an alternative to an analysis, including “Show me a Bayesian alternative”, use statsdirect_read_report_results",
