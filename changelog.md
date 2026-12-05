@@ -2,6 +2,12 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.30]
+
+### Fixed
+- When AI Assist gives R code that draws the Bland–Altman plot for the agreement analysis, it is now guided to set the vertical axis so that every difference, the mean difference and both limits of agreement show. Before, base R took the axis from the differences alone, so the lines for the limits of agreement could fall outside the plot.
+- In the R code that StatsDirect gives for a paired t test, a comment no longer calls the limits of agreement 95% limits; they follow the confidence level you chose, as the printed limits already did.
+
 ##[v5.3.29] 2026-12-04
 
 ### Changed
