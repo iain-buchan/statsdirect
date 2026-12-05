@@ -2,7 +2,15 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.30]
+##[v5.3.31]
+
+### Fixed
+- When you ask AI Assist for a Bayesian alternative to a paired t test, it is now guided to use the confidence level of that analysis's interval for the mean difference, or a level you give, and to ask which level to use when it cannot tell. StatsDirect now passes that level on with the paired t results that AI Assist is allowed to read. Before, AI Assist could give a 95% credible interval and say that it matched the report's interval when your analysis used another level, such as 99%. A level you ask for is used as you ask, and the limits of agreement then stay at the level of your analysis unless you ask to change them. A new Bayesian analysis with no earlier result to match uses 95%, and AI Assist says so.
+
+### Changed
+- When you ask AI Assist in the worksheet for an alternative to an analysis, such as a Bayesian alternative, it is now guided to read the report in front first, as it already was for a question about the results. If you have not yet allowed it to read that report in the conversation, StatsDirect asks you first.
+
+##[v5.3.30] 2026-12-05
 
 ### Fixed
 - When AI Assist gives R code that draws the Bland–Altman plot for the agreement analysis, it is now guided to set the vertical axis so that every difference, the mean difference and both limits of agreement show. Before, base R took the axis from the differences alone, so the lines for the limits of agreement could fall outside the plot.
