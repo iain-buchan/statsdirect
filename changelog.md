@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.32]
+##[v5.3.32] 2026-12-05
 
 ### Fixed
 - When you ask AI Assist for a Bayesian alternative to a paired t test, its reply is now guided to quote only figures from results it was allowed to read, shared output or details you gave, and to leave new figures to its R code. Before, the reply could give an interval or a probability that differed from what the R code printed.
