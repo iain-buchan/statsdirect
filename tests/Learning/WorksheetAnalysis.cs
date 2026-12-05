@@ -2115,9 +2115,24 @@ internal static partial class Program
         "If that result's level is unknown, ask which level to use instead of assuming 95%.",
         "For a new paired Bayesian analysis with no existing result to match, state and use 95% if the user gives no level.",
         "the equal-tailed credible interval for the mean has the same limits as the two-sided paired t confidence interval at the same level using the same complete pairs and subtraction order",
-        "Claim a match to the report only when these conditions and its interval level are established from a current permitted read or details the user supplied. Otherwise state the equivalence conditionally.",
+        "Otherwise state the equivalence conditionally.",
         "Do not infer its level from the agreement limits, a predictive interval, an earlier reply or current analysis settings.",
         "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits."
+    ];
+
+    // The worksheet and Report AI claim a match with a report they read. Script AI works from a script and its output, so it
+    // claims a match with the original result.
+    private const string ReportMatchRule =
+        "Claim a match to the report only when these conditions and its interval level are established from a current permitted read or details the user supplied. Otherwise state the equivalence conditionally.";
+    private const string ScriptMatchRule =
+        "Claim a match to the original result only when these conditions and its interval level are established from its shared output or script, a current permitted read or details the user supplied. Otherwise state the equivalence conditionally.";
+
+    // Report and Script AI state the equivalence only where the reference-prior posterior exists, as the worksheet does: with
+    // constant differences StatsDirect prints a point interval such as "95% CI = 5 to 5".
+    private static readonly string[] DefinedPosteriorRules =
+    [
+        "With n >= 2 and sd(d) > 0, under the stated normal model for paired differences with the reference prior p(mu, sigma) proportional to 1/sigma, the equal-tailed credible interval for the mean has the same limits",
+        "If there are fewer than two complete pairs or the differences are constant, explain that this reference-prior posterior is undefined."
     ];
 
     static void TestPackageInstructions()
@@ -2144,6 +2159,13 @@ internal static partial class Program
         string scriptRules = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Tutor", "script-instructions.txt"));
         Check(HasAll(reportRules, BayesianIntervalRules) && HasAll(scriptRules, BayesianIntervalRules),
             "Report and Script AI use a supported or requested level for the paired Bayesian interval and qualify any match");
+        Check(HasAll(reportRules, ReportMatchRule) && HasAll(scriptRules, ScriptMatchRule)
+            && !OneLine(scriptRules).Contains("Claim a match to the report", StringComparison.Ordinal),
+            "Report AI claims a match only with a report it read, and Script AI only with the original result in its shared output or script, a read or the user's details");
+        Check(HasAll(reportRules, DefinedPosteriorRules) && HasAll(scriptRules, DefinedPosteriorRules),
+            "Report and Script AI state the paired Bayesian equivalence only for two or more pairs whose differences vary, and call the posterior undefined otherwise");
+        Check(HasAll(scriptRules, "A t.test call without conf.level uses R's default level of 0.95."),
+            "Script AI takes a t.test call without conf.level as R's default 95% level");
         Check(HasAll(scriptRules,
                 "If the script or its output included agreement (it gives limits of agreement or draws a Bland–Altman plot), R code for an alternative to a paired analysis must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair",
                 "and print those limits. Do not replace the plot or the limits with a sentence.",
@@ -2240,7 +2262,7 @@ internal static partial class Program
             """;
         Check(HasAll(prompt, OneLine(pairedBayesianInstructions),
                 "use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma")
-            && HasAll(prompt, BayesianIntervalRules),
+            && HasAll(prompt, BayesianIntervalRules) && HasAll(prompt, ReportMatchRule),
             "the worksheet prompt gives the agreed reference-prior paired Bayesian calculations and keeps a Bayes factor for comparing hypotheses");
         Check(HasAll(prompt,
                 "for an alternative to an analysis, including “Show me a Bayesian alternative”, use statsdirect_read_report_results",

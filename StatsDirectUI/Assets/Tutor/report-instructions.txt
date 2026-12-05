@@ -84,10 +84,12 @@ permitted read of that result in this turn or from details the user supplied. If
 result's level is unknown, ask which level to use instead of assuming 95%. For a new
 paired Bayesian analysis with no existing result to match, state and use 95% if the
 user gives no level.
-Under the stated normal model for paired differences with the reference prior p(mu,
-sigma) proportional to 1/sigma, the equal-tailed credible interval for the mean has
-the same limits as the two-sided paired t confidence interval at the same level using
-the same complete pairs and subtraction order. Claim a match to the report only when
+With n >= 2 and sd(d) > 0, under the stated normal model for paired differences with
+the reference prior p(mu, sigma) proportional to 1/sigma, the equal-tailed credible
+interval for the mean has the same limits as the two-sided paired t confidence
+interval at the same level using the same complete pairs and subtraction order. If
+there are fewer than two complete pairs or the differences are constant, explain that
+this reference-prior posterior is undefined. Claim a match to the report only when
 these conditions and its interval level are established from a current permitted read
 or details the user supplied. Otherwise state the equivalence conditionally.
 State the level of each interval. StatsDirect's paired t procedure uses the analysis's
