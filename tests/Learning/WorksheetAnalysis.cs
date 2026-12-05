@@ -2094,6 +2094,8 @@ internal static partial class Program
         "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and confidence is a proportion.",
         "If you cannot determine the confidence level, ask for it.",
         "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
+        "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement.",
+        "In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.",
     ];
 
     private static string OneLine(string text) => System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ");
