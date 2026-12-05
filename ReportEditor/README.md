@@ -30,7 +30,7 @@ All imported components are new, unsaved documents. Save the report as HTML, scr
 
 ## Shared Mac component
 
-Dependency update, 5 December 2026: the recorded source snapshot uses docx **9.16.2**, DOMPurify **3.5.1**, emf-converter **4.29.1** and esbuild **0.28.2**, installed with pnpm **11.29.0**; marked stays at 4.3.0. The Windows editor, import and export bundles and the third-party notice are rebuilt from them. docx no longer uses jszip and its dependencies, so the notice is shorter. The Mac's Report takes the same versions (Mac commit 6d155afa).
+Dependency updates, 5 December 2026: the recorded source snapshot uses docx **9.16.2**, DOMPurify **3.5.1**, emf-converter **5.0.8**, marked **18.4.0** and esbuild **0.28.2**, installed with pnpm **12.26.0**. The first update kept each package within its major (Mac commit 6d155afa, Windows 5.3.33); docx no longer uses jszip and its dependencies, so the notice is shorter. The second takes the two new majors, emf-converter 5 and marked 18 (Mac commit aac87062, Windows 5.3.34). `import.mjs` now calls `marked.parse(source)`, because marked 8 removed the `mangle` and `headerIds` options and made their old values the defaults. Only the import bundle holds marked and emf-converter, so the editor and export bundles are unchanged. The Windows bundles and the third-party notice are rebuilt from the snapshot. pnpm 12 writes the lock file as two YAML documents, its own lock first and then the project's.
 
 Source baseline: **iain-buchan/statsdirect-mac**, commit **4e9f9d10a7dbf795c28fc3dc3e5924476a3bc1d6**, “Report editor: a saved SVG chart as other programs read it; a marker click selects its chart”. Five chart-alignment modules were then ported from the Mac chat's 12 October 2026 changes, now committed as **71fd32193a00e88d96616a0ea538c0fd042c038e**. See `chart-alignment-port.md`; the current sources and bundles are not a pristine copy of the earlier baseline.
 
@@ -55,11 +55,11 @@ and distinct uncached SVGs through both paths.
 Rebuild the Windows editor bundle after changing its pinned source or adapter:
 
 ```powershell
-npm exec --yes --package=pnpm@11.29.0 -- pnpm --dir ReportEditor/upstream/Report install --frozen-lockfile --ignore-scripts
+npm exec --yes --package=pnpm@12.26.0 -- pnpm --dir ReportEditor/upstream/Report install --frozen-lockfile --ignore-scripts
 node ReportEditor/build.mjs
 ```
 
-`build.mjs` refuses to bundle unless every package named in `package.json` is installed at the version stated there. esbuild bundles whatever is in `node_modules`, and an install that fails or is skipped leaves the older packages in place: the 5.3.9 bundles carried DOMPurify 3.4.16 that way while the manifest, the lock file and the notice said 3.4.17. The manifest names its package manager (`pnpm@11.29.0`); an install that stops with "Failed to switch pnpm" has installed nothing. `tests/Definitions` checks that every shipped bundle with DOMPurify in it holds the version that its manifest, lock file and third-party notice state.
+`build.mjs` refuses to bundle unless every package named in `package.json` is installed at the version stated there. esbuild bundles whatever is in `node_modules`, and an install that fails or is skipped leaves the older packages in place: the 5.3.9 bundles carried DOMPurify 3.4.16 that way while the manifest, the lock file and the notice said 3.4.17. The manifest names its package manager (`pnpm@12.26.0`); an install that stops with "Failed to switch pnpm" has installed nothing. `tests/Definitions` checks that every shipped bundle with DOMPurify in it holds the version that its manifest, lock file and third-party notice state.
 
 The editor, export and import bundles are rebuilt from the recorded shared source and adapters above. The shared sanitizers permit the twelve border longhands that Chromium produces from CSS shorthand, so explicit borders survive copying and reopening, and the shared Office clipboard uses point units for its styles. The Windows adapter keeps 96-dpi image attributes: this preserves chart sizes at high display scaling. Do not transfer the Windows image-attribute adjustment to Mac without testing its clipboard path. Editable HTML metadata is taken from the styled export snapshot so styles also survive reopening. Normal .NET builds require no JavaScript package installation. Update sources, bundles, styles, fixtures and notices together when changing the upstream pin; retain its export and sanitization tests.
 
