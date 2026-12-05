@@ -2,9 +2,9 @@ param([string]$Destination = (Join-Path $PSScriptRoot '..\DownloadedBinaries\Tut
 # Optional developer/test fixture. Application builds no longer bundle this tree;
 # production first-use setup is implemented in TutorRuntimeInstallation.cs.
 $ErrorActionPreference = 'Stop'
-$runtimeVersion = '0.157.1'
+$runtimeVersion = '0.174.0'
 $runtimeArchive = 'codex-app-server-package-x86_64-pc-windows-msvc.tar.gz'
-$runtimeHash = '7ca926f4fc443c0ead83109314e9a97bf43d2da276be147f1919a4b5e62dfa8b'
+$runtimeHash = 'e0638acf2a8563038b63e2a220f33c7bd31264cb75ea12059656285c21e3dd2c'
 $runtimeUrl = "https://github.com/openai/codex/releases/download/rust-v$runtimeVersion/$runtimeArchive"
 $runtimeCache = Join-Path $PSScriptRoot '..\DownloadedBinaries\TutorCache'
 New-Item -ItemType Directory -Force -Path $runtimeCache, $Destination | Out-Null

@@ -10,7 +10,7 @@
   <ItemGroup>
     <Compile Include="../PageMenuChecks.cs" Link="PageMenuChecks.cs" />
     <Reference Include="StatsDirect"><HintPath>$(StatsDirectBin)/StatsDirect.dll</HintPath></Reference>
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <Content Include="$(StatsDirectBin)/**" Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../RScript/examples/TPaired.R" Link="Fixtures/TPaired.R" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
