@@ -19803,7 +19803,10 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       return `<div class="code-block"><div class="code-actions"><span>${isR ? "R" : "Code"}</span><button type="button" data-code="copy">Copy</button>${isR ? '<button type="button" data-code="r">Open in R</button>' : ""}</div><pre><code>${isR ? core_default.highlight(code, { language: "r" }).value : esc(code)}</code></pre></div>`;
     }
   };
-  O.use({ breaks: true, renderer, hooks: { preprocess: expandLeadingTabs }, extensions: [
+  var escapeRawText = (token) => {
+    if (token.type === "text" && token.escaped) token.escaped = false;
+  };
+  O.use({ breaks: true, renderer, walkTokens: escapeRawText, hooks: { preprocess: expandLeadingTabs }, extensions: [
     { name: "mathBlock", level: "block", start: (src) => src.search(/\\\[|\$\$/), tokenizer(src) {
       const m = /^(?:\\\[([\s\S]+?)\\\]|\$\$([\s\S]+?)\$\$)(?:\n|$)/.exec(src);
       if (m) return { type: "mathBlock", raw: m[0], text: m[1] ?? m[2] };
@@ -19826,15 +19829,16 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       } catch (error) {
       }
     };
+    const shownCode = (button) => button.closest(".code-block")?.querySelector("pre>code")?.textContent;
+    const codeAction = (kind) => `.code-block>.code-actions>button[data-code${kind ? `="${kind}"` : ""}]`;
+    const codeButtons = (element, selector) => [...element.querySelectorAll(selector)].filter((button) => typeof shownCode(button) === "string");
     function render3(text3, foldRCode) {
       const body = document.createElement("div");
       body.className = "body";
-      body.innerHTML = richText(text3).replaceAll('data-code="r"', 'data-code="open"');
-      if (runInCurrentR) {
-        for (const button of body.querySelectorAll('button[data-code="open"]')) {
-          button.textContent = "Run in this R session";
-          button.dataset.code = "run";
-        }
+      body.innerHTML = richText(text3);
+      for (const button of codeButtons(body, codeAction("r"))) {
+        button.dataset.code = runInCurrentR ? "run" : "open";
+        if (runInCurrentR) button.textContent = "Run in this R session";
       }
       if (foldRCode) {
         for (const block2 of body.querySelectorAll(".code-block")) {
@@ -19862,12 +19866,12 @@ Please report this to https://github.com/markedjs/marked.`, e) {
           a.rel = "noopener noreferrer";
         }
       });
-      const shownCode = (button) => button.closest(".code-block").querySelector("code").textContent;
-      element.querySelectorAll("button[data-code]").forEach((button) => button.onclick = () => {
+      codeButtons(element, codeAction()).forEach((button) => button.onclick = () => {
         const code = shownCode(button);
+        if (typeof code !== "string") return;
         const request = ++requests;
         if (button.dataset.code === "copy") copying = { request, button };
-        const rButtons = [...element.querySelectorAll("button[data-code=open], button[data-code=run]")], blockIndex = rButtons.indexOf(button);
+        const rButtons = codeButtons(element, `${codeAction("open")}, ${codeAction("run")}`), blockIndex = rButtons.indexOf(button);
         post({
           action: "code",
           what: button.dataset.code,

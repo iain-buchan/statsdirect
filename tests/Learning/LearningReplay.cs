@@ -70,6 +70,14 @@ internal static partial class Program
         try{await service.HandleAsync(view,new JsonObject{["action"]="openRCode",["generation"]=view.Generation,["lessonID"]="precision",["messageID"]=replyId,["blockIndex"]=0,["code"]=replyBlocks[0].Shown,["before"]=5});}
         catch(InvalidOperationException ex){malformed=ex.Message==StatsDirect.UI.WebReports.CompletedCodeBlocks.Unmatched?"notice":ex.Message;}
         Check(malformed=="notice"&&service.Documents.OfType<frmScript>().Count()==scripts,"a Learning click whose earlier R code is not a list of texts opens nothing and says so");
+        // The clicked code is matched whenever the page sends it, even empty; only a click with no code goes by position alone.
+        foreach(var (clicked,described) in new (JsonNode clicked,string described)[]{(5,"a number"),(null,"null"),("","empty, at a block that is not")})
+        {
+            string refused="opened";
+            try{await service.HandleAsync(view,new JsonObject{["action"]="openRCode",["generation"]=view.Generation,["lessonID"]="precision",["messageID"]=replyId,["blockIndex"]=1,["code"]=clicked,["before"]=new JsonArray(replyBlocks[0].Shown)});}
+            catch(InvalidOperationException ex){refused=ex.Message==StatsDirect.UI.WebReports.CompletedCodeBlocks.Unmatched?"notice":ex.Message;}
+            Check(refused=="notice"&&service.Documents.OfType<frmScript>().Count()==scripts,"a Learning click whose code is "+described+" opens nothing and says so");
+        }
         await service.HandleAsync(view,new JsonObject{["action"]="openRCode",["generation"]=oldGeneration,["lessonID"]="precision",["messageID"]=replyId,["blockIndex"]=0});
         Check(service.Documents.OfType<frmScript>().Count()==scripts,"R clicks from a replaced Learning browser are rejected");
         await JS(view,"document.querySelector('[data-lesson=epidemiology]').click()");await Task.Delay(80);

@@ -149,11 +149,14 @@ internal sealed partial class LearningService : IDisposable
             case "openRCode":
                 if (body.S("generation") == view.Generation && body.S("lessonID") == State.S("lesson") && body.I("blockIndex", -1) >= 0)
                 {
-                    // The page also sends the code it shows in the message's R blocks before the clicked one (learning-v1.1.13);
-                    // anything else in that field matches no block.
+                    // The page sends the code the clicked block shows (code) and, from learning-v1.1.13, the code it shows in the
+                    // message's R blocks before it (before); anything else in either field matches no block. A message with no code
+                    // goes by position alone (HOST-CONTRACT.md, Code blocks); an empty block's code is matched like any other.
                     var before = WebReports.CompletedCodeBlocks.Before(body, out bool beforeValid);
-                    if (!beforeValid) throw new InvalidOperationException(WebReports.CompletedCodeBlocks.Unmatched);
-                    OpenScript(LearningRScript(body.S("messageID"), body.S("lessonID"), body.I("blockIndex"), body.S("code"), before), "Tutor example — review before running", false);
+                    string shown = null;
+                    if (!beforeValid || body.TryGetPropertyValue("code", out var sent) && (sent is not JsonValue value || !value.TryGetValue(out shown)))
+                        throw new InvalidOperationException(WebReports.CompletedCodeBlocks.Unmatched);
+                    OpenScript(LearningRScript(body.S("messageID"), body.S("lessonID"), body.I("blockIndex"), shown, before), "Tutor example — review before running", false);
                 }
                 break;
             case "exampleCourse": ImportPack(Path.Combine(SDConfiguration.InstallationDirectory, "Learn", "provider-course-example.json")); await view.CallAsync("coursePack", PackInfo()); break;

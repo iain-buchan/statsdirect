@@ -7,16 +7,19 @@ import {richText} from './Shared/Learning/rich-text.mjs';
 (() => {
   const container = document.getElementById('conversation');
   const post = message => { try { window.chrome.webview.postMessage(message); } catch (error) { } };
+  // Only the renderer's own code buttons, each beside the code its block shows, are relabelled, bound and counted; any other
+  // element with data-code is left alone (learning-v1.1.14, HOST-CONTRACT.md, Code blocks).
+  const shownCode = button => button.closest('.code-block')?.querySelector('pre>code')?.textContent;
+  const codeAction = kind => `.code-block>.code-actions>button[data-code${kind ? `="${kind}"` : ''}]`;
+  const codeButtons = (element, selector) => [...element.querySelectorAll(selector)].filter(button => typeof shownCode(button) === 'string');
   // Same offline, sanitized Markdown/TeX renderer as Learning and the Mac AI pane.
   function render(text, foldRCode) {
     const body = document.createElement('div');
     body.className = 'body';
-    body.innerHTML = richText(text).replaceAll('data-code="r"', 'data-code="open"');
-    if (runInCurrentR) {
-      for (const button of body.querySelectorAll('button[data-code="open"]')) {
-        button.textContent = 'Run in this R session';
-        button.dataset.code = 'run';
-      }
+    body.innerHTML = richText(text);
+    for (const button of codeButtons(body, codeAction('r'))) {
+      button.dataset.code = runInCurrentR ? 'run' : 'open';
+      if (runInCurrentR) button.textContent = 'Run in this R session';
     }
     if (foldRCode) {
       for (const block of body.querySelectorAll('.code-block')) {
@@ -40,16 +43,16 @@ import {richText} from './Shared/Learning/rich-text.mjs';
   let followedTop = null;
   function bind(element) {
     element.querySelectorAll('a').forEach(a=>{if(!/^https?:\/\//i.test(a.getAttribute('href')??''))a.removeAttribute('href');else {a.target='_blank';a.rel='noopener noreferrer';}});
-    const shownCode = button => button.closest('.code-block').querySelector('code').textContent;
-    element.querySelectorAll('button[data-code]').forEach(button => button.onclick = () => {
+    codeButtons(element, codeAction()).forEach(button => button.onclick = () => {
       const code = shownCode(button);
+      if (typeof code !== 'string') return;
       // Copy is confirmed by the program: the button says "Copied" only when the program answers that it has copied the block.
       const request = ++requests;
       if (button.dataset.code === 'copy') copying = { request, button };
       // Open in R and Run also send the code this page shows in each of the message's R blocks before the clicked one, so that
       // the program uses its own block only where its reading of the reply has that same R code up to the block
       // (learning-v1.1.13, HOST-CONTRACT.md, Code blocks).
-      const rButtons = [...element.querySelectorAll('button[data-code=open], button[data-code=run]')], blockIndex = rButtons.indexOf(button);
+      const rButtons = codeButtons(element, `${codeAction('open')}, ${codeAction('run')}`), blockIndex = rButtons.indexOf(button);
       post({ action: 'code', what: button.dataset.code, code, context, request,
         messageIndex: [...container.children].indexOf(element), blockIndex,
         before: rButtons.slice(0, Math.max(blockIndex, 0)).map(shownCode) });

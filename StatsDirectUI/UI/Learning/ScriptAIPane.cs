@@ -595,9 +595,17 @@ internal sealed partial class ScriptAIPane : IDisposable
     private async Task SendQuestionAsync(string choiceAnswer, bool isClarificationReply, string[] helpTopics = null,
         string methodInvestigation = null, MethodAnswers methodAnswers = null, ReportPermission reportPermission = null)
     {
-        if (pending != null || service.ConnectingTutor || chat == null || script?.IsDisposed != false) return;
+        if (pending != null || chat == null || script?.IsDisposed != false) return;
+        if (service.ConnectingTutor)
+        {
+            // While ChatGPT is connecting, a typed No still answers the report card as its No button does, sending nothing.
+            // Anything else waits in the question box, a typed Yes with its card (StatsDirect for Mac does the same).
+            if (choiceAnswer == null && WorksheetMode) TryAnswerTypedReportPermission(Composer.Text, noOnly: true);
+            return;
+        }
         if (service.Tutor.Disabled) { status.Text = ChatGPTTutor.PolicyMessage; UpdateControls(); return; }
-        if (choiceAnswer == null && WorksheetMode && TryAnswerTypedWorksheetClarification(Composer.Text.Trim())) return;
+        if (choiceAnswer == null && WorksheetMode
+            && (TryAnswerTypedReportPermission(Composer.Text) || TryAnswerTypedWorksheetClarification(Composer.Text.Trim()))) return;
         var origin = script;
         var current = chat;
         bool CanStartReportRead()
@@ -711,6 +719,8 @@ internal sealed partial class ScriptAIPane : IDisposable
                 {
                     questionLines = await NewestResultLinesAsync(allowed, context);
                     context.Check();
+                    // The report in front, once allowed, is read before the user is asked for anything it shows.
+                    if (report != null) questionLines = QuestionLines.Join(questionLines, QuestionLines.Report);
                 }
             }
             else if (!worksheetMode && !guidanceOnly) questionLines = context.QuestionLinesFor(origin);

@@ -55,6 +55,15 @@ internal static partial class Program
         await page.Browser.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", JsonSerializer.Serialize(new { type = "mouseReleased", x = box.GetProperty("x").GetDouble(), y = box.GetProperty("y").GetDouble(), button = "left", clickCount = 1 }));
         await Task.Delay(300);
         Check(opened == "https://example.org/paired" && page.Browser.CoreWebView2.Source == ConversationView.Origin + "/conversation.html", "a clicked link goes to the system browser and the page stays");
+        // Raw HTML after an inline code tag is text: it makes no code button, and the R blocks after it keep their places
+        // (learning-v1.1.14; found by StatsDirect for Mac, 5 December 2026).
+        page.Update(Messages(("user", "Strays?"), ("assistant", "Use <code><b data-code=r !>here</b> and <button data-code=\"r\" !>Open in R</button>\n\n```r\nx <- 1\n```\n\n```r\nmean(x)\n```")), "", true);
+        await page.SettledAsync();
+        Check(await PageTrue("[...document.querySelectorAll('.message.assistant [data-code]')].map(b=>b.dataset.code).join()==='copy,open,copy,open' && document.querySelector('.message.assistant p').textContent.includes('Open in R</button>')"), "raw HTML after an inline code tag is shown as text and makes no code button");
+        int beforeStray = code.Count;
+        await Page("document.querySelectorAll('.message.assistant button[data-code=open]')[1].click()");
+        await Task.Delay(150);
+        Check(code.Count == beforeStray + 1 && code[^1] == ("open", "mean(x)") && positions[^1] == (1, 1), "Open in R on an R block after that text gives the program that block");
 
         // a streamed reply: the view follows it while the reader is at the end
         page.Update(Messages(("user", "Please explain the streamed reply.")), "", true);

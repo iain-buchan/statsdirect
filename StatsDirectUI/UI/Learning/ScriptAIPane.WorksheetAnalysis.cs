@@ -369,10 +369,12 @@ internal sealed partial class ScriptAIPane
     }
 
     /// <summary>Yes gives permission to resume the pending question or accept a new interpretation offer. No is local.</summary>
-    private void AnswerReportPermission(WorksheetAction action, string choice)
+    private void AnswerReportPermission(WorksheetAction action, string choice, bool typed = false)
     {
         var answer = action.Clarification.Options.FirstOrDefault(option => option.Id == choice);
         if (answer == null || chat == null) return;
+        // A typed Yes or No is the card's answer, not a question: it leaves the question box as a click on the card would.
+        if (typed) { Composer.Clear(); chat.Draft = ""; }
         if (choice == "yes")
         {
             _ = SendQuestionAsync(answer.Answer, isClarificationReply: true, reportPermission: action.Permission);
@@ -549,6 +551,23 @@ internal sealed partial class ScriptAIPane
         return updated with { Interval = interval };
     }
 
+    /// <summary>
+    /// Yes or No typed on its own, in any letter case, with any spaces around it and any full stops after it, answers
+    /// StatsDirect's question about reading a report, or its offer to interpret one, through the card's own button path and
+    /// its checks (Iain, 6 December 2026). Any other text, and Yes or No with no such card showing, is an ordinary message.
+    /// With <paramref name="noOnly"/> (while ChatGPT is connecting) only No is taken. StatsDirect for Mac does the same.
+    /// </summary>
+    private bool TryAnswerTypedReportPermission(string text, bool noOnly = false)
+    {
+        if (VisibleWorksheetAction is not { Permission: not null } action) return false;
+        string answer = text.Trim().TrimEnd('.');
+        string choice = answer.Equals("no", StringComparison.OrdinalIgnoreCase) ? "no"
+            : !noOnly && answer.Equals("yes", StringComparison.OrdinalIgnoreCase) ? "yes" : null;
+        if (choice == null) return false;
+        ApplyWorksheetAction(action.Token, choice, typed: true);
+        return true;
+    }
+
     private bool TryAnswerTypedWorksheetClarification(string text)
     {
         if (service.Tutor.DataSharingDisabled || VisibleWorksheetAction is not { Kind: "clarify", Permission: null })
@@ -582,7 +601,7 @@ internal sealed partial class ScriptAIPane
         if (RefreshWorksheetGuidance() || changed) Render();
         var action = VisibleWorksheetAction;
         if (action == null || action.Token != token) return;
-        if (action.Permission != null) { AnswerReportPermission(action, choice); return; }
+        if (action.Permission != null) { AnswerReportPermission(action, choice, typed); return; }
 
         if (action.Kind == "empty")
         {
