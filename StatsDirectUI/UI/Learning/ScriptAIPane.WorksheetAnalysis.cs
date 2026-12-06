@@ -282,14 +282,16 @@ internal sealed partial class ScriptAIPane
             : "";
     }
 
+    // Only a tool request has a pending question and a revision. An interpretation offer starts a new question.
+    private sealed record ReportPermission(string Id, long? Revision = null, JsonObject Question = null);
+
     private sealed record WorksheetAction(string Kind, WorksheetAnalysisTarget Source = null,
         WorksheetAnalysisProposal Proposal = null, string Design = null,
         AnalysisClarification Clarification = null, IntervalDecision Interval = null, string IntervalBranch = null,
         string Feedback = null)
     {
         internal string Token { get; init; } = Guid.NewGuid().ToString("N");
-        /// <summary>The report that StatsDirect's own question about reading its results is for (ReportPermissionCard); null on every other card.</summary>
-        internal string ReportId { get; init; }
+        internal ReportPermission Permission { get; init; }
 
         internal JsonObject Display()
         {
@@ -335,7 +337,7 @@ internal sealed partial class ScriptAIPane
 
     private WorksheetAction VisibleWorksheetAction =>
         WorksheetMode && pending == null && !service.Tutor.Disabled
-            ? worksheetAction is { ReportId: not null } ? worksheetAction
+            ? worksheetAction is { Permission: not null } ? worksheetAction
                 : workbookHasData ? worksheetAction ?? (chat?.Messages.Count == 0 ? chooseMethod : null)
                 : emptyWorkbook
             : null;
@@ -348,37 +350,37 @@ internal sealed partial class ScriptAIPane
     /// StatsDirect's own question before AI Assist first reads a report's results: one line that names the report, with Yes
     /// and No. It is a card, shown on this computer and never sent, so the report's title does not join the conversation.
     /// </summary>
-    private static WorksheetAction ReportPermissionCard(frmReportWebView report) =>
+    private static WorksheetAction ReportPermissionCard(frmReportWebView report, long revision, JsonObject question) =>
         new("clarify", Clarification: new AnalysisClarification("report",
             $"May I read the report “{report.Text}”?",
             [new("yes", "Yes", "Yes, read the report."), new("no", "No", "No, do not read the report.")]))
-        { ReportId = report.Id() };
+        { Permission = new(report.Id(), revision, question) };
 
-    /// <summary>
-    /// The user's answer to StatsDirect's question about the report. Yes is remembered for that report in this conversation
-    /// and the answer goes to the assistant, which can now read it. No reads nothing and sends nothing.
-    /// </summary>
-    private void AnswerReportPermission(WorksheetAction action, string choice, frmMain main)
+    private const string ReportPermissionChanged = "The report or its sharing changed. Bring the report to the front and send your question again.";
+
+    private frmReportWebView ReportForPermission(ReportPermission permission)
+    {
+        if (!WorksheetMode || service.Tutor.DataSharingDisabled
+            || script.MdiParent?.ActiveMdiChild is not frmReportWebView { IsDisposed: false, Disposing: false } report
+            || report.Id() != permission.Id || permission.Revision is long revision && report.LearningReport.Revision != revision)
+            return null;
+        var documents = SharedDocuments;
+        return documents.Contains(script) && HasSharingApproval(documents) ? report : null;
+    }
+
+    /// <summary>Yes gives permission to resume the pending question or accept a new interpretation offer. No is local.</summary>
+    private void AnswerReportPermission(WorksheetAction action, string choice)
     {
         var answer = action.Clarification.Options.FirstOrDefault(option => option.Id == choice);
         if (answer == null || chat == null) return;
+        if (choice == "yes")
+        {
+            _ = SendQuestionAsync(answer.Answer, isClarificationReply: true, reportPermission: action.Permission);
+            return;
+        }
         ClearWorksheetAnalysis();
-        if (choice != "yes")
-        {
-            AddLocalExchange(answer.Answer, ReportNotReadReply);
-            status.Text = "";
-            Render();
-            return;
-        }
-        if (service.Tutor.DataSharingDisabled || main.ActiveMdiChild is not frmReportWebView report || report.Id() != action.ReportId)
-        {
-            status.Text = "Bring the report to the front and send your question again.";
-            Render();
-            return;
-        }
-        chat.ReportsAllowed.Add(action.ReportId);
+        AddLocalExchange(answer.Answer, ReportNotReadReply);
         Render();
-        _ = SendAsync(answer.Answer, isClarificationReply: true);
     }
 
     /// <summary>
@@ -443,7 +445,7 @@ internal sealed partial class ScriptAIPane
             $"May I read the report “{report.Text}” and interpret the results?",
             [new("yes", "Yes", $"Yes, read the report and interpret the results of the {methodName} analysis."),
                 new("no", "No", "No, do not read the report.")]))
-        { ReportId = report.Id() };
+        { Permission = new(report.Id()) };
 
     private bool RefreshWorksheetContents()
     {
@@ -528,7 +530,7 @@ internal sealed partial class ScriptAIPane
     {
         // Guidance is still a question. A specific proposal keeps the cells and version the user saw. The question about a
         // report does not depend on the worksheet selection.
-        if (action?.Kind is not ("choose" or "clarify" or "paired-interval" or "independent-interval") || action.ReportId != null)
+        if (action?.Kind is not ("choose" or "clarify" or "paired-interval" or "independent-interval") || action.Permission != null)
             return action;
         WorksheetAnalysisTarget current;
         try { current = CaptureCurrentGuidanceTarget(action.Source); }
@@ -548,7 +550,7 @@ internal sealed partial class ScriptAIPane
 
     private bool TryAnswerTypedWorksheetClarification(string text)
     {
-        if (service.Tutor.DataSharingDisabled || VisibleWorksheetAction is not { Kind: "clarify", ReportId: null })
+        if (service.Tutor.DataSharingDisabled || VisibleWorksheetAction is not { Kind: "clarify", Permission: null })
             return false;
 
         if (RefreshWorksheetGuidance()) Render();
@@ -579,7 +581,7 @@ internal sealed partial class ScriptAIPane
         if (RefreshWorksheetGuidance() || changed) Render();
         var action = VisibleWorksheetAction;
         if (action == null || action.Token != token) return;
-        if (action.ReportId != null) { AnswerReportPermission(action, choice, main); return; }
+        if (action.Permission != null) { AnswerReportPermission(action, choice); return; }
 
         if (action.Kind == "empty")
         {

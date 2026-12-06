@@ -13,14 +13,16 @@ internal static class ReportAIContext
         var results = await report.LearningReport.CallAsync("analysisResults", new { offset, includeResultIds });
         var page = JsonNode.Parse(results.GetRawText()) as JsonObject
             ?? throw new InvalidOperationException("The analysis results could not be read.");
-        foreach (var result in page.A("results").OfType<JsonObject>()) AddPairedMeanConfidenceLevel(result);
+        foreach (var result in page.A("results").OfType<JsonObject>()) AddPairedConfidenceLevels(result);
         return page;
     }
 
-    internal static void AddPairedMeanConfidenceLevel(JsonObject result)
+    internal static void AddPairedConfidenceLevels(JsonObject result)
     {
-        if (QuestionLines.PairedMeanConfidencePercent(result) is decimal percent)
-            result["pairedMeanConfidencePercent"] = percent;
+        if (QuestionLines.PairedMeanConfidencePercent(result) is decimal mean)
+            result["pairedMeanConfidencePercent"] = mean;
+        if (QuestionLines.PairedAgreementConfidencePercent(result) is decimal agreement)
+            result["pairedAgreementConfidencePercent"] = agreement;
     }
 
     // Only visible text and labels. Native run records, workbook paths and raw
@@ -71,7 +73,7 @@ internal static class ReportAIContext
         if (includeSource && focusedId.Length > 0 && !focused.ContainsKey("operation"))
             CaptureFocus(JsonNode.Parse((await view.RecordAsync(focusedId)).GetRawText()));
         if (view.Revision != revision) throw new InvalidOperationException("The report changed while it was read. Please send again.");
-        AddPairedMeanConfidenceLevel(focused);
+        AddPairedConfidenceLevels(focused);
         snapshot.Remove("resultIDs"); snapshot["results"] = results;
         snapshot["scope"] = "Displayed report text and chart labels only. No chart pixels, hidden run records, original worksheet values or source file paths are included unless displayed in the report. The report may contain user edits.";
         return (snapshot, focusedRecord);

@@ -12,7 +12,7 @@ internal static partial class Program
     // shared workbook's data can be read in this turn.
     private const string QuestionLineStart = "For this question:";
     private const string PairedSourceNote = "For this question: the analysis in the report read its data from the worksheet “Parametric” of the shared workbook: columns A and B, rows 2 to 10. If the question needs those data, read them from there with statsdirect_read_data, whatever is selected now.";
-    private const string AgreementDraw = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and confidence is a proportion. If you cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend. Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.";
+    private const string AgreementDraw = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and agreement_level is a proportion. If you cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend. Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.";
     private const string AgreementLeaveOut = "Leave the Bland–Altman plot and the limits of agreement out of any R code unless the user asks for them.";
     private const string ReportAgreementIncluded = "For this question: the analysis in the report included agreement (its results give limits of agreement). " + AgreementDraw;
     private const string ReportAgreementNotIncluded = "For this question: the analysis in the report did not include agreement. " + AgreementLeaveOut;
@@ -36,7 +36,12 @@ internal static partial class Program
     private const string QuantileAgreement = "loa <- mean(d) + c(-1, 1) * qnorm((1 + level)/2) * sd(d)";
     private const string AmbiguousAgreement = PairedScript + "# Limits of agreement were not computed.\n";
     private const string BayesianAlternativeQuestion = "Show me a Bayesian alternative";
+    private const string BayesianFollowupQuestion = "Show me a Bayesian alternative with a 90% credible interval.";
     private const string PairedMeanConfidencePercent = "pairedMeanConfidencePercent";
+    private const string PairedAgreementConfidencePercent = "pairedAgreementConfidencePercent";
+
+    private static string AgreementLevelLine(int percent) => FormattableString.Invariant(
+        $"For this result: the displayed ordinary limits of agreement are at {percent}%. For this result's R code, use agreement_level <- {percent / 100m} unless the user asks to change the limits of agreement.");
 
     static void TestQuestionLines()
     {
@@ -224,7 +229,7 @@ internal static partial class Program
             "a difference assigned again inside braces before the limits no longer establishes the paired limits");
         static JsonObject Result(string operation, string text) => new() { ["operation"] = operation, ["text"] = text };
         Check(QuestionLines.ForResults(new JsonArray(Result("", "R output: mean of the differences 2.4"), Result("TPaired", "Mean of differences = 2.4"))) == ReportAgreementNotIncluded + " " + DirectionAbove
-            && QuestionLines.ForResults(new JsonArray(Result("", "R output"), Result("", "more R output"), Result("TPaired", "Mean of differences = -2.4\n95% Limits of agreement = 1 to 2"))) == ReportAgreementIncluded + " " + DirectionBelow
+            && QuestionLines.ForResults(new JsonArray(Result("", "R output"), Result("", "more R output"), Result("TPaired", "Mean of differences = -2.4\n95% Limits of agreement = 1 to 2"))) == ReportAgreementIncluded + " " + DirectionBelow + " " + AgreementLevelLine(95)
             && QuestionLines.ForResults(new JsonArray(Result("", "Limits of agreement: 1, 2"), Result("TPaired", "Mean of differences = 2.4"))) == ReportAgreementIncluded
             && QuestionLines.ForResults(new JsonArray(Result("", "Limits of agreement were not computed."), Result("TPaired", "Mean of differences = 2.4"))) == ReportAgreementNotIncluded + " " + DirectionAbove
             && QuestionLines.ForResults(new JsonArray(Result("TUnpaired", "Unpaired t test"), Result("TPaired", "95% Limits of agreement = 1 to 2"))) == null
@@ -296,12 +301,16 @@ internal static partial class Program
 
     static void TestPairedMeanConfidenceLevel()
     {
-        static JsonNode Level(string operation, string text, bool truncated = false)
+        static JsonObject Levels(string operation, string text, bool truncated = false)
         {
             var result = new JsonObject { ["operation"] = operation, ["text"] = text, ["truncated"] = truncated };
-            ReportAIContext.AddPairedMeanConfidenceLevel(result);
-            return result[PairedMeanConfidencePercent];
+            ReportAIContext.AddPairedConfidenceLevels(result);
+            return result;
         }
+        static JsonNode Level(string operation, string text, bool truncated = false) =>
+            Levels(operation, text, truncated)[PairedMeanConfidencePercent];
+        static JsonNode AgreementLevel(string operation, string text, bool truncated = false) =>
+            Levels(operation, text, truncated)[PairedAgreementConfidencePercent];
 
         Check(Level("TPaired", "99% Limits of agreement = -26 to 110\n95% CI = 29.84 to 82.38")?.ToJsonString() == "95"
             && Level("TPaired", "99% CI = 17.89 to 94.33\n95% Limits of agreement = -11 to 123")?.ToJsonString() == "99",
@@ -315,6 +324,19 @@ internal static partial class Program
             && Level("TPaired", "100% CI = 17.89 to 94.33") == null
             && Level("TPaired", "0% CI = 17.89 to 94.33") == null,
             "ambiguous, incomplete and out-of-range confidence intervals carry no level");
+        Check(AgreementLevel("TPaired", "99% Limits of agreement = -26 to 110\n95% CI = 29.84 to 82.38")?.ToJsonString() == "99"
+            && AgreementLevel("TPaired", "99% CI = 17.89 to 94.33\n95% Limits of agreement = -11 to 123")?.ToJsonString() == "95"
+            && AgreementLevel("TPaired", "99,9% Limits of agreement = -26 to 110")?.ToJsonString() == "99.9",
+            "the paired agreement level comes from its own displayed limits and keeps decimal precision");
+        Check(AgreementLevel("TPaired", "95% CI = 29.84 to 82.38") == null
+            && AgreementLevel("TPaired", "Limits of agreement = -11 to 123\n95% CI = 29.84 to 82.38") == null
+            && AgreementLevel("TPaired", "95% Limits of agreement = -11 to 123", truncated: true) == null
+            && AgreementLevel("TPaired", "95% Limits of agreement = -11 to 123\n99% Limits of agreement = -26 to 110") == null
+            && AgreementLevel("TPaired", "95% Limits of agreement = -11 to ") == null
+            && AgreementLevel("TPaired", "100% Limits of agreement = -11 to 123") == null
+            && AgreementLevel("TPaired", "0% Limits of agreement = -11 to 123") == null
+            && AgreementLevel("Agreement", "95% Limits of agreement = -11 to 123") == null,
+            "a mean level, unlabeled or ambiguous limits, truncation, and other methods do not supply a paired agreement level");
     }
 
     /// <summary>The question's own text, the one line before the JSON, of the last question the mock assistant received.</summary>
@@ -437,12 +459,14 @@ internal static partial class Program
                 "a shared script with no paired analysis leaves the question without a line about agreement");
 
             Check(await AskReport(limits, false, "QUESTION_LINES_REPORT_NOT_SHARED") == QuestionLeadIn
-                && !LastWorksheetRequest(trace).S("referenceContext").Contains(PairedMeanConfidencePercent, StringComparison.Ordinal),
+                && !LastWorksheetRequest(trace).S("referenceContext").Contains(PairedMeanConfidencePercent, StringComparison.Ordinal)
+                && !LastWorksheetRequest(trace).S("referenceContext").Contains(PairedAgreementConfidencePercent, StringComparison.Ordinal),
                 "a report that is not shared leaves the question without a line of StatsDirect's");
-            Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_WITH_AGREEMENT") == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove),
+            Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_WITH_AGREEMENT") == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95)),
                 "a shared report whose paired t result in focus gives limits of agreement has the question say that the analysis included agreement, and which way the difference runs");
-            Check(FocusedReportResult()?[PairedMeanConfidencePercent]?.ToJsonString() == "99",
-                "the shared report snapshot gives the focused paired result's 99% mean level even though its agreement level is 95%");
+            Check(FocusedReportResult()?[PairedMeanConfidencePercent]?.ToJsonString() == "99"
+                && FocusedReportResult()?[PairedAgreementConfidencePercent]?.ToJsonString() == "95",
+                "the shared report snapshot supplies the focused result's distinct 99% mean and 95% agreement levels");
             Check(await AskReport(plain, true, "QUESTION_LINES_REPORT_PAIRED") == QuestionLeadInWith(ReportAgreementNotIncluded, DirectionAbove),
                 "a shared report whose paired t result in focus gives none has the question say that the analysis did not include agreement, and which way the difference runs");
             Check(FocusedReportResult()?[PairedMeanConfidencePercent]?.ToJsonString() == "95",
@@ -456,17 +480,17 @@ internal static partial class Program
             Check(await AskScript(paired, true, "QUESTION_LINES_SCRIPT_AND_WORKBOOK", shareWorkbook: true) == QuestionLeadInWith(ScriptAgreementNotIncluded, DataLine),
                 "with the script and a workbook shared, the script's line comes first and the data line last");
             Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_AND_WORKBOOK", shareWorkbook: true)
-                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, PairedSourceNote, DataLine),
+                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), PairedSourceNote, DataLine),
                 "the focused report and saved workbook send the source note in order even with an unrelated cell selected and a newer result in the report");
             Check(!LastWorksheetRequest(trace).ToJsonString().Contains("contiguousSource", StringComparison.Ordinal),
                 "the report's private provenance record stays out of the provider request");
             EditQuestionLinesSheet(workbook, sheet => sheet.Cells["5:5"].EntireRow.Hidden = true);
             Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_SOURCE_ROW_HIDDEN", shareWorkbook: true)
-                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, DataLine),
+                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), DataLine),
                 "the recorded range is omitted when any of its data rows is now hidden");
             EditQuestionLinesSheet(workbook, sheet => { sheet.Cells["5:5"].EntireRow.Hidden = false; sheet.Name = "Renamed"; });
             Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_SOURCE_SHEET_RENAMED", shareWorkbook: true)
-                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, DataLine),
+                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), DataLine),
                 "renaming the worksheet removes the report source note");
         }
         finally
@@ -518,13 +542,13 @@ internal static partial class Program
 
             await report.LearningReport.AppendAsync(PairedWithLimits, "Paired Student t test", "TPaired", 0);
             await SentQuestionLeadIn(pane, trace, readQuestion);
-            Check(Says(ReportAgreementIncluded, DirectionAbove, DataLine),
+            Check(Says(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), DataLine),
                 "a newest result that gives limits of agreement has the question say that the analysis included agreement");
 
             grid.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, grid), "the user returns to the worksheet with the report still open");
             await SentQuestionLeadIn(pane, trace, readQuestion);
-            Check(Says(ReportAgreementIncluded, DirectionAbove, DataLine),
+            Check(Says(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), DataLine),
                 "with the worksheet in front, the lines come from the report last read in this conversation while it is still open");
 
             report.Activate();
@@ -537,7 +561,7 @@ internal static partial class Program
             await AskAboutReport(pane, readQuestion, title, "turning sharing off forgot the Yes, so StatsDirect asks about the report again");
             Check(Says(DataLine), "and until that Yes the question again says nothing about the report");
             await AllowReportRead(pane);
-            Check(Says(ReportAgreementIncluded, DirectionAbove, DataLine), "the second Yes brings the report's lines back");
+            Check(Says(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), DataLine), "the second Yes brings the report's lines back");
 
             await report.LearningReport.AppendAsync("<p>Difference between means = 1.2</p>", "Unpaired t test", "TUnpaired", 0);
             await SentQuestionLeadIn(pane, trace, readQuestion);
@@ -546,7 +570,7 @@ internal static partial class Program
             await report.LearningReport.AppendAsync(PairedWithLimits, "Paired Student t test", "TPaired", 0);
             await report.LearningReport.AppendAsync("<pre>mean of the differences 2.4</pre>", "R output", "", 0);
             await SentQuestionLeadIn(pane, trace, readQuestion);
-            Check(Says(ReportAgreementIncluded, DirectionAbove, DataLine), "R output that gives no line does not hide the paired analysis it followed");
+            Check(Says(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), DataLine), "R output that gives no line does not hide the paired analysis it followed");
             await report.LearningReport.AppendAsync("<pre>Limits of agreement: -0.5 to 5.3</pre>", "R output", "", 0);
             await SentQuestionLeadIn(pane, trace, readQuestion);
             Check(Says(ReportAgreementIncluded, DataLine), "R output that prints limits of agreement gives the agreement line without the direction of a paired t result");
@@ -594,7 +618,7 @@ internal static partial class Program
             report99.Text = "Bayesian second report";
             pane = await OpenWorksheetAssistant(main, service, grid);
 
-            async Task CheckReport(frmReportWebView report, string expectedInterval, string otherInterval, int level)
+            async Task CheckReport(frmReportWebView report, string expectedInterval, string otherInterval, int level, int agreementLevel)
             {
                 pane.NewConversation();
                 pane.ShareWorkbook.Checked = true;
@@ -607,6 +631,7 @@ internal static partial class Program
                     $"a Bayesian alternative to the {level}% paired test asks for report permission");
                 Check(WorksheetAnalysisDataTraffic(trace).Skip(before).All(line =>
                         !line.Contains(PairedMeanConfidencePercent, StringComparison.Ordinal)
+                        && !line.Contains(PairedAgreementConfidencePercent, StringComparison.Ordinal)
                         && !line.Contains("Mean of differences = 56.111111", StringComparison.Ordinal)
                         && !line.Contains(expectedInterval, StringComparison.Ordinal)
                         && !line.Contains(otherInterval, StringComparison.Ordinal)),
@@ -621,22 +646,34 @@ internal static partial class Program
                 await AskAboutReport(pane, BayesianAlternativeQuestion, report.Text,
                     $"the {level}% report still asks for permission after No");
 
+                int asked = LastWorksheetRequest(trace).A("conversation").Count(message => message.S("text") == BayesianAlternativeQuestion);
+                pane.Composer.Text = "A separate unsent draft";
                 JsonNode result = await AllowReportRead(pane);
                 JsonArray conversation = LastWorksheetRequest(trace).A("conversation");
                 JsonArray rows = result["first"].A("results");
-                Check(conversation.Count >= 2 && conversation[^2].S("text") == BayesianAlternativeQuestion
-                    && conversation[^1].S("text") == "Yes, read the report.",
-                    $"Yes to the {level}% report keeps the original Bayesian question with the answer");
+                Check(conversation.Last().S("text") == BayesianAlternativeQuestion
+                    && conversation.Count(message => message.S("text") == BayesianAlternativeQuestion) == asked
+                    && conversation.All(message => message.S("text") is not ("Yes, read the report." or "A separate unsent draft"))
+                    && pane.Composer.Text == "A separate unsent draft",
+                    $"Yes to the {level}% report resumes the exact original Bayesian question, preserving the unsent draft");
                 Check(result.B("available") && !result.B("foreignReportAccepted") && rows.Count == 1
                     && rows[0].S("operation") == "TPaired"
                     && rows[0][PairedMeanConfidencePercent]?.ToJsonString() == level.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    && rows[0][PairedAgreementConfidencePercent]?.ToJsonString() == agreementLevel.ToString(System.Globalization.CultureInfo.InvariantCulture)
                     && rows[0].S("text").Contains(expectedInterval, StringComparison.Ordinal)
                     && !rows[0].S("text").Contains(otherInterval, StringComparison.Ordinal),
-                    $"after Yes, the {level}% report sends its own paired mean interval and level in the report tool result");
+                    $"after Yes, the report tool gives the exact {level}% mean and {agreementLevel}% agreement levels separately");
+
+                JsonNode followup = await WorksheetReply(pane, BayesianFollowupQuestion);
+                Check(LastWorksheetRequest(trace).A("conversation").Last().S("text") == BayesianFollowupQuestion
+                    && LastQuestionLeadIn(trace).Contains(AgreementLevelLine(agreementLevel), StringComparison.Ordinal)
+                    && followup["first"].A("results").First()[PairedAgreementConfidencePercent]?.ToJsonString()
+                        == agreementLevel.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    $"the 90% Bayesian follow-up receives the same report's original {agreementLevel}% agreement level");
             }
 
-            await CheckReport(report95, ci95, ci99, 95);
-            await CheckReport(report99, ci99, ci95, 99);
+            await CheckReport(report95, ci95, ci99, 95, 99);
+            await CheckReport(report99, ci99, ci95, 99, 95);
 
             await report99.LearningReport.AppendAsync($"<p>Mean of differences = 56.111111 (n = 9)</p><p>{ci95}</p>",
                 "Paired Student t test", "TPaired", 0);
@@ -645,8 +682,36 @@ internal static partial class Program
             var updatedMessages = (JsonArray)Field(Field(pane, "chat"), "Messages");
             var updated = JsonNode.Parse(updatedMessages.Last().S("text"))["first"].A("results");
             Check(updated.Count == 2 && updated[0][PairedMeanConfidencePercent]?.ToJsonString() == "95"
-                && updated[1][PairedMeanConfidencePercent]?.ToJsonString() == "99",
-                "a later paired result in an allowed report gives its own new level, ahead of the earlier result");
+                && updated[0][PairedAgreementConfidencePercent] == null
+                && updated[1][PairedMeanConfidencePercent]?.ToJsonString() == "99"
+                && updated[1][PairedAgreementConfidencePercent]?.ToJsonString() == "95",
+                "a later paired result in an allowed report gives its own levels without borrowing agreement from the earlier result");
+
+            async Task RejectStaleYes(Func<Task> change, string because)
+            {
+                pane.NewConversation();
+                pane.ShareWorkbook.Checked = true;
+                pane.Acknowledge.Checked = true;
+                report95.Activate();
+                await Wait(() => ReferenceEquals(main.ActiveMdiChild, report95), "the first report is active before a stale permission test");
+                await AskAboutReport(pane, BayesianAlternativeQuestion, report95.Text, "an unanswered report permission is available");
+                string token = (await WorksheetActionSnapshot(pane)).S("token");
+                int before = WorksheetTurns(trace);
+                await change();
+                typeof(ScriptAIPane).GetMethod("ChooseWorksheetAction", Members)!.Invoke(pane, [token, "yes"]);
+                await Task.Delay(250);
+                Check(WorksheetTurns(trace) == before, because);
+            }
+
+            await RejectStaleYes(async () =>
+            {
+                report99.Activate();
+                await Wait(() => ReferenceEquals(main.ActiveMdiChild, report99), "another report replaced the report that asked");
+            }, "an old Yes cannot send a question or grant access when another report is in front");
+            await RejectStaleYes(async () =>
+            {
+                await report95.LearningReport.AppendAsync(PairedWithoutLimits, "Paired Student t test", "TPaired", 0);
+            }, "an old Yes cannot resume against a report edited after the permission card appeared");
         }
         finally
         {
@@ -683,14 +748,14 @@ internal static partial class Program
                 && !LastWorksheetRequest(trace).ToJsonString().Contains(reportTitle, StringComparison.Ordinal),
                 "before the report's Yes, a question from the saved workbook's current cell sends no report source note");
             JsonNode result = await AllowReportRead(pane);
-            Check(LastQuestionLeadIn(trace).StartsWith(QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, PairedSourceNote, DataLine), StringComparison.Ordinal)
+            Check(LastQuestionLeadIn(trace).StartsWith(QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), PairedSourceNote, DataLine), StringComparison.Ordinal)
                 && result["first"].A("results").All(entry => (entry as JsonObject)?["id"] == null),
                 "after Yes the worksheet question sends the exact original range, with no private identifiers in report results");
             workbook.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, workbook), "the user returns to the saved workbook");
             Select(workbook, "H20");
             Check((await SentQuestionLeadIn(pane, trace, question))
-                .StartsWith(QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, PairedSourceNote, DataLine), StringComparison.Ordinal),
+                .StartsWith(QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), PairedSourceNote, DataLine), StringComparison.Ordinal),
                 "the source note uses the same authorised, still-open report and workbook after selection changes");
             report.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the saved workbook's report is back in front");

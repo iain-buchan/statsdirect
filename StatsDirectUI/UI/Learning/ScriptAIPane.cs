@@ -577,7 +577,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         }
         catch (Exception error) when (error is not OperationCanceledException) { return null; }
         if (result == null) return null;
-        string lines = QuestionLines.ForResult(result.S("operation"), result.S("text"));
+        string lines = QuestionLines.ForResult(result);
         string id = result.S("id");
         if (id.Length == 0) return lines;
         try
@@ -588,30 +588,48 @@ internal sealed partial class ScriptAIPane : IDisposable
         }
         catch (Exception error) when (error is not OperationCanceledException) { return Current() ? lines : null; }
     }
-    internal async Task SendAsync(string choiceAnswer = null, bool isClarificationReply = false, string[] helpTopics = null,
-        string methodInvestigation = null, MethodAnswers methodAnswers = null)
+    internal Task SendAsync(string choiceAnswer = null, bool isClarificationReply = false, string[] helpTopics = null,
+        string methodInvestigation = null, MethodAnswers methodAnswers = null) =>
+        SendQuestionAsync(choiceAnswer, isClarificationReply, helpTopics, methodInvestigation, methodAnswers);
+
+    private async Task SendQuestionAsync(string choiceAnswer, bool isClarificationReply, string[] helpTopics = null,
+        string methodInvestigation = null, MethodAnswers methodAnswers = null, ReportPermission reportPermission = null)
     {
         if (pending != null || service.ConnectingTutor || chat == null || script?.IsDisposed != false) return;
         if (service.Tutor.Disabled) { status.Text = ChatGPTTutor.PolicyMessage; UpdateControls(); return; }
         if (choiceAnswer == null && WorksheetMode && TryAnswerTypedWorksheetClarification(Composer.Text.Trim())) return;
         var origin = script;
         var current = chat;
+        bool CanStartReportRead()
+        {
+            if (reportPermission == null) return true;
+            if (!ReferenceEquals(worksheetAction?.Permission, reportPermission)) return false;
+            if (ReportForPermission(reportPermission) != null) return true;
+            ClearWorksheetAnalysis();
+            status.Text = ReportPermissionChanged;
+            Render();
+            return false;
+        }
+        if (!CanStartReportRead()) return;
         if (service.Tutor.Email == null)
         {
             // a dropped connection comes back by itself while the sign-in is held; the set-up and sign-in only when it is not
             try { await service.Tutor.RefreshAccountAsync(); } catch (Exception ex) { status.Text = ex.Message; }
             if (disposed || origin != script || current != chat || pending != null || !IsOpen) return;
             UpdateConnection();
+            if (!CanStartReportRead()) return;
             if (service.Tutor.Email == null)
             {
-                if (choiceAnswer != null && Composer.Text.Length == 0) Composer.Text = choiceAnswer;
+                // Keep a report permission card available after sign-in. Its Yes is not a draft question.
+                if (reportPermission == null && choiceAnswer != null && Composer.Text.Length == 0) Composer.Text = choiceAnswer;
                 try { await service.ConfigureTutorAsync(view); } catch (Exception ex) { status.Text = ex.Message; }
                 return;
             }
         }
         if (isClarificationReply && service.Tutor.DataSharingDisabled) { UpdateControls(); return; }
         if (WorksheetMode && RefreshWorksheetContents()) Render();
-        string question = choiceAnswer ?? Composer.Text.Trim(); if (question.Length == 0) { status.Text = "Enter a question."; return; }
+        string question = reportPermission?.Question?.S("text") ?? choiceAnswer ?? Composer.Text.Trim();
+        if (question.Length == 0) { status.Text = "Enter a question."; return; }
         if (ReviewExampleSharing()) return;
         RefreshWorkbooks(); SyncAcceptance();
         bool guidanceOnly = service.Tutor.DataSharingDisabled;
@@ -638,7 +656,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         current.AwaitsMethodDetail = false;
         bool declinedRedundantCard = false;
         QuestionContext context = null;
-        frmReportWebView reportToAsk = null;
+        WorksheetAction reportCard = null;
         JsonObject AssistantMessage(string message)
         {
             var item = new JsonObject { ["role"] = "assistant", ["text"] = message, ["rData"] = context?.RData };
@@ -651,7 +669,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         {
             if (context?.HasWorksheetReads == true) current.Messages.Add(AssistantMessage(WorksheetReadBeforeReportNote));
             partial = "";
-            if (chat == current && script == origin && IsOpen) worksheetAction = ReportPermissionCard(reportToAsk);
+            if (chat == current && script == origin && IsOpen) worksheetAction = reportCard;
         }
         if (!worksheetMode) sharingExpanded = false;
         UpdateControls();
@@ -671,6 +689,13 @@ internal sealed partial class ScriptAIPane : IDisposable
             // Yes to StatsDirect's own question about that report (Iain's ruling of 29 November 2026).
             var report = worksheetShared ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
             long reportRevision = report?.LearningReport.Revision ?? 0;
+            void CheckReportPermission()
+            {
+                if (reportPermission != null && (report == null || chat != current || script != origin || !IsOpen
+                    || !ReferenceEquals(report, ReportForPermission(reportPermission))))
+                    throw new InvalidOperationException(ReportPermissionChanged);
+            }
+            CheckReportPermission();
             // What StatsDirect can see for itself is said in the question's own text (QuestionLines): whether the analysis
             // in hand included agreement and, for a paired t result, which way its difference runs. In the worksheet that
             // comes from the newest results of a report the user has allowed in this conversation: the report in front or,
@@ -682,7 +707,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             {
                 var allowed = report ?? origin.MdiParent?.MdiChildren.OfType<frmReportWebView>()
                     .FirstOrDefault(open => !open.IsDisposed && !open.Disposing && open.Id() == current.ReportLastRead);
-                if (allowed != null && current.ReportsAllowed.Contains(allowed.Id()))
+                if (allowed != null && (reportPermission != null || current.ReportsAllowed.Contains(allowed.Id())))
                 {
                     questionLines = await NewestResultLinesAsync(allowed, context);
                     context.Check();
@@ -754,7 +779,14 @@ internal sealed partial class ScriptAIPane : IDisposable
             }
             string reference = guidanceOnly && !worksheetMode ? "" : initial.ToJsonString();
             if (reference.Length > 28000) throw new InvalidOperationException("The shared context is too large. Close some workbooks or turn off workbook sharing for this question.");
-            current.Messages.Add(new JsonObject { ["role"] = "user", ["text"] = question, ["rSource"] = context.RSource });
+            if (reportPermission != null)
+            {
+                context.Check();
+                CheckReportPermission();
+                current.ReportsAllowed.Add(reportPermission.Id);
+            }
+            var userMessage = new JsonObject { ["role"] = "user", ["text"] = choiceAnswer ?? question, ["rSource"] = context.RSource };
+            current.Messages.Add(userMessage);
             if (choiceAnswer == null) { Composer.Clear(); current.Draft = ""; }
             partial = ""; Render();
             status.Text = WorksheetMode ? "" : guidanceOnly ? "Sending your question…" : approved.Length == 0
@@ -916,7 +948,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                 if (!current.ReportsAllowed.Contains(report.Id()))
                 {
                     // Nothing of the report is read or sent. The turn ends here and StatsDirect asks the user itself.
-                    reportToAsk = report;
+                    reportCard = ReportPermissionCard(report, reportRevision, userMessage);
                     view.BeginInvoke(new Action(() => { if (pending == request) request.Cancel(); }));
                     return new JsonObject
                     {
@@ -941,6 +973,14 @@ internal sealed partial class ScriptAIPane : IDisposable
             // Turning off workbook sharing also excludes earlier replies quoting worksheet values or report results.
             var outgoing = worksheetMode && !worksheetShared && current.WorksheetHistoryShared
                 ? new JsonArray(current.Messages[^1].DeepClone()) : current.Messages;
+            // The Yes belongs in the transcript. For the assistant, move the original user turn to the end and
+            // answer it with the approved report. Project only role and text, leaving local code and receipts alone.
+            if (reportPermission?.Question is { } original)
+                outgoing = new JsonArray(current.Messages
+                    .Where(message => !ReferenceEquals(message, original) && !ReferenceEquals(message, userMessage))
+                    .Append(original)
+                    .Select(message => (JsonNode)new JsonObject { ["role"] = message.S("role"), ["text"] = message.S("text") })
+                    .ToArray());
             current.WorksheetHistoryShared |= worksheetShared;
             var reply = await service.Tutor.ConverseAsync(reference, outgoing, tools, true,
                 text => { if (!disposed && pending == request && chat == current) { partial = text; Render(); } },
@@ -948,7 +988,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                 worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null, questionNote: questionLines);
             context.Check();
             // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
-            if (reportToAsk != null) AskToReadReport();
+            if (reportCard != null) AskToReadReport();
             else
             {
                 string replyText = reply.Text;
@@ -963,7 +1003,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             partial = "";
             if (chat == current && script == origin && IsOpen)
             {
-                if (reportToAsk == null) worksheetAction = WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
+                if (reportCard == null) worksheetAction = WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
                 Render();
                 status.Text = worksheetMode
                     ? ""
@@ -975,7 +1015,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (chat == current && pending == request)
             {
                 bool stopped = ex is OperationCanceledException;
-                if (stopped && reportToAsk != null)
+                if (stopped && reportCard != null)
                 {
                     // StatsDirect stopped the turn itself, to ask whether the report may be read.
                     AskToReadReport();
