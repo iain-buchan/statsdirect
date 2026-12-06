@@ -597,7 +597,8 @@ internal sealed partial class ScriptAIPane : IDisposable
     {
         if (pending != null || service.ConnectingTutor || chat == null || script?.IsDisposed != false) return;
         if (service.Tutor.Disabled) { status.Text = ChatGPTTutor.PolicyMessage; UpdateControls(); return; }
-        if (choiceAnswer == null && WorksheetMode && TryAnswerTypedWorksheetClarification(Composer.Text.Trim())) return;
+        if (choiceAnswer == null && WorksheetMode
+            && (TryAnswerTypedReportPermission(Composer.Text) || TryAnswerTypedWorksheetClarification(Composer.Text.Trim()))) return;
         var origin = script;
         var current = chat;
         bool CanStartReportRead()
