@@ -546,6 +546,24 @@ internal static partial class Program
             Check(Says(ReportAgreementNotIncluded, DirectionAbove, ReportLine, DataLine),
                 "after Yes, a newest paired t result without limits of agreement has the question say that the analysis did not include agreement, then the direction, that the report in front can be read, and the data line");
 
+            // A result still on its way into the report when the question is sent, as when Yes is answered at once to the offer
+            // to interpret an analysis that has just run: the question waits for it, and the assistant's read is not refused.
+            async Task<string> Arrive()
+            {
+                await Task.Delay(1500);
+                return await report.LearningReport.AppendAsync(PairedWithLimits, "Paired Student t test", "TPaired", 0);
+            }
+            int Refusals() => WorksheetAnalysisDataTraffic(trace).Count(line => line.Contains("The report in front has changed", StringComparison.Ordinal));
+            int refusals = Refusals();
+            Task<string> arriving = Arrive();
+            report.LearningReport.Expect(arriving);
+            await SentQuestionLeadIn(pane, trace, readQuestion);
+            Check(arriving.IsCompletedSuccessfully && Says(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), ReportLine, DataLine),
+                "a question sent while a result is still on its way into the report waits for it and takes its lines from that result");
+            Check(!((Label)Field(pane, "status")).Text.Contains("changed", StringComparison.OrdinalIgnoreCase) && Refusals() == refusals,
+                "and the report that arrived is not taken for a report that changed during the turn");
+            await arriving;
+
             await report.LearningReport.AppendAsync(PairedWithLimits, "Paired Student t test", "TPaired", 0);
             await SentQuestionLeadIn(pane, trace, readQuestion);
             Check(Says(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), ReportLine, DataLine),

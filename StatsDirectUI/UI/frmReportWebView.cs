@@ -135,7 +135,8 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         {
             // another output of the same run, a chart after its analysis: into that item, at whose start the window stays
             Task<string> item = lastItem;
-            _ = Guard(async () => await view.ExtendAsync(await item, html, record));
+            // The extension is queued only when the item has arrived: a reader waiting for the report to settle expects it.
+            view.Expect(Guard(async () => await view.ExtendAsync(await item, html, record)));
         }
         else
         {
