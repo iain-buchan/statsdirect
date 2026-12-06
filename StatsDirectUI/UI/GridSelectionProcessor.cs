@@ -602,7 +602,7 @@ namespace StatsDirect.UI
                     {
                         frame = grid.GetCellArray(requiredRows, mode, minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, mightBeBatching, out userCancelled, out wasPivoted, originGroup, groupHeaderReference, codingRows);
                     }
-                    catch (WorksheetPredictorRowCountException ex)
+                    catch (InvalidOperationException ex) when (ex is WorksheetPredictorRowCountException or WorksheetPredictorRowsException)
                     {
                         SdApplication.SoleInstance.MsgboxX(ex.Message, MessageBoxButtons.OK, MessageBoxIcon.Exclamation, "Worksheet Data Selection", true);
                         ClearSelection();

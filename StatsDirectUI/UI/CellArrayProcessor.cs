@@ -728,6 +728,37 @@ namespace StatsDirect.UI
             return (variable, dataTexts, read, offset);
         }
 
+        /// <summary>The zero-based worksheet rows of an acquired column's data values, in order, or null when its origin cannot say:
+        /// no worksheet range, padded values, or hidden rows that were not mapped when the values were read. Categories combined
+        /// across columns, such as matched sets, keep their visible rows in order, so on the sheet of <paramref name="sameSheet"/>
+        /// those rows can be found again.</summary>
+        internal static int[] WorksheetDataRows(WorksheetOrigin origin, int length, CellColumnSelection sameSheet = null)
+        {
+            if (origin == null || origin.WasPadded || origin.TopRow < 0 || origin.Rows < 1 || length < 1)
+                return null;
+            if (origin.DataRowIndices != null)
+                return origin.DataRowIndices.Length == length ? origin.DataRowIndices : null;
+            if (origin.WasFiltered)
+            {
+                if (origin.Mode != DataAcquisitionMode.CategoryCombineAllColumns || sameSheet?.CellGetter == null
+                    || string.IsNullOrWhiteSpace(origin.WorkbookPath) || string.IsNullOrWhiteSpace(origin.WorksheetName)
+                    || !string.Equals(origin.WorkbookPath, sameSheet.WorkbookPath, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(origin.WorksheetName, sameSheet.WorksheetName, StringComparison.OrdinalIgnoreCase))
+                    return null;
+                // The first visible row is the heading when one was read, as when the values were packed to the visible rows.
+                int[] visible = sameSheet.CellGetter.GetVisibleRowIndices(origin.Column, origin.TopRow, origin.TopRow + origin.Rows - 1);
+                int skip = origin.HasTitle ? 1 : 0;
+                return visible.Length - skip == length ? visible[skip..] : null;
+            }
+            int first = origin.TopRow + (origin.HasTitle ? 1 : 0);
+            if ((long)origin.TopRow + origin.Rows - first != length)
+                return null;
+            int[] rows = new int[length];
+            for (int i = 0; i < length; i++)
+                rows[i] = first + i;
+            return rows;
+        }
+
         /// <summary>Read aligned predictors before asking how any categorical values should be coded.</summary>
         internal static DataFrame ProcessCellArrayNumericCodingPreserveRows(CellSelection cellSelection, int rowLengthHint, bool isRefill, bool titleWasInData, int originGroup, ITemplateHost host = null, WorksheetOrigin rowReference = null, IReadOnlyList<bool> codingRows = null)
         {
@@ -751,6 +782,12 @@ namespace StatsDirect.UI
 
                 if (rowLengthHint > 0 && numeric.Length != rowLengthHint)
                     throw new WorksheetPredictorRowCountException(column.ColumnIndex, numeric.Length, rowLengthHint);
+                // A count cannot show a range one row out, such as one that reads the heading as data and stops a row short.
+                // Where the worksheet rows of both are known, the predictor must cover the rows of the selection it is matched to.
+                if (rowLengthHint > 0 && WorksheetDataRows(rowReference, rowLengthHint, column) is int[] requiredRows
+                    && WorksheetDataRows(numeric.Origin as WorksheetOrigin, numeric.Length) is int[] dataRows
+                    && !dataRows.AsSpan().SequenceEqual(requiredRows))
+                    throw new WorksheetPredictorRowsException(column.ColumnIndex, offset > 0 ? column.RowIndex : -1, dataRows, requiredRows);
                 predictors.Add((column.ColumnIndex, numeric, texts, read, offset));
             }
 
@@ -1024,6 +1061,11 @@ namespace StatsDirect.UI
 
     internal sealed class WorksheetPredictorRowCountException(int column, int actual, int required) : InvalidOperationException(
         Formatting.PredictorRowCountMessage(column, actual, required))
+    {
+    }
+
+    internal sealed class WorksheetPredictorRowsException(int column, int headingRow, int[] dataRows, int[] requiredRows) : InvalidOperationException(
+        Formatting.PredictorRowsMessage(column, headingRow, dataRows[0], dataRows[^1], requiredRows[0], requiredRows[^1]))
     {
     }
 }

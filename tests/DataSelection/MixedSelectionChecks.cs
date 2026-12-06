@@ -214,6 +214,84 @@ internal static class MixedSelectionChecks
                 $"non-adjacent binary predictors accept {rows} visible rows with titles");
         }
     }
+
+    static void CheckRows(MatchedCells cells, (int column, int first, int count)[] ranges, WorksheetOrigin reference, int requiredRows, string expected, string label)
+    {
+        var choice = Host();
+        Exception rejection = null;
+        try { ReadMixed.Invoke(null, new object[] { cells.Selection(ranges), requiredRows, false, false, 1, choice.host, reference, null }); }
+        catch (TargetInvocationException ex) { rejection = ex.InnerException; }
+        bool refused = rejection?.GetType().Name == "WorksheetPredictorRowsException";
+        Check(refused && rejection.Message == "Error: " + expected + "\r\n\r\nSelect matching row ranges, checking their first and last rows and any blank or hidden rows.",
+            label + " is refused: " + expected + (rejection == null ? " [it was accepted]" : refused ? "" : " [" + rejection.GetType().Name + ": " + rejection.Message + "]"));
+        Check(choice.options.Requests.Count == 0, label + " is refused before any dummy-variable prompt");
+    }
+
+    static DataFrame AcceptRows(MatchedCells cells, (int column, int first, int count)[] ranges, WorksheetOrigin reference, int requiredRows, string label)
+    {
+        var choice = Host();
+        DataFrame frame = null;
+        try { frame = (DataFrame)ReadMixed.Invoke(null, new object[] { cells.Selection(ranges), requiredRows, false, false, 1, choice.host, reference, null }); }
+        catch (TargetInvocationException ex) { Check(false, label + " is accepted [" + ex.InnerException?.Message + "]"); return null; }
+        Check(frame != null && frame.MinRows == requiredRows && frame.MaxRows == requiredRows, label + $" is accepted with {requiredRows} rows");
+        return frame;
+    }
+
+    // A predictor range one row out can pass the count with every value beside the wrong outcome: the heading read as data in a
+    // range that stops a row short, a first value read as the heading in a range a row too long, or numbers a row lower. Where the
+    // worksheet rows of both are known, each predictor must cover the rows of the selection it is matched to.
+    static void PredictorRows()
+    {
+        var columns = new[] {
+            new object[] { "Group","A","B","A","B","C","A","B" },
+            new object[] { "Dose",1.5,2.5,3.5,4.5,5.5,6.5,7.5 },
+            new object[] { "Outcome",3.0,7.0,12.0,5.0,8.0,14.0 } };
+        const string required = "Each predictor column must provide data from rows 2 to 7.";
+        foreach (int[] hidden in new[] { Array.Empty<int>(), new[] { 3 } })
+        {
+            var cells = new MatchedCells(columns, hidden);
+            string sheet = hidden.Length == 0 ? "" : " (row 4 hidden)";
+            var outcome = MatchedSelectionChecks.Read(cells.Selection(new[] { (2, 0, 7) }), Parameter("MultipleLinearRegression", "outcome").SelectionMode, 0, 20);
+            var reference = (WorksheetOrigin)outcome.Variables[0].Origin;
+            int rows = outcome.MaxRows;
+            CheckRows(cells, new[] { (0, 0, 6) }, reference, rows, "column A provides data from rows 1 to 6. " + required,
+                "a heading read as data in a range a row short" + sheet);
+            CheckRows(cells, new[] { (0, 1, 7) }, reference, rows, "column A provides data from rows 3 to 8 (row 2 was read as its heading). " + required,
+                "a first value read as the heading in a range a row too long" + sheet);
+            CheckRows(cells, new[] { (1, 2, 6) }, reference, rows, "column B provides data from rows 3 to 8. " + required,
+                "numbers a row lower" + sheet);
+            CheckRows(cells, new[] { (1, 0, 7), (0, 0, 6) }, reference, rows, "column A provides data from rows 1 to 6. " + required,
+                "a second predictor a row out" + sheet);
+            var aligned = AcceptRows(cells, new[] { (0, 0, 7), (1, 0, 7) }, reference, rows, "predictors with headings in the outcome's rows" + sheet);
+            var dose = Enumerable.Range(1, 6).Except(hidden).Select(r => (double)columns[1][r]).ToArray();
+            Check(aligned?.Variables.OfType<DoubleVariable>().Any(v => v.Data.SequenceEqual(dose)) == true, "the aligned numeric predictor keeps the outcome's rows" + sheet);
+            AcceptRows(cells, new[] { (0, 1, 6), (1, 1, 6) }, reference, rows, "predictors without headings in the outcome's rows" + sheet);
+            // Matched sets are packed to the visible rows, so their rows are found again on the sheet the predictor is read from.
+            var sets = MatchedSelectionChecks.Read(cells.Selection(new[] { (0, 0, 7) }), DataAcquisitionMode.CategoryCombineAllColumns, 0, 21);
+            var setRows = (WorksheetOrigin)sets.Variables[0].Origin;
+            AcceptRows(cells, new[] { (1, 0, 7) }, setRows, sets.MaxRows, "a predictor in the rows of matched sets" + sheet);
+            CheckRows(cells, new[] { (1, 2, 6) }, setRows, sets.MaxRows, "column B provides data from rows 3 to 8. " + required,
+                "numbers a row lower than matched sets" + sheet);
+        }
+
+        var plain = new MatchedCells(columns);
+        AcceptRows(plain, new[] { (1, 0, 7) }, new WorksheetOrigin("matched-fixture.xlsx", "OtherSheet", 4, 0, 7, (DataAcquisitionMode)108, true, false, 1), 6,
+            "a predictor in the rows of an outcome on another sheet");
+        CheckRows(plain, new[] { (1, 0, 7) }, new WorksheetOrigin("other.xlsx", "Sheet1", 0, 9, 7, (DataAcquisitionMode)108, true, false, 1), 6,
+            "column B provides data from rows 2 to 7 (row 1 was read as its heading). Each predictor column must provide data from rows 11 to 16.",
+            "a predictor in other rows than an outcome in another workbook");
+        var hiddenElsewhere = new WorksheetOrigin("matched-fixture.xlsx", "OtherSheet", 4, 0, 7, (DataAcquisitionMode)108, true, true, 1) { DataRowIndices = new[] { 1, 2, 3, 5, 6 } };
+        CheckRows(new MatchedCells(columns, 3), new[] { (1, 0, 7) }, hiddenElsewhere, 5,
+            "column B provides data from rows 2 to 7 (row 1 was read as its heading). Each predictor column must provide data from rows 2 to 7, with the same rows hidden.",
+            "a predictor with other rows hidden than the outcome");
+        // Where the rows of the outcome cannot be known, the count alone decides, as before.
+        AcceptRows(plain, new[] { (1, 0, 7) }, new WorksheetOrigin("matched-fixture.xlsx", "Sheet1", 2, 5, 7, (DataAcquisitionMode)108, true, true, 1), 6,
+            "a predictor matched to a filtered outcome whose rows were not mapped");
+        AcceptRows(new MatchedCells(columns, 3), new[] { (1, 2, 6) }, new WorksheetOrigin("matched-fixture.xlsx", "OtherSheet", 0, 0, 7, DataAcquisitionMode.CategoryCombineAllColumns, true, true, 1), 5,
+            "a predictor matched to matched sets with hidden rows on another sheet");
+        AcceptRows(plain, new[] { (1, 0, 7) }, new WorksheetOrigin("matched-fixture.xlsx", "Sheet1", 2, 9, 7, (DataAcquisitionMode)108, true, false, 1) { WasPadded = true }, 6,
+            "a predictor matched to a padded outcome");
+    }
     internal static int Run()
     {
         checks = failures = 0;
@@ -254,6 +332,7 @@ internal static class MixedSelectionChecks
             NumericChoices();
             UnprovenHeader();
             PredictorRowCounts();
+            PredictorRows();
         }
         catch (Exception ex) { Check(false, "unexpected exception: " + ex); }
         Console.WriteLine($"MIXED SELECTION: {checks} checks, {failures} failures");
