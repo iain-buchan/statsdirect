@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.34]
+##[v5.3.34] 2026-12-06
 
 ### Fixed
 - Open in R and Run in this R session now act only when the R code that StatsDirect reads in the saved reply matches the conversation up to the block you clicked. Otherwise StatsDirect says that it could not match the block. Before, a reply laid out in an unusual way that repeated earlier code could open a script that left out later R code.

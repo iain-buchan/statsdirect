@@ -25,18 +25,20 @@ internal sealed class PageMenuChecks(Form main, MenuStrip menu, ToolStripMenuIte
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, WindowVisitor visitor, IntPtr state);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int length);
 
+    internal static bool IsForeground(Form window) => GetForegroundWindow() == window.Handle;
+
     private static bool InPage(IntPtr window) => window != IntPtr.Zero && GetWindowThreadProcessId(window, out uint process) != 0 && process != (uint)Environment.ProcessId;
     private bool MainMenuInUse() => menu.Items.Cast<ToolStripItem>().Any(item => item.Selected || item.Pressed);
-    private static async Task Wait(Func<bool> condition, string why)
+    private static async Task Wait(Func<bool> condition, string why, int milliseconds = 5000)
     {
         for (var watch = Stopwatch.StartNew(); !condition(); await Task.Delay(30))
-            if (watch.ElapsedMilliseconds > 5000) throw new TimeoutException(why);
+            if (watch.ElapsedMilliseconds > milliseconds) throw new TimeoutException(why);
     }
 
     private async Task PageHasKeyboard(string why)
     {
         await Wait(() => InPage(GetFocus()) && browser.ContainsFocus, why);
-        for (var watch = Stopwatch.StartNew(); await browser.CoreWebView2.ExecuteScriptAsync("document.hasFocus()") != "true"; await Task.Delay(30))
+        for (var watch = Stopwatch.StartNew(); await browser.CoreWebView2.ExecuteScriptAsync("document.hasFocus()").WaitAsync(TimeSpan.FromSeconds(5)) != "true"; await Task.Delay(30))
             if (watch.ElapsedMilliseconds > 5000) throw new TimeoutException(why);
     }
 
@@ -66,7 +68,9 @@ internal sealed class PageMenuChecks(Form main, MenuStrip menu, ToolStripMenuIte
             return false;
         }, IntPtr.Zero);
         if (window == IntPtr.Zero) throw new InvalidOperationException(page + " has no window of its own to click.");
-        var at = JsonSerializer.Deserialize<double[]>(await browser.CoreWebView2.ExecuteScriptAsync($"(()=>{{const p={clickPoint};return [p[0]*devicePixelRatio,p[1]*devicePixelRatio];}})()"))!;
+        string pointJson = await browser.CoreWebView2.ExecuteScriptAsync($"(()=>{{const p={clickPoint};return [p[0]*devicePixelRatio,p[1]*devicePixelRatio];}})()")
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        var at = JsonSerializer.Deserialize<double[]>(pointJson)!;
         IntPtr point = (IntPtr)(((int)Math.Round(at[1]) << 16) | (int)Math.Round(at[0]));
         PostMessage(window, 0x0200, IntPtr.Zero, point);
         PostMessage(window, 0x0201, (IntPtr)1, point);
@@ -85,7 +89,7 @@ internal sealed class PageMenuChecks(Form main, MenuStrip menu, ToolStripMenuIte
     }
 
     /// <summary>The main menu over the page: Escape, the arrow keys, a click in the page, and Alt.</summary>
-    internal async Task MainMenu()
+    internal async Task MainMenu(bool requireAlt = false)
     {
         browser.Focus();
         await PageHasKeyboard($"{page} did not take the keyboard.");
@@ -130,9 +134,19 @@ internal sealed class PageMenuChecks(Form main, MenuStrip menu, ToolStripMenuIte
         check(inPage == true, $"a command chosen from a main menu over {page} runs with the keyboard in the page");
         await PageHasKeyboard($"{page} did not keep the keyboard after a command was chosen from the menu.");
 
-        // Alt reaches the main menu only in the foreground window, so this part needs the suite's window in front.
-        if (GetForegroundWindow() != main.Handle)
+        // Alt reaches the main menu only in the foreground window, so a strict run must obtain it.
+        if (requireAlt && !IsForeground(main))
         {
+            main.Activate();
+            await Wait(() => IsForeground(main),
+                $"Alt over {page} was not exercised. Run the suite on an unlocked desktop with its main window in front.", 15000);
+            await PageHasKeyboard($"{page} did not take the keyboard after its window came to the foreground.");
+        }
+        if (!IsForeground(main))
+        {
+            if (requireAlt)
+                throw new InvalidOperationException($"Alt over {page} was not exercised. Run the suite on an unlocked desktop with its main window in front.");
+
             Console.WriteLine($"SKIP Alt on the main menu over {page}: the suite's window is not in front");
             return;
         }
