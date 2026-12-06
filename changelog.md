@@ -7,6 +7,9 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ### Fixed
 - Open in R and Run in this R session now act only when the R code that StatsDirect reads in the saved reply matches the conversation up to the block you clicked. Otherwise StatsDirect says that it could not match the block. Before, a reply laid out in an unusual way that repeated earlier code could open a script that left out later R code.
 - StatsDirect's third-party notices now include the notices that come with the ANTLR runtime.
+- AI Assist now keeps a report's limits of agreement at the report's level when you ask for a Bayesian alternative at another level, such as a 90% interval after a 95% report. Its R code sets the Bayesian level and the agreement level on separate lines. Before, a follow-up could move the limits of agreement to the new level.
+- When you answer Yes to StatsDirect's question about reading a report, AI Assist now goes on to answer the question you asked. Before, it sometimes described the report instead. If the report or its sharing changes before you answer, StatsDirect asks you to send your question again.
+- For a paired analysis of two worksheet columns with no report behind it, AI Assist now takes each difference as the left column minus the right one, as StatsDirect's paired t test does, unless you ask for the other order, and says which order it used.
 
 ### Changed
 - Learning, the AI transcript and report import show Markdown with marked 18.4.0, and report import reads EMF pictures with emf-converter 5.0.8.
