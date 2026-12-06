@@ -2,6 +2,16 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.36]
+
+### Fixed
+- Every analysis that matches one selection to another row by row now checks that the later selection gives its data from the same worksheet rows as the one it is matched to, as the five regression analyses have done since 5.3.35. This covers 67 analyses, among them simple, polynomial and nonparametric linear regression, crossover, Kaplan-Meier and log-rank (deaths and groups against times), the meta-analyses, Mantel-Haenszel, probit and logit, crosstabs, and the labels of plotted values. If a selection gives the right number of values from other rows, such as a range one row out, StatsDirect names the column and its rows and asks you to select again. Before, these analyses checked only the number of values, so a range one row out could pair every value with the wrong row. Where StatsDirect cannot tell a column's rows, as with hidden rows in some of these analyses, it checks the number of values as before.
+- In AI Assist, a Yes to StatsDirect's offer to interpret a new result now waits for the result to reach the report. Before, a Yes given while the report was still being drawn, most likely in a new report window, could be refused with "The report in front has changed."
+- In AI Assist, a question about a paired t result now states the confidence level of the result's interval for the mean difference, as it already stated the level of the limits of agreement. Before, a Bayesian alternative asked straight after an interpretation could come back with a 95% credible interval for a report at another level, such as 99%; the reply said that it had used 95%.
+
+### Changed
+- Report import reads EMF pictures with emf-converter 5.0.9, which corrects how a text line made only of spaces in a metafile picture is wrapped. This matters only when you open an old report (.rtf) that holds such a picture.
+
 ##[v5.3.35] 2026-12-06
 
 ### Fixed

@@ -212,6 +212,27 @@ internal sealed class ReportView : UserControl
         return mutations = ExtendAfter(mutations);
     }
 
+    private Task expected = Task.CompletedTask;
+
+    /// <summary>An edit that is still to be queued, such as the chart of a result that is still being appended. The task must not throw.</summary>
+    internal void Expect(Task edit) => expected = expected.IsCompleted ? edit : Task.WhenAll(expected, edit);
+
+    /// <summary>
+    /// Completes when the edits queued for the report, and those expected, have landed or failed: a result being appended,
+    /// perhaps to a report that is still starting, and a chart being added to it. A reader that waits for it reads the report
+    /// that those edits leave, at the revision they leave.
+    /// </summary>
+    internal async Task SettledAsync()
+    {
+        while (true)
+        {
+            Task queued = mutations, later = expected;
+            try { await Task.WhenAll(queued, later); }
+            catch (Exception) { /* A failed edit has told its own caller. */ }
+            if (ReferenceEquals(queued, mutations) && ReferenceEquals(later, expected)) return;
+        }
+    }
+
     private static JsonElement? Record(string json) => json == null ? null : JsonSerializer.Deserialize<JsonElement>(json);
 
     /// <summary>A result's title, operation and the record of its run (null when it has none), for the R script of the result.</summary>

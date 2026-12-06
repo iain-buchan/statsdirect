@@ -164,6 +164,10 @@ namespace StatsDirect.UI
                 int offset = titleIsInData && rows.Length > 0 && rows[0] == RowIndex ? 1 : 0;
                 origin.DataRowIndices = offset == 0 ? rows : rows[offset..];
             }
+            // These two readers take their values from consecutive rows from the first data row, whether the heading was the first
+            // selected cell, was found above the selection or was absent. With no row hidden, that row places every value.
+            if (mode is DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.Variant && !origin.WasFiltered)
+                origin.FirstDataRow = GridFirstDataRow;
             return origin;
         }
 

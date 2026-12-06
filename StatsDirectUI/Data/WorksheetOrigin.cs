@@ -70,6 +70,13 @@ namespace StatsDirect.Data
         [XmlIgnore]
         public int[] DataRowIndices { get; set; }
 
+        /// <summary>The zero-based worksheet row of the first acquired data value, where the reader of the column takes its values
+        /// from consecutive rows from there (missing cells among them keep their places), or -1. These readers set
+        /// <see cref="HasTitle"/> only for a heading found above the selection, so the rows cannot be worked out from
+        /// <see cref="TopRow"/>. An acquisition-time fact only, as <see cref="DataRowIndices"/> is.</summary>
+        [XmlIgnore]
+        public int FirstDataRow { get; set; } = -1;
+
         /// <summary>The selection was explicitly padded after acquisition. These
         /// virtual missing values cannot be reproduced by rereading its original range.</summary>
         [XmlIgnore]

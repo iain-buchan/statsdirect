@@ -732,13 +732,26 @@ namespace StatsDirect.UI
         /// no worksheet range, padded values, or hidden rows that were not mapped when the values were read. Categories combined
         /// across columns, such as matched sets or strata, keep their visible rows in order, so those rows can be found again with
         /// <paramref name="cells"/> when the origin is on the sheet of <paramref name="onSheet"/>, an origin on the sheet that
-        /// <paramref name="cells"/> reads.</summary>
+        /// <paramref name="cells"/> reads. A column read without keeping its rows aligned is placed by the first data row that its
+        /// reader recorded; without one its rows are not known, since its origin then marks only a heading found above the
+        /// selection.</summary>
         internal static int[] WorksheetDataRows(WorksheetOrigin origin, int length, IGetCells cells = null, WorksheetOrigin onSheet = null)
         {
             if (origin == null || origin.WasPadded || origin.TopRow < 0 || origin.Rows < 1 || length < 1)
                 return null;
             if (origin.DataRowIndices != null)
                 return origin.DataRowIndices.Length == length ? origin.DataRowIndices : null;
+            if (origin.FirstDataRow >= 0)
+            {
+                if (origin.WasFiltered || origin.FirstDataRow < origin.TopRow || (long)origin.FirstDataRow + length > (long)origin.TopRow + origin.Rows)
+                    return null;
+                int[] placed = new int[length];
+                for (int i = 0; i < length; i++)
+                    placed[i] = origin.FirstDataRow + i;
+                return placed;
+            }
+            if (!HeadingIsFirstSelectedRow(origin.Mode))
+                return null;
             if (origin.WasFiltered)
             {
                 if (origin.Mode != DataAcquisitionMode.CategoryCombineAllColumns || cells == null || onSheet == null
@@ -759,6 +772,12 @@ namespace StatsDirect.UI
                 rows[i] = first + i;
             return rows;
         }
+
+        /// <summary>True for the readers whose origin marks a heading only when it is the first selected row: the row-aligned
+        /// numeric readers and the category and text readers.</summary>
+        private static bool HeadingIsFirstSelectedRow(DataAcquisitionMode mode) => mode is DataAcquisitionMode.NumericPreserveRows
+            or DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows or DataAcquisitionMode.GroupIdentifiers
+            or DataAcquisitionMode.CategoryReplaceMissing or DataAcquisitionMode.CategoryCombineAllColumns or DataAcquisitionMode.Text;
 
         /// <summary>The zero-based worksheet row read as the heading of an acquired column whose data rows are known, or -1: the
         /// nearest visible selected row above its first data row, when a heading was read.</summary>

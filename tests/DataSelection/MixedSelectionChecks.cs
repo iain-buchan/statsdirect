@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
+using System.Xml.Linq;
 using StatsDirect.Builtins;
 using StatsDirect.Data;
 using StatsDirect.Numerics;
@@ -303,18 +304,49 @@ internal static class MixedSelectionChecks
         Check(message == want, label + (expected == null ? " is accepted" : " is refused: " + expected) + (message == want ? "" : " [" + (message ?? "it was accepted") + "]"));
     }
 
-    // In the five analyses, the other row-matched columns (weights, exposure, events, totals, strata and case-control indicators)
-    // must also come from the worksheet rows of the selection they are matched to. Elsewhere the count alone decides, as before.
+    static string Root() => (string)typeof(SequentialSelectionChecks).GetMethod("Root", Flags).Invoke(null, null);
+    // By the templates of 5.3.36: 144 selections of 67 analyses must have the length of an earlier selection.
+    const int MatchedSelections = 144, MatchedAnalyses = 67;
+
+    // A selection that a template matches to an earlier one (it must have that selection's length) must come from the worksheet
+    // rows of that selection: x for y, weights, exposure, events or deaths for times, totals, strata, groups, case-control
+    // indicators, the counts of each study of a meta-analysis, the labels of plotted values. Every such selection of every
+    // template is checked here, so that none can be left out; the predictors that may be coded are checked as they are read.
     static void PairedColumnRows()
     {
-        foreach (var (operation, name) in new[] { ("MultipleLinearRegression", "weights"), ("LogisticRegression", "weight"),
-            ("PoissonRegression", "exposure"), ("PoissonRegression", "weight"), ("CoxRegression", "events"), ("CoxRegression", "strata"),
-            ("ConditionalLogisticRegression", "case-control") })
-            Check((bool)matchesRows.Invoke(null, new object[] { operation, Parameter(operation, name) }), $"paired rows: {operation} {name} must come from the rows it is matched to");
-        Check(!(bool)matchesRows.Invoke(null, new object[] { "MultipleLinearRegression", Parameter("MultipleLinearRegression", "predictors") }),
-            "paired rows: predictors are checked as they are read, not again afterwards");
-        Check(!(bool)matchesRows.Invoke(null, new object[] { "SimpleLinearRegression", Parameter("SimpleLinearRegression", "x") }),
-            "paired rows: simple linear regression's x still goes by count");
+        XNamespace ns = "http://www.statsdirect.com/schemas/Operation.xsd";
+        var serializer = new System.Xml.Serialization.XmlSerializer(typeof(FrameParameter), new System.Xml.Serialization.XmlRootAttribute("frame") { Namespace = ns.NamespaceName });
+        var matched = new List<string>();
+        var coded = new List<string>();
+        var wrong = new List<string>();
+        foreach (string file in Directory.GetFiles(Path.Combine(Root(), "StatsDirectUI", "Assets", "Operations"), "*.xml").OrderBy(f => f, StringComparer.Ordinal))
+            foreach (var frame in XDocument.Load(file).Descendants(ns + "frame"))
+            {
+                string name = Path.GetFileNameWithoutExtension(file) + " " + (string)frame.Element(ns + "name");
+                FrameParameter parameter;
+                using (var reader = frame.CreateReader()) parameter = (FrameParameter)serializer.Deserialize(reader);
+                bool matches = (bool)matchesRows.Invoke(null, new object[] { parameter });
+                bool sameLengthAs = frame.Elements(ns + "same-length-as").Any();
+                bool codedPredictors = sameLengthAs && (string)frame.Element(ns + "mode") == "NumericCodingTextToDummies"
+                    && (string)frame.Element(ns + "preserve-row-alignment") == "true";
+                if (matches != (sameLengthAs && !codedPredictors)) wrong.Add(name);
+                if (codedPredictors) coded.Add(name);
+                else if (sameLengthAs) matched.Add(name);
+            }
+        Check(wrong.Count == 0, "paired rows: every selection that a template matches to an earlier one must come from its rows, and no other selection" + (wrong.Count == 0 ? "" : " [" + string.Join(", ", wrong) + "]"));
+        int analyses = matched.Select(m => m.Split(' ')[0]).Distinct().Count();
+        Check(matched.Count == MatchedSelections && analyses == MatchedAnalyses,
+            $"paired rows: the templates match {MatchedSelections} selections of {MatchedAnalyses} analyses to an earlier selection [{matched.Count} of {analyses}]");
+        Check(coded.OrderBy(c => c, StringComparer.Ordinal).SequenceEqual(new[] { "ConditionalLogisticRegression predictors", "CoxRegression predictors",
+            "LogisticRegression predictors", "MultipleLinearRegression predictors", "PoissonRegression predictors" }),
+            "paired rows: the predictors of the five regressions are checked as they are read, not again afterwards [" + string.Join(", ", coded) + "]");
+        foreach (string expected in new[] { "MultipleLinearRegression weights", "LogisticRegression weight", "PoissonRegression exposure", "CoxRegression events",
+            "CoxRegression strata", "ConditionalLogisticRegression case-control", "SimpleLinearRegression x", "PolynomialRegression x", "Crossover group1placebo",
+            "MetaCorrelation n", "TimeSeriesSummary subjectIds", "KaplanMeier deaths", "KaplanMeier groups", "LogRank deaths", "ScatterPlot Xnew",
+            "PetoMeta xr", "Mantel strata", "Probit responders", "Crosstabs c2", "BarPlot labels" })
+            Check(matched.Contains(expected), $"paired rows: {expected} must come from the rows it is matched to");
+        Check(!matched.Contains("MultipleLinearRegression outcome") && !matched.Contains("SimpleLinearRegression y") && !matched.Contains("KaplanMeier times"),
+            "paired rows: the first selection of an analysis is matched to nothing");
 
         var columns = new[] {
             new object[] { "Group","A","B","A","B","C","A","B" },
@@ -362,6 +394,37 @@ internal static class MixedSelectionChecks
         PairedRows(null, MatchedSelectionChecks.Read(hiddenFourth.Selection(new[] { (1, 2, 6) }), numeric, 5, 22), 5,
             new WorksheetOrigin("matched-fixture.xlsx", "OtherSheet", 0, 0, 7, category, true, true, 1), hiddenFourth,
             "paired rows: a case-control column matched to matched sets with hidden rows on another sheet");
+
+        // The selections read without keeping rows aligned (deaths for times, the counts of a meta-analysis, labels, groups).
+        // The numeric reader records its first data row, whether the heading was selected, found above the selection or absent.
+        var legacy = DataAcquisitionMode.NumericReplaceMissing;
+        DataFrame Legacy(MatchedCells cells, int column, int first, int count, DataAcquisitionMode mode, int hint) =>
+            MatchedSelectionChecks.Read(cells.Selection(new[] { (column, first, count) }), mode, hint, 22);
+        var times = MatchedSelectionChecks.Read(plain.Selection(new[] { (2, 0, 7) }), legacy, 0, 20);
+        var timesRows = (WorksheetOrigin)times.Variables[0].Origin;
+        Check(times.MaxRows == 6 && timesRows.FirstDataRow == 1, "paired rows: a column read without row alignment records its first data row below a selected heading");
+        PairedRows(null, Legacy(plain, 1, 0, 7, legacy, 6), 6, timesRows, plain, "paired rows: deaths with a heading in the rows of the times");
+        PairedRows(null, Legacy(plain, 1, 1, 6, legacy, 6), 6, timesRows, plain, "paired rows: deaths selected below their heading in the rows of the times");
+        PairedRows("column B provides data from rows 3 to 8. " + required, Legacy(plain, 1, 2, 6, legacy, 6), 6, timesRows, plain, "paired rows: deaths a row lower than the times");
+        // Times selected below their heading with a blank cell after the last value: their rows are still 2 to 7.
+        var below = MatchedSelectionChecks.Read(plain.Selection(new[] { (2, 1, 7) }), legacy, 0, 20);
+        var belowRows = (WorksheetOrigin)below.Variables[0].Origin;
+        Check(below.MaxRows == 6 && belowRows.FirstDataRow == 1, "paired rows: times selected below their heading with a blank cell after them start at row 2");
+        PairedRows(null, Legacy(plain, 1, 0, 7, legacy, 6), 6, belowRows, plain, "paired rows: deaths with a heading matched to times selected below theirs with a blank cell after them");
+        PairedRows("column B provides data from rows 3 to 8. " + required, Legacy(plain, 1, 2, 6, legacy, 6), 6, belowRows, plain,
+            "paired rows: deaths a row lower than times selected below their heading");
+        PairedRows(null, Legacy(plain, 0, 1, 6, DataAcquisitionMode.Text, 6), 6, timesRows, plain, "paired rows: labels in the rows of the values");
+        PairedRows("column A provides data from rows 3 to 8. " + required, Legacy(plain, 0, 2, 6, DataAcquisitionMode.Text, 6), 6, timesRows, plain,
+            "paired rows: labels a row lower than the values");
+        PairedRows(null, Legacy(plain, 0, 0, 7, DataAcquisitionMode.CategoryReplaceMissing, 6), 6, timesRows, plain, "paired rows: groups with a heading in the rows of the times");
+        PairedRows("column A provides data from rows 3 to 8 (row 2 was read as its heading). " + required,
+            Legacy(plain, 0, 1, 7, DataAcquisitionMode.CategoryReplaceMissing, 6), 6, timesRows, plain, "paired rows: groups with a first value read as the heading");
+        // Where the rows cannot be known, the count alone decides: a hidden row, or an origin without its first data row.
+        var hiddenTimes = MatchedSelectionChecks.Read(hiddenFourth.Selection(new[] { (2, 0, 7) }), legacy, 0, 20);
+        PairedRows(null, Legacy(hiddenFourth, 1, 2, 6, legacy, 5), hiddenTimes.MaxRows, (WorksheetOrigin)hiddenTimes.Variables[0].Origin, hiddenFourth,
+            "paired rows: deaths matched to times with a row hidden");
+        PairedRows(null, Legacy(plain, 1, 2, 6, legacy, 6), 6, new WorksheetOrigin("matched-fixture.xlsx", "Sheet1", 2, 1, 7, legacy, true, false, 1), plain,
+            "paired rows: deaths matched to times whose first data row was not recorded");
     }
     internal static int Run()
     {

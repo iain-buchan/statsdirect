@@ -559,9 +559,26 @@ internal sealed partial class ScriptAIPane : IDisposable
         _ = SendAsync();
         return true;
     }
+    /// <summary>How long a question waits for a result that is still on its way into a report it reads.</summary>
+    private static readonly TimeSpan ReportSettleLimit = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// A result may still be on its way into a report when a question is sent: an analysis that has just run, or its chart,
+    /// perhaps in a report window that is still starting, as when Yes is answered at once to the offer to interpret it. The
+    /// report is read once those edits have landed, so that StatsDirect's lines and the assistant's read see the same report.
+    /// Past the limit the report is read as it stands, and a report that then changes during the turn is refused as before.
+    /// StatsDirect for Mac waits likewise.
+    /// </summary>
+    private static async Task ReportSettledAsync(frmReportWebView report)
+    {
+        try { await report.LearningReport.SettledAsync().WaitAsync(ReportSettleLimit); }
+        catch (TimeoutException) { }
+    }
+
     /// <summary>The lines of a question for the newest analysis results of a report the user has allowed. A report that cannot be read here leaves the question as it was.</summary>
     private static async Task<string> NewestResultLinesAsync(frmReportWebView report, QuestionContext context)
     {
+        await ReportSettledAsync(report);
         var view = report.LearningReport;
         long revision = view.Revision;
         var main = report.MdiParent;
@@ -695,6 +712,11 @@ internal sealed partial class ScriptAIPane : IDisposable
             // The report in front is offered whenever the workbook is shared, by the user's own confirmation or by the
             // automatic sharing of the unchanged example workbook. Its results are read only after the user has answered
             // Yes to StatsDirect's own question about that report (Iain's ruling of 29 November 2026).
+            if (worksheetShared && origin.MdiParent?.ActiveMdiChild is frmReportWebView { IsDisposed: false, Disposing: false } arriving)
+            {
+                await ReportSettledAsync(arriving);
+                context.Check();
+            }
             var report = worksheetShared ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
             long reportRevision = report?.LearningReport.Revision ?? 0;
             void CheckReportPermission()
