@@ -76,6 +76,11 @@ internal static partial class Program
             CheckMainWindowPlacement(main, app);
             return;
         }
+        if (selectedCheck == "about-box")
+        {
+            CheckAboutBox();
+            return;
+        }
         if (selectedCheck == "worksheet-picker")
         {
             Call(main, "AddTemplates");
@@ -128,6 +133,7 @@ internal static partial class Program
         }
         await CheckMenusOverReport(main, requireAlt: selectedCheck != "full-offscreen");
         CheckMainWindowPlacement(main, app);
+        CheckAboutBox();
         await CheckMenuSimplification(main, app);
         await CheckReportDestination(main);
         await CheckNewRSession(main, app);
