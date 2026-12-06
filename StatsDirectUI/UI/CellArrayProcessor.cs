@@ -1023,9 +1023,7 @@ namespace StatsDirect.UI
     }
 
     internal sealed class WorksheetPredictorRowCountException(int column, int actual, int required) : InvalidOperationException(
-        $"{Formatting.ERRCOLON}column {Formatting.ToExcelColumnName(column)} provides {actual} data {(actual == 1 ? "row" : "rows")}. "
-        + $"Each predictor column must provide {required} data {(required == 1 ? "row" : "rows")}.\r\n\r\n"
-        + "Select matching row ranges, checking their first and last rows and any blank or hidden rows.")
+        Formatting.PredictorRowCountMessage(column, actual, required))
     {
     }
 }

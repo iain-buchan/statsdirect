@@ -307,5 +307,14 @@ namespace StatsDirect.Utilities
             sb.Append((char)('A' + pos0));
             return sb.ToString();
         }
+
+        /// <summary>
+        /// The message when a selected predictor column provides a different number of data rows from the outcome, for a
+        /// zero-based worksheet column. Shared with StatsDirect for Mac, so that both say the same.
+        /// </summary>
+        public static string PredictorRowCountMessage(int zeroBasedColumnNumber, int actual, int required) =>
+            $"{ERRCOLON}column {ToExcelColumnName(zeroBasedColumnNumber)} provides {actual} data {(actual == 1 ? "row" : "rows")}. "
+            + $"Each predictor column must provide {required} data {(required == 1 ? "row" : "rows")}.\r\n\r\n"
+            + "Select matching row ranges, checking their first and last rows and any blank or hidden rows.";
     }
 }
