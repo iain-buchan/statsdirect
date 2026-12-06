@@ -175,11 +175,43 @@ internal static class MixedSelectionChecks
         foreach (var reference in new WorksheetOrigin[] { null,
             new("matched-fixture.xlsx", "OtherSheet", 1, 0, 7, (DataAcquisitionMode)108, true, false, 1),
             new("matched-fixture.xlsx", "Sheet1", 1, 2, 7, (DataAcquisitionMode)108, true, false, 1) })
+            CheckRowCount(cells.Selection(new[] { (0, 0, 7) }), 6, "column A provides 7 data rows", reference);
+    }
+
+    static void CheckRowCount(CellSelection selection, int requiredRows, string diagnostic, WorksheetOrigin reference = null)
+    {
+        var choice = Host();
+        Exception rejection = null;
+        try { ReadMixed.Invoke(null, new object[] { selection, requiredRows, false, false, 1, choice.host, reference, null }); }
+        catch (TargetInvocationException ex) { rejection = ex.InnerException; }
+        Check(rejection?.GetType().Name == "WorksheetPredictorRowCountException"
+            && rejection.Message.Contains(diagnostic, StringComparison.Ordinal)
+            && rejection.Message.Contains($"must provide {requiredRows} data rows", StringComparison.Ordinal),
+            diagnostic + $" and reports the required {requiredRows} rows");
+        Check(choice.options.Requests.Count == 0, diagnostic + " before any dummy-variable prompt");
+    }
+
+    static void PredictorRowCounts()
+    {
+        object[][] columns = Enumerable.Repeat(Array.Empty<object>(), 27).ToArray();
+        columns[0] = new object[] { "Binary 1" }.Concat(Enumerable.Range(0, 385).Select(i => (object)(double)(i % 2))).ToArray();
+        columns[1] = new object[] { "Category" }.Concat(Enumerable.Range(0, 385).Select(i => (object)(i % 2 == 0 ? "North" : "South"))).ToArray();
+        columns[2] = new object[] { "Binary 2" }.Concat(Enumerable.Range(0, 385).Select(i => (object)(double)(i / 2 % 2))).ToArray();
+        columns[26] = new object[] { "Excluded text", "Other" };
+        var cells = new MatchedCells(columns);
+        CheckRowCount(cells.Selection(new[] { (0, 1, 385), (2, 1, 1) }), 385, "column C provides 1 data row");
+        CheckRowCount(cells.Selection(new[] { (26, 1, 1), (0, 1, 385) }), 385, "column AA provides 1 data row");
+        CheckRowCount(cells.Selection(new[] { (1, 0, 386), (26, 1, 1) }), 385, "column AA provides 1 data row");
+
+        var filtered = new MatchedCells(columns, 1);
+        CheckRowCount(filtered.Selection(new[] { (0, 0, 386), (26, 1, 1) }), 384, "column AA provides 0 data rows");
+        foreach (var (sheet, rows) in new[] { (cells, 385), (filtered, 384) })
         {
             var choice = Host();
-            var frame = (DataFrame)ReadMixed.Invoke(null, new object[] { cells.Selection(new[] { (0,0,7) }), 6, false, false, 1, choice.host, reference, null });
-            Check(frame.Variables.All(v => v.Length == 7 && ((DoubleVariable)v).Data[0] == Constant.MISSING && ((DoubleVariable)v).Data[1] == Constant.MISSING),
-                "an extra leading missing row is not treated as a categorical header without matching source/row evidence");
+            var selection = sheet.Selection(new[] { (0, 0, 386), (2, 0, 386) });
+            var frame = (DataFrame)ReadMixed.Invoke(null, new object[] { selection, rows, false, false, 1, choice.host, null, null });
+            Check(frame.VariableCount == 2 && frame.MinRows == rows && frame.MaxRows == rows && choice.options.Requests.Count == 0,
+                $"non-adjacent binary predictors accept {rows} visible rows with titles");
         }
     }
     internal static int Run()
@@ -221,6 +253,7 @@ internal static class MixedSelectionChecks
             Model("mixed-hidden", new[] { z,categorical,y }, gold, true, hidden: new[] { 1 });
             NumericChoices();
             UnprovenHeader();
+            PredictorRowCounts();
         }
         catch (Exception ex) { Check(false, "unexpected exception: " + ex); }
         Console.WriteLine($"MIXED SELECTION: {checks} checks, {failures} failures");

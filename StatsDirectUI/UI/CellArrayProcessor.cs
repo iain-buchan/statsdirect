@@ -731,8 +731,7 @@ namespace StatsDirect.UI
         /// <summary>Read aligned predictors before asking how any categorical values should be coded.</summary>
         internal static DataFrame ProcessCellArrayNumericCodingPreserveRows(CellSelection cellSelection, int rowLengthHint, bool isRefill, bool titleWasInData, int originGroup, ITemplateHost host = null, WorksheetOrigin rowReference = null, IReadOnlyList<bool> codingRows = null)
         {
-            DataFrame frame = new();
-            bool CanCode(int row) => codingRows == null || row < codingRows.Count && codingRows[row];
+            var predictors = new List<(int Column, DoubleVariable Numeric, string[] Texts, WorksheetNumericValues Read, int Offset)>(cellSelection.TotalColumns);
             foreach (CellColumnSelection column in cellSelection.ColumnSelections)
             {
                 var (numeric, texts, read, offset) = ReadSelectedNumericColumn(column, rowLengthHint, isRefill, titleWasInData, originGroup);
@@ -749,6 +748,17 @@ namespace StatsDirect.UI
                     texts = dataTexts;
                     offset += removedHeaderRows;
                 }
+
+                if (rowLengthHint > 0 && numeric.Length != rowLengthHint)
+                    throw new WorksheetPredictorRowCountException(column.ColumnIndex, numeric.Length, rowLengthHint);
+                predictors.Add((column.ColumnIndex, numeric, texts, read, offset));
+            }
+
+            // Validate every input before opening any of the categorical coding dialogs.
+            DataFrame frame = new();
+            bool CanCode(int row) => codingRows == null || row < codingRows.Count && codingRows[row];
+            foreach (var (column, numeric, texts, read, offset) in predictors)
+            {
                 bool textual = false, hasNumber = false, hasSeparatorLabel = false;
                 for (int row = 0; row < numeric.Length; row++)
                 {
@@ -772,7 +782,7 @@ namespace StatsDirect.UI
                 }
                 textual |= !hasNumber && hasSeparatorLabel;
                 if (!textual)
-                    read.RequireValidNumbers(column.ColumnIndex, offset, codingRows);
+                    read.RequireValidNumbers(column, offset, codingRows);
 
                 ClassifierVariable classifier = new() { Title = numeric.Title };
                 classifier.EnsureLength(numeric.Length, Constant.MISSING);
@@ -823,7 +833,7 @@ namespace StatsDirect.UI
                 DataFrame dummies = Sheet.ToDummyVariables(host ?? SdApplication.SoleInstance, classifier, !textual);
                 if (dummies == null)
                 {
-                    read.RequireValidNumbers(column.ColumnIndex, offset, codingRows);
+                    read.RequireValidNumbers(column, offset, codingRows);
                     frame.Variables.Add(numeric);
                 }
                 else
@@ -1010,5 +1020,12 @@ namespace StatsDirect.UI
                     return false;
             return true;
         }
+    }
+
+    internal sealed class WorksheetPredictorRowCountException(int column, int actual, int required) : InvalidOperationException(
+        $"{Formatting.ERRCOLON}column {Formatting.ToExcelColumnName(column)} provides {actual} data {(actual == 1 ? "row" : "rows")}. "
+        + $"Each predictor column must provide {required} data {(required == 1 ? "row" : "rows")}.\r\n\r\n"
+        + "Select matching row ranges, checking their first and last rows and any blank or hidden rows.")
+    {
     }
 }
