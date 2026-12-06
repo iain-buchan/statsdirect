@@ -1735,13 +1735,26 @@ internal static partial class Program
         // about the report as its buttons do, with their checks (Iain, 6 December 2026). Any other text is an ordinary message.
         await AskAboutReport(pane, readQuestion, frontTitle, "after No, StatsDirect asks again when the assistant next reaches for the report");
         int turnsBeforeTypedNo = WorksheetTurns(trace), beforeTypedNo = messages.Count;
+        // While ChatGPT is connecting, a typed Yes waits in the question box with its card; a typed No is still answered, as the
+        // No button is (StatsDirect for Mac's review, 6 December 2026).
+        var configuringTutor = typeof(LearningService).GetField("configuringTutor", Members)!;
+        configuringTutor.SetValue(service, true);
+        pane.UpdateConnection();
+        pane.Composer.Text = "Yes";
+        await pane.SendAsync();
+        await Task.Delay(300);
+        Check(messages.Count == beforeTypedNo && WorksheetTurns(trace) == turnsBeforeTypedNo && pane.Composer.Text == "Yes"
+            && await WorksheetActionSnapshot(pane) != null,
+            "while ChatGPT is connecting, a typed Yes sends nothing and stays in the question box, with its card");
         pane.Composer.Text = "  NO\t";
         await pane.SendAsync();
         await Task.Delay(300);
+        configuringTutor.SetValue(service, false);
+        pane.UpdateConnection();
         Check(messages.Count == beforeTypedNo + 2 && messages[^2].S("role") == "user" && messages[^2].S("text") == "No, do not read the report."
             && messages.Last().S("text") == ReportNotReadReply && WorksheetTurns(trace) == turnsBeforeTypedNo
             && pane.Composer.Text.Length == 0 && await WorksheetActionSnapshot(pane) == null,
-            "a typed No answers as the No button does: StatsDirect replies, sends nothing, removes the card and empties the question box");
+            "a typed No answers as the No button does, even while ChatGPT is connecting: StatsDirect replies, sends nothing, removes the card and empties the question box");
 
         await AskAboutReport(pane, readQuestion, frontTitle, "after a typed No, StatsDirect asks again when the assistant next reaches for the report");
         other.Activate();

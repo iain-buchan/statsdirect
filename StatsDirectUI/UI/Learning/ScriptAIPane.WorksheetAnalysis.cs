@@ -555,14 +555,14 @@ internal sealed partial class ScriptAIPane
     /// Yes or No typed on its own, in any letter case, with any spaces around it and any full stops after it, answers
     /// StatsDirect's question about reading a report, or its offer to interpret one, through the card's own button path and
     /// its checks (Iain, 6 December 2026). Any other text, and Yes or No with no such card showing, is an ordinary message.
-    /// StatsDirect for Mac does the same.
+    /// With <paramref name="noOnly"/> (while ChatGPT is connecting) only No is taken. StatsDirect for Mac does the same.
     /// </summary>
-    private bool TryAnswerTypedReportPermission(string text)
+    private bool TryAnswerTypedReportPermission(string text, bool noOnly = false)
     {
         if (VisibleWorksheetAction is not { Permission: not null } action) return false;
         string answer = text.Trim().TrimEnd('.');
-        string choice = answer.Equals("yes", StringComparison.OrdinalIgnoreCase) ? "yes"
-            : answer.Equals("no", StringComparison.OrdinalIgnoreCase) ? "no" : null;
+        string choice = answer.Equals("no", StringComparison.OrdinalIgnoreCase) ? "no"
+            : !noOnly && answer.Equals("yes", StringComparison.OrdinalIgnoreCase) ? "yes" : null;
         if (choice == null) return false;
         ApplyWorksheetAction(action.Token, choice, typed: true);
         return true;
