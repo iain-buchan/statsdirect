@@ -54,12 +54,22 @@ internal static partial class Program
         string oldGeneration=view.Generation;
         view.Close();await Task.Delay(100);service.Show(false);view=service.View;await view.Ready.Task.WaitAsync(TimeSpan.FromSeconds(30));await Task.Delay(100);
         Check(service.LearningRScript(replyId,"precision",0).Contains(fullSource),"Learning R source survives closing and reopening the portfolio");
-        // The clicked block's text, as the page shows it, decides which block opens; text the reply does not hold opens nothing.
+        // The program opens its own R block at the clicked place only when it shows the clicked text and its R blocks before it show
+        // the code the page sent with the click (learning-v1.1.13); otherwise nothing opens and it says so.  The text is never looked
+        // for elsewhere: an earlier block with the same text would open a script without the code after that block.
         var replyBlocks=StatsDirect.UI.WebReports.CompletedCodeBlocks.ReadBlocks(service.State.A("conversation").First(c=>c.S("id")==replyId).S("text")).Where(b=>b.R).ToList();
-        Check(replyBlocks.Count>0&&service.LearningRScript(replyId,"precision",7,replyBlocks[0].Shown)==service.LearningRScript(replyId,"precision",0),"a Learning click with a wrong position opens the block whose text was clicked");
-        bool unmatched=false;try{service.LearningRScript(replyId,"precision",0,"not_in_the_reply <- 1");}catch(InvalidOperationException ex){unmatched=ex.Message==StatsDirect.UI.WebReports.CompletedCodeBlocks.Unmatched;}
-        Check(unmatched,"a Learning click whose text the reply does not hold opens no other block and says so");
+        Check(replyBlocks.Count>1,"the Learning reply has two R blocks or more");
+        string Opens(Func<string> open){try{open();return "opened";}catch(InvalidOperationException ex){return ex.Message==StatsDirect.UI.WebReports.CompletedCodeBlocks.Unmatched?"notice":ex.Message;}}
+        Check(Opens(()=>service.LearningRScript(replyId,"precision",7,replyBlocks[0].Shown))=="notice","a Learning click with a wrong position opens no block, not even one with the clicked text, and says so");
+        Check(service.LearningRScript(replyId,"precision",1,replyBlocks[1].Shown,new[]{replyBlocks[0].Shown})==service.LearningRScript(replyId,"precision",1),"a Learning click that sends the page's R code before its block opens that block with the blocks before it");
+        Check(Opens(()=>service.LearningRScript(replyId,"precision",1,replyBlocks[1].Shown,new[]{"x <- 1"}))=="notice","a Learning click whose R code before its block differs from the program's reading opens nothing and says so");
+        Check(Opens(()=>service.LearningRScript(replyId,"precision",1,replyBlocks[1].Shown,Array.Empty<string>()))=="notice","a Learning click that sends fewer R blocks before its block than its place opens nothing and says so");
+        Check(Opens(()=>service.LearningRScript(replyId,"precision",0,"not_in_the_reply <- 1"))=="notice","a Learning click whose text the reply does not hold opens no other block and says so");
         int scripts=service.Documents.OfType<frmScript>().Count();
+        string malformed="opened";
+        try{await service.HandleAsync(view,new JsonObject{["action"]="openRCode",["generation"]=view.Generation,["lessonID"]="precision",["messageID"]=replyId,["blockIndex"]=0,["code"]=replyBlocks[0].Shown,["before"]=5});}
+        catch(InvalidOperationException ex){malformed=ex.Message==StatsDirect.UI.WebReports.CompletedCodeBlocks.Unmatched?"notice":ex.Message;}
+        Check(malformed=="notice"&&service.Documents.OfType<frmScript>().Count()==scripts,"a Learning click whose earlier R code is not a list of texts opens nothing and says so");
         await service.HandleAsync(view,new JsonObject{["action"]="openRCode",["generation"]=oldGeneration,["lessonID"]="precision",["messageID"]=replyId,["blockIndex"]=0});
         Check(service.Documents.OfType<frmScript>().Count()==scripts,"R clicks from a replaced Learning browser are rejected");
         await JS(view,"document.querySelector('[data-lesson=epidemiology]').click()");await Task.Delay(80);

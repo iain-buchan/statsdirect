@@ -1801,8 +1801,13 @@ internal static partial class Program
         report.Activate();
         await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the result is back in front before the policy changes");
         await AskAboutReport(pane, readQuestion, frontTitle, "turning sharing off forgot the answer, so StatsDirect asks about the report again");
+        string permissionToken = (await WorksheetActionSnapshot(pane)).S("token");
         setPolicy(AISecurityLevel.DataSharingRestricted);
         pane.UpdateConnection();
+        int beforeStaleYes = WorksheetTurns(trace);
+        typeof(ScriptAIPane).GetMethod("ChooseWorksheetAction", Members)!.Invoke(pane, [permissionToken, "yes"]);
+        Check(WorksheetTurns(trace) == beforeStaleYes && Field(pane, "pending") == null,
+            "a report's pending Yes sends nothing after policy restricts data sharing");
         int restrictedTurn = WorksheetAnalysisDataTraffic(trace).Length;
         reply = await WorksheetReply(pane, readQuestion);
         Check(!reply.B("available") && reply["first"] == null && !pane.ShareWorkbook.Enabled
@@ -2019,14 +2024,14 @@ internal static partial class Program
             && shown == $"May I read the report “{reportTitle}”? Yes No", because);
     }
 
-    /// <summary>The user answers Yes to StatsDirect's question about the report. Returns the mock assistant's reply to that answer.</summary>
+    /// <summary>The user allows the report read. Returns the mock assistant's reply to the resumed question.</summary>
     private static async Task<JsonNode> AllowReportRead(ScriptAIPane pane)
     {
         var messages = (JsonArray)Field(Field(pane, "chat"), "Messages");
         int before = messages.Count;
         await ClickWorksheetAction(pane, "yes");
         await Wait(() => messages.Count == before + 2 && messages.Last().S("role") == "assistant" && Field(pane, "pending") == null,
-            "the user's Yes goes to the assistant, which replies");
+            "Yes allows the paused question to resume and receive a reply");
         Check(messages[before].S("role") == "user" && messages[before].S("text") == "Yes, read the report.",
             "the user's Yes joins the conversation");
         return JsonNode.Parse(messages.Last().S("text"));
@@ -2091,7 +2096,7 @@ internal static partial class Program
     private static readonly string[] AgreementPlotRules =
     [
         "Use the agreement confidence level shown in the StatsDirect report or set for this analysis.",
-        "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and confidence is a proportion.",
+        "Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and agreement_level is a proportion.",
         "If you cannot determine the confidence level, ask for it.",
         "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
         "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement.",
@@ -2119,7 +2124,13 @@ internal static partial class Program
         // The Mac's live walkthrough: the reply's own arithmetic gave a 91% interval as a 90% one, and a wrong posterior probability.
         "State the level of each interval. Quote figures only from a current permitted read, shared output or details the user supplied. Do not work out new figures yourself, such as an interval at a level the report does not show or a posterior probability; say that the R code prints them.",
         "Do not infer its level from the agreement limits, a predictive interval, an earlier reply or current analysis settings.",
-        "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits."
+        "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits.",
+        "assign bayesian_level and agreement_level on separate lines as independent numeric proportions, even when both are equal.",
+        "Use bayesian_level for credible and posterior predictive intervals and their labels.",
+        "Use agreement_level for the ordinary limits of agreement, their label and the Bland–Altman plot title.",
+        "On a follow-up that changes the Bayesian interval level, keep agreement_level at the report's original displayed agreement level unless the user explicitly asks to change the limits of agreement.",
+        "Rebuild any earlier script that used one level for both.",
+        "Check that the explanation, printed interval labels and plot title match the code before replying."
     ];
 
     // The worksheet and Report AI claim a match with a report they read. Script AI works from a script and its output, so it
@@ -2160,7 +2171,7 @@ internal static partial class Program
             "the report instructions have an R alternative draw the agreement plot and print its limits when the report included agreement, and only then");
         string scriptRules = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Tutor", "script-instructions.txt"));
         Check(HasAll(reportRules, BayesianIntervalRules) && HasAll(scriptRules, BayesianIntervalRules),
-            "Report and Script AI use a supported or requested level for the paired Bayesian interval and qualify any match");
+            "Report and Script AI use separate levels for paired Bayesian intervals and ordinary agreement limits, including on follow-up");
         Check(HasAll(reportRules, ReportMatchRule) && HasAll(scriptRules, ScriptMatchRule)
             && !OneLine(scriptRules).Contains("Claim a match to the report", StringComparison.Ordinal),
             "Report AI claims a match only with a report it read, and Script AI only with the original result in its shared output or script, a read or the user's details");
@@ -2254,7 +2265,7 @@ internal static partial class Program
             "the worksheet prompt has R code install a missing package when it is run and never leaves the install line as a comment");
         const string pairedBayesianInstructions = """
             With n >= 2 and sd(d) > 0, the posterior of the mean is Student t with n - 1 degrees of freedom, centred on mean(d) with scale sd(d)/sqrt(n).
-            Convert the chosen percentage to a proportion level. Set alpha <- 1 - level and tails <- c(alpha/2, 1 - alpha/2). For a credible interval for the mean use mean(d) + qt(tails, n - 1) * sd(d)/sqrt(n).
+            Set bayesian_level to the chosen percentage as a proportion. Set alpha <- 1 - bayesian_level and tails <- c(alpha/2, 1 - alpha/2). For a credible interval for the mean use mean(d) + qt(tails, n - 1) * sd(d)/sqrt(n).
             The posterior probability that the mean is above zero is pt(mean(d)/(sd(d)/sqrt(n)), n - 1).
             If a posterior predictive interval for a future pair is needed, use mean(d) + qt(tails, n - 1) * sd(d) * sqrt(1 + 1/n) at the chosen level.
             If there are fewer than two complete pairs or the differences are constant, explain that this reference-prior posterior is undefined.
@@ -2263,9 +2274,10 @@ internal static partial class Program
             For a Bayes factor, specify suitable proper priors for the separate hypothesis comparison. The reference prior for estimating the mean does not define it.
             """;
         Check(HasAll(prompt, OneLine(pairedBayesianInstructions),
-                "use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma")
+                "use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma",
+                NoReportPairedSubtraction)
             && HasAll(prompt, BayesianIntervalRules) && HasAll(prompt, ReportMatchRule),
-            "the worksheet prompt gives the agreed reference-prior paired Bayesian calculations and keeps a Bayes factor for comparing hypotheses");
+            "the worksheet prompt gives the reference-prior calculation, states the no-report subtraction order and keeps a Bayes factor for comparing hypotheses");
         // The Mac's sentence (7), word for word: it refers to the agreement passage's script, so it cannot reach an analysis without agreement.
         Check(HasAll(prompt, "print those limits, and give a posterior predictive interval for a future pair. The script must print four results: the credible interval for the mean, the posterior probability that the mean is above zero, the ordinary limits of agreement, and the posterior predictive interval for a future pair. Do not replace the plot or the limits with a sentence.")
             && !prompt.Contains("For a paired Bayesian alternative, the script must print", StringComparison.Ordinal),
@@ -2274,7 +2286,8 @@ internal static partial class Program
                 "for an alternative to an analysis, including “Show me a Bayesian alternative”, use statsdirect_read_report_results",
                 "StatsDirect asks the user before the first read of a report",
                 "When the user allows the read, answer the original question using the results",
-                "pairedMeanConfidencePercent is the displayed confidence level of that result's mean difference"),
+                "pairedMeanConfidencePercent is the displayed confidence level of that result's mean difference",
+                "pairedAgreementConfidencePercent is the displayed level of that result's ordinary limits of agreement"),
             "the worksheet prompt applies the report permission flow to alternatives and carries the original question through permission");
         // His words of 4 December 2026: "only show the agreement analysis if that option is selected". The words are the Mac's.
         Check(HasAll(prompt,

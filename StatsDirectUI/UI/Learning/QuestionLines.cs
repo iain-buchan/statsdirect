@@ -27,7 +27,7 @@ namespace StatsDirect.UI.Learning;
 /// </summary>
 internal static class QuestionLines
 {
-    private const string Draw = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and confidence is a proportion. If you cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend. Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.";
+    private const string Draw = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and agreement_level is a proportion. If you cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend. Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.";
     private const string LeaveOut = "Leave the Bland–Altman plot and the limits of agreement out of any R code unless the user asks for them.";
     internal const string ReportIncluded = "For this question: the analysis in the report included agreement (its results give limits of agreement). " + Draw;
     internal const string ReportNotIncluded = "For this question: the analysis in the report did not include agreement. " + LeaveOut;
@@ -46,7 +46,7 @@ internal static class QuestionLines
     // A comma inside a number may be its decimal mark.
     private const string Endpoint = @"[+\-−–]?(?:[0-9]+(?:[.,\u00A0\u202F][0-9]+)*|[.,][0-9]+)(?:[eE][+\-−]?[0-9]+)?";
     private const string Percentage = @"[0-9]+(?:[.,][0-9]+)?[ \t]*%";
-    private static readonly Regex Limits = new("^" + Gap + @"(?:[0-9]+(?:[.,][0-9]+)?" + Gap + "%" + Gap + ")?"
+    private static readonly Regex Limits = new("^" + Gap + @"(?:(?<percent>[0-9]+(?:[.,][0-9]+)?)" + Gap + "%" + Gap + ")?"
         + "limits" + Gap + "of" + Gap + "agreement" + Gap + "[:=]" + Gap + @"(?:\[|\()?" + Gap + Endpoint
         + Gap + @"(?:\bto\b|,(?=\s)|;|[–—])" + Gap + Endpoint
         + @"[ \t]*(?:[\])][ \t]*)?(?:(?:\.|\(no plot: the differences do not vary\))[ \t]*)?(?:</[^>]*>[ \t]*)*\r?$",
@@ -166,10 +166,22 @@ internal static class QuestionLines
         return agreement == null ? null : Join(agreement, operation == PairedT ? Direction(text) : null);
     }
 
-    internal static decimal? PairedMeanConfidencePercent(JsonObject result)
+    internal static string ForResult(JsonNode result)
+    {
+        string lines = ForResult(result.S("operation"), result.S("text"));
+        if (result is JsonObject row && PairedAgreementConfidencePercent(row) is decimal percent)
+            return Join(lines, FormattableString.Invariant($"For this result: the displayed ordinary limits of agreement are at {percent}%. If you provide R code that prints those limits, set agreement_level <- {percent / 100} unless the user asks to change the limits of agreement. This note does not ask for R code."));
+        return lines;
+    }
+
+    internal static decimal? PairedMeanConfidencePercent(JsonObject result) => PairedDisplayedPercent(result, PairedMeanInterval);
+
+    internal static decimal? PairedAgreementConfidencePercent(JsonObject result) => PairedDisplayedPercent(result, Limits);
+
+    private static decimal? PairedDisplayedPercent(JsonObject result, Regex label)
     {
         if (result.S("operation") != PairedT || result.B("truncated")) return null;
-        var intervals = PairedMeanInterval.Matches(result.S("text"));
+        var intervals = label.Matches(result.S("text"));
         if (intervals.Count != 1) return null;
         return decimal.TryParse(intervals[0].Groups["percent"].Value.Replace(',', '.'), NumberStyles.AllowDecimalPoint,
             CultureInfo.InvariantCulture, out decimal percent) && percent is > 0 and < 100 ? percent : null;
@@ -182,7 +194,7 @@ internal static class QuestionLines
     internal static string ForResults(JsonArray results)
     {
         var result = ResultForNotes(results);
-        return result == null ? null : ForResult(result.S("operation"), result.S("text"));
+        return result == null ? null : ForResult(result);
     }
 
     internal static JsonNode ResultForNotes(JsonArray results)
@@ -325,7 +337,7 @@ internal static class QuestionLines
     {
         if (snapshot == null) return null;
         if (snapshot.S("kind") == "report")
-            return ForResult(snapshot["focusedResult"].S("operation"), snapshot["focusedResult"].S("text"));
+            return ForResult(snapshot["focusedResult"]);
 
         string script = snapshot.S("script");
         string output = snapshot.S("output");

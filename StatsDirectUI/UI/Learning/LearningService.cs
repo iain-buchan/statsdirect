@@ -148,7 +148,13 @@ internal sealed partial class LearningService : IDisposable
             case "copyCode": if (body.S("code").Length is > 0 and <= 100_000) Clipboard.SetText(body.S("code")); break;
             case "openRCode":
                 if (body.S("generation") == view.Generation && body.S("lessonID") == State.S("lesson") && body.I("blockIndex", -1) >= 0)
-                    OpenScript(LearningRScript(body.S("messageID"), body.S("lessonID"), body.I("blockIndex"), body.S("code")), "Tutor example — review before running", false);
+                {
+                    // The page also sends the code it shows in the message's R blocks before the clicked one (learning-v1.1.13);
+                    // anything else in that field matches no block.
+                    var before = WebReports.CompletedCodeBlocks.Before(body, out bool beforeValid);
+                    if (!beforeValid) throw new InvalidOperationException(WebReports.CompletedCodeBlocks.Unmatched);
+                    OpenScript(LearningRScript(body.S("messageID"), body.S("lessonID"), body.I("blockIndex"), body.S("code"), before), "Tutor example — review before running", false);
+                }
                 break;
             case "exampleCourse": ImportPack(Path.Combine(SDConfiguration.InstallationDirectory, "Learn", "provider-course-example.json")); await view.CallAsync("coursePack", PackInfo()); break;
             case "importCoursePack":

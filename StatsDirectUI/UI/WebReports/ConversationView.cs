@@ -1,6 +1,7 @@
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -159,12 +160,16 @@ internal sealed class ConversationView : UserControl
             int request = m.TryGetProperty("request", out var rq) && rq.TryGetInt32(out int number) ? number : -1;
             if (what is not ("copy" or "open" or "run") || code.Length == 0 || code.Length > 200_000) return;
             if (what != "copy" && (what == "run") != (last?["runInCurrentR"]?.GetValue<bool>() == true)) return;
-            // The program reads the saved reply itself and uses its own text of the block the click means: the block at the
-            // page's position when its text as shown is the text clicked, otherwise the first block shown with that text.  When
-            // there is none it says so, and neither copies nor opens another block.
+            // The program reads the saved reply itself and uses its own text of the block the click means (learning-v1.1.13,
+            // HOST-CONTRACT.md, Code blocks).  Open in R and Run: its R block at the page's position, only when that block shows the
+            // text clicked and its R blocks before it show the code the page sent in "before".  Copy: the block shown with that
+            // text, only when every block shown with it holds the same code.  The text is never looked for elsewhere for Open in R
+            // or Run.  When there is no block it says so, and neither copies, opens nor runs another block.
             bool open = what is "open" or "run";
             var blocks = CompletedCodeBlocks.ReadBlocks(MessageText(messages[messageIndex], "text"));
-            int found = CompletedCodeBlocks.Find(blocks, open ? blockIndex : -1, code, rOnly: open);
+            IReadOnlyList<string> before = null; bool beforeValid = true;
+            if (open) before = CompletedCodeBlocks.Before(m, out beforeValid);
+            int found = beforeValid ? CompletedCodeBlocks.Find(blocks, open ? blockIndex : -1, code, rOnly: open, before) : -1;
             if (found < 0) { Notice?.Invoke(CompletedCodeBlocks.Unmatched); return; }
             var chosen = open ? blocks.Where(b => b.R).ElementAt(found) : blocks[found];
             CodeRequested?.Invoke(what, chosen.Text, messageIndex, found);

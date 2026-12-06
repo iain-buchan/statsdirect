@@ -180,6 +180,26 @@ internal static partial class Program
         Check(code.Count == beforeUnmatched && notices.Count == 1 && notices[0] == CompletedCodeBlocks.Unmatched, "Open in R on a block the program cannot match opens nothing and says so");
         await Page("document.querySelector('button[data-code=copy]').click()"); await Task.Delay(150);
         Check(code.Count == beforeUnmatched && notices.Count == 2 && await PageTrue("document.querySelector('button[data-code=copy]').textContent==='Copy'"), "Copy on a block the program cannot match copies nothing, says so, and does not say Copied");
+        // Open in R also sends the code the page shows in the message's R blocks before the clicked one, and the program opens its own
+        // block only where its reading has that same code (learning-v1.1.13).  Here the page closes a block at a fence followed by a
+        // tab, as CommonMark does, and the program's reader does not: the clicked text is at the clicked place in the program's
+        // reading too, but the R code before it differs, so nothing opens and the program says so.  The earlier rule opened a script
+        // that held the fence lines.
+        page.Update(Messages(("user", "Show me the blocks"), ("assistant", "```r\nx <- 1\n```\t\n\n```r\ny <- 2\n```\n\n```r\ny <- 2\n```")), "", true); await page.SettledAsync();
+        Check(await PageTrue("[...document.querySelectorAll('.code-block pre code')].map(c=>c.textContent).join('|')==='x <- 1|y <- 2|y <- 2'"), "the page closes a block at a fence followed by a tab");
+        int beforeEarlier = code.Count; notices.Clear();
+        await Page("document.querySelectorAll('button[data-code=open]')[1].click()"); await Task.Delay(150);
+        Check(code.Count == beforeEarlier && notices.Count == 1 && notices[0] == CompletedCodeBlocks.Unmatched, "Open in R on a block whose earlier R code the program reads differently opens nothing and says so");
+        // Two blocks with the same code: each opens by its place, with the code before it.
+        page.Update(Messages(("user", "Show me the blocks"), ("assistant", "```r\nz <- 3\n```\n\nAgain:\n\n```r\nz <- 3\n```")), "", true); await page.SettledAsync();
+        await Page("document.querySelectorAll('button[data-code=open]')[1].click()"); await Task.Delay(150);
+        Check(code.Count == beforeEarlier + 1 && code.Last() == ("open", "z <- 3") && positions.Last() == (1, 1), "Open in R on the second of two blocks with the same code opens the second");
+        // Copy goes by the text alone, and copies nothing when blocks that show the same text hold different code of their own (a tab
+        // against four spaces).
+        page.Update(Messages(("user", "Show me the blocks"), ("assistant", "```r\nf <- function() {\n\tx\n}\n```\n\n```r\nf <- function() {\n    x\n}\n```")), "", true); await page.SettledAsync();
+        notices.Clear();
+        await Page("document.querySelectorAll('button[data-code=copy]')[1].click()"); await Task.Delay(150);
+        Check(code.Count == beforeEarlier + 1 && notices.Count == 1 && notices[0] == CompletedCodeBlocks.Unmatched && await PageTrue("document.querySelectorAll('button[data-code=copy]')[1].textContent==='Copy'"), "Copy on one of two blocks that show the same code but hold different code copies nothing and says so");
         // Worksheet answers keep R code optional. The same transcript stays
         // expanded for Script/Report AI, and prose and Python remain visible.
         const string firstCode = "```r\nx <- c(2, 4)\n```";

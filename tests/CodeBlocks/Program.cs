@@ -32,8 +32,11 @@ internal static class Program
             foreach (var click in examples.RootElement.GetProperty("matches").EnumerateArray())
             {
                 string name = click.GetProperty("name").GetString();
+                // "before" is what the page sends with an Open in R click: the code of the message's R blocks before the clicked one.
+                var before = CompletedCodeBlocks.Before(click, out bool valid);
+                Check(valid, $"{name}: before is a list of strings");
                 int found = CompletedCodeBlocks.Find(CompletedCodeBlocks.ReadBlocks(replies[click.GetProperty("case").GetString()]),
-                    click.GetProperty("position").GetInt32(), click.GetProperty("shown").GetString(), click.GetProperty("rOnly").GetBoolean());
+                    click.GetProperty("position").GetInt32(), click.GetProperty("shown").GetString(), click.GetProperty("rOnly").GetBoolean(), before);
                 Check(found == click.GetProperty("expect").GetInt32(), $"{name}: expected {click.GetProperty("expect").GetInt32()}, found {found}");
             }
             // The entry point the R script builder uses gives the code to open or copy, with the reply's own characters.
