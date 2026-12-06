@@ -46,6 +46,9 @@ internal static partial class Program
     private static string AgreementLevelLine(int percent) => FormattableString.Invariant(
         $"For this result: the displayed ordinary limits of agreement are at {percent}%. If you provide R code that prints those limits, set agreement_level <- {percent / 100m} unless the user asks to change the limits of agreement. This note does not ask for R code.");
 
+    private static string MeanLevelLine(int percent) => FormattableString.Invariant(
+        $"For this result: the displayed confidence interval for the mean difference is at {percent}%. If you provide R code for a Bayesian alternative to this result, set bayesian_level <- {percent / 100m} unless the user asks for another level. This note does not ask for R code.");
+
     static void TestQuestionLines()
     {
         TestPairedMeanConfidenceLevel();
@@ -241,6 +244,16 @@ internal static partial class Program
             && QuestionLines.ForResults(new JsonArray(Result("TUnpaired", "Unpaired t test"), Result("TPaired", "95% Limits of agreement = 1 to 2"))) == null
             && QuestionLines.ForResults(new JsonArray(Result("", "R output"))) == null && QuestionLines.ForResults(new JsonArray()) == null,
             "for the worksheet the newest result decides, except that R output which gives no line does not hide the analysis it followed");
+        Check(QuestionLines.ForResults(new JsonArray(Result("TPaired", "Mean of differences = 2.4\n99% CI = 0.8 to 4\n95% Limits of agreement = -0.5 to 5.3")))
+                == ReportAgreementIncluded + " " + DirectionAbove + " " + MeanLevelLine(99) + " " + AgreementLevelLine(95)
+            && QuestionLines.ForResults(new JsonArray(Result("TPaired", "Mean of differences = 2.4\n95% CI = 1.2 to 3.6")))
+                == ReportAgreementNotIncluded + " " + DirectionAbove + " " + MeanLevelLine(95)
+            && QuestionLines.ForResults(new JsonArray(Result("TPaired", "Mean of differences = 2.4\n95% CI = 1.2 to 3.6\n99% CI = 0.8 to 4")))
+                == ReportAgreementNotIncluded + " " + DirectionAbove
+            && QuestionLines.ForResult(new JsonObject { ["operation"] = "TPaired", ["text"] = "Mean of differences = 2.4\n99% CI = 0.8 to 4", ["truncated"] = true })
+                == ReportAgreementNotIncluded + " " + DirectionAbove
+            && QuestionLines.ForResults(new JsonArray(Result("TUnpaired", "Difference between means = 1.2\n95% CI = 0.2 to 2.2"))) == null,
+            "a paired t result that displays one interval for the mean has the question name its level for a Bayesian alternative, before the agreement level; two intervals, a shortened result or another analysis give no such note");
         Check(QuestionLines.ForSnapshot(null) == null
             && QuestionLines.ForSnapshot(new JsonObject { ["kind"] = "report", ["focusedResult"] = new JsonObject { ["operation"] = "TPaired", ["text"] = "Mean of differences = 2.4" } }) == ReportAgreementNotIncluded + " " + DirectionAbove
             && QuestionLines.ForSnapshot(new JsonObject { ["kind"] = "report", ["text"] = "95% Limits of agreement in another result", ["focusedResult"] = new JsonObject { ["operation"] = "TUnpaired", ["text"] = "Unpaired t test" } }) == null
@@ -468,12 +481,12 @@ internal static partial class Program
                 && !LastWorksheetRequest(trace).S("referenceContext").Contains(PairedMeanConfidencePercent, StringComparison.Ordinal)
                 && !LastWorksheetRequest(trace).S("referenceContext").Contains(PairedAgreementConfidencePercent, StringComparison.Ordinal),
                 "a report that is not shared leaves the question without a line of StatsDirect's");
-            Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_WITH_AGREEMENT") == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95)),
+            Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_WITH_AGREEMENT") == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, MeanLevelLine(99), AgreementLevelLine(95)),
                 "a shared report whose paired t result in focus gives limits of agreement has the question say that the analysis included agreement, and which way the difference runs");
             Check(FocusedReportResult()?[PairedMeanConfidencePercent]?.ToJsonString() == "99"
                 && FocusedReportResult()?[PairedAgreementConfidencePercent]?.ToJsonString() == "95",
                 "the shared report snapshot supplies the focused result's distinct 99% mean and 95% agreement levels");
-            Check(await AskReport(plain, true, "QUESTION_LINES_REPORT_PAIRED") == QuestionLeadInWith(ReportAgreementNotIncluded, DirectionAbove),
+            Check(await AskReport(plain, true, "QUESTION_LINES_REPORT_PAIRED") == QuestionLeadInWith(ReportAgreementNotIncluded, DirectionAbove, MeanLevelLine(95)),
                 "a shared report whose paired t result in focus gives none has the question say that the analysis did not include agreement, and which way the difference runs");
             Check(FocusedReportResult()?[PairedMeanConfidencePercent]?.ToJsonString() == "95",
                 "changing the focused paired result updates the shared report snapshot's mean confidence level");
@@ -486,17 +499,17 @@ internal static partial class Program
             Check(await AskScript(paired, true, "QUESTION_LINES_SCRIPT_AND_WORKBOOK", shareWorkbook: true) == QuestionLeadInWith(ScriptAgreementNotIncluded, DataLine),
                 "with the script and a workbook shared, the script's line comes first and the data line last");
             Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_AND_WORKBOOK", shareWorkbook: true)
-                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), PairedSourceNote, DataLine),
+                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, MeanLevelLine(99), AgreementLevelLine(95), PairedSourceNote, DataLine),
                 "the focused report and saved workbook send the source note in order even with an unrelated cell selected and a newer result in the report");
             Check(!LastWorksheetRequest(trace).ToJsonString().Contains("contiguousSource", StringComparison.Ordinal),
                 "the report's private provenance record stays out of the provider request");
             EditQuestionLinesSheet(workbook, sheet => sheet.Cells["5:5"].EntireRow.Hidden = true);
             Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_SOURCE_ROW_HIDDEN", shareWorkbook: true)
-                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), DataLine),
+                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, MeanLevelLine(99), AgreementLevelLine(95), DataLine),
                 "the recorded range is omitted when any of its data rows is now hidden");
             EditQuestionLinesSheet(workbook, sheet => { sheet.Cells["5:5"].EntireRow.Hidden = false; sheet.Name = "Renamed"; });
             Check(await AskReport(limits, true, "QUESTION_LINES_REPORT_SOURCE_SHEET_RENAMED", shareWorkbook: true)
-                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), DataLine),
+                == QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, MeanLevelLine(99), AgreementLevelLine(95), DataLine),
                 "renaming the worksheet removes the report source note");
         }
         finally
@@ -543,7 +556,7 @@ internal static partial class Program
             await AskAboutReport(pane, readQuestion, title, "StatsDirect asks before the report is first read");
             Check(Says(DataLine), "before the user's Yes, the worksheet question says nothing about the report: only that the shared workbook's data can be read");
             await AllowReportRead(pane);
-            Check(Says(ReportAgreementNotIncluded, DirectionAbove, ReportLine, DataLine),
+            Check(Says(ReportAgreementNotIncluded, DirectionAbove, MeanLevelLine(95), ReportLine, DataLine),
                 "after Yes, a newest paired t result without limits of agreement has the question say that the analysis did not include agreement, then the direction, that the report in front can be read, and the data line");
 
             // A result still on its way into the report when the question is sent, as when Yes is answered at once to the offer
@@ -558,7 +571,7 @@ internal static partial class Program
             Task<string> arriving = Arrive();
             report.LearningReport.Expect(arriving);
             await SentQuestionLeadIn(pane, trace, readQuestion);
-            Check(arriving.IsCompletedSuccessfully && Says(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), ReportLine, DataLine),
+            Check(arriving.IsCompletedSuccessfully && Says(ReportAgreementIncluded, DirectionAbove, MeanLevelLine(99), AgreementLevelLine(95), ReportLine, DataLine),
                 "a question sent while a result is still on its way into the report waits for it and takes its lines from that result");
             Check(!((Label)Field(pane, "status")).Text.Contains("changed", StringComparison.OrdinalIgnoreCase) && Refusals() == refusals,
                 "and the report that arrived is not taken for a report that changed during the turn");
@@ -566,13 +579,13 @@ internal static partial class Program
 
             await report.LearningReport.AppendAsync(PairedWithLimits, "Paired Student t test", "TPaired", 0);
             await SentQuestionLeadIn(pane, trace, readQuestion);
-            Check(Says(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), ReportLine, DataLine),
+            Check(Says(ReportAgreementIncluded, DirectionAbove, MeanLevelLine(99), AgreementLevelLine(95), ReportLine, DataLine),
                 "a newest result that gives limits of agreement has the question say that the analysis included agreement");
 
             grid.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, grid), "the user returns to the worksheet with the report still open");
             await SentQuestionLeadIn(pane, trace, readQuestion);
-            Check(Says(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), DataLine),
+            Check(Says(ReportAgreementIncluded, DirectionAbove, MeanLevelLine(99), AgreementLevelLine(95), DataLine),
                 "with the worksheet in front, the lines come from the report last read in this conversation while it is still open, with no line that a report in front can be read");
 
             report.Activate();
@@ -585,7 +598,7 @@ internal static partial class Program
             await AskAboutReport(pane, readQuestion, title, "turning sharing off forgot the Yes, so StatsDirect asks about the report again");
             Check(Says(DataLine), "and until that Yes the question again says nothing about the report");
             await AllowReportRead(pane);
-            Check(Says(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), ReportLine, DataLine), "the second Yes brings the report's lines back");
+            Check(Says(ReportAgreementIncluded, DirectionAbove, MeanLevelLine(99), AgreementLevelLine(95), ReportLine, DataLine), "the second Yes brings the report's lines back");
 
             await report.LearningReport.AppendAsync("<p>Difference between means = 1.2</p>", "Unpaired t test", "TUnpaired", 0);
             await SentQuestionLeadIn(pane, trace, readQuestion);
@@ -594,7 +607,7 @@ internal static partial class Program
             await report.LearningReport.AppendAsync(PairedWithLimits, "Paired Student t test", "TPaired", 0);
             await report.LearningReport.AppendAsync("<pre>mean of the differences 2.4</pre>", "R output", "", 0);
             await SentQuestionLeadIn(pane, trace, readQuestion);
-            Check(Says(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), ReportLine, DataLine), "R output that gives no line does not hide the paired analysis it followed");
+            Check(Says(ReportAgreementIncluded, DirectionAbove, MeanLevelLine(99), AgreementLevelLine(95), ReportLine, DataLine), "R output that gives no line does not hide the paired analysis it followed");
             await report.LearningReport.AppendAsync("<pre>Limits of agreement: -0.5 to 5.3</pre>", "R output", "", 0);
             await SentQuestionLeadIn(pane, trace, readQuestion);
             Check(Says(ReportAgreementIncluded, ReportLine, DataLine), "R output that prints limits of agreement gives the agreement line without the direction of a paired t result");
@@ -687,6 +700,10 @@ internal static partial class Program
                     && rows[0].S("text").Contains(expectedInterval, StringComparison.Ordinal)
                     && !rows[0].S("text").Contains(otherInterval, StringComparison.Ordinal),
                     $"after Yes, the report tool gives the exact {level}% mean and {agreementLevel}% agreement levels separately");
+                Check(LastQuestionLeadIn(trace).Contains(MeanLevelLine(level), StringComparison.Ordinal)
+                    && LastQuestionLeadIn(trace).Contains(AgreementLevelLine(agreementLevel), StringComparison.Ordinal)
+                    && !LastQuestionLeadIn(trace).Contains(MeanLevelLine(agreementLevel), StringComparison.Ordinal),
+                    $"and the resumed Bayesian question itself names the {level}% level of the mean's interval for bayesian_level, apart from the {agreementLevel}% agreement level");
 
                 var history = (JsonArray)Field(Field(pane, "chat"), "Messages");
                 string olderCode = FormattableString.Invariant($"level <- {agreementLevel / 100m}\n{QuantileAgreement}");
@@ -701,6 +718,7 @@ internal static partial class Program
                     Check(followupConversation[^2].S("text") == earlierAnswer
                         && followupConversation.Last().S("text") == BayesianFollowupQuestion
                         && LastQuestionLeadIn(trace).Contains(AgreementLevelLine(agreementLevel), StringComparison.Ordinal)
+                        && LastQuestionLeadIn(trace).Contains(MeanLevelLine(level), StringComparison.Ordinal)
                         && followup["first"].A("results").First()[PairedAgreementConfidencePercent]?.ToJsonString()
                             == agreementLevel.ToString(System.Globalization.CultureInfo.InvariantCulture),
                         $"the 90% Bayesian follow-up receives the original {agreementLevel}% agreement level after an earlier script with {prior}");
@@ -799,14 +817,14 @@ internal static partial class Program
                 && !LastWorksheetRequest(trace).ToJsonString().Contains(reportTitle, StringComparison.Ordinal),
                 "before the report's Yes, a question from the saved workbook's current cell sends no report source note");
             JsonNode result = await AllowReportRead(pane);
-            Check(LastQuestionLeadIn(trace).StartsWith(QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), PairedSourceNote, ReportLine, DataLine), StringComparison.Ordinal)
+            Check(LastQuestionLeadIn(trace).StartsWith(QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, MeanLevelLine(99), AgreementLevelLine(95), PairedSourceNote, ReportLine, DataLine), StringComparison.Ordinal)
                 && result["first"].A("results").All(entry => (entry as JsonObject)?["id"] == null),
                 "after Yes the worksheet question sends the exact original range, with no private identifiers in report results");
             workbook.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, workbook), "the user returns to the saved workbook");
             Select(workbook, "H20");
             Check((await SentQuestionLeadIn(pane, trace, question))
-                .StartsWith(QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, AgreementLevelLine(95), PairedSourceNote, DataLine), StringComparison.Ordinal),
+                .StartsWith(QuestionLeadInWith(ReportAgreementIncluded, DirectionAbove, MeanLevelLine(99), AgreementLevelLine(95), PairedSourceNote, DataLine), StringComparison.Ordinal),
                 "the source note uses the same authorised, still-open report and workbook after selection changes");
             report.Activate();
             await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the saved workbook's report is back in front");

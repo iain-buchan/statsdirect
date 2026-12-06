@@ -172,6 +172,10 @@ internal static class QuestionLines
     internal static string ForResult(JsonNode result)
     {
         string lines = ForResult(result.S("operation"), result.S("text"));
+        // The level of the mean's interval is said in the question as the agreement level is: as a field of the result
+        // alone, a Bayesian alternative asked straight after an interpretation has been given 95% for a 99% report.
+        if (result is JsonObject paired && PairedMeanConfidencePercent(paired) is decimal mean)
+            lines = Join(lines, FormattableString.Invariant($"For this result: the displayed confidence interval for the mean difference is at {mean}%. If you provide R code for a Bayesian alternative to this result, set bayesian_level <- {mean / 100} unless the user asks for another level. This note does not ask for R code."));
         if (result is JsonObject row && PairedAgreementConfidencePercent(row) is decimal percent)
             return Join(lines, FormattableString.Invariant($"For this result: the displayed ordinary limits of agreement are at {percent}%. If you provide R code that prints those limits, set agreement_level <- {percent / 100} unless the user asks to change the limits of agreement. This note does not ask for R code."));
         return lines;
