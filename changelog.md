@@ -2,6 +2,15 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.35]
+
+### Fixed
+- Multiple linear, logistic, Poisson, Cox and conditional logistic regression now check that each column you select gives its data from the same worksheet rows as the column it is matched to: the outcome or response, the times in Cox regression, or the matched sets in conditional logistic regression. This covers the predictors and the other columns paired row by row, such as weights, exposure, totals, events, strata and the case-control indicator. If a predictor gives a different number of data rows, or any of these columns gives the same number from other rows, such as a range one row out that reads the heading as data, StatsDirect names the column and its rows and asks you to select again. Before, such a column could be accepted, and a range one row out paired every value with the wrong row.
+- In AI Assist, typing Yes or No on its own, with or without a full stop, now answers StatsDirect's question about reading a report, or its offer to interpret one, as the Yes and No buttons do. A typed No also answers it while ChatGPT is still connecting; a typed Yes stays in the question box, to send once ChatGPT has connected. Before, the typed answer was sent to ChatGPT as an ordinary message.
+- Once you have allowed AI Assist to read the report in front, it now reads the report before asking you for anything the report shows, such as the confidence level of its limits of agreement. Before, it could ask you for the level instead of reading the report.
+- AI Assist and Learning now show HTML that a reply gives after inline code as text. Before, such text could appear as a stray button, and Open in R then did nothing on the R blocks after it.
+- In Learning, Open in R now checks the code of an empty R block before opening it, as it does for any other block.
+
 ##[v5.3.34] 2026-12-06
 
 ### Fixed
