@@ -2,6 +2,11 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.37]
+
+### Changed
+- Help > About StatsDirect now opens its licence text with a short statement: StatsDirect's own code is released under the MIT License, where its source code is published, and that the components from other suppliers have their own terms. The full licence and the other suppliers' notices follow it, unchanged. Before, the box began with the licence file itself.
+
 ##[v5.3.36] 2026-12-06
 
 ### Fixed
