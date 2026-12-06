@@ -292,6 +292,77 @@ internal static class MixedSelectionChecks
         AcceptRows(plain, new[] { (1, 0, 7) }, new WorksheetOrigin("matched-fixture.xlsx", "Sheet1", 2, 9, 7, (DataAcquisitionMode)108, true, false, 1) { WasPadded = true }, 6,
             "a predictor matched to a padded outcome");
     }
+
+    static readonly MethodInfo mismatchedRows = selector.GetMethod("MismatchedRowsMessage", Flags);
+    static readonly MethodInfo matchesRows = selector.GetMethod("MatchesWorksheetRows", Flags);
+
+    static void PairedRows(string expected, DataFrame frame, int requiredRows, WorksheetOrigin reference, MatchedCells cells, string label)
+    {
+        string message = (string)mismatchedRows.Invoke(null, new object[] { frame, requiredRows, reference, cells });
+        string want = expected == null ? null : "Error: " + expected + "\r\n\r\nSelect matching row ranges, checking their first and last rows and any blank or hidden rows.";
+        Check(message == want, label + (expected == null ? " is accepted" : " is refused: " + expected) + (message == want ? "" : " [" + (message ?? "it was accepted") + "]"));
+    }
+
+    // In the five analyses, the other row-matched columns (weights, exposure, events, totals, strata and case-control indicators)
+    // must also come from the worksheet rows of the selection they are matched to. Elsewhere the count alone decides, as before.
+    static void PairedColumnRows()
+    {
+        foreach (var (operation, name) in new[] { ("MultipleLinearRegression", "weights"), ("LogisticRegression", "weight"),
+            ("PoissonRegression", "exposure"), ("PoissonRegression", "weight"), ("CoxRegression", "events"), ("CoxRegression", "strata"),
+            ("ConditionalLogisticRegression", "case-control") })
+            Check((bool)matchesRows.Invoke(null, new object[] { operation, Parameter(operation, name) }), $"paired rows: {operation} {name} must come from the rows it is matched to");
+        Check(!(bool)matchesRows.Invoke(null, new object[] { "MultipleLinearRegression", Parameter("MultipleLinearRegression", "predictors") }),
+            "paired rows: predictors are checked as they are read, not again afterwards");
+        Check(!(bool)matchesRows.Invoke(null, new object[] { "SimpleLinearRegression", Parameter("SimpleLinearRegression", "x") }),
+            "paired rows: simple linear regression's x still goes by count");
+
+        var columns = new[] {
+            new object[] { "Group","A","B","A","B","C","A","B" },
+            new object[] { "Dose",1.5,2.5,3.5,4.5,5.5,6.5,7.5 },
+            new object[] { "Outcome",3.0,7.0,12.0,5.0,8.0,14.0 } };
+        const string required = "Each selected column must provide data from rows 2 to 7.";
+        var numeric = (DataAcquisitionMode)108;
+        var category = DataAcquisitionMode.CategoryCombineAllColumns;
+        foreach (int[] hidden in new[] { Array.Empty<int>(), new[] { 3 } })
+        {
+            var cells = new MatchedCells(columns, hidden);
+            string sheet = hidden.Length == 0 ? "" : " (row 4 hidden)";
+            var outcome = MatchedSelectionChecks.Read(cells.Selection(new[] { (2, 0, 7) }), numeric, 0, 20);
+            var reference = (WorksheetOrigin)outcome.Variables[0].Origin;
+            int rows = outcome.MaxRows;
+            DataFrame Column(int column, int first, int count, DataAcquisitionMode mode) => MatchedSelectionChecks.Read(cells.Selection(new[] { (column, first, count) }), mode, rows, 22);
+            PairedRows(null, Column(1, 0, 7, numeric), rows, reference, cells, "paired rows: weights with a heading in the outcome's rows" + sheet);
+            PairedRows("column B provides data from rows 3 to 8. " + required, Column(1, 2, 6, numeric), rows, reference, cells, "paired rows: weights a row lower" + sheet);
+            PairedRows(null, Column(0, 0, 7, category), rows, reference, cells, "paired rows: strata with a heading in the outcome's rows" + sheet);
+            // Matched sets as the reference, as for the case-control column of conditional logistic regression.
+            var sets = MatchedSelectionChecks.Read(cells.Selection(new[] { (0, 0, 7) }), category, 0, 21);
+            var setRows = (WorksheetOrigin)sets.Variables[0].Origin;
+            PairedRows(null, Column(1, 0, 7, numeric), sets.MaxRows, setRows, cells, "paired rows: a case-control column in the rows of matched sets" + sheet);
+            PairedRows("column B provides data from rows 3 to 8. " + required, Column(1, 2, 6, numeric), sets.MaxRows, setRows, cells,
+                "paired rows: a case-control column a row lower than matched sets" + sheet);
+        }
+
+        var plain = new MatchedCells(columns);
+        var plainOutcome = (WorksheetOrigin)MatchedSelectionChecks.Read(plain.Selection(new[] { (2, 0, 7) }), numeric, 0, 20).Variables[0].Origin;
+        PairedRows("column A provides data from rows 3 to 8. " + required, MatchedSelectionChecks.Read(plain.Selection(new[] { (0, 2, 6) }), category, 6, 22), 6,
+            plainOutcome, plain, "paired rows: strata a row lower");
+        PairedRows("column A provides data from rows 3 to 8 (row 2 was read as its heading). " + required, MatchedSelectionChecks.Read(plain.Selection(new[] { (0, 1, 7) }), category, 6, 22), 6,
+            plainOutcome, plain, "paired rows: strata with a first value read as the heading");
+        var weights = MatchedSelectionChecks.Read(plain.Selection(new[] { (1, 0, 7) }), numeric, 6, 22);
+        PairedRows("column B provides data from rows 2 to 7 (row 1 was read as its heading). Each selected column must provide data from rows 11 to 16.", weights, 6,
+            new WorksheetOrigin("other.xlsx", "Sheet1", 0, 9, 7, numeric, true, false, 1), plain, "paired rows: weights in other rows than an outcome in another workbook");
+        // Where the rows of the reference cannot be known, the count alone decides, as before.
+        var lower = MatchedSelectionChecks.Read(plain.Selection(new[] { (1, 2, 6) }), numeric, 6, 22);
+        PairedRows(null, lower, 6, new WorksheetOrigin("matched-fixture.xlsx", "Sheet1", 2, 5, 7, numeric, true, true, 1), plain,
+            "paired rows: weights matched to a filtered outcome whose rows were not mapped");
+        PairedRows(null, lower, 6, new WorksheetOrigin("matched-fixture.xlsx", "Sheet1", 2, 9, 7, numeric, true, false, 1) { WasPadded = true }, plain,
+            "paired rows: weights matched to a padded outcome");
+        PairedRows(null, lower, 6, null, plain, "paired rows: weights matched to typed data");
+        var hiddenFourth = new MatchedCells(columns, 3);
+        PairedRows(null, MatchedSelectionChecks.Read(hiddenFourth.Selection(new[] { (1, 2, 6) }), numeric, 5, 22), 5,
+            new WorksheetOrigin("matched-fixture.xlsx", "OtherSheet", 0, 0, 7, category, true, true, 1), hiddenFourth,
+            "paired rows: a case-control column matched to matched sets with hidden rows on another sheet");
+    }
     internal static int Run()
     {
         checks = failures = 0;
@@ -333,6 +404,7 @@ internal static class MixedSelectionChecks
             UnprovenHeader();
             PredictorRowCounts();
             PredictorRows();
+            PairedColumnRows();
         }
         catch (Exception ex) { Check(false, "unexpected exception: " + ex); }
         Console.WriteLine($"MIXED SELECTION: {checks} checks, {failures} failures");

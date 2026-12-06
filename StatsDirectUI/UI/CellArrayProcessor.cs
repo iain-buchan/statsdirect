@@ -730,9 +730,10 @@ namespace StatsDirect.UI
 
         /// <summary>The zero-based worksheet rows of an acquired column's data values, in order, or null when its origin cannot say:
         /// no worksheet range, padded values, or hidden rows that were not mapped when the values were read. Categories combined
-        /// across columns, such as matched sets, keep their visible rows in order, so on the sheet of <paramref name="sameSheet"/>
-        /// those rows can be found again.</summary>
-        internal static int[] WorksheetDataRows(WorksheetOrigin origin, int length, CellColumnSelection sameSheet = null)
+        /// across columns, such as matched sets or strata, keep their visible rows in order, so those rows can be found again with
+        /// <paramref name="cells"/> when the origin is on the sheet of <paramref name="onSheet"/>, an origin on the sheet that
+        /// <paramref name="cells"/> reads.</summary>
+        internal static int[] WorksheetDataRows(WorksheetOrigin origin, int length, IGetCells cells = null, WorksheetOrigin onSheet = null)
         {
             if (origin == null || origin.WasPadded || origin.TopRow < 0 || origin.Rows < 1 || length < 1)
                 return null;
@@ -740,13 +741,13 @@ namespace StatsDirect.UI
                 return origin.DataRowIndices.Length == length ? origin.DataRowIndices : null;
             if (origin.WasFiltered)
             {
-                if (origin.Mode != DataAcquisitionMode.CategoryCombineAllColumns || sameSheet?.CellGetter == null
+                if (origin.Mode != DataAcquisitionMode.CategoryCombineAllColumns || cells == null || onSheet == null
                     || string.IsNullOrWhiteSpace(origin.WorkbookPath) || string.IsNullOrWhiteSpace(origin.WorksheetName)
-                    || !string.Equals(origin.WorkbookPath, sameSheet.WorkbookPath, StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(origin.WorksheetName, sameSheet.WorksheetName, StringComparison.OrdinalIgnoreCase))
+                    || !string.Equals(origin.WorkbookPath, onSheet.WorkbookPath, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(origin.WorksheetName, onSheet.WorksheetName, StringComparison.OrdinalIgnoreCase))
                     return null;
                 // The first visible row is the heading when one was read, as when the values were packed to the visible rows.
-                int[] visible = sameSheet.CellGetter.GetVisibleRowIndices(origin.Column, origin.TopRow, origin.TopRow + origin.Rows - 1);
+                int[] visible = cells.GetVisibleRowIndices(origin.Column, origin.TopRow, origin.TopRow + origin.Rows - 1);
                 int skip = origin.HasTitle ? 1 : 0;
                 return visible.Length - skip == length ? visible[skip..] : null;
             }
@@ -757,6 +758,18 @@ namespace StatsDirect.UI
             for (int i = 0; i < length; i++)
                 rows[i] = first + i;
             return rows;
+        }
+
+        /// <summary>The zero-based worksheet row read as the heading of an acquired column whose data rows are known, or -1: the
+        /// nearest visible selected row above its first data row, when a heading was read.</summary>
+        internal static int WorksheetHeadingRow(WorksheetOrigin origin, int[] dataRows, IGetCells cells)
+        {
+            if (origin == null || !origin.HasTitle || dataRows == null || dataRows.Length == 0)
+                return -1;
+            for (int row = dataRows[0] - 1; row >= origin.TopRow; row--)
+                if (cells == null || cells.GetCellObjects(origin.Column, row, row).Item2 > 0)
+                    return row;
+            return -1;
         }
 
         /// <summary>Read aligned predictors before asking how any categorical values should be coded.</summary>
@@ -784,7 +797,7 @@ namespace StatsDirect.UI
                     throw new WorksheetPredictorRowCountException(column.ColumnIndex, numeric.Length, rowLengthHint);
                 // A count cannot show a range one row out, such as one that reads the heading as data and stops a row short.
                 // Where the worksheet rows of both are known, the predictor must cover the rows of the selection it is matched to.
-                if (rowLengthHint > 0 && WorksheetDataRows(rowReference, rowLengthHint, column) is int[] requiredRows
+                if (rowLengthHint > 0 && WorksheetDataRows(rowReference, rowLengthHint, column.CellGetter, numeric.Origin as WorksheetOrigin) is int[] requiredRows
                     && WorksheetDataRows(numeric.Origin as WorksheetOrigin, numeric.Length) is int[] dataRows
                     && !dataRows.AsSpan().SequenceEqual(requiredRows))
                     throw new WorksheetPredictorRowsException(column.ColumnIndex, offset > 0 ? column.RowIndex : -1, dataRows, requiredRows);

@@ -22,6 +22,37 @@ namespace StatsDirect.UI
             grid = g;
         }
 
+        // The analyses whose predictors must come from the worksheet rows of the selection they are matched to. Their other
+        // row-matched columns, such as weights, exposure, events, totals, strata and case-control indicators, must too.
+        private static readonly HashSet<string> RowMatchedOperations = new(StringComparer.Ordinal)
+            { "MultipleLinearRegression", "LogisticRegression", "PoissonRegression", "CoxRegression", "ConditionalLogisticRegression" };
+
+        /// <summary>True for a row-matched column of those analyses other than the predictors, which are checked as they are read,
+        /// before any question about coding them.</summary>
+        internal static bool MatchesWorksheetRows(string operationName, FrameParameter parameter) =>
+            parameter != null && parameter.PreserveRowAlignment && operationName != null && RowMatchedOperations.Contains(operationName)
+            && parameter.SelectionMode != DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows;
+
+        /// <summary>The refusal message when a column of the frame provides the required number of data rows, but not from the
+        /// worksheet rows of the selection it is matched to, or null. As for predictors, rows are compared only where both are known.
+        /// <paramref name="cells"/> reads the sheet of the frame.</summary>
+        internal static string MismatchedRowsMessage(DataFrame frame, int requiredRows, WorksheetOrigin reference, IGetCells cells)
+        {
+            if (frame == null || requiredRows < 1 || reference == null)
+                return null;
+            foreach (IVariable variable in frame.Variables)
+            {
+                if (variable.Origin is not WorksheetOrigin origin || variable.Length != requiredRows)
+                    continue;
+                if (CellArrayProcessor.WorksheetDataRows(reference, requiredRows, cells, origin) is int[] required
+                    && CellArrayProcessor.WorksheetDataRows(origin, variable.Length, cells, origin) is int[] rows
+                    && !rows.AsSpan().SequenceEqual(required))
+                    return Formatting.SelectedRowsMessage(origin.Column, CellArrayProcessor.WorksheetHeadingRow(origin, rows, cells),
+                        rows[0], rows[^1], required[0], required[^1]);
+            }
+            return null;
+        }
+
         internal ParameterBag FillFrameParameter(Parameter parameter, ITemplateProcessor processor, ParameterBag parameters)
         {
             FrameParameter frameParameter = (FrameParameter)parameter;
@@ -74,6 +105,15 @@ namespace StatsDirect.UI
                         out userCancelled,
                         out wasPivoted,
                         processor.NextOriginGroup(), rowReference, CoxCodingRows(frameParameter, parameters));
+                    // A count cannot show a column one row out. Where the worksheet rows of both are known, a row-matched column
+                    // of these analyses must cover the rows of the selection it is matched to; otherwise it is asked for again.
+                    if (frame != null && MatchesWorksheetRows(parameter.Operation?.Name, frameParameter)
+                        && MismatchedRowsMessage(frame, requiredLength, rowReference, grid as IGetCells) is string rowsMessage)
+                    {
+                        SdApplication.SoleInstance.MsgboxX(rowsMessage, MessageBoxButtons.OK, MessageBoxIcon.Exclamation, "Worksheet Data Selection", true);
+                        ClearSelection();
+                        continue;
+                    }
                 }
                 else
                 {

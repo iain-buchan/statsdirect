@@ -322,13 +322,23 @@ namespace StatsDirect.Utilities
         /// of the selection it is matched to, such as a range one row out. Rows are zero-based and shown as worksheet row
         /// numbers; a heading row of -1 means that no row was read as the column's heading. Shared with StatsDirect for Mac.
         /// </summary>
-        public static string PredictorRowsMessage(int zeroBasedColumnNumber, int headingRow, int firstRow, int lastRow, int requiredFirstRow, int requiredLastRow)
+        public static string PredictorRowsMessage(int zeroBasedColumnNumber, int headingRow, int firstRow, int lastRow, int requiredFirstRow, int requiredLastRow) =>
+            MatchedRowsMessage("predictor column", zeroBasedColumnNumber, headingRow, firstRow, lastRow, requiredFirstRow, requiredLastRow);
+
+        /// <summary>
+        /// As <see cref="PredictorRowsMessage"/>, for another selected column that is matched row by row, such as weights,
+        /// exposure, events, totals, strata or a case-control indicator. Shared with StatsDirect for Mac.
+        /// </summary>
+        public static string SelectedRowsMessage(int zeroBasedColumnNumber, int headingRow, int firstRow, int lastRow, int requiredFirstRow, int requiredLastRow) =>
+            MatchedRowsMessage("selected column", zeroBasedColumnNumber, headingRow, firstRow, lastRow, requiredFirstRow, requiredLastRow);
+
+        private static string MatchedRowsMessage(string kind, int zeroBasedColumnNumber, int headingRow, int firstRow, int lastRow, int requiredFirstRow, int requiredLastRow)
         {
             static string Rows(int first, int last) => first == last ? $"row {first + 1}" : $"rows {first + 1} to {last + 1}";
             string heading = headingRow < 0 ? string.Empty : $" (row {headingRow + 1} was read as its heading)";
             string hidden = firstRow == requiredFirstRow && lastRow == requiredLastRow ? ", with the same rows hidden" : string.Empty;
             return $"{ERRCOLON}column {ToExcelColumnName(zeroBasedColumnNumber)} provides data from {Rows(firstRow, lastRow)}{heading}. "
-                + $"Each predictor column must provide data from {Rows(requiredFirstRow, requiredLastRow)}{hidden}.\r\n\r\n"
+                + $"Each {kind} must provide data from {Rows(requiredFirstRow, requiredLastRow)}{hidden}.\r\n\r\n"
                 + "Select matching row ranges, checking their first and last rows and any blank or hidden rows.";
         }
     }
