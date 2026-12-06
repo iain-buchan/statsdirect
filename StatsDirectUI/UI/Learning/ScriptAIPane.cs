@@ -719,6 +719,8 @@ internal sealed partial class ScriptAIPane : IDisposable
                 {
                     questionLines = await NewestResultLinesAsync(allowed, context);
                     context.Check();
+                    // The report in front, once allowed, is read before the user is asked for anything it shows.
+                    if (report != null) questionLines = QuestionLines.Join(questionLines, QuestionLines.Report);
                 }
             }
             else if (!worksheetMode && !guidanceOnly) questionLines = context.QuestionLinesFor(origin);
