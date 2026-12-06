@@ -20,6 +20,7 @@ namespace StatsDirect.UI
         private bool m8;
         private bool m81;
         private bool m10;
+        private string licenceOpening;
 
         public frmAbout()
         {
@@ -53,15 +54,17 @@ namespace StatsDirect.UI
 
         /// <summary>
         /// Show the licence that is installed with the program, so that there is one text and not a second copy here to fall out of step with it.
-        /// The form's own text, a short statement of the same thing, stays if the files cannot be read.
+        /// The form's own text, a short statement of the same thing, opens the box, so that a reader first sees what the licence is
+        /// and not a heading from inside it. The full texts follow it unchanged. The form's own text stays alone if the files cannot be read.
         /// </summary>
         private void RefreshLicence()
         {
             try
             {
+                string opening = licenceOpening ??= txtLicense.Text;
                 string licence = System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "LICENSE.txt"));
                 string notices = System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "THIRD-PARTY-NOTICES.txt"));
-                string text = licence.TrimEnd() + "\n\n\n" + notices.TrimEnd();
+                string text = opening.TrimEnd() + "\n\nBoth files are shown in full below.\n\n\n" + licence.TrimEnd() + "\n\n\n" + notices.TrimEnd();
                 txtLicense.Text = text.Replace("\r\n", "\n").Replace("\n", Environment.NewLine);
             }
             catch (Exception)
