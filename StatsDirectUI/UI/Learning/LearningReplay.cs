@@ -31,7 +31,7 @@ internal sealed partial class LearningService
         SaveCurrent();
     }
 
-    internal string LearningRScript(string messageId, string lessonId, int blockIndex, string shown = "", IReadOnlyList<string> before = null)
+    internal string LearningRScript(string messageId, string lessonId, int blockIndex, string shown = null, IReadOnlyList<string> before = null)
     {
         var messages = new JsonArray();
         foreach (var row in State.A("conversation").Where(c => c.S("lessonId") == lessonId || c["lessonId"] == null && lessonId == "epidemiology"))
@@ -44,8 +44,9 @@ internal sealed partial class LearningService
         // The page sends the clicked block's text as it shows it and, from learning-v1.1.13, the code it shows in the message's R
         // blocks before it.  The program opens its own block by the rule it shares with the Script AI conversation: the block at
         // the position, only when it shows that text and the R blocks before it show that code, so that the script holds the code
-        // the page showed.  When there is none it says so instead of opening another block.
-        if (!string.IsNullOrEmpty(shown) && index >= 0)
+        // the page showed.  When there is none it says so instead of opening another block.  An empty block's text is matched like
+        // any other; only a call with no text (a page older than learning-v1.1.6, or the program's own checks) goes by position.
+        if (shown != null && index >= 0)
         {
             blockIndex = WebReports.CompletedCodeBlocks.Find(WebReports.CompletedCodeBlocks.ReadBlocks(messages[index].S("text")), blockIndex, shown, before: before);
             if (blockIndex < 0) throw new InvalidOperationException(WebReports.CompletedCodeBlocks.Unmatched);
