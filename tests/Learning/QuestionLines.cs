@@ -38,12 +38,12 @@ internal static partial class Program
     private const string BayesianAlternativeQuestion = "Show me a Bayesian alternative";
     private const string BayesianFollowupQuestion = "Show me a Bayesian alternative with a 90% credible interval.";
     private const string BayesianWithoutReportQuestion = "Show me a Bayesian analysis of the paired differences in the selected columns.";
-    private const string NoReportPairedSubtraction = "For a paired analysis of worksheet columns when no report is the basis of the analysis, compute each difference as the first selected column (on the left) minus the second selected column (on the right), as in the StatsDirect paired t test. In the answer, name both columns and state which was subtracted from which. Keep that order in any R code and interpret the sign accordingly.";
+    private const string NoReportPairedSubtraction = "For a paired analysis of worksheet columns when no report is the basis of the analysis, compute each difference as the first selected column (on the left) minus the second selected column (on the right), as in the StatsDirect paired t test, unless the user explicitly asks for a different subtraction order. In the answer, name both columns and state which was subtracted from which. Keep that order in any R code and interpret the sign accordingly.";
     private const string PairedMeanConfidencePercent = "pairedMeanConfidencePercent";
     private const string PairedAgreementConfidencePercent = "pairedAgreementConfidencePercent";
 
     private static string AgreementLevelLine(int percent) => FormattableString.Invariant(
-        $"For this result: the displayed ordinary limits of agreement are at {percent}%. For this result's R code, use agreement_level <- {percent / 100m} unless the user asks to change the limits of agreement.");
+        $"For this result: the displayed ordinary limits of agreement are at {percent}%. If you provide R code that prints those limits, set agreement_level <- {percent / 100m} unless the user asks to change the limits of agreement. This note does not ask for R code.");
 
     static void TestQuestionLines()
     {
@@ -685,6 +685,8 @@ internal static partial class Program
                         && followup["first"].A("results").First()[PairedAgreementConfidencePercent]?.ToJsonString()
                             == agreementLevel.ToString(System.Globalization.CultureInfo.InvariantCulture),
                         $"the 90% Bayesian follow-up receives the original {agreementLevel}% agreement level after an earlier script with {prior}");
+                    Check(followupConversation.All(message => message.S("text") != "Yes, read the report."),
+                        "the visible permission acknowledgement stays out of later provider requests");
                 }
             }
 

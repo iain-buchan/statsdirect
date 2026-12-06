@@ -786,6 +786,8 @@ internal sealed partial class ScriptAIPane : IDisposable
                 current.ReportsAllowed.Add(reportPermission.Id);
             }
             var userMessage = new JsonObject { ["role"] = "user", ["text"] = choiceAnswer ?? question, ["rSource"] = context.RSource };
+            if (reportPermission?.Question != null)
+                userMessage[ChatGPTTutor.LocalReportPermissionAcknowledgement] = true;
             current.Messages.Add(userMessage);
             if (choiceAnswer == null) { Composer.Clear(); current.Draft = ""; }
             partial = ""; Render();
@@ -977,7 +979,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             // answer it with the approved report. Project only role and text, leaving local code and receipts alone.
             if (reportPermission?.Question is { } original)
                 outgoing = new JsonArray(current.Messages
-                    .Where(message => !ReferenceEquals(message, original) && !ReferenceEquals(message, userMessage))
+                    .Where(message => !ReferenceEquals(message, original) && !message.B(ChatGPTTutor.LocalReportPermissionAcknowledgement))
                     .Append(original)
                     .Select(message => (JsonNode)new JsonObject { ["role"] = message.S("role"), ["text"] = message.S("text") })
                     .ToArray());

@@ -170,7 +170,7 @@ internal static class QuestionLines
     {
         string lines = ForResult(result.S("operation"), result.S("text"));
         if (result is JsonObject row && PairedAgreementConfidencePercent(row) is decimal percent)
-            return Join(lines, FormattableString.Invariant($"For this result: the displayed ordinary limits of agreement are at {percent}%. For this result's R code, use agreement_level <- {percent / 100} unless the user asks to change the limits of agreement."));
+            return Join(lines, FormattableString.Invariant($"For this result: the displayed ordinary limits of agreement are at {percent}%. If you provide R code that prints those limits, set agreement_level <- {percent / 100} unless the user asks to change the limits of agreement. This note does not ask for R code."));
         return lines;
     }
 

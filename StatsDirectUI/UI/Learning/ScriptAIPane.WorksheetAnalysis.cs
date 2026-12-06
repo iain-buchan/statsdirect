@@ -380,6 +380,7 @@ internal sealed partial class ScriptAIPane
         }
         ClearWorksheetAnalysis();
         AddLocalExchange(answer.Answer, ReportNotReadReply);
+        status.Text = "";
         Render();
     }
 
