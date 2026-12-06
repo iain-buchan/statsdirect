@@ -597,7 +597,18 @@ namespace StatsDirect.UI
                     }
                 }
                 else
-                    frame = grid.GetCellArray(requiredRows, mode, minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, mightBeBatching, out userCancelled, out wasPivoted, originGroup, groupHeaderReference, codingRows);
+                {
+                    try
+                    {
+                        frame = grid.GetCellArray(requiredRows, mode, minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, mightBeBatching, out userCancelled, out wasPivoted, originGroup, groupHeaderReference, codingRows);
+                    }
+                    catch (WorksheetPredictorRowCountException ex)
+                    {
+                        SdApplication.SoleInstance.MsgboxX(ex.Message, MessageBoxButtons.OK, MessageBoxIcon.Exclamation, "Worksheet Data Selection", true);
+                        ClearSelection();
+                        continue;
+                    }
+                }
                 if (wasPivoted)
                     return null;
 
