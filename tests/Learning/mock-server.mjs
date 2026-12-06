@@ -106,6 +106,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
      }
      if(question==='TRE_WORKSHEET_REPORT_INTERPRET' || question==='Show me a Bayesian alternative'
         || question==='Show me a Bayesian alternative with a 90% credible interval.'
+        || question==='Show me a Bayesian analysis of the paired differences in the selected columns.'
         || question.startsWith('Yes, read the report and interpret the results of the ')) {
        const tool='statsdirect_read_report_results';
        const call=args=>new Promise(resolve=>{

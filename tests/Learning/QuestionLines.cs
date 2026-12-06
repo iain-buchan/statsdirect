@@ -37,6 +37,8 @@ internal static partial class Program
     private const string AmbiguousAgreement = PairedScript + "# Limits of agreement were not computed.\n";
     private const string BayesianAlternativeQuestion = "Show me a Bayesian alternative";
     private const string BayesianFollowupQuestion = "Show me a Bayesian alternative with a 90% credible interval.";
+    private const string BayesianWithoutReportQuestion = "Show me a Bayesian analysis of the paired differences in the selected columns.";
+    private const string NoReportPairedSubtraction = "For a paired analysis of worksheet columns when no report is the basis of the analysis, compute each difference as the first selected column (on the left) minus the second selected column (on the right), as in the StatsDirect paired t test. In the answer, name both columns and state which was subtracted from which. Keep that order in any R code and interpret the sign accordingly.";
     private const string PairedMeanConfidencePercent = "pairedMeanConfidencePercent";
     private const string PairedAgreementConfidencePercent = "pairedAgreementConfidencePercent";
 
@@ -46,6 +48,9 @@ internal static partial class Program
     static void TestQuestionLines()
     {
         TestPairedMeanConfidenceLevel();
+        Check(QuestionLines.ForScript(PairedScript + PairedSubtraction + "bayesian_level <- 0.90\nagreement_level <- 0.95\n"
+            + QuantileAgreement.Replace("level", "agreement_level", StringComparison.Ordinal), "") == ScriptAgreementIncluded,
+            "separating agreement_level from bayesian_level still recognises the agreement calculation in a script");
         Check(QuestionLines.ForResult("TPaired", "Paired t test\n95% Limits of agreement = -1.4 to 6.2") == ReportAgreementIncluded + " " + DirectionUnknown
             && QuestionLines.ForResult("Agreement", "99% limits of agreement = 1 to 2") == ReportAgreementIncluded
             && QuestionLines.ForResult("Agreement", "<p><b>90%</b> limits of agreement: −1,4e-2 to +6,2</p>") == ReportAgreementIncluded
@@ -664,12 +669,23 @@ internal static partial class Program
                     && !rows[0].S("text").Contains(otherInterval, StringComparison.Ordinal),
                     $"after Yes, the report tool gives the exact {level}% mean and {agreementLevel}% agreement levels separately");
 
-                JsonNode followup = await WorksheetReply(pane, BayesianFollowupQuestion);
-                Check(LastWorksheetRequest(trace).A("conversation").Last().S("text") == BayesianFollowupQuestion
-                    && LastQuestionLeadIn(trace).Contains(AgreementLevelLine(agreementLevel), StringComparison.Ordinal)
-                    && followup["first"].A("results").First()[PairedAgreementConfidencePercent]?.ToJsonString()
-                        == agreementLevel.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    $"the 90% Bayesian follow-up receives the same report's original {agreementLevel}% agreement level");
+                var history = (JsonArray)Field(Field(pane, "chat"), "Messages");
+                string olderCode = FormattableString.Invariant($"level <- {agreementLevel / 100m}\n{QuantileAgreement}");
+                string separateCode = FormattableString.Invariant($"bayesian_level <- {level / 100m}\nagreement_level <- {agreementLevel / 100m}\n")
+                    + QuantileAgreement.Replace("level", "agreement_level", StringComparison.Ordinal);
+                foreach (var (earlierCode, prior) in new[] { (olderCode, "one level"), (separateCode, "separate levels") })
+                {
+                    string earlierAnswer = "```r\n" + earlierCode + "\n```";
+                    history.Add(new JsonObject { ["role"] = "assistant", ["text"] = earlierAnswer });
+                    JsonNode followup = await WorksheetReply(pane, BayesianFollowupQuestion);
+                    var followupConversation = LastWorksheetRequest(trace).A("conversation");
+                    Check(followupConversation[^2].S("text") == earlierAnswer
+                        && followupConversation.Last().S("text") == BayesianFollowupQuestion
+                        && LastQuestionLeadIn(trace).Contains(AgreementLevelLine(agreementLevel), StringComparison.Ordinal)
+                        && followup["first"].A("results").First()[PairedAgreementConfidencePercent]?.ToJsonString()
+                            == agreementLevel.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        $"the 90% Bayesian follow-up receives the original {agreementLevel}% agreement level after an earlier script with {prior}");
+                }
             }
 
             await CheckReport(report95, ci95, ci99, 95, 99);
@@ -712,6 +728,20 @@ internal static partial class Program
             {
                 await report95.LearningReport.AppendAsync(PairedWithoutLimits, "Paired Student t test", "TPaired", 0);
             }, "an old Yes cannot resume against a report edited after the permission card appeared");
+
+            grid.Activate();
+            await Wait(() => ReferenceEquals(main.ActiveMdiChild, grid), "the worksheet is in front for a new paired analysis");
+            pane.NewConversation();
+            pane.ShareWorkbook.Checked = true;
+            pane.Acknowledge.Checked = true;
+            JsonNode noReport = await WorksheetReply(pane, BayesianWithoutReportQuestion);
+            JsonNode thread = ReadWorksheetTrace(trace).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => JsonNode.Parse(line)).Last(item => item.S("method") == "thread/start")["params"];
+            Check(!noReport.B("available") && noReport["first"] == null
+                && LastWorksheetRequest(trace).A("conversation").Last().S("text") == BayesianWithoutReportQuestion
+                && !LastQuestionLeadIn(trace).Contains("the analysis in the report", StringComparison.Ordinal)
+                && HasAll(thread.S("baseInstructions"), NoReportPairedSubtraction),
+                "with no report, the new paired question goes out with the left-minus-right order and no borrowed report context");
         }
         finally
         {

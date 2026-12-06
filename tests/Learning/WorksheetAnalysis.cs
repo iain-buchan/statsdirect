@@ -2265,7 +2265,7 @@ internal static partial class Program
             "the worksheet prompt has R code install a missing package when it is run and never leaves the install line as a comment");
         const string pairedBayesianInstructions = """
             With n >= 2 and sd(d) > 0, the posterior of the mean is Student t with n - 1 degrees of freedom, centred on mean(d) with scale sd(d)/sqrt(n).
-            Convert the chosen percentage to a proportion level. Set alpha <- 1 - level and tails <- c(alpha/2, 1 - alpha/2). For a credible interval for the mean use mean(d) + qt(tails, n - 1) * sd(d)/sqrt(n).
+            Set bayesian_level to the chosen percentage as a proportion. Set alpha <- 1 - bayesian_level and tails <- c(alpha/2, 1 - alpha/2). For a credible interval for the mean use mean(d) + qt(tails, n - 1) * sd(d)/sqrt(n).
             The posterior probability that the mean is above zero is pt(mean(d)/(sd(d)/sqrt(n)), n - 1).
             If a posterior predictive interval for a future pair is needed, use mean(d) + qt(tails, n - 1) * sd(d) * sqrt(1 + 1/n) at the chosen level.
             If there are fewer than two complete pairs or the differences are constant, explain that this reference-prior posterior is undefined.
@@ -2274,9 +2274,10 @@ internal static partial class Program
             For a Bayes factor, specify suitable proper priors for the separate hypothesis comparison. The reference prior for estimating the mean does not define it.
             """;
         Check(HasAll(prompt, OneLine(pairedBayesianInstructions),
-                "use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma")
+                "use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma",
+                NoReportPairedSubtraction)
             && HasAll(prompt, BayesianIntervalRules) && HasAll(prompt, ReportMatchRule),
-            "the worksheet prompt gives the agreed reference-prior paired Bayesian calculations and keeps a Bayes factor for comparing hypotheses");
+            "the worksheet prompt gives the reference-prior calculation, states the no-report subtraction order and keeps a Bayes factor for comparing hypotheses");
         // The Mac's sentence (7), word for word: it refers to the agreement passage's script, so it cannot reach an analysis without agreement.
         Check(HasAll(prompt, "print those limits, and give a posterior predictive interval for a future pair. The script must print four results: the credible interval for the mean, the posterior probability that the mean is above zero, the ordinary limits of agreement, and the posterior predictive interval for a future pair. Do not replace the plot or the limits with a sentence.")
             && !prompt.Contains("For a paired Bayesian alternative, the script must print", StringComparison.Ordinal),
