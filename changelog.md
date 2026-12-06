@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.35]
+##[v5.3.35] 2026-12-06
 
 ### Fixed
 - Multiple linear, logistic, Poisson, Cox and conditional logistic regression now check that each column you select gives its data from the same worksheet rows as the column it is matched to: the outcome or response, the times in Cox regression, or the matched sets in conditional logistic regression. This covers the predictors and the other columns paired row by row, such as weights, exposure, totals, events, strata and the case-control indicator. If a predictor gives a different number of data rows, or any of these columns gives the same number from other rows, such as a range one row out that reads the heading as data, StatsDirect names the column and its rows and asks you to select again. Before, such a column could be accepted, and a range one row out paired every value with the wrong row.
