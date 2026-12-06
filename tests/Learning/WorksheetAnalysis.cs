@@ -1731,8 +1731,8 @@ internal static partial class Program
             && WorksheetAnalysisDataTraffic(trace).Skip(reportTurn).All(line => !line.Contains(resultText, StringComparison.Ordinal)),
             "No sends nothing, and no result of the report has been sent");
 
-        // Yes or No typed on its own, in any letter case and with spaces around it, answers the question about the report as
-        // its buttons do, with their checks (Iain, 6 December 2026). Any other text is an ordinary message.
+        // Yes or No typed on its own, in any letter case, with spaces around it and full stops after it, answers the question
+        // about the report as its buttons do, with their checks (Iain, 6 December 2026). Any other text is an ordinary message.
         await AskAboutReport(pane, readQuestion, frontTitle, "after No, StatsDirect asks again when the assistant next reaches for the report");
         int turnsBeforeTypedNo = WorksheetTurns(trace), beforeTypedNo = messages.Count;
         pane.Composer.Text = "  NO\t";
@@ -1759,18 +1759,18 @@ internal static partial class Program
 
         await AskAboutReport(pane, readQuestion, frontTitle, "StatsDirect asks again when the question is sent again");
         int turnsBeforeOtherText = WorksheetTurns(trace), beforeOtherText = messages.Count;
-        pane.Composer.Text = "Yes.";
+        pane.Composer.Text = "Yes please.";
         await pane.SendAsync();
         await Wait(() => messages.Count == beforeOtherText + 2 && messages.Last().S("role") == "assistant" && Field(pane, "pending") == null,
             "other text with StatsDirect's question showing goes to the assistant, which replies");
-        Check(messages[beforeOtherText].S("role") == "user" && messages[beforeOtherText].S("text") == "Yes."
+        Check(messages[beforeOtherText].S("role") == "user" && messages[beforeOtherText].S("text") == "Yes please."
             && WorksheetTurns(trace) == turnsBeforeOtherText + 1 && pane.Composer.Text.Length == 0
             && await WorksheetActionSnapshot(pane) == null
             && WorksheetAnalysisDataTraffic(trace).Skip(reportTurn).All(line => !line.Contains(resultText, StringComparison.Ordinal)),
-            "anything but Yes or No on its own, such as “Yes.”, is an ordinary message: the card goes and the report is not read");
+            "anything but Yes or No on its own, such as “Yes please.”, is an ordinary message: the card goes and the report is not read");
 
         await AskAboutReport(pane, readQuestion, frontTitle, "StatsDirect asks again before the report is read");
-        JsonNode reply = await AllowReportRead(pane, typed: " YES ");
+        JsonNode reply = await AllowReportRead(pane, typed: " YES. ");
         JsonNode first = reply["first"];
         JsonNode second = reply["second"];
         Check(reply.B("available") && !reply.B("foreignReportAccepted") && !reply.B("negativeOffsetAccepted"),
