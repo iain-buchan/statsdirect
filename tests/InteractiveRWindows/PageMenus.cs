@@ -3,13 +3,13 @@ using StatsDirect.UI;
 internal static partial class Program
 {
     // The main menu and the More menu over the R page (StatsDirect 5.3.26: see PageMenuChecks).
-    static async Task CheckMenusOverPage(frmMain main, ConsoleHost host)
+    static async Task CheckMenusOverPage(frmMain main, ConsoleHost host, bool requireAlt = false)
     {
         int before = unhandled;
         var pages = new PageMenuChecks(main, (MenuStrip)Get(main, "mnuMain")!, (ToolStripMenuItem)Get(main, "fileToolStripMenuItem")!, host.Browser, "the R page",
             "(()=>{const r=document.getElementById('transcript').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2];})()", Check, () => unhandled - before);
         host.Document.Activate();
-        await pages.MainMenu();
+        await pages.MainMenu(requireAlt);
         ContextMenuStrip? More() => Get(host.Document, "rMoreMenu") as ContextMenuStrip;
         await pages.Popup("the More menu", async () =>
         {
