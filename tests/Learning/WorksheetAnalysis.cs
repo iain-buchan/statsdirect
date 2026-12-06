@@ -1730,8 +1730,47 @@ internal static partial class Program
         Check(WorksheetTurns(trace) == turnsBeforeNo
             && WorksheetAnalysisDataTraffic(trace).Skip(reportTurn).All(line => !line.Contains(resultText, StringComparison.Ordinal)),
             "No sends nothing, and no result of the report has been sent");
+
+        // Yes or No typed on its own, in any letter case and with spaces around it, answers the question about the report as
+        // its buttons do, with their checks (Iain, 6 December 2026). Any other text is an ordinary message.
         await AskAboutReport(pane, readQuestion, frontTitle, "after No, StatsDirect asks again when the assistant next reaches for the report");
-        JsonNode reply = await AllowReportRead(pane);
+        int turnsBeforeTypedNo = WorksheetTurns(trace), beforeTypedNo = messages.Count;
+        pane.Composer.Text = "  NO\t";
+        await pane.SendAsync();
+        await Task.Delay(300);
+        Check(messages.Count == beforeTypedNo + 2 && messages[^2].S("role") == "user" && messages[^2].S("text") == "No, do not read the report."
+            && messages.Last().S("text") == ReportNotReadReply && WorksheetTurns(trace) == turnsBeforeTypedNo
+            && pane.Composer.Text.Length == 0 && await WorksheetActionSnapshot(pane) == null,
+            "a typed No answers as the No button does: StatsDirect replies, sends nothing, removes the card and empties the question box");
+
+        await AskAboutReport(pane, readQuestion, frontTitle, "after a typed No, StatsDirect asks again when the assistant next reaches for the report");
+        other.Activate();
+        await Wait(() => ReferenceEquals(main.ActiveMdiChild, other), "another report comes to the front while StatsDirect's question is showing");
+        int turnsBeforeStaleTypedYes = WorksheetTurns(trace), beforeStaleTypedYes = messages.Count;
+        pane.Composer.Text = "yes";
+        await pane.SendAsync();
+        await Task.Delay(300);
+        Check(WorksheetTurns(trace) == turnsBeforeStaleTypedYes && messages.Count == beforeStaleTypedYes && Field(pane, "pending") == null
+            && pane.Composer.Text.Length == 0 && await WorksheetActionSnapshot(pane) == null
+            && ((Label)Field(pane, "status")).Text == ReportPermissionChanged,
+            "a typed Yes with another report in front sends nothing, as the Yes button does, and asks for the question again");
+        report.Activate();
+        await Wait(() => ReferenceEquals(main.ActiveMdiChild, report), "the report is back in front");
+
+        await AskAboutReport(pane, readQuestion, frontTitle, "StatsDirect asks again when the question is sent again");
+        int turnsBeforeOtherText = WorksheetTurns(trace), beforeOtherText = messages.Count;
+        pane.Composer.Text = "Yes.";
+        await pane.SendAsync();
+        await Wait(() => messages.Count == beforeOtherText + 2 && messages.Last().S("role") == "assistant" && Field(pane, "pending") == null,
+            "other text with StatsDirect's question showing goes to the assistant, which replies");
+        Check(messages[beforeOtherText].S("role") == "user" && messages[beforeOtherText].S("text") == "Yes."
+            && WorksheetTurns(trace) == turnsBeforeOtherText + 1 && pane.Composer.Text.Length == 0
+            && await WorksheetActionSnapshot(pane) == null
+            && WorksheetAnalysisDataTraffic(trace).Skip(reportTurn).All(line => !line.Contains(resultText, StringComparison.Ordinal)),
+            "anything but Yes or No on its own, such as “Yes.”, is an ordinary message: the card goes and the report is not read");
+
+        await AskAboutReport(pane, readQuestion, frontTitle, "StatsDirect asks again before the report is read");
+        JsonNode reply = await AllowReportRead(pane, typed: " YES ");
         JsonNode first = reply["first"];
         JsonNode second = reply["second"];
         Check(reply.B("available") && !reply.B("foreignReportAccepted") && !reply.B("negativeOffsetAccepted"),
@@ -1754,6 +1793,15 @@ internal static partial class Program
         reply = await WorksheetReply(pane, readQuestion);
         Check(reply.B("available") && reply["first"].I("total") == 5,
             "Yes is remembered for that report: the next question reads it without asking again");
+
+        int turnsBeforePlainYes = WorksheetTurns(trace), beforePlainYes = messages.Count;
+        pane.Composer.Text = "yes";
+        await pane.SendAsync();
+        await Wait(() => messages.Count == beforePlainYes + 2 && messages.Last().S("role") == "assistant" && Field(pane, "pending") == null,
+            "a typed Yes with no question about a report showing goes to the assistant, which replies");
+        Check(messages[beforePlainYes].S("role") == "user" && messages[beforePlainYes].S("text") == "yes"
+            && WorksheetTurns(trace) == turnsBeforePlainYes + 1,
+            "with no question about a report showing, a typed Yes is an ordinary message");
 
         // A second analysis from AI Assist into the same report: the offer is made again, and Yes asks the assistant for
         // the interpretation, which reads the report with the new result first.
@@ -1782,6 +1830,30 @@ internal static partial class Program
         Check(WorksheetAnalysisDataTraffic(trace).Skip(offerTurn)
                 .All(line => privateMarkers.All(marker => !line.Contains(marker, StringComparison.Ordinal))),
             "the offer and its answer send neither the report's title nor anything but its displayed analysis results");
+
+        // A third analysis: Yes typed on its own answers the offer as its button does.
+        grid.Activate();
+        await Wait(() => ReferenceEquals(main.ActiveMdiChild, grid), "the user returns to the worksheet for a third analysis");
+        chooseRange(PairedSelection);
+        await WorksheetReply(pane, "TRE_WORKSHEET_ANALYSIS_RESULT_START");
+        await CheckWorksheetConfirmation(pane, "Paired Student t test", PairedSelection, frontTitle);
+        await ContinueWorksheetAnalysis(main, pane, "Paired Student t test");
+        await CheckWorksheetPairedResult(report, 8);
+        await Wait(() => ReferenceEquals(main.ActiveMdiChild, report) && pane.WorksheetMode
+                && messages.Last().S("text") == "The Paired Student t test analysis has run. Its results are in the report.",
+            "the third analysis has run into the same report, which is in front");
+        await WaitForWorksheetAction(pane, "clarify", ["yes", "no"]);
+        int beforeTypedOfferYes = messages.Count;
+        pane.Composer.Text = "Yes";
+        await pane.SendAsync();
+        await Wait(() => messages.Count == beforeTypedOfferYes + 2 && messages.Last().S("role") == "assistant" && Field(pane, "pending") == null,
+            "a typed Yes to the offer goes to the assistant, which replies");
+        reply = JsonNode.Parse(messages.Last().S("text"));
+        Check(messages[beforeTypedOfferYes].S("role") == "user"
+            && messages[beforeTypedOfferYes].S("text") == "Yes, read the report and interpret the results of the Paired Student t test analysis."
+            && pane.Composer.Text.Length == 0 && reply.B("available") && reply["first"].I("total") == 7
+            && reply["first"].A("results").First().S("operation") == "TPaired",
+            "a typed Yes answers the offer as its button does: it asks for the interpretation and empties the question box");
 
         pane.ShareWorkbook.Checked = false;
         int unsharedTurn = WorksheetAnalysisDataTraffic(trace).Length;
@@ -1993,6 +2065,7 @@ internal static partial class Program
     }
 
     private const string ReportNotReadReply = "I have not read the report.";
+    private const string ReportPermissionChanged = "The report or its sharing changed. Bring the report to the front and send your question again.";
 
     private static int WorksheetTurns(string trace) =>
         WorksheetAnalysisDataTraffic(trace).Count(line => JsonNode.Parse(line).S("method") == "turn/start");
@@ -2024,16 +2097,26 @@ internal static partial class Program
             && shown == $"May I read the report “{reportTitle}”? Yes No", because);
     }
 
-    /// <summary>The user allows the report read. Returns the mock assistant's reply to the resumed question.</summary>
-    private static async Task<JsonNode> AllowReportRead(ScriptAIPane pane)
+    /// <summary>
+    /// The user allows the report read, with the Yes button or by typing Yes. Returns the mock assistant's reply to the
+    /// resumed question.
+    /// </summary>
+    private static async Task<JsonNode> AllowReportRead(ScriptAIPane pane, string typed = null)
     {
         var messages = (JsonArray)Field(Field(pane, "chat"), "Messages");
         int before = messages.Count;
-        await ClickWorksheetAction(pane, "yes");
+        if (typed == null) await ClickWorksheetAction(pane, "yes");
+        else
+        {
+            pane.Composer.Text = typed;
+            await pane.SendAsync();
+        }
         await Wait(() => messages.Count == before + 2 && messages.Last().S("role") == "assistant" && Field(pane, "pending") == null,
             "Yes allows the paused question to resume and receive a reply");
-        Check(messages[before].S("role") == "user" && messages[before].S("text") == "Yes, read the report.",
-            "the user's Yes joins the conversation");
+        Check(messages[before].S("role") == "user" && messages[before].S("text") == "Yes, read the report."
+            && (typed == null || pane.Composer.Text.Length == 0),
+            typed == null ? "the user's Yes joins the conversation"
+                : "a typed Yes joins the conversation as the Yes button's answer and empties the question box");
         return JsonNode.Parse(messages.Last().S("text"));
     }
 
