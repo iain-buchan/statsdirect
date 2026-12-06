@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.36]
+##[v5.3.36] 2026-12-06
 
 ### Fixed
 - Every analysis that matches one selection to another row by row now checks that the later selection gives its data from the same worksheet rows as the one it is matched to, as the five regression analyses have done since 5.3.35. This covers 67 analyses, among them simple, polynomial and nonparametric linear regression, crossover, Kaplan-Meier and log-rank (deaths and groups against times), the meta-analyses, Mantel-Haenszel, probit and logit, crosstabs, and the labels of plotted values. If a selection gives the right number of values from other rows, such as a range one row out, StatsDirect names the column and its rows and asks you to select again. Before, these analyses checked only the number of values, so a range one row out could pair every value with the wrong row. Where StatsDirect cannot tell a column's rows, as with hidden rows in some of these analyses, it checks the number of values as before.
