@@ -460,13 +460,7 @@ namespace StatsDirect.UI
                 }
 
                 IRange range = worksheet.Range[0, firstColumnOfData, usedRange.Row + usedRange.RowCount + offsetForTitles - 1, firstColumnOfData + frame.VariableCount - 1];
-                // Create a holder that can be captured by the lambda but then can be cleared out so that it doesn't retain large amounts of data
-                WriteDataFrameParametersHolder holder = new() { Frame = frame, IsFormulae = isFormulae, MissingIndicator = missingIndicator, Range = range, ShouldMove = shouldMove, OffsetForTitles = offsetForTitles };
-                workbookView.ActiveCommandManager.Execute(new UndoWrapper(range.EntireColumn, "Insert data", () => { if (null != holder.Frame) WriteDataFrameInternal(holder.Frame, holder.IsFormulae, holder.MissingIndicator, holder.Range, holder.ShouldMove, holder.OffsetForTitles); return true; }));
-                // Clear down reference variables
-                holder.Range = null;
-                holder.Frame = null;
-                holder.MissingIndicator = null;
+                workbookView.ActiveCommandManager.Execute(new WriteDataFrameCommand(this, frame, isFormulae, missingIndicator, range, shouldMove, offsetForTitles));
                 workbookView.Focus();
             });
         }
@@ -581,7 +575,8 @@ namespace StatsDirect.UI
         {
             workbookView.WithLock(() =>
             {
-                IWorksheet worksheet = workbookView.ActiveWorksheet;
+                // The sheet of the range, which is the active sheet at the first write and may not be at a redo
+                IWorksheet worksheet = range.Worksheet;
                 IValues values = (IValues)worksheet;
                 // Work out the first column we're going to insert into, moving the existing contents out of the way if we're inserting in existing data
                 int firstColumnOfData = range.Column;
@@ -1303,8 +1298,7 @@ namespace StatsDirect.UI
                     return;
                 }
 
-                currentRange = currentRange.EntireRow;
-                currentRange.Insert();
+                ExecuteInsert(workbookView, currentRange.EntireRow);
             });
         }
 
@@ -1324,8 +1318,7 @@ namespace StatsDirect.UI
                     return;
                 }
 
-                currentRange = currentRange.EntireColumn;
-                currentRange.Insert();
+                ExecuteInsert(workbookView, currentRange.EntireColumn);
             });
         }
 
@@ -1345,30 +1338,13 @@ namespace StatsDirect.UI
                     if (frm.IsEntire)
                     {
                         if (InsertShiftDirection.Right == frm.InsertShiftDirection)
-                        {
-                            workbookView.ActiveCommandManager.Execute(new UndoWrapper(workbookView.RangeSelection.EntireColumn, "Insert column", () =>
-                            {
-                                workbookView.RangeSelection.EntireColumn.Insert();
-                                return true;
-                            }));
-                        }
+                            ExecuteInsert(workbookView, workbookView.RangeSelection.EntireColumn);
                         else
-                        {
-                            workbookView.ActiveCommandManager.Execute(new UndoWrapper(workbookView.RangeSelection.EntireRow, "Insert row", () =>
-                            {
-                                workbookView.RangeSelection.EntireRow.Insert();
-                                return true;
-                            }));
-                        }
+                            ExecuteInsert(workbookView, workbookView.RangeSelection.EntireRow);
                     }
                     else
                     {
-                        InsertShiftDirection isd = frm.InsertShiftDirection; // Cached as frm is disposed before any undo might be called.
-                        workbookView.ActiveCommandManager.Execute(new UndoWrapper(workbookView.RangeSelection, "Insert area", () =>
-                        {
-                            workbookView.RangeSelection.Insert(isd);
-                            return true;
-                        }));
+                        ExecuteInsert(workbookView, workbookView.RangeSelection, frm.InsertShiftDirection);
                     }
                 });
             }
@@ -1472,30 +1448,13 @@ namespace StatsDirect.UI
                     if (frm.IsEntire)
                     {
                         if (DeleteShiftDirection.Left == frm.DeleteShiftDirection)
-                        {
-                            workbookView.ActiveCommandManager.Execute(new UndoWrapper(workbookView.RangeSelection.EntireColumn, "Delete column", () =>
-                            {
-                                workbookView.RangeSelection.EntireColumn.Delete();
-                                return true;
-                            }));
-                        }
+                            ExecuteDelete(workbookView, workbookView.RangeSelection.EntireColumn);
                         else
-                        {
-                            workbookView.ActiveCommandManager.Execute(new UndoWrapper(workbookView.RangeSelection.EntireRow, "Delete row", () =>
-                            {
-                                workbookView.RangeSelection.EntireRow.Delete();
-                                return true;
-                            }));
-                        }
+                            ExecuteDelete(workbookView, workbookView.RangeSelection.EntireRow);
                     }
                     else
                     {
-                        DeleteShiftDirection dsd = frm.DeleteShiftDirection; // Cached as frm may be disposed before this is used
-                        workbookView.ActiveCommandManager.Execute(new UndoWrapper(workbookView.RangeSelection, "Delete area", () =>
-                        {
-                            workbookView.RangeSelection.Delete(dsd);
-                            return true;
-                        }));
+                        ExecuteDelete(workbookView, workbookView.RangeSelection, frm.DeleteShiftDirection);
                     }
                 });
             }
@@ -1511,8 +1470,7 @@ namespace StatsDirect.UI
         {
             workbookView.WithLock(() =>
             {
-                IRange currentRange = workbookView.RangeSelection.EntireColumn;
-                workbookView.ActiveCommandManager.Execute(new UndoWrapper(currentRange, "Delete column", () => { currentRange.Delete(); return true; }));
+                ExecuteDelete(workbookView, workbookView.RangeSelection.EntireColumn);
             });
         }
 
@@ -1525,8 +1483,7 @@ namespace StatsDirect.UI
         {
             workbookView.WithLock(() =>
             {
-                IRange currentRange = workbookView.RangeSelection.EntireRow;
-                workbookView.ActiveCommandManager.Execute(new UndoWrapper(currentRange, "Delete row", () => { currentRange.Delete(); return true; }));
+                ExecuteDelete(workbookView, workbookView.RangeSelection.EntireRow);
             });
         }
 
@@ -1949,6 +1906,94 @@ namespace StatsDirect.UI
                 workbookView.ActiveCommandManager.Redo();
         }
 
+        // An insertion or a deletion of cells moves other cells, and formulas that refer to them follow. It goes to the command manager
+        // as SpreadsheetGear's own command, whose Undo puts all of that back. UndoWrapper below saves and restores only the range it is
+        // given, so it suits a command that changes nothing outside that range, and no command that moves cells. A change made without
+        // the command manager is no better: the commands before it would then be undone at addresses that have since moved.
+        internal static void ExecuteInsert(WorkbookView view, IRange range, InsertShiftDirection? shift = null)
+        {
+            CommandManager manager = view.ActiveCommandManager;
+            manager.Execute(shift.HasValue ? manager.CreateCommandInsert(range, shift.Value) : manager.CreateCommandInsert(range));
+        }
+
+        internal static void ExecuteDelete(WorkbookView view, IRange range, DeleteShiftDirection? shift = null)
+        {
+            CommandManager manager = view.ActiveCommandManager;
+            manager.Execute(shift.HasValue ? manager.CreateCommandDelete(range, shift.Value) : manager.CreateCommandDelete(range));
+        }
+
+        private const CommandRangeUndoFlags EverythingInTheRange = CommandRangeUndoFlags.AutoFilters
+                                                                   | CommandRangeUndoFlags.ColumnInfo
+                                                                   | CommandRangeUndoFlags.Comments
+                                                                   | CommandRangeUndoFlags.FormatBorders
+                                                                   | CommandRangeUndoFlags.FormatConditions
+                                                                   | CommandRangeUndoFlags.Formats
+                                                                   | CommandRangeUndoFlags.FormulaFixups
+                                                                   | CommandRangeUndoFlags.Hyperlinks
+                                                                   | CommandRangeUndoFlags.MergeState
+                                                                   | CommandRangeUndoFlags.RowInfo
+                                                                   | CommandRangeUndoFlags.Validation
+                                                                   | CommandRangeUndoFlags.Values;
+
+        // The write of an operation's results to the sheet, as one command of the Edit menu's Undo and Redo. The base class saves and
+        // restores the columns written. When the write moves existing contents out of the way it inserts cells for the used rows, and
+        // every cell to their right moves, with the formulas that refer to those cells: none of that is in what the base class saves.
+        // So Undo takes the inserted cells out again first, which brings back each moved cell and each reference to one, and then lets
+        // the base class restore the written columns, their widths and anything written below the inserted cells.
+        private sealed class WriteDataFrameCommand : CommandRange
+        {
+            private readonly frmSpreadsheetGear form;
+            private readonly bool isFormulae;
+            private readonly int offsetForTitles;
+            private readonly IRange range;
+            private readonly bool shouldMove;
+            private DataFrame frame; // kept for Redo, until the command leaves the undo history
+            private string missingIndicator;
+            private bool moved;
+
+            public WriteDataFrameCommand(frmSpreadsheetGear form, DataFrame frame, bool isFormulae, string missingIndicator, IRange range, bool shouldMove, int offsetForTitles)
+                : base(range.EntireColumn)
+            {
+                this.form = form;
+                this.frame = frame;
+                this.isFormulae = isFormulae;
+                this.missingIndicator = missingIndicator;
+                this.range = range;
+                this.shouldMove = shouldMove;
+                this.offsetForTitles = offsetForTitles;
+            }
+
+            public override string DisplayText => "Insert data";
+
+            protected override CommandRangeUndoFlags UndoFlags => EverythingInTheRange;
+
+            protected override bool Execute()
+            {
+                if (null == frame)
+                    return false;
+                form.WriteDataFrameInternal(frame, isFormulae, missingIndicator, range, shouldMove, offsetForTitles);
+                moved = shouldMove;
+                return true;
+            }
+
+            protected override bool Undo()
+            {
+                if (moved)
+                {
+                    moved = false;
+                    form.workbookView.WithLock(() => range.Delete(DeleteShiftDirection.Left));
+                }
+                return base.Undo();
+            }
+
+            public override void Dispose()
+            {
+                frame = null;
+                missingIndicator = null;
+                base.Dispose();
+            }
+        }
+
         private delegate bool WrappedExecute();
 
         private class UndoWrapper : CommandRange
@@ -1965,18 +2010,7 @@ namespace StatsDirect.UI
 
             public override string DisplayText => displayText;
 
-            protected override CommandRangeUndoFlags UndoFlags => CommandRangeUndoFlags.AutoFilters
-                                                                  | CommandRangeUndoFlags.ColumnInfo
-                                                                  | CommandRangeUndoFlags.Comments
-                                                                  | CommandRangeUndoFlags.FormatBorders
-                                                                  | CommandRangeUndoFlags.FormatConditions
-                                                                  | CommandRangeUndoFlags.Formats
-                                                                  | CommandRangeUndoFlags.FormulaFixups
-                                                                  | CommandRangeUndoFlags.Hyperlinks
-                                                                  | CommandRangeUndoFlags.MergeState
-                                                                  | CommandRangeUndoFlags.RowInfo
-                                                                  | CommandRangeUndoFlags.Validation
-                                                                  | CommandRangeUndoFlags.Values;
+            protected override CommandRangeUndoFlags UndoFlags => EverythingInTheRange;
 
             protected override bool Execute()
             {
@@ -2053,16 +2087,6 @@ namespace StatsDirect.UI
                     MarkWorkbookEdited();
                 }
             }
-        }
-
-        private class WriteDataFrameParametersHolder
-        {
-            public DataFrame Frame { get; set; }
-            public bool IsFormulae { get; set; }
-            public string MissingIndicator { get; set; }
-            public int OffsetForTitles { get; set; }
-            public IRange Range { get; set; }
-            public bool ShouldMove { get; set; }
         }
     }
 

@@ -9,6 +9,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="StatsDirect"><HintPath>$(StatsDirectBin)/StatsDirect.dll</HintPath></Reference>
+    <Reference Include="SpreadsheetGear"><HintPath>$(StatsDirectBin)/SpreadsheetGear.dll</HintPath></Reference>
+    <Reference Include="SpreadsheetGear.Windows"><HintPath>$(StatsDirectBin)/SpreadsheetGear.Windows.dll</HintPath></Reference>
+    <Reference Include="SpreadsheetGear.Windows.Forms"><HintPath>$(StatsDirectBin)/SpreadsheetGear.Windows.Forms.dll</HintPath></Reference>
     <Content Include="$(StatsDirectBin)/**" Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
