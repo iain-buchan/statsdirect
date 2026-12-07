@@ -183,6 +183,9 @@ internal static class Program
         Check(listed.SequenceEqual(new[] { absent }),
             $"a recent file that could not be opened stays listed when its volume is absent ({absent[..2]}) and leaves the list when its volume is there: " +
             (listed.Length == 0 ? "none listed" : string.Join(" | ", listed.Select(Path.GetFileName))));
+
+        // Edit > Undo after an operation has written its results beside the selection
+        UndoChecks.Run(main, app, Check);
     }
 
     static string OnAbsentVolume(string name)

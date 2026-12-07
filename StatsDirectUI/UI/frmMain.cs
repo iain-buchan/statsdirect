@@ -3852,20 +3852,17 @@ namespace StatsDirect.UI
             {
                 workbookView.WithLock(() =>
                 {
+                    // Through the command manager, as in a worksheet window, so that Ctrl+Z in the grid undoes it
                     if (frm.IsEntire)
                     {
                         if (InsertShiftDirection.Right == frm.InsertShiftDirection)
-                        {
-                            workbookView.RangeSelection.EntireColumn.Insert();
-                        }
+                            frmSpreadsheetGear.ExecuteInsert(workbookView, workbookView.RangeSelection.EntireColumn);
                         else
-                        {
-                            workbookView.RangeSelection.EntireRow.Insert();
-                        }
+                            frmSpreadsheetGear.ExecuteInsert(workbookView, workbookView.RangeSelection.EntireRow);
                     }
                     else
                     {
-                        workbookView.RangeSelection.Insert(frm.InsertShiftDirection);
+                        frmSpreadsheetGear.ExecuteInsert(workbookView, workbookView.RangeSelection, frm.InsertShiftDirection);
                     }
                 });
             }
@@ -3897,13 +3894,13 @@ namespace StatsDirect.UI
                     if (frm.IsEntire)
                     {
                         if (DeleteShiftDirection.Left == frm.DeleteShiftDirection)
-                            workbookView.RangeSelection.EntireColumn.Delete();
+                            frmSpreadsheetGear.ExecuteDelete(workbookView, workbookView.RangeSelection.EntireColumn);
                         else
-                            workbookView.RangeSelection.EntireRow.Delete();
+                            frmSpreadsheetGear.ExecuteDelete(workbookView, workbookView.RangeSelection.EntireRow);
                     }
                     else
                     {
-                        workbookView.RangeSelection.Delete(frm.DeleteShiftDirection);
+                        frmSpreadsheetGear.ExecuteDelete(workbookView, workbookView.RangeSelection, frm.DeleteShiftDirection);
                     }
                 });
             }
