@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.38]
+##[v5.3.38] 2026-12-07
 
 ### Fixed
 - Analyses that read categories, such as Frequencies and crosstabs, now read a date or a number at the top of a selection as its first value when the cells below it are of the same kind. Before, ten dates selected without their title were read as nine, with the first date as the title. A number or a date above values of another kind, such as a year above category names, can still be a title.
