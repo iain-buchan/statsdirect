@@ -1590,6 +1590,13 @@ namespace StatsDirect.Builtins
                 txc = "differences between " + v0.Title + " and " + v1.Title;
             }
 
+            // With no difference, or with one, there is no standard deviation and there are no degrees of freedom: a column of
+            // text selected beside a column of numbers used to give a report of n = 0 and df = -1.
+            if (nx < 2)
+                throw new TemplateOperationCancelledException("The paired t test needs at least two "
+                    + (Data.VariableCount == 1 ? "differences: the selected column has " + (nx == 0 ? "no number." : "only one number.")
+                        : "rows with a number in both columns: " + (nx == 0 ? "none was found." : "only one was found.")), "Paired t Test");
+
             Univariate(arr1, nx, out double sum, out double mean, out double var);
             double sd = Math.Sqrt(var);
             double sem = sd / Math.Sqrt(nx);
