@@ -2,6 +2,12 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.39]
+
+### Fixed
+- Edit > Undo after an analysis or a function has written its results into a worksheet now puts back every cell that the results moved. Before, cells to the right of the new column could stay one column out of place. Edit > Redo now writes the results again; before, it did nothing.
+- Edit > Undo now reverses the worksheet's Insert and Delete commands for cells, rows and columns completely. Before, it could leave moved cells out of place, and an inserted row or column could not be undone.
+
 ##[v5.3.38] 2026-12-07
 
 ### Fixed
