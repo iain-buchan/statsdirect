@@ -967,6 +967,7 @@ namespace StatsDirect.UI
             for (int c = 0; c < cellSelection.TotalColumns; c++)
             {
                 CellColumnSelection ccs = cellSelection.ColumnSelections[c];
+                ccs.ReadDatesTypedAsTextAsData();
 
                 DateTime[] values = ccs.GetDateValues();
 

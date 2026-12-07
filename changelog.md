@@ -6,6 +6,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
 ### Fixed
 - Analyses that read categories, such as Frequencies and crosstabs, now read a date or a number at the top of a selection as its first value when the cells below it are of the same kind. Before, ten dates selected without their title were read as nine, with the first date as the title. A number or a date above values of another kind, such as a year above category names, can still be a title.
+- Date and Time Intervals now reads a date typed as text at the top of a selection as its first date when the cells below it are also dates typed as text. Before, ten such dates selected without their title were read as nine, with the first as the title.
 - The paired t test now refuses with a message when fewer than two rows have a number in both columns, as when one column holds text. Before, it wrote a report with n = 0 and -1 degrees of freedom.
 
 ### Changed

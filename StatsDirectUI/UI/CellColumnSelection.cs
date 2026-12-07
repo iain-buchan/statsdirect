@@ -31,6 +31,7 @@ namespace StatsDirect.UI
         private int dataRows;
         private int gridFirstDataRow;
         private bool titleIsInData;
+        private bool datesTypedAsTextAreData;
         private readonly IGetCells cellGetter;
         internal IGetCells CellGetter => cellGetter;
 
@@ -73,7 +74,26 @@ namespace StatsDirect.UI
             titleIsInData = false;
             dataRows = RowCount;
             int candidateFirstGridRow = RowIndex;
-            if (cellGetter.CanBeColumnTitle(candidateFirstGridRow, ColumnIndex))
+            if (datesTypedAsTextAreData && TopIsDateTextAboveAnother())
+            {
+                // The selection was made without its title. Look for one above it, as for a date that is a number, but a date
+                // typed as text is no title there either: the selection may be part of a longer column of them.
+                for (int r = candidateFirstGridRow - 1; r >= Math.Max(0, candidateFirstGridRow - 2); r--)
+                {
+                    if (cellGetter.CanBeColumnTitle(r, ColumnIndex) && !IsDateText(cellGetter.GetCellText(r, ColumnIndex)))
+                    {
+                        candidateTitle = cellGetter.GetCellText(r, ColumnIndex).Trim();
+                        if (candidateTitle.Length > 0)
+                        {
+                            gridFirstDataRow = candidateFirstGridRow;
+                            titleIsInData = true;
+                            columnTitle = SafeTitle(candidateTitle);
+                            return;
+                        }
+                    }
+                }
+            }
+            else if (cellGetter.CanBeColumnTitle(candidateFirstGridRow, ColumnIndex))
             {
                 // Could be text, i.e. a title - let's find out
                 candidateTitle = cellGetter.GetCellText(candidateFirstGridRow, ColumnIndex).Trim();
@@ -188,6 +208,31 @@ namespace StatsDirect.UI
         internal string GetFirstCellText()
         {
             return cellGetter.GetCellText(RowIndex, ColumnIndex);
+        }
+
+        /// <summary>For a selection of dates: text that reads as a date, above other such text, is the first date and not the
+        /// title, as a date that is a number above other dates always was. Ten dates typed as text and selected without their
+        /// title used to be read as nine, titled by the first. Text that is not a date, and a date typed as text above dates that
+        /// are numbers, can still be the title. Call this before anything reads the column's title or its dates.</summary>
+        internal void ReadDatesTypedAsTextAsData()
+        {
+            datesTypedAsTextAreData = true;
+            hasColumnTitleValues = false;
+        }
+
+        // Text is a date where the date selections read it as one (frmSpreadsheetGear.ToCellDateValue).
+        private static bool IsDateText(object cell) => cell is string text && DateTime.TryParse(text, out _);
+
+        private bool TopIsDateTextAboveAnother()
+        {
+            if (RowCount < 2 || !cellGetter.CanBeColumnTitle(RowIndex, ColumnIndex) || !IsDateText(cellGetter.GetCellText(RowIndex, ColumnIndex)))
+                return false;
+            // The rows in view; the first selected row is among them unless it is hidden.
+            object[,] cells = GetObjects();
+            for (int row = FirstSelectedRowIsVisible() ? 1 : 0; row < cells.GetLength(0); row++)
+                if (IsDateText(cells[row, 0]))
+                    return true;
+            return false;
         }
 
         internal DateTime[] GetDateValues()

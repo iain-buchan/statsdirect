@@ -188,6 +188,7 @@ static class Program
         failures += PairwiseDifferencesChecks.Run();
         failures += LogisticStackingChecks.Run();
         failures += CategoryTitleChecks.Run();
+        failures += DateTitleChecks.Run();
         Console.WriteLine(failures == 0 ? "ALL CHECKS PASS" : $"{failures} CHECKS FAILED");
         return failures == 0 ? 0 : 1;
     }

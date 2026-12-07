@@ -29,7 +29,9 @@ internal static class MatchedSelectionChecks
         checks++; if (!ok) failures++;
         Console.WriteLine($"{(ok ? "ok  " : "FAIL")}  matched columns: {message}");
     }
+    static readonly MethodInfo date = sheet.GetMethod("ToCellDateValue", BindingFlags.Public | BindingFlags.Static);
     internal static double RawNumber(object value) => (double)numeric.Invoke(null, new[] { value });
+    internal static DateTime RawDate(object value) => (DateTime)date.Invoke(null, new[] { value });
     internal static double Number(object value)
     {
         double x = RawNumber(value);
@@ -281,7 +283,7 @@ internal sealed class MatchedCells : IGetCells
     }
     public (string[], int) GetCellFormulae(int column, int first, int last) => GetCellTexts(column, first, last);
     public (DateTime[], int) GetCellDateValues(int column, int first, int last)
-    { var rows = Rows(first, last); return (new DateTime[rows.Length], rows.Length); }
+    { var rows = Rows(first, last); return (rows.Select(r => MatchedSelectionChecks.RawDate(Cell(r, column))).ToArray(), rows.Length); }
 }
 
 // DispatchProxy's generated subclass needs a public, non-sealed base type.
