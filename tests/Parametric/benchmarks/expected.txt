@@ -4131,3 +4131,10 @@ RptNormality|c0393|*variable[4].n	1200
 RptNormality|c0393|*variable[4].k2	2203.838118087172,
 RptNormality|c0393|*variable[5].n	2001
 RptNormality|c0393|*variable[5].k2	3552.8162975672535,
+RptTPaired|c0394|refused	The paired t test needs at least two rows with a number in both columns: none was found.
+RptTPaired|c0395|refused	The paired t test needs at least two rows with a number in both columns: none was found.
+RptTPaired|c0396|refused	The paired t test needs at least two rows with a number in both columns: none was found.
+RptTPaired|c0397|refused	The paired t test needs at least two rows with a number in both columns: only one was found.
+RptTPaired|c0398|refused	The paired t test needs at least two rows with a number in both columns: only one was found.
+RptTPaired|c0399|refused	The paired t test needs at least two differences: the selected column has no number.
+RptTPaired|c0400|refused	The paired t test needs at least two differences: the selected column has only one number.

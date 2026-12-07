@@ -239,5 +239,15 @@ for (j in seq_along(far_samples)) {
 }
 do.call(case, c(list("RptNormality", list(data = do.call(frame, far_samples))), want))
 
+# ---- the paired t test refuses fewer than two differences, which have no standard deviation and no degrees of freedom: no row
+# with a number in both columns (a column of text beside a column of numbers is read as a column of missing values), or one
+# such row; and a column of differences with no number, or with one
+for (odd in list(list(c(NA, NA, NA), c(1, 2, 3)), list(c(1, NA, 3), c(NA, 5, NA)), list(c(1, 2), c(NA, NA, 3))))
+  refused("RptTPaired", list(data = do.call(frame, odd), gamma = 0.95, doAgreement = TRUE), "The paired t test needs at least two rows with a number in both columns: none was found.")
+for (odd in list(list(c(1, NA, 3), c(4, 5, NA)), list(c(7), c(5, 6))))
+  refused("RptTPaired", list(data = do.call(frame, odd), gamma = 0.95, doAgreement = FALSE), "The paired t test needs at least two rows with a number in both columns: only one was found.")
+refused("RptTPaired", list(data = frame(c(NA, NA)), gamma = 0.95, doAgreement = FALSE), "The paired t test needs at least two differences: the selected column has no number.")
+refused("RptTPaired", list(data = frame(c(NA, 2.5, NA)), gamma = 0.95, doAgreement = FALSE), "The paired t test needs at least two differences: the selected column has only one number.")
+
 writeLines(cases, args[1]); writeLines(expected, args[2])
 cat(length(cases), "cases,", length(expected), "figures\n")
