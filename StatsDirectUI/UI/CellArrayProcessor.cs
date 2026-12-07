@@ -362,6 +362,10 @@ namespace StatsDirect.UI
                 topRow = 1;
             else if (TopRowIsFormattedLikeTitles(cellSelection))
                 topRow = 1;
+            else if (TopRowReadsAsData(cellSelection))
+                // Ten dates selected without their title used to be read as nine, labelled by the first: a first value that is
+                // not repeated below it was taken for a title whatever it was.
+                topRow = 0;
             else if (isUnique)
             {
                 if (isShort && !isUniqueLength)
@@ -1088,6 +1092,44 @@ namespace StatsDirect.UI
                 if (!probe.TopIsFormattedLikeATitle())
                     return false;
             return true;
+        }
+
+        /// <summary>Whether the first visible cell of every selected column is a value of the kind found below it: a number (a
+        /// date in a worksheet cell is one) above another number, or text that reads as a date above other such text. A title
+        /// is text that is neither, as it is for a numeric selection, so such a selection was made without its titles and keeps
+        /// its first row. A number or a date above values of another kind (a year above category names) may still be a title,
+        /// and is left to the rules that follow; so is a selection in which only some of the columns start so.</summary>
+        private static bool TopRowReadsAsData(CellSelection cellSelection)
+        {
+            if (cellSelection.TotalColumns == 0)
+                return false;
+            foreach (CellColumnSelection column in cellSelection.ColumnSelections)
+            {
+                object[,] cells = column.GetObjects();
+                int rows = Math.Min(column.NonHiddenRowCount, cells.GetLength(0));
+                CellValueKind kind = rows > 1 ? KindOfValue(cells[0, 0]) : CellValueKind.Other;
+                if (kind == CellValueKind.Other)
+                    return false;
+                bool again = false;
+                for (int row = 1; row < rows && !again; row++)
+                    again = KindOfValue(cells[row, 0]) == kind;
+                if (!again)
+                    return false;
+            }
+            return true;
+        }
+
+        private enum CellValueKind { Other, Number, DateText }
+
+        private static CellValueKind KindOfValue(object cell)
+        {
+            double number = WorksheetNumber.Parse(cell, out var issue);
+            // A badly grouped number is still a number here, as it is for the title of a numeric selection.
+            if (cell is DateTime || issue == WorksheetNumberIssue.InvalidGrouping
+                || number != Constant.MISSING && number != Constant.MISSING * 10D && !double.IsNaN(number))
+                return CellValueKind.Number;
+            // Text is a date where the date selections read it as one (frmSpreadsheetGear.ToCellDateValue).
+            return cell is string text && DateTime.TryParse(text, out _) ? CellValueKind.DateText : CellValueKind.Other;
         }
     }
 
