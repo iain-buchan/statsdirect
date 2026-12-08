@@ -4,7 +4,7 @@
   xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util"
   xmlns:netfx="http://wixtoolset.org/schemas/v4/wxs/netfx">
   <!-- The .Net Windows Desktop runtime bundled into the setup executable. To move to a newer one, change this version and download the matching installer: see DownloadedBinaries/README.md. -->
-  <?define DotNetDesktopRuntimeVersion = "10.0.15" ?>
+  <?define DotNetDesktopRuntimeVersion = "10.0.16" ?>
   <?define DotNetDesktopRuntimeInstaller = "windowsdesktop-runtime-$(DotNetDesktopRuntimeVersion)-win-x64.exe" ?>
   <Bundle
     Name="StatsDirect"
