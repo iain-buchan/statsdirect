@@ -209,9 +209,8 @@ internal static partial class Program
         notices.Clear();
         await Page("document.querySelectorAll('button[data-code=copy]')[1].click()"); await Task.Delay(150);
         Check(code.Count == beforeEarlier + 1 && notices.Count == 1 && notices[0] == CompletedCodeBlocks.Unmatched && await PageTrue("document.querySelectorAll('button[data-code=copy]')[1].textContent==='Copy'"), "Copy on one of two blocks that show the same code but hold different code copies nothing and says so");
-        // Worksheet AI and Script AI show a reply's explanation first and then one closed "Suggested R code" section, which
-        // holds every R block of the reply with all the R actions. Code in another language stays in the explanation. The
-        // report assistant's view is not folded.
+        // The assistants show a reply's explanation first and then one closed "Suggested R code" section, which holds every
+        // R block of the reply with all the R actions. Code in another language stays in the explanation.
         const string firstCode = "```r\nx <- c(2, 4)\n```";
         const string secondCode = "```rscript\nmean(x)\n```";
         const string worksheetReply = "The observed mean is **3**.\n\n" + firstCode
@@ -269,7 +268,7 @@ internal static partial class Program
             "Open in R and Copy on a block in the section give the program that block of the reply");
         page.Update(worksheetMessages, "", false); await page.SettledAsync();
         Check(await PageTrue("!document.querySelector('.r-code-disclosure') && conversation.state().text.includes('mean(x)') && document.querySelectorAll('[data-code=open]').length === 2"),
-            "the same code shows inline, with Open in R on each block, in the report assistant's view");
+            "the same code shows inline, with Open in R on each block, in a view that does not fold it");
 
         // Script AI with the script window's own R session: several blocks.
         page.Update(worksheetMessages, "", false, collapseRCode: true, runInCurrentR: true, allRCodeActions: true); await page.SettledAsync();

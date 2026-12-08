@@ -40,13 +40,11 @@ internal static partial class Program
 
         service.ShowScriptAI(original);
         var pane = (ScriptAIPane)Field(service, "ai");
-        var copyCode = (Button)Field(pane, "copyCode");
-        var openCode = (Button)Field(pane, "openCode");
-        var codeRow = (Control)Field(pane, "replyCodeActions");
         var paneView = (Control)Field(pane, "view");
         IEnumerable<Control> Controls(Control c) => c.Controls.Cast<Control>().SelectMany(x => new[] { x }.Concat(Controls(x)));
-        bool NoCodeRow() => !codeRow.Visible && !copyCode.Visible && !openCode.Visible
-            && !Controls(paneView).OfType<Button>().Any(b => b.Visible && b.Text is "Run in this R session" or "Open R code" or "Copy R code");
+        // No assistant has a row of R code buttons under the conversation: every R action is in the reply's section.
+        bool NoCodeRow() => !Controls(paneView).OfType<Button>().Any(b => b.Text is "Run in this R session" or "Open R code" or "Copy R code")
+            && !Controls(paneView).Any(c => c.Name == "replyRCodeActions");
         Check(NoCodeRow(), "Script AI has no permanent row of R code buttons under the conversation");
         // The page's browser exists once the conversation has been shown, so it is fetched at each use.
         Microsoft.Web.WebView2.Core.CoreWebView2 Web() => pane.Transcript.Browser.CoreWebView2;
@@ -238,20 +236,39 @@ internal static partial class Program
             && section.S("all") == "Copy all R code|Run all blocks" && NoCodeRow(),
             "switching the same script window to R restores the Run actions: " + section.ToJsonString());
 
-        // The report pane has no R workspace. Its layout is unchanged: code in the reply, with a review-before-run action,
-        // and the row under the conversation for the last reply's R code.
+        // The report pane has no R workspace. Its replies are laid out as the other assistants': the explanation, then one
+        // closed Suggested R code section with Copy and the review-before-run Open in R on each block, and for several
+        // blocks Copy all R code and Open all in R after them. It has no row of R buttons under the conversation.
         var report = (frmReportWebView)main.CreateReport();
         service.ShowReportAI(report);
+        pane.Composer.Text = "PEFR_CONTEXT_SESSION";
+        await pane.SendAsync();
+        await pane.Transcript.SettledAsync();
+        section = await Section();
+        Check(section.I("sections") == 1 && !section.B("open") && section.S("summary") == "Suggested R code" && section.B("last")
+            && section.S("all") == "Copy all R code|Open all in R" && section.S("blocks") == "Copy+Open in R|Copy+Open in R"
+            && section.I("outside") == 0 && NoCodeRow(),
+            "a Report AI reply with two R blocks shows its explanation, then one closed section: Copy and Open in R on each block, then Copy all R code and Open all in R: " + section.ToJsonString());
+        await Click("all:1");
+        await Wait(() => service.Documents.OfType<frmScript>().Count() == count + 1, "Report AI's Open all in R opens one new script");
+        var reportAll = (frmScript)main.ActiveMdiChild;
+        string reportAllCode = reportAll.LearningScript;
+        Check(reportAllCode.IndexOf("d <- before - after", StringComparison.Ordinal) is >= 0 and var firstBlock
+            && reportAllCode.IndexOf("print(t.test(d, mu = 0))", StringComparison.Ordinal) > firstBlock
+            && !reportAll.LearningRunning && reportAll.LearningOutput.Length == 0,
+            "the script holds the reply's two R blocks in order for review, and nothing has run");
+        CloseTestDocument(reportAll);
+        report.Activate();
+        service.ShowReportAI(report);
+        await pane.Transcript.SettledAsync();
         pane.Composer.Text = "Give me an R example";
         await pane.SendAsync();
         await pane.Transcript.SettledAsync();
         section = await Section();
-        Check(section.I("sections") == 0 && section.I("outside") == 1
-            && codeRow.Visible && copyCode.Visible && copyCode.Enabled && copyCode.Text == "Copy R code" && openCode.Visible && openCode.Enabled && openCode.Text == "Open R code",
-            "Report AI keeps its code in the reply and its Copy R code and Open R code row: " + section.ToJsonString());
-        Check(await pane.Transcript.Browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('[data-code=open]').textContent") == "\"Open in R\"",
-            "Report AI keeps its separate Open in R action");
-        await pane.Transcript.Browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('[data-code=open]').click()");
+        Check(section.I("sections") == 1 && !section.B("open") && section.S("all") == "" && section.S("blocks") == "Copy+Open in R"
+            && section.I("outside") == 0 && NoCodeRow(),
+            "a Report AI reply with one R block has Copy and Open in R in its closed section, and no row under the conversation: " + section.ToJsonString());
+        await Click("0:1");
         await Wait(() => service.Documents.OfType<frmScript>().Count() == count + 1, "Report AI opens a new, reviewable script");
         var review = (frmScript)main.ActiveMdiChild;
         Check(review.LearningScript.Contains("mean(x)") && !review.LearningRunning && review.LearningOutput.Length == 0,

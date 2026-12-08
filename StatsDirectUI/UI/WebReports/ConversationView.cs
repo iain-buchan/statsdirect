@@ -13,8 +13,8 @@ using System.Windows.Forms;
 namespace StatsDirect.UI.WebReports;
 
 /// <summary>
-/// The AI conversation as a page: each message's Markdown rendered, R code blocks with Copy and Open in R (in Worksheet AI and
-/// Script AI inside one closed "Suggested R code" section per reply, after the explanation), the view following
+/// The AI conversation as a page: each message's Markdown rendered, R code blocks with Copy and Open in R (in the AI panes
+/// inside one closed "Suggested R code" section per reply, after the explanation), the view following
 /// a streamed reply while the reader is at its end.  The page gets the whole conversation after every change and renders only what
 /// changed. Only the bundled page can load, and the host validates its action requests against the displayed conversation.
 /// </summary>
