@@ -210,11 +210,33 @@ internal static partial class Program
         section = await Section();
         Check(section.I("sections") == 1 && !section.B("open") && section.S("blocks") == "Copy+Open in R" && section.S("all") == "" && NoCodeRow(),
             "switching the same script window to C# gives the reviewable Open in R in the section: " + section.ToJsonString());
+        // Several blocks where the code does not run in an R session: Open all in R opens them as one script for review.
+        pane.Composer.Text = "PEFR_CONTEXT_SESSION";
+        await pane.SendAsync();
+        await pane.Transcript.SettledAsync();
+        section = await Section();
+        Check(section.S("blocks") == "Copy+Open in R|Copy+Open in R" && section.S("all") == "Copy all R code|Open all in R" && NoCodeRow(),
+            "a reply with two R blocks in a C# script window has Open in R on each, then Copy all R code and Open all in R: " + section.ToJsonString());
+        int beforeOpenAll = CompletedCommands();
+        await Click("all:1");
+        await Wait(() => service.Documents.OfType<frmScript>().Count() == count + 1, "Open all in R opens one new script");
+        var opened = (frmScript)main.ActiveMdiChild;
+        string openedCode = opened.LearningScript;
+        Check(openedCode.IndexOf("d <- before - after", StringComparison.Ordinal) is >= 0 and var first
+            && openedCode.IndexOf("print(t.test(d, mu = 0))", StringComparison.Ordinal) > first
+            && !opened.LearningRunning && opened.LearningOutput.Length == 0 && CompletedCommands() == beforeOpenAll,
+            "the script holds the reply's two R blocks in order, and nothing has run");
+        CloseTestDocument(opened);
+        // The pane goes with the script window in front, so it is shown for the original window again.
+        original.Activate();
+        service.ShowScriptAI(original);
+        await pane.Transcript.SettledAsync();
         language.SelectedIndex = 1;
         await pane.Transcript.SettledAsync();
         section = await Section();
-        Check(section.I("sections") == 1 && !section.B("open") && section.S("blocks") == "Copy+Run in this R session" && NoCodeRow(),
-            "switching the same script window to R restores Run in this R session: " + section.ToJsonString());
+        Check(section.I("sections") == 1 && !section.B("open") && section.S("blocks") == "Copy+Run this block|Copy+Run this block"
+            && section.S("all") == "Copy all R code|Run all blocks" && NoCodeRow(),
+            "switching the same script window to R restores the Run actions: " + section.ToJsonString());
 
         // The report pane has no R workspace. Its layout is unchanged: code in the reply, with a review-before-run action,
         // and the row under the conversation for the last reply's R code.

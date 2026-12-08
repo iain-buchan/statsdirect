@@ -29,7 +29,7 @@ internal sealed class ConversationView : UserControl
     private bool starting, failed, disposing;
     internal Task Ready => ready.Task;
     /// <summary>A code block's button, "copy", "open" or "run", with the block's code, its message and its place among the
-    /// message's R blocks; or, for all of a reply's R code, "copyAll" or "runAll" with the blocks joined in order and -1.</summary>
+    /// message's R blocks; or, for all of a reply's R code, "copyAll", "runAll" or "openAll" with the blocks joined in order and -1.</summary>
     internal event Action<string, string, int, int> CodeRequested;
     /// <summary>A native worksheet action token and the selected option.</summary>
     internal event Action<string, string> WorksheetActionRequested;
@@ -160,12 +160,17 @@ internal sealed class ConversationView : UserControl
             var messages = last?["messages"] as JsonArray;
             if (messages == null || messageIndex < 0 || messageIndex >= messages.Count) return;
             int request = m.TryGetProperty("request", out var rq) && rq.TryGetInt32(out int number) ? number : -1;
-            if (what is "copyAll" or "runAll")
+            if (what is "copyAll" or "runAll" or "openAll")
             {
                 // Copy all R code and Run all blocks, offered on a reply with several R blocks: the program's own R blocks of the
                 // saved reply, in the reply's order, only when they are an assistant's and show exactly the code the page sent for
                 // each block.  Otherwise it says so, and neither copies nor runs anything.  Run all needs the R session, as Run does.
-                if (what == "runAll" && (last?["runInCurrentR"]?.GetValue<bool>() != true || Incomplete(messages[messageIndex]))) return;
+                // Open all in R is its counterpart where the code does not run in an R session.  None of the three is taken from
+                // a conversation that does not offer them.
+                bool session = last?["runInCurrentR"]?.GetValue<bool>() == true;
+                if (last?["allRCodeActions"]?.GetValue<bool>() != true) return;
+                if (what == "runAll" && (!session || Incomplete(messages[messageIndex]))) return;
+                if (what == "openAll" && session) return;
                 var shown = CompletedCodeBlocks.Codes(m);
                 var all = CompletedCodeBlocks.ReadBlocks(MessageText(messages[messageIndex], "text")).Where(b => b.R).ToList();
                 if (MessageText(messages[messageIndex], "role") != "assistant" || shown == null || all.Count == 0

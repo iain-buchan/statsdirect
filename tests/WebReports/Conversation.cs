@@ -218,7 +218,8 @@ internal static partial class Program
             + "\n\nHere is how to check it.\n\n" + secondCode + "\n\n```python\nprint(3)\n```";
         const string bothBlocks = "x <- c(2, 4)\n\nmean(x)";
         var worksheetMessages = Messages(("user", "Summarise these observations"), ("assistant", worksheetReply));
-        // What the reply's one section holds: its summary, whether it is open, the buttons above the blocks and on each block.
+        // What the reply's one section holds: its summary, whether it is open, each block's caption and buttons, and the
+        // buttons for all the code, which come after the blocks.
         const string section = """
             (() => {
               const body = document.querySelector('.message.assistant .body');
@@ -228,8 +229,11 @@ internal static partial class Program
                 sections: sections.length, open: only?.open ?? null, summary: only?.querySelector('summary').innerText ?? '',
                 last: !!only && body.lastElementChild === only,
                 all: [...(only?.querySelectorAll(':scope > .r-code-all > button') ?? [])].map(b => b.textContent).join('|'),
+                allLast: !!only && only.lastElementChild.classList.contains('r-code-all'),
                 blocks: [...(only?.querySelectorAll(':scope > .code-block') ?? [])].map(block =>
                   [...block.querySelectorAll('.code-actions button')].map(b => b.textContent).join('+')).join('|'),
+                captions: [...(only?.querySelectorAll(':scope > .code-block') ?? [])].map(block =>
+                  block.querySelector('.code-actions span').textContent + '/' + (block.getAttribute('role') ?? '') + '/' + (block.getAttribute('aria-label') ?? '')).join('|'),
                 outside: [...body.querySelectorAll('.code-block')].filter(block => !block.closest('details'))
                   .map(block => [...block.querySelectorAll('.code-actions button')].map(b => b.textContent).join('+')).join('|'),
                 text: conversation.state().text
@@ -245,6 +249,8 @@ internal static partial class Program
             "a worksheet reply has one closed Suggested R code section, after its explanation: " + folded.GetRawText());
         Check(Text(folded, "blocks") == "Copy+Open in R|Copy+Open in R" && Text(folded, "all") == "" && Text(folded, "outside") == "Copy",
             "the section holds both R blocks, each with Copy and Open in R, and the Python block stays in the explanation");
+        Check(Text(folded, "captions") == "R block 1/group/R block 1|R block 2/group/R block 2",
+            "several R blocks in a section are numbered, in their captions and for assistive technology: " + Text(folded, "captions"));
         Check(!Text(folded, "text").Contains("mean(x)") && !Text(folded, "text").Contains("x <- c(2, 4)")
             && Text(folded, "text").Contains("The observed mean is 3.") && Text(folded, "text").Contains("Here is how to check it.")
             && Text(folded, "text").Contains("print(3)"),
@@ -270,9 +276,10 @@ internal static partial class Program
         var several = await Section();
         Check(several.GetProperty("sections").GetInt32() == 1 && !several.GetProperty("open").GetBoolean()
             && Text(several, "summary") == "Suggested R code" && several.GetProperty("last").GetBoolean()
-            && Text(several, "all") == "Copy all R code|Run all blocks" && Text(several, "blocks") == "Copy+Run this block|Copy+Run this block"
+            && Text(several, "all") == "Copy all R code|Run all blocks" && several.GetProperty("allLast").GetBoolean()
+            && Text(several, "blocks") == "Copy+Run this block|Copy+Run this block" && Text(several, "captions") == "R block 1/group/R block 1|R block 2/group/R block 2"
             && Text(several, "outside") == "Copy" && !Text(several, "text").Contains("mean(x)"),
-            "a Script AI reply with several R blocks has one closed section: Copy all R code and Run all blocks, then Copy and Run this block on each: " + several.GetRawText());
+            "a Script AI reply with several R blocks has one closed section: Copy and Run this block on each numbered block, then Copy all R code and Run all blocks: " + several.GetRawText());
         await Page("document.querySelector('details.r-code-disclosure').open = true");
         int beforeScriptCode = code.Count;
         await Page("document.querySelectorAll('details[open] [data-code=run]')[1].click()"); await Task.Delay(150);
@@ -298,6 +305,9 @@ internal static partial class Program
         await PostAll("runAll", Context());
         await Task.Delay(150);
         Check(code.Count == beforeScriptCode + 4 && code[^1] == ("runAll", bothBlocks), "the same request for this conversation is taken");
+        await PostAll("openAll", Context());
+        await Task.Delay(150);
+        Check(code.Count == beforeScriptCode + 4 && notices.Count == 0, "an Open all request is refused where the code runs in the R session");
         beforeScriptCode++;
         await Page("""
             (() => {
@@ -315,13 +325,16 @@ internal static partial class Program
             collapseRCode: true, runInCurrentR: true, allRCodeActions: true); await page.SettledAsync();
         var single = await Section();
         Check(single.GetProperty("sections").GetInt32() == 1 && !single.GetProperty("open").GetBoolean() && single.GetProperty("last").GetBoolean()
-            && Text(single, "all") == "" && Text(single, "blocks") == "Copy+Run in this R session" && Text(single, "text").Contains("It is 3."),
+            && Text(single, "all") == "" && Text(single, "blocks") == "Copy+Run in this R session" && Text(single, "captions") == "R//"
+            && Text(single, "text").Contains("It is 3."),
             "a Script AI reply with one R block offers Copy and Run in this R session in its section: " + single.GetRawText());
-        // A script window that has no R session of its own (another language): Open in R on each block, and Copy all R code.
+        // A script window that has no R session of its own (another language): Open in R on each block, then Copy all R code
+        // and Open all in R.
         page.Update(worksheetMessages, "", true, collapseRCode: true, allRCodeActions: true); await page.SettledAsync();
         var withoutSession = await Section();
-        Check(Text(withoutSession, "all") == "Copy all R code" && Text(withoutSession, "blocks") == "Copy+Open in R|Copy+Open in R",
-            "without an R session the section offers Open in R on each block and Copy all R code: " + withoutSession.GetRawText());
+        Check(Text(withoutSession, "all") == "Copy all R code|Open all in R" && withoutSession.GetProperty("allLast").GetBoolean()
+            && Text(withoutSession, "blocks") == "Copy+Open in R|Copy+Open in R",
+            "without an R session the section offers Open in R on each block, then Copy all R code and Open all in R: " + withoutSession.GetRawText());
         int beforeRefused = code.Count; notices.Clear();
         await PostAll("runAll", Context());
         await Task.Delay(150);
@@ -329,6 +342,17 @@ internal static partial class Program
         await PostAll("copyAll", Context());
         await Task.Delay(150);
         Check(code.Count == beforeRefused + 1 && code[^1] == ("copyAll", bothBlocks), "the same request to copy is taken");
+        await Page("document.querySelector('details.r-code-disclosure').open = true; document.querySelector('details[open] [data-code=open-all]').click()");
+        await Task.Delay(150);
+        Check(code.Count == beforeRefused + 2 && code[^1] == ("openAll", bothBlocks) && positions[^1] == (1, -1),
+            "Open all in R gives the program every R block of the reply, in order, to open as one script");
+        // A conversation that does not offer the actions on all the code (the worksheet assistant's) takes none of them.
+        page.Update(worksheetMessages, "", true, collapseRCode: true); await page.SettledAsync();
+        int beforeNotOffered = code.Count; notices.Clear();
+        await PostAll("copyAll", Context());
+        await PostAll("openAll", Context());
+        await Task.Delay(150);
+        Check(code.Count == beforeNotOffered && notices.Count == 0, "a request for all the code is not taken from a conversation that does not offer it");
 
         // A reply that was stopped before it was complete: Copy stays on its completed code; nothing of it can be run.
         var stoppedMessages = new JsonArray(

@@ -19850,6 +19850,17 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         const summary = document.createElement("summary");
         summary.textContent = "Suggested R code";
         details.append(summary);
+        rButtons.forEach((button, index) => {
+          const block2 = button.closest(".code-block");
+          if (several) {
+            const name = `R block ${index + 1}`;
+            const caption = block2.querySelector(".code-actions>span");
+            if (caption) caption.textContent = name;
+            block2.setAttribute("role", "group");
+            block2.setAttribute("aria-label", name);
+          }
+          details.append(block2);
+        });
         if (several && allRCodeActions) {
           const all = document.createElement("div");
           all.className = "r-code-all";
@@ -19862,9 +19873,9 @@ Please report this to https://github.com/markedjs/marked.`, e) {
           };
           add("Copy all R code", "copy-all");
           if (runInCurrentR) add("Run all blocks", "run-all");
+          else add("Open all in R", "open-all");
           details.append(all);
         }
-        for (const button of rButtons) details.append(button.closest(".code-block"));
         body.append(details);
       }
       return body;
@@ -19900,7 +19911,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         });
       });
       element.querySelectorAll(allActions).forEach((button) => button.onclick = () => {
-        const all = button.dataset.code === "copy-all" ? "copyAll" : button.dataset.code === "run-all" ? "runAll" : null;
+        const all = { "copy-all": "copyAll", "run-all": "runAll", "open-all": "openAll" }[button.dataset.code];
         if (!all) return;
         const request = ++requests;
         if (all === "copyAll") copying = { request, button };

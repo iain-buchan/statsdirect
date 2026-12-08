@@ -109,6 +109,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         Transcript.CodeRequested += (what, code, messageIndex, blockIndex) =>
         {
             // Copy all R code gives the reply's R blocks joined in order. Run all blocks runs them in order as one submission.
+            // Open all in R opens them, with what they need before them, as one script for review.
             if (what is "copy" or "copyAll") Clipboard.SetText(code);
             else _ = OpenCodeAsync(messageIndex, blockIndex, what is "run" or "runAll");
         };

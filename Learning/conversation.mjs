@@ -13,14 +13,15 @@ import {richText} from './Shared/Learning/rich-text.mjs';
   const codeAction = kind => `.code-block>.code-actions>button[data-code${kind ? `="${kind}"` : ''}]`;
   const codeButtons = (element, selector) => [...element.querySelectorAll(selector)].filter(button => typeof shownCode(button) === 'string');
   const rBlockActions = `${codeAction('open')}, ${codeAction('run')}`;
-  // The actions on all of a reply's R code, which sit above its blocks in the reply's Suggested R code section.
+  // The actions on all of a reply's R code, which come after its blocks in the reply's Suggested R code section.
   const allActions = '.r-code-disclosure>.r-code-all>button[data-code]';
   // Same offline, sanitized Markdown/TeX renderer as Learning and the Mac AI pane.
   // A folded reply (Worksheet AI and Script AI) shows its explanation first and then one closed "Suggested R code" section
   // that holds every R block of the reply, in the reply's order, with all the R actions: Copy and Open in R on each block,
   // or, where the code runs in the script window's own R session, Copy and Run in this R session on a single block and
-  // Copy and Run this block on each of several.  Script AI adds Copy all R code and, with an R session, Run all blocks when
-  // the reply holds several blocks.  Code in other languages stays where the reply has it.
+  // Copy and Run this block on each of several.  Several blocks are numbered: R block 1, R block 2.  Script AI adds, after
+  // several blocks, Copy all R code and Run all blocks, or Open all in R where the code does not run in an R session.  Code in
+  // other languages stays where the reply has it.  StatsDirect for Mac lays the section out in the same way.
   function render(text, foldRCode) {
     const body = document.createElement('div');
     body.className = 'body';
@@ -37,6 +38,17 @@ import {richText} from './Shared/Learning/rich-text.mjs';
       const summary = document.createElement('summary');
       summary.textContent = 'Suggested R code';
       details.append(summary);
+      rButtons.forEach((button, index) => {
+        const block = button.closest('.code-block');
+        if (several) {
+          const name = `R block ${index + 1}`;
+          const caption = block.querySelector('.code-actions>span');
+          if (caption) caption.textContent = name;
+          block.setAttribute('role', 'group');
+          block.setAttribute('aria-label', name);
+        }
+        details.append(block);
+      });
       if (several && allRCodeActions) {
         const all = document.createElement('div');
         all.className = 'r-code-all';
@@ -46,10 +58,9 @@ import {richText} from './Shared/Learning/rich-text.mjs';
           all.append(button);
         };
         add('Copy all R code', 'copy-all');
-        if (runInCurrentR) add('Run all blocks', 'run-all');
+        if (runInCurrentR) add('Run all blocks', 'run-all'); else add('Open all in R', 'open-all');
         details.append(all);
       }
-      for (const button of rButtons) details.append(button.closest('.code-block'));
       body.append(details);
     }
     return body;
@@ -77,10 +88,10 @@ import {richText} from './Shared/Learning/rich-text.mjs';
         messageIndex: [...container.children].indexOf(element), blockIndex,
         before: rButtons.slice(0, Math.max(blockIndex, 0)).map(shownCode) });
     });
-    // Copy all R code and Run all blocks send the code this page shows in every R block of the reply, in order.  The program
-    // copies or runs its own blocks only where its reading of the saved reply has exactly those blocks.
+    // Copy all R code, Run all blocks and Open all in R send the code this page shows in every R block of the reply, in order.
+    // The program copies, runs or opens its own blocks only where its reading of the saved reply has exactly those blocks.
     element.querySelectorAll(allActions).forEach(button => button.onclick = () => {
-      const all = button.dataset.code === 'copy-all' ? 'copyAll' : button.dataset.code === 'run-all' ? 'runAll' : null;
+      const all = { 'copy-all': 'copyAll', 'run-all': 'runAll', 'open-all': 'openAll' }[button.dataset.code];
       if (!all) return;
       const request = ++requests;
       if (all === 'copyAll') copying = { request, button };
