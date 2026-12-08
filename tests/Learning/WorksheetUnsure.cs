@@ -8,15 +8,17 @@ internal static partial class Program
 {
     private const string UnsureInvestigation = "I am not sure what sort of investigation this is. Help me work it out.";
     private const string StudyDescription = "I measured blood pressure in the same patients before and after treatment and want to know whether it changed.";
+    private const string VagueDescription = "I measured something in my patients and want to learn about it.";
 
     /// <summary>
     /// Help me choose a method, then I'm not sure on the investigation card (the expectations StatsDirect for Mac tests too,
     /// 8 December 2026). StatsDirect asks its own question on this computer: what was measured and what the user would like
     /// to find out. The list is retired and is not shown again, the draft in the question box is kept and takes the focus,
     /// and nothing is sent until the user sends their description. A request by the assistant for the same list is refused,
-    /// and the description of the same patients before and after moves on to the paired size and distribution card. With
-    /// no account connected the usual connection dialog opens as well; another answer that the assistant must take further
-    /// keeps its card and says what is needed.
+    /// and the description of the same patients before and after moves on to the paired size and distribution card. The
+    /// answers last no longer than the method selection. With no account connected the question says that a connection is
+    /// needed and the usual connection dialog opens as well; another answer that the assistant must take further keeps its
+    /// card and says what is needed.
     /// </summary>
     private static async Task CheckWorksheetUnsureInvestigation(ScriptAIPane pane, string trace, Action<string> chooseRange, string[] goals)
     {
@@ -76,12 +78,36 @@ internal static partial class Program
         Check(pane.Composer.Text.Length == 0 && !(await pane.Transcript.TextAsync()).Contains("Assess agreement", StringComparison.Ordinal),
             "the description of the same patients before and after moves on to the paired size and distribution card, without the list");
 
+        // The answers last no longer than the method selection. Once a method has been offered, a new typed question starts
+        // afresh, and the assistant may then offer the list again.
         var (later, laterTools) = await WorksheetCardTurn(pane, trace,
             async () => { pane.Composer.Text = "TRE_METHOD_SELECTION_RESTART"; await pane.SendAsync(); },
-            "a later question in the same method selection reaches the assistant");
-        Check(laterTools.Select(tool => tool.S("state")).SequenceEqual(["user_unsure"]) && await WorksheetActionSnapshot(pane) == null
-            && !later.S("referenceContext").Contains("methodSelectionHelp", StringComparison.Ordinal),
-            "the list is still not shown again later in the same method selection, and the Help page went once");
+            "a new question after the method card reaches the assistant");
+        Check(laterTools.Select(tool => tool.S("state")).SequenceEqual(["awaiting_clarification"])
+            && !later.S("referenceContext").Contains("methodSelectionHelp", StringComparison.Ordinal)
+            && !later.S("referenceContext").Contains("unsureStudyDetails", StringComparison.Ordinal),
+            "once a method has been offered, a new typed question starts a fresh method selection without the earlier answers");
+        await WaitForWorksheetAction(pane, "clarify", goals);
+
+        // A description that leaves the sort of investigation open: the assistant asks about the study, and the list stays
+        // away for as long as it is asking.
+        await GoalCard();
+        await ClickWorksheetAction(pane, "unsure");
+        await Wait(() => Messages().Count >= 2 && Messages()[^1].S("text") == ScriptAIPane.DescribeStudyQuestion,
+            "StatsDirect asks its question again in a new method selection");
+        var (_, vagueTools) = await WorksheetCardTurn(pane, trace, async () => { pane.Composer.Text = VagueDescription; await pane.SendAsync(); },
+            "a description that leaves the investigation open goes to the assistant");
+        Check(vagueTools.Select(tool => tool.S("state")).SequenceEqual(["user_unsure"]) && await WorksheetActionSnapshot(pane) == null
+            && (await pane.Transcript.TextAsync()).Contains("Were the same patients measured more than once?", StringComparison.Ordinal),
+            "the list is refused and the assistant asks about the study in plain words");
+        var (answered, answeredTools) = await WorksheetCardTurn(pane, trace,
+            async () => { pane.Composer.Text = "TRE_METHOD_SELECTION_RESTART"; await pane.SendAsync(); },
+            "the user's answer to the assistant's question reaches the assistant");
+        var answeredReference = JsonNode.Parse(answered.S("referenceContext"));
+        Check(answeredTools.Select(tool => tool.S("state")).SequenceEqual(["user_unsure"]) && await WorksheetActionSnapshot(pane) == null
+            && answeredReference.A("unsureStudyDetails").Select(detail => detail.GetValue<string>()).SequenceEqual(["goal"])
+            && answeredReference["methodSelectionHelp"] == null,
+            "while the assistant is still asking, the list is not shown again and the Help page is not sent twice");
 
         // With no ChatGPT account connected.
         await GoalCard();
@@ -96,10 +122,11 @@ internal static partial class Program
         await ClickWorksheetAction(pane, "unsure");
         Check(await dialog, "with no account connected, I'm not sure also opens the usual connection dialog");
         await Wait(() => !service.ConnectingTutor, "the cancelled connection dialog leaves the connection as it was");
-        Check(Messages().Count >= 2 && Messages()[^2].S("text") == UnsureInvestigation && Messages()[^1].S("text") == ScriptAIPane.DescribeStudyQuestion
+        Check(Messages().Count >= 2 && Messages()[^2].S("text") == UnsureInvestigation
+            && Messages()[^1].S("text") == ScriptAIPane.DescribeStudyQuestion + " Connect to ChatGPT to send your reply."
             && await WorksheetActionSnapshot(pane) == null && pane.Composer.Text == draft
             && WorksheetTurns(trace) == turns && Requests("account/login/start") == logins,
-            "signed out, StatsDirect asks the same question, retires the list, keeps the draft and sends nothing");
+            "signed out, StatsDirect asks the same question and says that a connection is needed to send the reply, retires the list, keeps the draft and sends nothing");
 
         // Another answer that the assistant must take further: the card stays, and the conversation says what is needed, once.
         const string association = "My investigation is the relationship between two variables measured on the same group.";

@@ -75,9 +75,9 @@ internal sealed partial class ScriptAIPane
     internal sealed class MethodAnswers
     {
         private readonly Dictionary<string, string> choices = new();
-        // The sort of investigation, once answered with I'm not sure. StatsDirect then asks for the study in the user's own
-        // words, and the list is not shown again in this method selection: the assistant works the detail out from what the
-        // user says they measured and want to find out.
+        // The details answered with I'm not sure. That card is not shown again in this method selection: the assistant works
+        // the detail out from what the user says, or asks about a concrete feature of the study in everyday words. For the
+        // sort of investigation StatsDirect first asks for the study in the user's own words itself.
         private readonly HashSet<string> unsure = new();
 
         internal MethodAnswers Copy()
@@ -115,8 +115,7 @@ internal sealed partial class ScriptAIPane
                 unsure.Clear();
                 if (keepInterval) choices["scale"] = "interval";
             }
-            // I'm not sure on the scale or design card goes to the assistant with the Help's page, as before.
-            if (choice == "unsure") { choices.Remove(dimension); if (dimension == "goal") unsure.Add(dimension); }
+            if (choice == "unsure") { choices.Remove(dimension); unsure.Add(dimension); }
             else { choices[dimension] = choice; unsure.Remove(dimension); }
         }
 
@@ -762,12 +761,12 @@ internal sealed partial class ScriptAIPane
                         // StatsDirect asks for the study in the user's own words itself, as StatsDirect for Mac does. The list
                         // is retired and is not shown again in this method selection. The question box keeps its draft and
                         // takes the focus. Nothing is sent until the user sends their description, which then goes with the
-                        // Help's Statistical Method Selection page. With no account connected the usual connection dialog
-                        // opens as well.
+                        // Help's Statistical Method Selection page. With no account connected the question says that a
+                        // connection is needed to send the reply, and the usual connection dialog opens as well.
                         chat.MethodAnswers = answers;
                         chat.AwaitsMethodDetail = false;
                         chat.AwaitsStudyDescription = true;
-                        AddLocalExchange(answer.Answer, DescribeStudyQuestion);
+                        AddLocalExchange(answer.Answer, service.Tutor.Email == null ? DescribeStudyQuestion + ConnectToSendReply : DescribeStudyQuestion);
                         ClearWorksheetAnalysis();
                         Render();
                         Composer.Focus();
@@ -775,7 +774,8 @@ internal sealed partial class ScriptAIPane
                         return;
                     }
                     // "I'm not sure" on the scale card takes the relevant page of the Help's Statistical Method Selection with
-                    // it. So do paired unordered categories, whose page lists what still has to be established.
+                    // it. So do paired unordered categories, whose page lists what still has to be established. The scale and
+                    // design cards answered with I'm not sure are not shown again while this method selection goes on.
                     string investigationSoFar = answers.Value("goal") ?? clarification.Investigation;
                     string[] helpTopics = (dimension, answer.Id) switch
                     {

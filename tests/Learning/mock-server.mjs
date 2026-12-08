@@ -224,6 +224,29 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
        await call('statsdirect_choose_worksheet_t_test',{design:'paired'});
        answer='You measured the same patients twice, so this is a comparison of response of a group under different conditions. Review the card below.';
      }
+     // I'm not sure on the scale or design card, and a description that leaves the investigation open: an assistant that asks
+     // for the same card again is refused it and asks about a concrete feature of the study instead. The typed answer about
+     // blood pressures moves on to the paired size and distribution card. StatsDirect for Mac refuses the repeated card too.
+     const unsureScale='I am not sure of the measurement scale. Help me identify it.';
+     const unsureDesign='I am not sure how the observations are related. Help me identify the study design.';
+     const scaleDetail='They are blood pressures in mmHg.';
+     const vagueStudy='I measured something in my patients and want to learn about it.';
+     if([unsureScale,unsureDesign,scaleDetail,vagueStudy].includes(question)) {
+       const call=(tool,args)=>new Promise(resolve=>{
+         const rid='tool-'+(++sequence);
+         responses.set(rid,resolve);
+         out({id:rid,method:'item/tool/call',params:{threadId:p.threadId,turnId:id,callId:'call-'+sequence,tool,arguments:args}});
+       });
+       const clarify=dimension=>call('statsdirect_clarify_worksheet_analysis',{dimension});
+       if(question===unsureScale) { await clarify('scale'); answer='Is each value a measurement in units, such as a blood pressure in mmHg?'; }
+       else if(question===unsureDesign) { await clarify('design'); answer='Was each person measured once, or more than once?'; }
+       else if(question===vagueStudy) { await clarify('goal'); answer='Were the same patients measured more than once?'; }
+       else {
+         await clarify('scale');
+         await call('statsdirect_choose_worksheet_t_test',{design:'paired'});
+         answer='A blood pressure in mmHg is on an interval scale. Review the card below.';
+       }
+     }
      if([nominalScale,associationGoal,repeatedDesign,selectionRestart,selectionDesign,pairedCategories].includes(question)
        || (question===intervalScale && confirmedDetails().includes(associationGoal))) {
        const call=(tool,args)=>new Promise(resolve=>{

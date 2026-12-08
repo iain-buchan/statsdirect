@@ -23,6 +23,8 @@ internal sealed partial class ScriptAIPane : IDisposable
     /// <summary>StatsDirect's own question after I'm not sure on the investigation card. It is asked on this computer and
     /// nothing is sent until the user sends their description. StatsDirect for Mac asks the same.</summary>
     internal const string DescribeStudyQuestion = "What did you measure, and what would you like to find out? For example, you could say, ‘I measured blood pressure before and after treatment and want to know whether it changed.’";
+    /// <summary>Added to that question when no ChatGPT account is connected. StatsDirect for Mac adds the same.</summary>
+    internal const string ConnectToSendReply = " Connect to ChatGPT to send your reply.";
     private readonly LearningService service;
     private readonly UserControl view = new() { Dock = DockStyle.Fill, Font = new Font("Arial", 10) };
     private readonly ToolPaneSession session;
@@ -696,11 +698,12 @@ internal sealed partial class ScriptAIPane : IDisposable
         // A typed answer to the assistant's question about a remaining detail continues the method selection in hand. Any
         // other typed question starts a fresh one. The recorded answers never travel under a policy that restricts data
         // sharing. StatsDirect for Mac does the same (WorksheetAIPane.swift, submit). After I'm not sure on the
-        // investigation card, what the user types continues the selection too: it is their description of the study, and
-        // the list they were not sure of is not put to them again.
+        // investigation card, what the user types next continues the selection too: it is their description of the study.
+        // The answers, and with them the cards that are not shown again, last no longer than the selection: a later typed
+        // question that answers nothing the assistant asked starts afresh.
         bool typed = choiceAnswer == null;
         var continuation = methodAnswers
-            ?? (typed && (current.AwaitsMethodDetail || current.MethodAnswers.UnsureDetails().Length > 0) ? current.MethodAnswers : null);
+            ?? (typed && (current.AwaitsMethodDetail || current.AwaitsStudyDescription) ? current.MethodAnswers : null);
         var confirmedAnswers = guidanceOnly || !worksheetMode ? null : continuation?.Copy();
         if (confirmedAnswers != null) current.MethodAnswers = confirmedAnswers;
         else if (typed || question == GuidanceQuestion) current.MethodAnswers = new();
@@ -786,8 +789,8 @@ internal sealed partial class ScriptAIPane : IDisposable
                 // The answers given on the worksheet buttons go with the question, so that the assistant moves on from them.
                 if (confirmedAnswers?.Details() is { Length: > 0 } confirmedDetails)
                     initial["confirmedStudyDetails"] = new JsonArray(confirmedDetails.Select(detail => (JsonNode)detail).ToArray());
-                // So does a sort of investigation answered with I'm not sure: the assistant works it out from what the user
-                // says they measured and want to find out, and the same list is not shown again.
+                // So do the details answered with I'm not sure: the assistant works each out from what the user says, and the
+                // same list is not shown again.
                 if (confirmedAnswers?.UnsureDetails() is { Length: > 0 } unsureDetails)
                     initial["unsureStudyDetails"] = new JsonArray(unsureDetails.Select(detail => (JsonNode)detail).ToArray());
                 if (workbookHasData && !current.Messages.Any(message => message.S("role") == "assistant"))
@@ -923,13 +926,15 @@ internal sealed partial class ScriptAIPane : IDisposable
                             ["message"] = "No card was shown. Use this confirmed answer and continue with the next relevant detail or method."
                         });
                     }
-                    // The sort of investigation, once answered with I'm not sure, is not put to the user as the same list
-                    // again. No card is shown, and the assistant is told to work it out from the user's description.
+                    // A detail answered with I'm not sure is not put to the user as the same list again. No card is shown,
+                    // and the assistant is told to work it out from what the user says. StatsDirect for Mac does the same.
                     if (confirmedAnswers?.IsUnsure(dimension) == true)
                         return Task.FromResult<JsonNode>(new JsonObject
                         {
                             ["state"] = "user_unsure",
-                            ["message"] = "No card was shown. The user has seen these answers and chose I'm not sure, and StatsDirect asked them to describe the study in their own words. Do not show this list again and do not tell the user to select from it. Work this detail out from their description, say what you concluded, and continue with the next missing detail or the method. Ask one plain question only if the description leaves it open."
+                            ["message"] = dimension == "goal"
+                                ? "No card was shown. The user has seen these answers and chose I'm not sure, and StatsDirect asked them to describe the study in their own words. Do not show this list again and do not tell the user to select from it. Work this detail out from their description, say what you concluded, and continue with the next missing detail or the method. Ask one plain question only if the description leaves it open."
+                                : "No card was shown. The user has seen these answers and chose I'm not sure. Do not show this list again and do not tell the user to select from it. Use what they have described, or ask about a concrete feature of their study in everyday language. Then say what you concluded and continue with the next missing detail or the method."
                         });
                     if (stagedAnalysis != null) throw new InvalidOperationException("A worksheet action is already waiting.");
                     if (dimension == "scale")
