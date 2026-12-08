@@ -75,13 +75,24 @@ internal sealed partial class ScriptAIPane
     internal sealed class MethodAnswers
     {
         private readonly Dictionary<string, string> choices = new();
+        // The sort of investigation, once answered with I'm not sure. StatsDirect then asks for the study in the user's own
+        // words, and the list is not shown again in this method selection: the assistant works the detail out from what the
+        // user says they measured and want to find out.
+        private readonly HashSet<string> unsure = new();
 
         internal MethodAnswers Copy()
         {
             var copy = new MethodAnswers();
             foreach (var (dimension, choice) in choices) copy.choices[dimension] = choice;
+            copy.unsure.UnionWith(unsure);
             return copy;
         }
+
+        /// <summary>Whether the user answered I'm not sure on this detail's card and has not answered it since.</summary>
+        internal bool IsUnsure(string dimension) => unsure.Contains(dimension);
+
+        /// <summary>The details answered with I'm not sure, as the clarification tool names them.</summary>
+        internal string[] UnsureDetails() => new[] { "goal", "scale", "design" }.Where(unsure.Contains).ToArray();
 
         /// <summary>The chosen answer's ID. The two comparisons also establish the study design.</summary>
         internal string Value(string dimension) => choices.TryGetValue(dimension, out string choice) ? choice
@@ -101,10 +112,12 @@ internal sealed partial class ScriptAIPane
                 // investigation.
                 bool keepInterval = !choices.ContainsKey("goal") && choices.GetValueOrDefault("scale") == "interval";
                 choices.Clear();
+                unsure.Clear();
                 if (keepInterval) choices["scale"] = "interval";
             }
-            if (choice == "unsure") choices.Remove(dimension);
-            else choices[dimension] = choice;
+            // I'm not sure on the scale or design card goes to the assistant with the Help's page, as before.
+            if (choice == "unsure") { choices.Remove(dimension); if (dimension == "goal") unsure.Add(dimension); }
+            else { choices[dimension] = choice; unsure.Remove(dimension); }
         }
 
         /// <summary>A comparison the user described in prose, which the assistant conveyed with its scale card.</summary>
@@ -112,7 +125,10 @@ internal sealed partial class ScriptAIPane
         {
             if (choices.ContainsKey("goal")) return;
             if ((goal, choices.GetValueOrDefault("design")) is ("within", null or "paired") or ("independent", null or "independent"))
+            {
                 choices["goal"] = goal;
+                unsure.Remove("goal");
+            }
         }
 
         internal string[] Details() =>
@@ -639,7 +655,7 @@ internal sealed partial class ScriptAIPane
                         return;
                     }
                     chat.MethodAnswers = new();
-                    chat.AwaitsMethodDetail = false;
+                    chat.AwaitsMethodDetail = chat.AwaitsStudyDescription = false;
                     AddLocalExchange(GuidanceQuestion, "What sort of investigation are you tackling? Choose one of the answers below.");
                     worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", grid.CaptureWorksheetAnalysisTarget(),
                         Clarification: AnalysisClarification.Create("goal")), newCard: true);
@@ -741,12 +757,28 @@ internal sealed partial class ScriptAIPane
                             break;
                         }
                     }
-                    // "I'm not sure" takes the relevant page of the Help's Statistical Method Selection with it. So do paired
-                    // unordered categories, whose page lists what still has to be established.
+                    if (dimension == "goal" && answer.Id == "unsure")
+                    {
+                        // StatsDirect asks for the study in the user's own words itself, as StatsDirect for Mac does. The list
+                        // is retired and is not shown again in this method selection. The question box keeps its draft and
+                        // takes the focus. Nothing is sent until the user sends their description, which then goes with the
+                        // Help's Statistical Method Selection page. With no account connected the usual connection dialog
+                        // opens as well.
+                        chat.MethodAnswers = answers;
+                        chat.AwaitsMethodDetail = false;
+                        chat.AwaitsStudyDescription = true;
+                        AddLocalExchange(answer.Answer, DescribeStudyQuestion);
+                        ClearWorksheetAnalysis();
+                        Render();
+                        Composer.Focus();
+                        _ = ConnectIfSignedOutAsync();
+                        return;
+                    }
+                    // "I'm not sure" on the scale card takes the relevant page of the Help's Statistical Method Selection with
+                    // it. So do paired unordered categories, whose page lists what still has to be established.
                     string investigationSoFar = answers.Value("goal") ?? clarification.Investigation;
                     string[] helpTopics = (dimension, answer.Id) switch
                     {
-                        ("goal", "unsure") => ["methods/method_selection.htm"],
                         ("scale", "unsure") => [investigationSoFar switch
                         {
                             "within" => "methods/comparison_response_different_conditions.htm",
@@ -757,8 +789,8 @@ internal sealed partial class ScriptAIPane
                         ("scale", "nominal") when answers.Value("goal") == "within" => ["methods/methods_paired_nominal_without_order.htm"],
                         _ => null
                     };
-                    ClearWorksheetAnalysis();
-                    Render();
+                    // The card stays until the question starts: with no account connected, or sharing still to confirm, the
+                    // answer can then be chosen again.
                     _ = SendAsync(answer.Answer, isClarificationReply: true, helpTopics: helpTopics,
                         methodInvestigation: dimension == "goal" ? answer.Id : clarification.Investigation, methodAnswers: answers);
                     return;

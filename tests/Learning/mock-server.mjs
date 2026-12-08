@@ -88,6 +88,11 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
      }
      if(question==='PEFR_CONTEXT_SESSION') answer='Use the shared paired data.\n```r\nd <- before - after\n```\nThen analyse:\n```r\nprint(t.test(before, after, paired = TRUE))\nprint(t.test(d, mu = 0))\n```';
      if(question==='PEFR_FOLLOWUP') answer='Continue with the same differences.\n```r\nstopifnot(length(d) == 9)\nprint(mean(d))\n```';
+     // A reply that never finishes: one completed R block has arrived when the user stops it.
+     if(question==='SCRIPT_AI_STOP_AFTER_CODE') {
+       out({method:'item/agentMessage/delta',params:{threadId:p.threadId,turnId:id,itemId:'reply',delta:'A first step.\n```r\nstopped_reply_ran <- TRUE\n```\nAnd then'}});
+       return;
+     }
      if(question==='LOCAL_CONTEXT_PRIVACY') answer=text.includes('LOCAL_REPLAY_ONLY')?'PRIVATE_SNAPSHOT_LEAK':'LOCAL_METADATA_EXCLUDED';
      if(question.startsWith('TRE_GUIDANCE_PROBE')) {
        const tools=threadTools.get(p.threadId).map(t=>t.name);
@@ -206,6 +211,19 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
      const selectionRestart='TRE_METHOD_SELECTION_RESTART',selectionDesign='TRE_METHOD_SELECTION_DESIGN';
      const pairedCategories='Yes, both conditions use the same two categories.';
      const confirmedDetails=()=>{try{return JSON.parse(request.referenceContext).confirmedStudyDetails??[];}catch{return [];}};
+     // After I'm not sure on the investigation card the user describes the study. An assistant that asks for the goal card
+     // again is refused it (the fixture reads the tool results from the trace), and the description of the same patients
+     // before and after moves on to the paired size and distribution card. StatsDirect for Mac's mock does the same.
+     if(question==='I measured blood pressure in the same patients before and after treatment and want to know whether it changed.') {
+       const call=(tool,args)=>new Promise(resolve=>{
+         const rid='tool-'+(++sequence);
+         responses.set(rid,resolve);
+         out({id:rid,method:'item/tool/call',params:{threadId:p.threadId,turnId:id,callId:'call-'+sequence,tool,arguments:args}});
+       });
+       await call('statsdirect_clarify_worksheet_analysis',{dimension:'goal'});
+       await call('statsdirect_choose_worksheet_t_test',{design:'paired'});
+       answer='You measured the same patients twice, so this is a comparison of response of a group under different conditions. Review the card below.';
+     }
      if([nominalScale,associationGoal,repeatedDesign,selectionRestart,selectionDesign,pairedCategories].includes(question)
        || (question===intervalScale && confirmedDetails().includes(associationGoal))) {
        const call=(tool,args)=>new Promise(resolve=>{

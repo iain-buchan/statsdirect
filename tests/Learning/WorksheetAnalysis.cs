@@ -1302,7 +1302,9 @@ internal static partial class Program
 
         await CheckWorksheetAnsweredDetails(pane, trace, chooseRange, goals, scales, designs);
 
-        // "I'm not sure" on either card takes the relevant page of the Help's Statistical Method Selection with it.
+        await CheckWorksheetUnsureInvestigation(pane, trace, chooseRange, goals);
+
+        // "I'm not sure" on the scale card takes the relevant page of the Help's Statistical Method Selection with it.
         async Task<JsonNode> Unsure(string label)
         {
             int trafficBefore = WorksheetAnalysisDataTraffic(trace).Length;
@@ -1310,18 +1312,6 @@ internal static partial class Program
             await Wait(() => Field(pane, "pending") == null && WorksheetAnalysisDataTraffic(trace).Length > trafficBefore, label);
             return LastWorksheetRequest(trace);
         }
-        pane.NewConversation();
-        chooseRange("A1");
-        await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
-        await ClickWorksheetAction(pane, "guide");
-        await WaitForWorksheetAction(pane, "clarify", goals);
-        var unsureInvestigation = await Unsure("I'm not sure on the investigation card asks the assistant");
-        string investigationContext = unsureInvestigation.S("referenceContext");
-        Check(unsureInvestigation.A("conversation").Last().S("text") == "I am not sure what sort of investigation this is. Help me work it out."
-            && investigationContext.Contains("methodSelectionHelp", StringComparison.Ordinal)
-            && investigationContext.Contains("methods/method_selection.htm", StringComparison.Ordinal)
-            && investigationContext.Contains("Birth weights of babies", StringComparison.Ordinal),
-            "I'm not sure on the investigation card sends the Help's Statistical Method Selection page with the question");
         pane.NewConversation();
         chooseRange("A1");
         await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);

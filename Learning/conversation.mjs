@@ -12,25 +12,45 @@ import {richText} from './Shared/Learning/rich-text.mjs';
   const shownCode = button => button.closest('.code-block')?.querySelector('pre>code')?.textContent;
   const codeAction = kind => `.code-block>.code-actions>button[data-code${kind ? `="${kind}"` : ''}]`;
   const codeButtons = (element, selector) => [...element.querySelectorAll(selector)].filter(button => typeof shownCode(button) === 'string');
+  const rBlockActions = `${codeAction('open')}, ${codeAction('run')}`;
+  // The actions on all of a reply's R code, which sit above its blocks in the reply's Suggested R code section.
+  const allActions = '.r-code-disclosure>.r-code-all>button[data-code]';
   // Same offline, sanitized Markdown/TeX renderer as Learning and the Mac AI pane.
+  // A folded reply (Worksheet AI and Script AI) shows its explanation first and then one closed "Suggested R code" section
+  // that holds every R block of the reply, in the reply's order, with all the R actions: Copy and Open in R on each block,
+  // or, where the code runs in the script window's own R session, Copy and Run in this R session on a single block and
+  // Copy and Run this block on each of several.  Script AI adds Copy all R code and, with an R session, Run all blocks when
+  // the reply holds several blocks.  Code in other languages stays where the reply has it.
   function render(text, foldRCode) {
     const body = document.createElement('div');
     body.className = 'body';
     body.innerHTML = richText(text);
-    for (const button of codeButtons(body, codeAction('r'))) {
+    const rButtons = codeButtons(body, codeAction('r'));
+    const several = foldRCode && rButtons.length > 1;
+    for (const button of rButtons) {
       button.dataset.code = runInCurrentR ? 'run' : 'open';
-      if (runInCurrentR) button.textContent = 'Run in this R session';
+      if (runInCurrentR) button.textContent = several ? 'Run this block' : 'Run in this R session';
     }
-    if (foldRCode) {
-      for (const block of body.querySelectorAll('.code-block')) {
-        if (!block.querySelector('[data-code="open"]')) continue;
-        const details = document.createElement('details');
-        details.className = 'r-code-disclosure';
-        const summary = document.createElement('summary');
-        summary.innerHTML = '<span class="show-r-code">Show R code</span><span class="hide-r-code">Hide R code</span>';
-        block.replaceWith(details);
-        details.append(summary, block);
+    if (foldRCode && rButtons.length) {
+      const details = document.createElement('details');
+      details.className = 'r-code-disclosure';
+      const summary = document.createElement('summary');
+      summary.textContent = 'Suggested R code';
+      details.append(summary);
+      if (several && allRCodeActions) {
+        const all = document.createElement('div');
+        all.className = 'r-code-all';
+        const add = (label, what) => {
+          const button = document.createElement('button');
+          button.type = 'button'; button.dataset.code = what; button.textContent = label;
+          all.append(button);
+        };
+        add('Copy all R code', 'copy-all');
+        if (runInCurrentR) add('Run all blocks', 'run-all');
+        details.append(all);
       }
+      for (const button of rButtons) details.append(button.closest('.code-block'));
+      body.append(details);
     }
     return body;
   }
@@ -39,7 +59,7 @@ import {richText} from './Shared/Learning/rich-text.mjs';
   const rendered = [];
   let welcomeElement = null;
   let worksheetActionElement = null, worksheetActionKey = '';
-  let partialElement = null, partialText = '', renders = 0, applied = 0, context = 0, requests = 0, copying = null, collapseRCode = false, runInCurrentR = false;
+  let partialElement = null, partialText = '', renders = 0, applied = 0, context = 0, requests = 0, copying = null, collapseRCode = false, runInCurrentR = false, allRCodeActions = false;
   let followedTop = null;
   function bind(element) {
     element.querySelectorAll('a').forEach(a=>{if(!/^https?:\/\//i.test(a.getAttribute('href')??''))a.removeAttribute('href');else {a.target='_blank';a.rel='noopener noreferrer';}});
@@ -52,10 +72,20 @@ import {richText} from './Shared/Learning/rich-text.mjs';
       // Open in R and Run also send the code this page shows in each of the message's R blocks before the clicked one, so that
       // the program uses its own block only where its reading of the reply has that same R code up to the block
       // (learning-v1.1.13, HOST-CONTRACT.md, Code blocks).
-      const rButtons = codeButtons(element, `${codeAction('open')}, ${codeAction('run')}`), blockIndex = rButtons.indexOf(button);
+      const rButtons = codeButtons(element, rBlockActions), blockIndex = rButtons.indexOf(button);
       post({ action: 'code', what: button.dataset.code, code, context, request,
         messageIndex: [...container.children].indexOf(element), blockIndex,
         before: rButtons.slice(0, Math.max(blockIndex, 0)).map(shownCode) });
+    });
+    // Copy all R code and Run all blocks send the code this page shows in every R block of the reply, in order.  The program
+    // copies or runs its own blocks only where its reading of the saved reply has exactly those blocks.
+    element.querySelectorAll(allActions).forEach(button => button.onclick = () => {
+      const all = button.dataset.code === 'copy-all' ? 'copyAll' : button.dataset.code === 'run-all' ? 'runAll' : null;
+      if (!all) return;
+      const request = ++requests;
+      if (all === 'copyAll') copying = { request, button };
+      post({ action: 'code', what: all, context, request, messageIndex: [...container.children].indexOf(element),
+        codes: codeButtons(element, rBlockActions).map(shownCode) });
     });
     element.querySelectorAll('a').forEach(a => { if (!/^https?:\/\//i.test(a.getAttribute('href') || '')) a.removeAttribute('href'); });
   }
@@ -292,9 +322,11 @@ import {richText} from './Shared/Learning/rich-text.mjs';
 
   function update(m) {
     context = m.context;
-    const reset = m.reset || collapseRCode !== Boolean(m.collapseRCode) || runInCurrentR !== Boolean(m.runInCurrentR);
+    const reset = m.reset || collapseRCode !== Boolean(m.collapseRCode) || runInCurrentR !== Boolean(m.runInCurrentR)
+      || allRCodeActions !== Boolean(m.allRCodeActions);
     collapseRCode = Boolean(m.collapseRCode);
     runInCurrentR = Boolean(m.runInCurrentR);
+    allRCodeActions = Boolean(m.allRCodeActions);
     const selection = reset ? null : saveSelection();
     const scroll = scroller();
     const top = scroll.scrollTop;
@@ -334,7 +366,7 @@ import {richText} from './Shared/Learning/rich-text.mjs';
       }
       else { element = block(role, text); container.insertBefore(element, partialElement ?? worksheetActionElement); }
       if (role === 'assistant') appendWorksheetReads(element, messages[j].worksheetReads);
-      rendered.push({ role, text, element });
+      rendered.push({ role, text, element, incomplete: role === 'assistant' && messages[j].incomplete === true });
     }
     if (partial !== partialText) {
       if (!partial) { if (partialElement) partialElement.remove(); partialElement = null; }
@@ -343,7 +375,11 @@ import {richText} from './Shared/Learning/rich-text.mjs';
       partialText = partial;
     }
     if (partialElement) partialElement.querySelectorAll('[data-code]').forEach(button=>button.disabled=true);
-    for (const row of rendered) row.element.querySelectorAll('[data-code]').forEach(button=>button.disabled=false);
+    // A reply that was stopped before it was complete keeps Copy, and Open in R for review, on its code. Its code is not run
+    // from here: Run in this R session, Run this block and Run all blocks stay disabled.
+    for (const row of rendered) row.element.querySelectorAll('[data-code]').forEach(button => {
+      button.disabled = row.incomplete && (button.dataset.code === 'run' || button.dataset.code === 'run-all');
+    });
     updateWorksheetAction(m.worksheetAction);
     restoreSelection(selection);
     scroll.scrollTop = follow ? scroll.scrollHeight : top;
@@ -365,7 +401,8 @@ import {richText} from './Shared/Learning/rich-text.mjs';
   function copied(m) {
     if (!copying || copying.request !== m.request) return;
     const button = copying.button; copying = null;
-    button.textContent = 'Copied'; setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+    const label = button.dataset.code === 'copy-all' ? 'Copy all R code' : 'Copy';
+    button.textContent = 'Copied'; setTimeout(() => { button.textContent = label; }, 1500);
   }
   window.chrome?.webview?.addEventListener('message', e => { if (e.data && e.data.action === 'update') update(e.data); else if (e.data && e.data.action === 'copied') copied(e.data); });
   post({ action: 'ready' });
