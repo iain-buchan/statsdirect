@@ -1302,7 +1302,9 @@ internal static partial class Program
 
         await CheckWorksheetAnsweredDetails(pane, trace, chooseRange, goals, scales, designs);
 
-        // "I'm not sure" on either card takes the relevant page of the Help's Statistical Method Selection with it.
+        await CheckWorksheetUnsureInvestigation(pane, trace, chooseRange, goals);
+
+        // "I'm not sure" on the scale card takes the relevant page of the Help's Statistical Method Selection with it.
         async Task<JsonNode> Unsure(string label)
         {
             int trafficBefore = WorksheetAnalysisDataTraffic(trace).Length;
@@ -1315,21 +1317,10 @@ internal static partial class Program
         await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
         await ClickWorksheetAction(pane, "guide");
         await WaitForWorksheetAction(pane, "clarify", goals);
-        var unsureInvestigation = await Unsure("I'm not sure on the investigation card asks the assistant");
-        string investigationContext = unsureInvestigation.S("referenceContext");
-        Check(unsureInvestigation.A("conversation").Last().S("text") == "I am not sure what sort of investigation this is. Help me work it out."
-            && investigationContext.Contains("methodSelectionHelp", StringComparison.Ordinal)
-            && investigationContext.Contains("methods/method_selection.htm", StringComparison.Ordinal)
-            && investigationContext.Contains("Birth weights of babies", StringComparison.Ordinal),
-            "I'm not sure on the investigation card sends the Help's Statistical Method Selection page with the question");
-        pane.NewConversation();
-        chooseRange("A1");
-        await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
-        await ClickWorksheetAction(pane, "guide");
-        await WaitForWorksheetAction(pane, "clarify", goals);
         await ClickWorksheetAction(pane, "within");
         await WaitForWorksheetAction(pane, "clarify", scales);
-        var unsureScale = await Unsure("I'm not sure on the scale card asks the assistant");
+        var (unsureScale, unsureScaleTools) = await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "unsure"),
+            "I'm not sure on the scale card asks the assistant");
         string scaleContext = unsureScale.S("referenceContext");
         Check(unsureScale.A("conversation").Last().S("text") == "I am not sure of the measurement scale. Help me identify it."
             && scaleContext.Contains("methodSelectionHelp", StringComparison.Ordinal)
@@ -1337,6 +1328,26 @@ internal static partial class Program
             && scaleContext.Contains("pain score from a questionnaire", StringComparison.Ordinal)
             && unsureScale.A("conversation").Any(message => message.S("text") == "My investigation is a comparison of response of a group under different conditions."),
             "I'm not sure on the scale card sends the Help's scale definitions for the chosen investigation");
+        // That card is not shown again while the method selection goes on, as in StatsDirect for Mac: the assistant asks
+        // about the study in plain words, and the user's typed answer moves on.
+        static string[] UnsureDetails(JsonNode request) =>
+            JsonNode.Parse(request.S("referenceContext")).A("unsureStudyDetails").Select(detail => detail.GetValue<string>()).ToArray();
+        Check(UnsureDetails(unsureScale).SequenceEqual(["scale"])
+            && unsureScaleTools.Select(tool => tool.S("state")).SequenceEqual(["user_unsure"])
+            && unsureScaleTools[0].S("message").StartsWith("No card was shown.", StringComparison.Ordinal)
+            && await WorksheetActionSnapshot(pane) == null
+            && (await pane.Transcript.TextAsync()).Contains("Is each value a measurement in units, such as a blood pressure in mmHg?", StringComparison.Ordinal),
+            "the assistant's request for the same scale card is refused, and it asks about the measurements in plain words");
+        var (scaleDetail, scaleDetailTools) = await WorksheetCardTurn(pane, trace,
+            async () => { pane.Composer.Text = "They are blood pressures in mmHg."; await pane.SendAsync(); },
+            "the user's typed answer about the measurements goes to the assistant");
+        Check(UnsureDetails(scaleDetail).SequenceEqual(["scale"])
+            && ConfirmedStudyDetails(scaleDetail).Contains("My investigation is a comparison of response of a group under different conditions.")
+            && !scaleDetail.S("referenceContext").Contains("methodSelectionHelp", StringComparison.Ordinal)
+            && scaleDetailTools.Select(tool => tool.S("state")).SequenceEqual(["user_unsure", "awaiting_distribution"]),
+            "the typed answer continues the method selection: the scale card is still refused, the Help page went once, and the paired card is accepted: "
+            + string.Join(", ", scaleDetailTools.Select(tool => tool.S("state"))));
+        await WaitForWorksheetAction(pane, "paired-interval");
 
         pane.NewConversation();
         await WorksheetReply(pane, question);
@@ -1349,6 +1360,22 @@ internal static partial class Program
                 .SequenceEqual(["agreement/agreement_analyses.htm"])
             && unsureAgreement.A("conversation").Last().S("text") == "I am not sure of the measurement scale. Help me identify it.",
             "I'm not sure on the agreement scale card sends the agreement Help page to the mock");
+
+        // "I'm not sure" on the study design card goes to the assistant without a Help page, and that card is not shown again.
+        pane.NewConversation();
+        chooseRange("A1");
+        await WorksheetCardTurn(pane, trace, async () => { pane.Composer.Text = "TRE_METHOD_SELECTION_DESIGN"; await pane.SendAsync(); },
+            "a question about the design goes to the assistant");
+        await WaitForWorksheetAction(pane, "clarify", designs);
+        var (unsureDesign, unsureDesignTools) = await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "unsure"),
+            "I'm not sure on the design card asks the assistant");
+        Check(unsureDesign.A("conversation").Last().S("text") == "I am not sure how the observations are related. Help me identify the study design."
+            && UnsureDetails(unsureDesign).SequenceEqual(["design"])
+            && !unsureDesign.S("referenceContext").Contains("methodSelectionHelp", StringComparison.Ordinal)
+            && unsureDesignTools.Select(tool => tool.S("state")).SequenceEqual(["user_unsure"])
+            && await WorksheetActionSnapshot(pane) == null
+            && (await pane.Transcript.TextAsync()).Contains("Was each person measured once, or more than once?", StringComparison.Ordinal),
+            "the assistant's request for the same design card is refused, and it asks about the study in plain words");
         Check(ChatGPTTutor.JoinReplyTexts(["How many groups?", " How many groups? ", "Next."], streaming: false) == "How many groups?\n\nNext."
             && ChatGPTTutor.JoinReplyTexts(["How many groups?", "How many"], streaming: true) == "How many groups?"
             && ChatGPTTutor.JoinReplyTexts(["First part.", "Second"], streaming: true) == "First part.\n\nSecond",

@@ -42,16 +42,52 @@ internal static partial class Program
         var pane = (ScriptAIPane)Field(service, "ai");
         var copyCode = (Button)Field(pane, "copyCode");
         var openCode = (Button)Field(pane, "openCode");
-        Check(copyCode.Visible && openCode.Visible && !copyCode.Enabled && !openCode.Enabled,
-            "before any reply there is no R code, so Copy R code and the open or run button under the conversation are greyed");
+        var codeRow = (Control)Field(pane, "replyCodeActions");
+        var paneView = (Control)Field(pane, "view");
+        IEnumerable<Control> Controls(Control c) => c.Controls.Cast<Control>().SelectMany(x => new[] { x }.Concat(Controls(x)));
+        bool NoCodeRow() => !codeRow.Visible && !copyCode.Visible && !openCode.Visible
+            && !Controls(paneView).OfType<Button>().Any(b => b.Visible && b.Text is "Run in this R session" or "Open R code" or "Copy R code");
+        Check(NoCodeRow(), "Script AI has no permanent row of R code buttons under the conversation");
+        // The page's browser exists once the conversation has been shown, so it is fetched at each use.
+        Microsoft.Web.WebView2.Core.CoreWebView2 Web() => pane.Transcript.Browser.CoreWebView2;
+        // The last reply's Suggested R code section: whether it is open, the buttons above its blocks and on each block.
+        async Task<JsonNode> Section() => JsonNode.Parse(JsonNode.Parse(await Web().ExecuteScriptAsync("""
+            (() => { try {
+              const reply = [...document.querySelectorAll('.message.assistant')].at(-1);
+              const sections = [...reply.querySelectorAll('details.r-code-disclosure')], only = sections[0];
+              return JSON.stringify({
+                sections: sections.length, open: only?.open ?? null, summary: only?.querySelector('summary').innerText ?? '',
+                last: !!only && reply.querySelector('.body').lastElementChild === only,
+                all: [...(only?.querySelectorAll(':scope > .r-code-all > button') ?? [])].map(b => b.textContent + (b.disabled ? ' (disabled)' : '')).join('|'),
+                blocks: [...(only?.querySelectorAll(':scope > .code-block') ?? [])].map(block =>
+                  [...block.querySelectorAll('.code-actions button')].map(b => b.textContent + (b.disabled ? ' (disabled)' : '')).join('+')).join('|'),
+                outside: reply.querySelectorAll('.body .code-block').length - (only?.querySelectorAll('.code-block').length ?? 0)
+              });
+            } catch (e) { return JSON.stringify({ error: String(e) }); } })()
+            """))!.GetValue<string>())!;
+        // A click on a button of the last reply's section: "all:0" is the first button above the blocks, "1:1" the second
+        // button of the second block.
+        Task Click(string button) => Web().ExecuteScriptAsync("""
+            (() => {
+              const [where, index] = BUTTON.split(':');
+              const only = [...document.querySelectorAll('.message.assistant')].at(-1).querySelector('details.r-code-disclosure');
+              const buttons = where === 'all' ? only.querySelectorAll(':scope > .r-code-all > button')
+                : only.querySelectorAll(':scope > .code-block')[Number(where)].querySelectorAll('.code-actions button');
+              buttons[Number(index)].click();
+            })()
+            """.Replace("BUTTON", System.Text.Json.JsonSerializer.Serialize(button)));
         pane.ShareScript.Checked = true;
         pane.Acknowledge.Checked = true;
         pane.Composer.Text = "PEFR_CONTEXT_SESSION";
         await pane.SendAsync();
         await pane.Transcript.SettledAsync();
         var messages = (JsonArray)Field(Field(pane, "chat"), "Messages");
-        Check(ConversationRScript.Blocks(messages.Last().S("text")).Length > 0 && copyCode.Enabled && openCode.Enabled,
-            "a reply that holds R code makes the two buttons available");
+        var section = await Section();
+        Check(ConversationRScript.Blocks(messages.Last().S("text")).Length == 2 && NoCodeRow()
+            && section.I("sections") == 1 && !section.B("open") && section.S("summary") == "Suggested R code" && section.B("last")
+            && section.S("all") == "Copy all R code|Run all blocks" && section.S("blocks") == "Copy+Run this block|Copy+Run this block"
+            && section.I("outside") == 0,
+            "a reply with two R blocks shows its explanation, then one closed Suggested R code section: Copy all R code and Run all blocks, and Copy and Run this block on each: " + section.ToJsonString());
         string exported = ConversationRScript.Build(messages, 1);
         const string edited = "before <- after <- 999\n";
         await console.ExecuteAsync("window.StatsDirectRHost.setScript(" + System.Text.Json.JsonSerializer.Serialize(edited) + ")");
@@ -60,37 +96,58 @@ internal static partial class Program
         Check(exported.Contains(source) && !exported.Contains("999"), "the reviewable export retains the original shared snapshot after the source script is edited");
         await RunConversationR(exported, "ai-pefr-open", "stopifnot(length(before)==9, length(after)==9, abs(unname(t.test(before, after, paired=TRUE)$statistic)-4.9257744860354)<1e-11, identical(d, before-after))\ncat('PEFR_CONTEXT_OK\\n')", "PEFR_CONTEXT_OK");
 
-        var paneView = (Control)Field(pane, "view");
-        IEnumerable<Control> Controls(Control c) => c.Controls.Cast<Control>().SelectMany(x => new[] { x }.Concat(Controls(x)));
-        var runInSession = Controls(paneView).OfType<Button>().Single(b => b.Text == "Run in this R session");
         int count = service.Documents.OfType<frmScript>().Count();
+        // Run all blocks: the second block needs the first block's d, so it succeeds only when the blocks run in the reply's order.
+        await RunAndWait(() => console.SubmitAsync("if (exists('d')) rm(d)", "script"), "the session has no d before the reply's code runs");
+        int beforeAll = CompletedCommands();
         try
         {
-            await RunAndWait(() => { runInSession.PerformClick(); return Task.CompletedTask; },
-                "the pane's Run in this R session runs the reply in the original console");
+            await RunAndWait(() => Click("all:1"), "Run all blocks runs the reply in the original console");
         }
         catch
         {
             var status = (Label)Field(pane, "status");
-            Console.WriteLine($"Script AI action: button visible={runInSession.Visible}, enabled={runInSession.Enabled}; pane open={pane.IsOpen}; console state={console.NativeState}; status={status.Text}");
+            Console.WriteLine($"Script AI action: section={(await Section()).ToJsonString()}; pane open={pane.IsOpen}; console state={console.NativeState}; status={status.Text}");
             Console.WriteLine(string.Join("\n", console.History.TakeLast(6)));
             throw;
         }
+        await Task.Delay(500);
+        Check(CompletedCommands() == beforeAll + 1, "Run all blocks is one submission to the R session");
         Check(service.Documents.OfType<frmScript>().Count() == count && ReferenceEquals(original.InteractiveConsole, console),
             "running an AI reply keeps the original R console and creates no window");
         Check(await console.GetScriptAsync() == editorBeforeRun, "running an AI reply preserves the editor's unrun changes");
         await RunAndWait(() => console.SubmitAsync("stopifnot(identical(session_only,123),identical(d,before-after),length(before)==9)", "script"),
-            "running the reply sees existing R variables and keeps the session's objects");
+            "Run all blocks ran the two blocks in the reply's order, saw the existing R variables and kept the session's objects");
 
-        const string secondBlock = "document.querySelectorAll('[data-code=run]')[1]";
-        Check(await pane.Transcript.Browser.CoreWebView2.ExecuteScriptAsync(secondBlock + ".textContent") == "\"Run in this R session\"",
-            "the R block button makes its immediate execution clear");
         await RunAndWait(() => console.SubmitAsync("d <- seq_len(9)", "script"), "the user changes an object in the current R workspace");
-        await RunAndWait(() => pane.Transcript.Browser.CoreWebView2.ExecuteScriptAsync(secondBlock + ".click()"),
-            "the selected AI block runs in the original R console");
+        await RunAndWait(() => Click("1:1"), "Run this block on the second block runs in the original R console");
         await RunAndWait(() => console.SubmitAsync("stopifnot(identical(d,seq_len(9)),identical(session_only,123))", "script"),
             "running a particular block does not rerun its preceding setup or the editor contents");
+        await RunAndWait(() => Click("0:1"), "Run this block on the first block runs in the original R console");
+        await RunAndWait(() => console.SubmitAsync("stopifnot(identical(d,before-after))", "script"),
+            "each block runs by itself: the first block alone sets d again");
         Check(service.Documents.OfType<frmScript>().Count() == count, "per-block execution creates no other script window");
+
+        // The clipboard, when it may be used: text that was on it is put back.
+        string bothBlocks = string.Join("\n\n", ConversationRScript.Blocks(messages[1].S("text")));
+        if (Environment.GetEnvironmentVariable("STATSDIRECT_SKIP_CLIPBOARD") == "1" || !ClipboardHoldsOnlyText())
+            Console.WriteLine("SKIP Copy all R code and Copy reach the Windows clipboard (preserving the user's clipboard)");
+        else
+        {
+            string kept = Clipboard.ContainsText() ? Clipboard.GetText() : null;
+            try
+            {
+                Clipboard.SetText("not the R code");
+                await Click("all:0");
+                await Wait(() => Clipboard.GetText().Replace("\r\n", "\n") == bothBlocks, "Copy all R code puts the reply's two R blocks on the Windows clipboard, in order");
+                await Click("1:0");
+                await Wait(() => Clipboard.GetText().Replace("\r\n", "\n") == ConversationRScript.Blocks(messages[1].S("text"))[1],
+                    "Copy on a block puts that block alone on the Windows clipboard");
+            }
+            finally { if (kept == null) Clipboard.Clear(); else Clipboard.SetText(kept); }
+        }
+        Check(bothBlocks == "d <- before - after\n\nprint(t.test(before, after, paired = TRUE))\nprint(t.test(d, mu = 0))",
+            "the code that Copy all R code gives is the reply's R blocks in order");
         string exportedBlock = ConversationRScript.Build(messages, 1, 1);
         Check(exportedBlock.Contains(source) && exportedBlock.IndexOf("d <- before - after", StringComparison.Ordinal) < exportedBlock.IndexOf("t.test(before", StringComparison.Ordinal),
             "the separate-script export still includes preceding definitions in order");
@@ -106,7 +163,38 @@ internal static partial class Program
         string runFollowup = ConversationRScript.BuildForCurrentSession(messages, 3);
         Check(!runFollowup.Contains(source) && !runFollowup.Contains("d <- before - after"),
             "a follow-up runs without replaying the shared editor snapshot or past suggestions");
-        await RunAndWait(() => { runInSession.PerformClick(); return Task.CompletedTask; }, "a follow-up runs in the same R workspace");
+        section = await Section();
+        Check(section.I("sections") == 1 && !section.B("open") && section.S("all") == "" && section.S("blocks") == "Copy+Run in this R session"
+            && section.I("outside") == 0 && NoCodeRow(),
+            "a reply with one R block offers Copy and Run in this R session in its closed section, and nothing for all the code: " + section.ToJsonString());
+        await RunAndWait(() => Click("0:1"), "a follow-up runs in the same R workspace");
+        Check(service.Documents.OfType<frmScript>().Count() == count && ReferenceEquals(original.InteractiveConsole, console),
+            "the follow-up's code ran in the existing R session");
+
+        // A reply stopped before it was complete: its completed code can be copied, and is not run from the conversation.
+        pane.Composer.Text = "SCRIPT_AI_STOP_AFTER_CODE";
+        var stopping = pane.SendAsync();
+        bool arrived = false;
+        for (int i = 0; i < 300 && !arrived; i++)
+        {
+            arrived = (await pane.Transcript.TextAsync()).Contains("And then", StringComparison.Ordinal);
+            if (!arrived) await Task.Delay(50);
+        }
+        Check(arrived && Field(pane, "pending") != null, "a reply is arriving, with one completed R block, when the user stops it");
+        pane.Stop();
+        await stopping;
+        await pane.Transcript.SettledAsync();
+        section = await Section();
+        Check(messages.Last().B("incomplete") && section.I("sections") == 1
+            && section.S("blocks") == "Copy+Run in this R session (disabled)" && section.S("all") == "",
+            "a stopped reply keeps Copy for its completed code, and its Run is disabled: " + section.ToJsonString());
+        int beforeStopped = CompletedCommands();
+        await Web().ExecuteScriptAsync("""
+            [...document.querySelectorAll('.message.assistant')].at(-1).querySelectorAll('[data-code=run]').forEach(b => { b.disabled = false; b.click(); })
+            """);
+        await Task.Delay(800);
+        Check(CompletedCommands() == beforeStopped && console.NativeState == "ready", "a stopped reply's code is not run even when its Run is forced");
+        await RunAndWait(() => console.SubmitAsync("stopifnot(!exists('stopped_reply_ran'))", "script"), "the R session holds nothing from the stopped reply");
 
         pane.NewConversation();
         pane.Composer.Text = "A new unrelated example";
@@ -119,19 +207,48 @@ internal static partial class Program
         var language = (ComboBox)Field(original, "cboLanguage");
         language.SelectedIndex = 0;
         await pane.Transcript.SettledAsync();
-        Check(await pane.Transcript.Browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('[data-code=open]').textContent") == "\"Open in R\"",
-            "switching the same script window to C# restores the separate Open in R action");
+        section = await Section();
+        Check(section.I("sections") == 1 && !section.B("open") && section.S("blocks") == "Copy+Open in R" && section.S("all") == "" && NoCodeRow(),
+            "switching the same script window to C# gives the reviewable Open in R in the section: " + section.ToJsonString());
+        // Several blocks where the code does not run in an R session: Open all in R opens them as one script for review.
+        pane.Composer.Text = "PEFR_CONTEXT_SESSION";
+        await pane.SendAsync();
+        await pane.Transcript.SettledAsync();
+        section = await Section();
+        Check(section.S("blocks") == "Copy+Open in R|Copy+Open in R" && section.S("all") == "Copy all R code|Open all in R" && NoCodeRow(),
+            "a reply with two R blocks in a C# script window has Open in R on each, then Copy all R code and Open all in R: " + section.ToJsonString());
+        int beforeOpenAll = CompletedCommands();
+        await Click("all:1");
+        await Wait(() => service.Documents.OfType<frmScript>().Count() == count + 1, "Open all in R opens one new script");
+        var opened = (frmScript)main.ActiveMdiChild;
+        string openedCode = opened.LearningScript;
+        Check(openedCode.IndexOf("d <- before - after", StringComparison.Ordinal) is >= 0 and var first
+            && openedCode.IndexOf("print(t.test(d, mu = 0))", StringComparison.Ordinal) > first
+            && !opened.LearningRunning && opened.LearningOutput.Length == 0 && CompletedCommands() == beforeOpenAll,
+            "the script holds the reply's two R blocks in order, and nothing has run");
+        CloseTestDocument(opened);
+        // The pane goes with the script window in front, so it is shown for the original window again.
+        original.Activate();
+        service.ShowScriptAI(original);
+        await pane.Transcript.SettledAsync();
         language.SelectedIndex = 1;
         await pane.Transcript.SettledAsync();
-        Check(await pane.Transcript.Browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('[data-code=run]').textContent") == "\"Run in this R session\"",
-            "switching the same script window to R restores Run in this R session");
+        section = await Section();
+        Check(section.I("sections") == 1 && !section.B("open") && section.S("blocks") == "Copy+Run this block|Copy+Run this block"
+            && section.S("all") == "Copy all R code|Run all blocks" && NoCodeRow(),
+            "switching the same script window to R restores the Run actions: " + section.ToJsonString());
 
-        // The report pane has no R workspace and retains its review-before-run action.
+        // The report pane has no R workspace. Its layout is unchanged: code in the reply, with a review-before-run action,
+        // and the row under the conversation for the last reply's R code.
         var report = (frmReportWebView)main.CreateReport();
         service.ShowReportAI(report);
         pane.Composer.Text = "Give me an R example";
         await pane.SendAsync();
         await pane.Transcript.SettledAsync();
+        section = await Section();
+        Check(section.I("sections") == 0 && section.I("outside") == 1
+            && codeRow.Visible && copyCode.Visible && copyCode.Enabled && copyCode.Text == "Copy R code" && openCode.Visible && openCode.Enabled && openCode.Text == "Open R code",
+            "Report AI keeps its code in the reply and its Copy R code and Open R code row: " + section.ToJsonString());
         Check(await pane.Transcript.Browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('[data-code=open]').textContent") == "\"Open in R\"",
             "Report AI keeps its separate Open in R action");
         await pane.Transcript.Browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('[data-code=open]').click()");
@@ -163,6 +280,12 @@ internal static partial class Program
         await TestSnapshotMetadata();
         Check(ConversationRScript.Blocks("```python\nno_r()\n```\n~~~RSCRIPT\nx <- 1\n~~~\n```r\nincomplete <-").SequenceEqual(new[]{"x <- 1"}),"R extraction accepts Rscript and tilde fences but excludes other languages and unfinished blocks");
         Check(ConversationRScript.Build(new JsonArray(new JsonObject{["role"]="user",["rSource"]=source,["text"]="```r\nmean(before)\n```"}),0,0).Contains(source),"R blocks in the user's own question still open with their source context");
+    }
+    /// <summary>True when the Windows clipboard holds text alone, or nothing: a check may then use it and put the text back.</summary>
+    static bool ClipboardHoldsOnlyText()
+    {
+        var data = Clipboard.GetDataObject();
+        return data == null || data.GetFormats(false).All(format => format is "UnicodeText" or "Text" or "OEMText" or "Locale" or "System.String");
     }
     static async Task TestSnapshotMetadata()
     {

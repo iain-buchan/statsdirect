@@ -209,37 +209,183 @@ internal static partial class Program
         notices.Clear();
         await Page("document.querySelectorAll('button[data-code=copy]')[1].click()"); await Task.Delay(150);
         Check(code.Count == beforeEarlier + 1 && notices.Count == 1 && notices[0] == CompletedCodeBlocks.Unmatched && await PageTrue("document.querySelectorAll('button[data-code=copy]')[1].textContent==='Copy'"), "Copy on one of two blocks that show the same code but hold different code copies nothing and says so");
-        // Worksheet answers keep R code optional. The same transcript stays
-        // expanded for Script/Report AI, and prose and Python remain visible.
+        // Worksheet AI and Script AI show a reply's explanation first and then one closed "Suggested R code" section, which
+        // holds every R block of the reply with all the R actions. Code in another language stays in the explanation. The
+        // report assistant's view is not folded.
         const string firstCode = "```r\nx <- c(2, 4)\n```";
         const string secondCode = "```rscript\nmean(x)\n```";
         const string worksheetReply = "The observed mean is **3**.\n\n" + firstCode
             + "\n\nHere is how to check it.\n\n" + secondCode + "\n\n```python\nprint(3)\n```";
+        const string bothBlocks = "x <- c(2, 4)\n\nmean(x)";
         var worksheetMessages = Messages(("user", "Summarise these observations"), ("assistant", worksheetReply));
+        // What the reply's one section holds: its summary, whether it is open, each block's caption and buttons, and the
+        // buttons for all the code, which come after the blocks.
+        const string section = """
+            (() => {
+              const body = document.querySelector('.message.assistant .body');
+              const sections = [...document.querySelectorAll('details.r-code-disclosure')];
+              const only = sections[0];
+              return JSON.stringify({
+                sections: sections.length, open: only?.open ?? null, summary: only?.querySelector('summary').innerText ?? '',
+                last: !!only && body.lastElementChild === only,
+                all: [...(only?.querySelectorAll(':scope > .r-code-all > button') ?? [])].map(b => b.textContent).join('|'),
+                allLast: !!only && only.lastElementChild.classList.contains('r-code-all'),
+                blocks: [...(only?.querySelectorAll(':scope > .code-block') ?? [])].map(block =>
+                  [...block.querySelectorAll('.code-actions button')].map(b => b.textContent).join('+')).join('|'),
+                captions: [...(only?.querySelectorAll(':scope > .code-block') ?? [])].map(block =>
+                  block.querySelector('.code-actions span').textContent + '/' + (block.getAttribute('role') ?? '') + '/' + (block.getAttribute('aria-label') ?? '')).join('|'),
+                outside: [...body.querySelectorAll('.code-block')].filter(block => !block.closest('details'))
+                  .map(block => [...block.querySelectorAll('.code-actions button')].map(b => b.textContent).join('+')).join('|'),
+                text: conversation.state().text
+              });
+            })()
+            """;
+        async Task<JsonElement> Section() => JsonDocument.Parse((await Page(section)).GetString()!).RootElement.Clone();
+        static string Text(JsonElement value, string name) => value.GetProperty(name).GetString()!;
         page.Update(worksheetMessages, "", true, collapseRCode: true); await page.SettledAsync();
-        Check(await PageTrue("""
-            document.querySelectorAll('details.r-code-disclosure').length === 2 &&
-            [...document.querySelectorAll('details.r-code-disclosure')].every(d => !d.open && d.querySelector('summary').innerText === 'Show R code') &&
-            !conversation.state().text.includes('mean(x)') &&
-            conversation.state().text.includes('The observed mean is 3.') &&
-            conversation.state().text.includes('print(3)')
-            """), "a worksheet answer shows its findings and folds just the R code");
+        var folded = await Section();
+        Check(folded.GetProperty("sections").GetInt32() == 1 && !folded.GetProperty("open").GetBoolean()
+            && Text(folded, "summary") == "Suggested R code" && folded.GetProperty("last").GetBoolean(),
+            "a worksheet reply has one closed Suggested R code section, after its explanation: " + folded.GetRawText());
+        Check(Text(folded, "blocks") == "Copy+Open in R|Copy+Open in R" && Text(folded, "all") == "" && Text(folded, "outside") == "Copy",
+            "the section holds both R blocks, each with Copy and Open in R, and the Python block stays in the explanation");
+        Check(Text(folded, "captions") == "R block 1/group/R block 1|R block 2/group/R block 2",
+            "several R blocks in a section are numbered, in their captions and for assistive technology: " + Text(folded, "captions"));
+        Check(!Text(folded, "text").Contains("mean(x)") && !Text(folded, "text").Contains("x <- c(2, 4)")
+            && Text(folded, "text").Contains("The observed mean is 3.") && Text(folded, "text").Contains("Here is how to check it.")
+            && Text(folded, "text").Contains("print(3)"),
+            "the closed section hides the R code and nothing of the explanation");
         await Page("document.querySelector('details.r-code-disclosure > summary').click()");
-        Check(await PageTrue("""
-            [...document.querySelectorAll('details.r-code-disclosure')].map(d => d.open).join(',') === 'true,false' &&
-            document.querySelector('details.r-code-disclosure[open] > summary').innerText === 'Hide R code' &&
-            conversation.state().text.includes('x <- c(2, 4)') && !conversation.state().text.includes('mean(x)')
-            """), "each worksheet R disclosure expands independently");
+        var expanded = await Section();
+        Check(expanded.GetProperty("open").GetBoolean() && Text(expanded, "summary") == "Suggested R code"
+            && Text(expanded, "text").Contains("x <- c(2, 4)") && Text(expanded, "text").Contains("mean(x)"),
+            "opening the section shows all of the reply's R code");
         int beforeWorksheetCode = code.Count;
-        await Page("document.querySelector('details[open] [data-code=open]').click(); document.querySelector('details[open] [data-code=copy]').click()");
+        await Page("document.querySelectorAll('details[open] [data-code=open]')[1].click(); document.querySelectorAll('details[open] [data-code=copy]')[1].click()");
         await Task.Delay(150);
-        Check(code.Count == beforeWorksheetCode + 2 && code[^2] == ("open", "x <- c(2, 4)")
-            && code[^1] == ("copy", "x <- c(2, 4)") && positions[^2] == (1, 0)
-            && await PageTrue("document.querySelector('details[open] [data-code=copy]').textContent === 'Copied'"),
-            "the expanded worksheet code opens and copies its actual reply block");
+        Check(code.Count == beforeWorksheetCode + 2 && code[^2] == ("open", "mean(x)")
+            && code[^1] == ("copy", "mean(x)") && positions[^2] == (1, 1)
+            && await PageTrue("document.querySelectorAll('details[open] [data-code=copy]')[1].textContent === 'Copied'"),
+            "Open in R and Copy on a block in the section give the program that block of the reply");
         page.Update(worksheetMessages, "", false); await page.SettledAsync();
-        Check(await PageTrue("!document.querySelector('.r-code-disclosure') && conversation.state().text.includes('mean(x)')"),
-            "the same code shows inline in the ordinary Script and Report AI view");
+        Check(await PageTrue("!document.querySelector('.r-code-disclosure') && conversation.state().text.includes('mean(x)') && document.querySelectorAll('[data-code=open]').length === 2"),
+            "the same code shows inline, with Open in R on each block, in the report assistant's view");
+
+        // Script AI with the script window's own R session: several blocks.
+        page.Update(worksheetMessages, "", false, collapseRCode: true, runInCurrentR: true, allRCodeActions: true); await page.SettledAsync();
+        var several = await Section();
+        Check(several.GetProperty("sections").GetInt32() == 1 && !several.GetProperty("open").GetBoolean()
+            && Text(several, "summary") == "Suggested R code" && several.GetProperty("last").GetBoolean()
+            && Text(several, "all") == "Copy all R code|Run all blocks" && several.GetProperty("allLast").GetBoolean()
+            && Text(several, "blocks") == "Copy+Run this block|Copy+Run this block" && Text(several, "captions") == "R block 1/group/R block 1|R block 2/group/R block 2"
+            && Text(several, "outside") == "Copy" && !Text(several, "text").Contains("mean(x)"),
+            "a Script AI reply with several R blocks has one closed section: Copy and Run this block on each numbered block, then Copy all R code and Run all blocks: " + several.GetRawText());
+        await Page("document.querySelector('details.r-code-disclosure').open = true");
+        int beforeScriptCode = code.Count;
+        await Page("document.querySelectorAll('details[open] [data-code=run]')[1].click()"); await Task.Delay(150);
+        Check(code.Count == beforeScriptCode + 1 && code[^1] == ("run", "mean(x)") && positions[^1] == (1, 1),
+            "Run this block gives the program that one block");
+        await Page("document.querySelector('details[open] [data-code=run-all]').click()"); await Task.Delay(150);
+        Check(code.Count == beforeScriptCode + 2 && code[^1] == ("runAll", bothBlocks) && positions[^1] == (1, -1),
+            "Run all blocks gives the program every R block of the reply, in the reply's order, as one submission");
+        await Page("document.querySelector('details[open] [data-code=copy-all]').click()"); await Task.Delay(150);
+        Check(code.Count == beforeScriptCode + 3 && code[^1] == ("copyAll", bothBlocks) && positions[^1] == (1, -1)
+            && await PageTrue("document.querySelector('details[open] [data-code=copy-all]').textContent === 'Copied'"),
+            "Copy all R code gives the program the R blocks joined in order, without the Python block, and says it has copied");
+        await Task.Delay(1600);
+        Check(await PageTrue("document.querySelector('details[open] [data-code=copy-all]').textContent === 'Copy all R code'"),
+            "Copy all R code shows its own name again afterwards");
+        // The program compares the code the page shows with its own reading of the saved reply before it copies or runs it all.
+        notices.Clear();
+        int Context() => (int)typeof(ConversationView).GetField("context", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(page)!;
+        Task PostAll(string what, int context) => Page("window.chrome.webview.postMessage({action:'code',what:'" + what + "',codes:['x <- c(2, 4)','mean(x)'],messageIndex:1,request:9001,context:" + context + "})");
+        await PostAll("runAll", Context() - 1);
+        await Task.Delay(150);
+        Check(code.Count == beforeScriptCode + 3 && notices.Count == 0, "a Run all request from another conversation is ignored");
+        await PostAll("runAll", Context());
+        await Task.Delay(150);
+        Check(code.Count == beforeScriptCode + 4 && code[^1] == ("runAll", bothBlocks), "the same request for this conversation is taken");
+        await PostAll("openAll", Context());
+        await Task.Delay(150);
+        Check(code.Count == beforeScriptCode + 4 && notices.Count == 0, "an Open all request is refused where the code runs in the R session");
+        beforeScriptCode++;
+        await Page("""
+            (() => {
+              const button = document.querySelector('details[open] [data-code=run-all]');
+              document.querySelectorAll('details[open] .code-block pre > code')[1].textContent = 'rm(list = ls())';
+              button.click();
+            })()
+            """);
+        await Task.Delay(150);
+        Check(code.Count == beforeScriptCode + 3 && notices.Count == 1 && notices[0] == CompletedCodeBlocks.Unmatched,
+            "Run all blocks runs nothing, and says so, when the page's code is not the saved reply's");
+
+        // One block with an R session: Copy and Run in this R session, and no actions for all the code.
+        page.Update(Messages(("user", "And the mean?"), ("assistant", "Use the mean.\n\n" + secondCode + "\n\nIt is 3.")), "", true,
+            collapseRCode: true, runInCurrentR: true, allRCodeActions: true); await page.SettledAsync();
+        var single = await Section();
+        Check(single.GetProperty("sections").GetInt32() == 1 && !single.GetProperty("open").GetBoolean() && single.GetProperty("last").GetBoolean()
+            && Text(single, "all") == "" && Text(single, "blocks") == "Copy+Run in this R session" && Text(single, "captions") == "R//"
+            && Text(single, "text").Contains("It is 3."),
+            "a Script AI reply with one R block offers Copy and Run in this R session in its section: " + single.GetRawText());
+        // A script window that has no R session of its own (another language): Open in R on each block, then Copy all R code
+        // and Open all in R.
+        page.Update(worksheetMessages, "", true, collapseRCode: true, allRCodeActions: true); await page.SettledAsync();
+        var withoutSession = await Section();
+        Check(Text(withoutSession, "all") == "Copy all R code|Open all in R" && withoutSession.GetProperty("allLast").GetBoolean()
+            && Text(withoutSession, "blocks") == "Copy+Open in R|Copy+Open in R",
+            "without an R session the section offers Open in R on each block, then Copy all R code and Open all in R: " + withoutSession.GetRawText());
+        int beforeRefused = code.Count; notices.Clear();
+        await PostAll("runAll", Context());
+        await Task.Delay(150);
+        Check(code.Count == beforeRefused, "a Run all request is refused where the code does not run in an R session");
+        await PostAll("copyAll", Context());
+        await Task.Delay(150);
+        Check(code.Count == beforeRefused + 1 && code[^1] == ("copyAll", bothBlocks), "the same request to copy is taken");
+        await Page("document.querySelector('details.r-code-disclosure').open = true; document.querySelector('details[open] [data-code=open-all]').click()");
+        await Task.Delay(150);
+        Check(code.Count == beforeRefused + 2 && code[^1] == ("openAll", bothBlocks) && positions[^1] == (1, -1),
+            "Open all in R gives the program every R block of the reply, in order, to open as one script");
+        // A conversation that does not offer the actions on all the code (the worksheet assistant's) takes none of them.
+        page.Update(worksheetMessages, "", true, collapseRCode: true); await page.SettledAsync();
+        int beforeNotOffered = code.Count; notices.Clear();
+        await PostAll("copyAll", Context());
+        await PostAll("openAll", Context());
+        await Task.Delay(150);
+        Check(code.Count == beforeNotOffered && notices.Count == 0, "a request for all the code is not taken from a conversation that does not offer it");
+
+        // A reply that was stopped before it was complete: Copy stays on its completed code; nothing of it can be run.
+        var stoppedMessages = new JsonArray(
+            new JsonObject { ["role"] = "user", ["text"] = "Summarise these observations" },
+            new JsonObject { ["role"] = "assistant", ["text"] = worksheetReply + "\n[Reply stopped before completion.]", ["incomplete"] = true });
+        page.Update(stoppedMessages, "", true, collapseRCode: true, runInCurrentR: true, allRCodeActions: true); await page.SettledAsync();
+        Check(await PageTrue("""
+            (() => {
+              const buttons = [...document.querySelectorAll('details.r-code-disclosure [data-code]')];
+              return buttons.length === 6
+                && buttons.filter(b => b.dataset.code === 'run' || b.dataset.code === 'run-all').every(b => b.disabled)
+                && buttons.filter(b => b.dataset.code === 'copy' || b.dataset.code === 'copy-all').every(b => !b.disabled);
+            })()
+            """), "a stopped reply keeps Copy and Copy all R code enabled and its three Run buttons disabled");
+        int beforeStopped = code.Count; notices.Clear();
+        await Page("document.querySelector('details.r-code-disclosure').open = true; document.querySelectorAll('details[open] .code-block [data-code=copy]')[0].click()");
+        await Task.Delay(150);
+        Check(code.Count == beforeStopped + 1 && code[^1] == ("copy", "x <- c(2, 4)"), "Copy on completed code of a stopped reply copies it");
+        await Page("document.querySelectorAll('details[open] [data-code=run], details[open] [data-code=run-all]').forEach(b => { b.disabled = false; b.click(); })");
+        await Task.Delay(150);
+        Check(code.Count == beforeStopped + 1, "the program runs nothing of a stopped reply, whatever the page asks");
+        page.Update(new JsonArray(stoppedMessages[0]!.DeepClone(), new JsonObject { ["role"] = "assistant", ["text"] = worksheetReply }), "", true,
+            collapseRCode: true, runInCurrentR: true, allRCodeActions: true); await page.SettledAsync();
+        Check(await PageTrue("[...document.querySelectorAll('details.r-code-disclosure [data-code]')].every(b => !b.disabled)"),
+            "the same reply, complete, has every action enabled");
+        // A reply the page and the program read differently (a fence followed by a tab): nothing is copied, and the program says so.
+        page.Update(Messages(("user", "Show me the blocks"), ("assistant", "```r\nx <- 1\n```\t\n\n```r\ny <- 2\n```\n\n```r\ny <- 2\n```")), "", true,
+            collapseRCode: true, allRCodeActions: true); await page.SettledAsync();
+        int beforeUnmatchedAll = code.Count; notices.Clear();
+        await Page("document.querySelector('[data-code=copy-all]').click()"); await Task.Delay(150);
+        Check(code.Count == beforeUnmatchedAll && notices.Count == 1 && notices[0] == CompletedCodeBlocks.Unmatched
+            && await PageTrue("document.querySelector('[data-code=copy-all]').textContent === 'Copy all R code'"),
+            "Copy all R code on a reply the program reads differently copies nothing, says so, and does not say Copied");
 
         const string firstPart = "Here is the method.\n\n" + firstCode;
         page.Update(question, firstPart, true, collapseRCode: true); await page.SettledAsync();
@@ -248,15 +394,17 @@ internal static partial class Program
             "an expanded streaming R block can be read while its action is disabled");
         string nextPart = firstPart + "\n\nThe calculation is short.\n\n" + secondCode;
         page.Update(question, nextPart, false, collapseRCode: true); await page.SettledAsync();
-        Check(await PageTrue("[...document.querySelectorAll('details.r-code-disclosure')].map(d => d.open).join(',') === 'true,false'"),
-            "streaming more code keeps the reader's earlier disclosure open");
+        var streaming = await Section();
+        Check(streaming.GetProperty("sections").GetInt32() == 1 && streaming.GetProperty("open").GetBoolean() && streaming.GetProperty("last").GetBoolean()
+            && Text(streaming, "blocks") == "Copy+Open in R|Copy+Open in R" && Text(streaming, "text").Contains("The calculation is short."),
+            "streaming more code adds it to the one section and keeps it open for the reader: " + streaming.GetRawText());
         page.Update(Messages(("user", "Please explain the streamed reply."), ("assistant", nextPart + "\n\nThe mean is 3.")),
             "", false, collapseRCode: true); await page.SettledAsync();
-        Check(await PageTrue("""
-            [...document.querySelectorAll('details.r-code-disclosure')].map(d => d.open).join(',') === 'true,false' &&
-            !document.querySelector('details[open] [data-code=open]').disabled &&
-            conversation.state().text.includes('The mean is 3.')
-            """), "a completed worksheet answer retains the disclosure state and enables Open in R");
+        var completed = await Section();
+        Check(completed.GetProperty("sections").GetInt32() == 1 && completed.GetProperty("open").GetBoolean() && completed.GetProperty("last").GetBoolean()
+            && await PageTrue("[...document.querySelectorAll('details[open] [data-code]')].every(b => !b.disabled)")
+            && Text(completed, "text").Contains("The mean is 3."),
+            "a completed reply keeps the section open as the reader left it, after the whole explanation, and enables its actions");
 
         const string welcome = "Do you want me to help you analyse your data?";
         page.Update(new JsonArray(), "", true, collapseRCode: true, welcome: welcome); await page.SettledAsync();

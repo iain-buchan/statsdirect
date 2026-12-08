@@ -17,7 +17,14 @@ internal sealed partial class ScriptAIPane : IDisposable
 {
     private const string WorksheetOpeningQuestion = "Do you want me to help you analyse your data?";
     private const string ShareWorkbookLabel = "Share open workbook data";
-    private const string RunCodeLabel = "Run in this R session";
+    /// <summary>What a clicked card answer is told in the conversation when the assistant must take it further and no ChatGPT
+    /// account is connected. The card stays for the answer to be chosen again. StatsDirect for Mac says the same.</summary>
+    internal const string ConnectFirstReply = "Choose Use my ChatGPT to connect your account first. Then choose your answer again.";
+    /// <summary>StatsDirect's own question after I'm not sure on the investigation card. It is asked on this computer and
+    /// nothing is sent until the user sends their description. StatsDirect for Mac asks the same.</summary>
+    internal const string DescribeStudyQuestion = "What did you measure, and what would you like to find out? For example, you could say, ‘I measured blood pressure before and after treatment and want to know whether it changed.’";
+    /// <summary>Added to that question when no ChatGPT account is connected. StatsDirect for Mac adds the same.</summary>
+    internal const string ConnectToSendReply = " Connect to ChatGPT to send your reply.";
     private readonly LearningService service;
     private readonly UserControl view = new() { Dock = DockStyle.Fill, Font = new Font("Arial", 10) };
     private readonly ToolPaneSession session;
@@ -40,8 +47,10 @@ internal sealed partial class ScriptAIPane : IDisposable
     };
     internal readonly LinkLabel SharingOptions = new() { Dock = DockStyle.Fill, Text = "Sharing for this session ▾", Margin = new Padding(6, 7, 3, 3) };
     private readonly Label status = new() { Name = "aiStatus", AutoSize = true, AutoEllipsis = true, Visible = false, Dock = DockStyle.Fill, AccessibleName = "AI status" };
+    // The report assistant's row under the conversation, for the last reply's R code. Worksheet AI and Script AI have no such
+    // row: every R action is inside the reply's Suggested R code section on the page.
     private readonly FlowLayoutPanel replyCodeActions = new() { Name = "replyRCodeActions", AutoSize = true, Dock = DockStyle.Fill };
-    private readonly Button openCode = new() { AutoSize = true };
+    private readonly Button openCode = new() { AutoSize = true, Text = "Open R code" };
     private readonly Button copyCode = new() { AutoSize = true, Text = "Copy R code" };
     private readonly Label warning = new() { AutoSize = true };
     private readonly Label questionCaption = new() { Text = "Your reply", AutoSize = true, Dock = DockStyle.Fill };
@@ -69,7 +78,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         internal string ReportLastRead;
         // The answers given on the worksheet buttons for the method selection in hand, and whether the assistant's last
         // reply asked for a further detail, which a typed answer then continues. StatsDirect for Mac does the same.
-        internal MethodAnswers MethodAnswers = new(); internal bool AwaitsMethodDetail;
+        internal MethodAnswers MethodAnswers = new(); internal bool AwaitsMethodDetail, AwaitsStudyDescription;
         private bool shareWorkbook;
         internal bool ShareWorkbook { get => shareWorkbook; set { shareWorkbook = value; if (!value) ReportsAllowed.Clear(); } }
     }
@@ -89,6 +98,8 @@ internal sealed partial class ScriptAIPane : IDisposable
     private bool ReportMode => script is frmReportWebView;
     internal bool WorksheetMode => script is frmSpreadsheetGear;
     private bool RunInCurrentR => script is frmScript { CanRunAISuggestion: true };
+    /// <summary>Worksheet AI and Script AI show a reply's explanation first and its R code in one closed section after it.</summary>
+    private bool FoldRCode => WorksheetMode || script is frmScript;
     private string WorksheetName => string.IsNullOrWhiteSpace(script?.Text) ? "Worksheet" : script.Text.Trim();
     internal ScriptAIPane(frmMain main, LearningService service)
     {
@@ -97,8 +108,10 @@ internal sealed partial class ScriptAIPane : IDisposable
         Transcript = new ConversationView(Path.Combine(Configuration.SDConfiguration.InstallationDirectory, "Tutor"), Path.Combine(service.Storage, "WebView")) { Dock = DockStyle.Fill };
         Transcript.CodeRequested += (what, code, messageIndex, blockIndex) =>
         {
-            if (what == "copy") Clipboard.SetText(code);
-            else _ = OpenCodeAsync(messageIndex, blockIndex, what == "run");
+            // Copy all R code gives the reply's R blocks joined in order. Run all blocks runs them in order as one submission.
+            // Open all in R opens them, with what they need before them, as one script for review.
+            if (what is "copy" or "copyAll") Clipboard.SetText(code);
+            else _ = OpenCodeAsync(messageIndex, blockIndex, what is "run" or "runAll");
         };
         Transcript.Notice += text => { if (!disposed) status.Text = text; };
         Transcript.WorksheetActionRequested += ChooseWorksheetAction;
@@ -194,7 +207,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         Send.Click += async (_, _) => await SendAsync(); stop.Click += (_, _) => Stop();
         Composer.KeyDown += (_, e) => { if (ComposerKey(e.KeyData)) { e.SuppressKeyPress = true; e.Handled = true; } };
         copyCode.Click += (_, _) => { string code = LastCode(); if (code.Length > 0) Clipboard.SetText(code); else status.Text = "The last reply contains no R code block."; };
-        openCode.Click += async (_, _) => await OpenCodeAsync(LastReply(), -1, openCode.Text == RunCodeLabel);
+        openCode.Click += async (_, _) => await OpenCodeAsync(LastReply(), -1, run: false);
         var detail = new ToolTip();
         const string replyKeys = "Enter sends. Shift+Enter adds a line.";
         detail.SetToolTip(questionCaption, replyKeys);
@@ -305,7 +318,6 @@ internal sealed partial class ScriptAIPane : IDisposable
         UpdateScopeTitle();
         ShareScript.Visible = !WorksheetMode;
         ShareScript.Text = ReportMode ? "Share this report and its displayed results" : "Share this script and its output";
-        UpdateCodeAction();
         // The worksheet pane shares one named workbook, so its notice and confirmation speak of that workbook alone.
         warning.Text = WorksheetMode
             ? "Remove names, IDs and anything else that could identify someone before sharing."
@@ -353,8 +365,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         UpdateScopeTitle();
         UpdateControls();
     }
-    private void UpdateCodeAction() => openCode.Text = RunInCurrentR ? RunCodeLabel : "Open R code";
-    private void ScriptLanguageChanged(object sender, EventArgs e) { UpdateCodeAction(); Render(); }
+    private void ScriptLanguageChanged(object sender, EventArgs e) => Render();
 
     private async Task RefreshAccountAsync()
     {
@@ -520,10 +531,10 @@ internal sealed partial class ScriptAIPane : IDisposable
         Acknowledge.Enabled = !busy && share;
         ShareScript.Enabled = !WorksheetMode && ShareWorkbook.Enabled;
         if (disabled && (ClearWorksheetAnalysis() || WorksheetMode)) Render();
-        replyCodeActions.Visible = !WorksheetMode;
-        // The two buttons under the conversation act on the last reply's R code: greyed while a reply is being written and
-        // when the last reply holds none, so that they never look active with nothing to do.
-        copyCode.Enabled = openCode.Enabled = !busy && !WorksheetMode && LastCode().Length > 0;
+        replyCodeActions.Visible = ReportMode;
+        // The report assistant's two buttons under the conversation act on the last reply's R code: greyed while a reply is
+        // being written and when the last reply holds none, so that they never look active with nothing to do.
+        copyCode.Enabled = openCode.Enabled = !busy && ReportMode && LastCode().Length > 0;
         SharingOptions.Enabled = !busy && !sharingRestricted;
         bool showSharing = !sharingRestricted && (sharingExpanded || WorksheetMode && needsApproval);
         sharing.Visible = showSharing;
@@ -546,7 +557,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     private void Render()
     {
         if (chat == null || disposed) return;
-        Transcript.Update(chat.Messages, partial, renderedChat != chat, collapseRCode: WorksheetMode,
+        Transcript.Update(chat.Messages, partial, renderedChat != chat, collapseRCode: FoldRCode, allRCodeActions: script is frmScript,
             welcome: WorksheetMode && !service.Tutor.Disabled
                 ? (workbookHasData ? WorksheetOpeningQuestion : "This workbook is empty.") : "",
             worksheetAction: VisibleWorksheetAction?.Display(), runInCurrentR: RunInCurrentR);
@@ -645,8 +656,21 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (!CanStartReportRead()) return;
             if (service.Tutor.Email == null)
             {
+                if (isClarificationReply && choiceAnswer != null && reportPermission == null)
+                {
+                    // An answer chosen on a question card that the assistant must take further. The card stays, so that the
+                    // answer can be chosen again once ChatGPT is connected and then goes with its Help page and the answers
+                    // already given. The question box is left as it is. The conversation says what is needed, once.
+                    // StatsDirect for Mac does the same.
+                    if (current.Messages.Count < 2 || current.Messages[^2].S("text") != choiceAnswer
+                        || current.Messages[^1].S("text") != ConnectFirstReply)
+                    {
+                        AddLocalExchange(choiceAnswer, ConnectFirstReply);
+                        Render();
+                    }
+                }
                 // Keep a report permission card available after sign-in. Its Yes is not a draft question.
-                if (reportPermission == null && choiceAnswer != null && Composer.Text.Length == 0) Composer.Text = choiceAnswer;
+                else if (reportPermission == null && choiceAnswer != null && Composer.Text.Length == 0) Composer.Text = choiceAnswer;
                 try { await service.ConfigureTutorAsync(view); } catch (Exception ex) { status.Text = ex.Message; }
                 return;
             }
@@ -669,16 +693,25 @@ internal sealed partial class ScriptAIPane : IDisposable
         using var request = new CancellationTokenSource(); pending = request;
         bool reportMode = ReportMode;
         string investigation = methodInvestigation ?? worksheetAction?.Clarification?.Investigation;
-        ClearWorksheetAnalysis();
+        // The card leaves the conversation as the question starts. A card answer keeps its card until here, so that an
+        // answer that cannot be sent yet (no account, sharing to confirm) can be chosen again.
+        if (ClearWorksheetAnalysis()) Render();
         // A typed answer to the assistant's question about a remaining detail continues the method selection in hand. Any
         // other typed question starts a fresh one. The recorded answers never travel under a policy that restricts data
-        // sharing. StatsDirect for Mac does the same (WorksheetAIPane.swift, submit).
+        // sharing. StatsDirect for Mac does the same (WorksheetAIPane.swift, submit). After I'm not sure on the
+        // investigation card, what the user types next continues the selection too: it is their description of the study.
+        // The answers, and with them the cards that are not shown again, last no longer than the selection: a later typed
+        // question that answers nothing the assistant asked starts afresh.
         bool typed = choiceAnswer == null;
-        var continuation = methodAnswers ?? (typed && current.AwaitsMethodDetail ? current.MethodAnswers : null);
+        var continuation = methodAnswers
+            ?? (typed && (current.AwaitsMethodDetail || current.AwaitsStudyDescription) ? current.MethodAnswers : null);
         var confirmedAnswers = guidanceOnly || !worksheetMode ? null : continuation?.Copy();
         if (confirmedAnswers != null) current.MethodAnswers = confirmedAnswers;
         else if (typed || question == GuidanceQuestion) current.MethodAnswers = new();
         current.AwaitsMethodDetail = false;
+        // The description that answers StatsDirect's own question goes with the Help's Statistical Method Selection page.
+        bool describesStudy = typed && current.AwaitsStudyDescription && confirmedAnswers?.IsUnsure("goal") == true;
+        if (describesStudy && helpTopics == null) helpTopics = ["methods/method_selection.htm"];
         bool declinedRedundantCard = false;
         QuestionContext context = null;
         WorksheetAction reportCard = null;
@@ -757,6 +790,10 @@ internal sealed partial class ScriptAIPane : IDisposable
                 // The answers given on the worksheet buttons go with the question, so that the assistant moves on from them.
                 if (confirmedAnswers?.Details() is { Length: > 0 } confirmedDetails)
                     initial["confirmedStudyDetails"] = new JsonArray(confirmedDetails.Select(detail => (JsonNode)detail).ToArray());
+                // So do the details answered with I'm not sure: the assistant works each out from what the user says, and the
+                // same list is not shown again.
+                if (confirmedAnswers?.UnsureDetails() is { Length: > 0 } unsureDetails)
+                    initial["unsureStudyDetails"] = new JsonArray(unsureDetails.Select(detail => (JsonNode)detail).ToArray());
                 if (workbookHasData && !current.Messages.Any(message => message.S("role") == "assistant"))
                 {
                     initial["openingQuestion"] = WorksheetOpeningQuestion;
@@ -890,6 +927,16 @@ internal sealed partial class ScriptAIPane : IDisposable
                             ["message"] = "No card was shown. Use this confirmed answer and continue with the next relevant detail or method."
                         });
                     }
+                    // A detail answered with I'm not sure is not put to the user as the same list again. No card is shown,
+                    // and the assistant is told to work it out from what the user says. StatsDirect for Mac does the same.
+                    if (confirmedAnswers?.IsUnsure(dimension) == true)
+                        return Task.FromResult<JsonNode>(new JsonObject
+                        {
+                            ["state"] = "user_unsure",
+                            ["message"] = dimension == "goal"
+                                ? "No card was shown. The user has seen these answers and chose I'm not sure, and StatsDirect asked them to describe the study in their own words. Do not show this list again and do not tell the user to select from it. Work this detail out from their description, say what you concluded, and continue with the next missing detail or the method. Ask one plain question only if the description leaves it open."
+                                : "No card was shown. The user has seen these answers and chose I'm not sure. Do not show this list again and do not tell the user to select from it. Use what they have described, or ask about a concrete feature of their study in everyday language. Then say what you concluded and continue with the next missing detail or the method."
+                        });
                     if (stagedAnalysis != null) throw new InvalidOperationException("A worksheet action is already waiting.");
                     if (dimension == "scale")
                         clarification = clarification with
@@ -1032,6 +1079,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                     && ConversationRScript.Blocks(replyText).Length == 0 && confirmedAnswers?.NextNominalQuestion is { } nextQuestion)
                     replyText = nextQuestion;
                 current.AwaitsMethodDetail = stagedAnalysis == null && confirmedAnswers != null && replyText.Contains('?');
+                if (describesStudy) current.AwaitsStudyDescription = false;
                 current.Messages.Add(AssistantMessage(replyText));
             }
             partial = "";
@@ -1058,7 +1106,13 @@ internal sealed partial class ScriptAIPane : IDisposable
                     return;
                 }
                 if (partial.Length > 0)
-                    current.Messages.Add(AssistantMessage(partial + "\n[Reply stopped before completion.]"));
+                {
+                    // An incomplete reply: its completed code can still be copied, or opened for review, but is not run
+                    // from the conversation. StatsDirect for Mac does the same.
+                    var incomplete = AssistantMessage(partial + "\n[Reply stopped before completion.]");
+                    incomplete["incomplete"] = true;
+                    current.Messages.Add(incomplete);
+                }
                 else if (context?.HasWorksheetReads == true)
                     current.Messages.Add(AssistantMessage(stopped ? "[Reply stopped before any text.]" : "[No reply was received.]"));
                 partial = "";
@@ -1089,6 +1143,19 @@ internal sealed partial class ScriptAIPane : IDisposable
         new() { ["methodId"] = new JsonObject { ["type"] = "string", ["maxLength"] = 600 } }, "methodId");
 
     internal void Stop() { pending?.Cancel(); }
+    /// <summary>With no ChatGPT account connected, opens the usual connection dialog, as Send does. A dropped connection
+    /// comes back by itself first. Nothing is sent.</summary>
+    private async Task ConnectIfSignedOutAsync()
+    {
+        if (service.Tutor.Email != null || service.ConnectingTutor || service.Tutor.Disabled) return;
+        var origin = script;
+        var current = chat;
+        try { await service.Tutor.RefreshAccountAsync(); } catch (Exception ex) { if (!disposed) status.Text = ex.Message; }
+        if (disposed || origin != script || current != chat || pending != null || !IsOpen) return;
+        UpdateConnection();
+        if (service.Tutor.Email != null) return;
+        try { await service.ConfigureTutorAsync(view); } catch (Exception ex) { if (!disposed) status.Text = ex.Message; }
+    }
     private int LastReply()
     { for (int i = (chat?.Messages.Count ?? 0) - 1; i >= 0; i--) if (chat.Messages[i].S("role") == "assistant") return i; return -1; }
     private async Task OpenCodeAsync(int messageIndex, int blockIndex, bool run)
@@ -1100,6 +1167,8 @@ internal sealed partial class ScriptAIPane : IDisposable
             {
                 if (script is not frmScript { CanRunAISuggestion: true } rScript)
                     throw new InvalidOperationException("Choose an R window before running this code.");
+                if (messageIndex >= 0 && messageIndex < chat.Messages.Count && chat.Messages[messageIndex].B("incomplete"))
+                    throw new InvalidOperationException("This reply was stopped before it was complete. Copy the code you need, or ask again.");
                 string suggestion = ConversationRScript.BuildForCurrentSession(chat.Messages, messageIndex, blockIndex);
                 await rScript.RunAISuggestionAsync(suggestion);
                 return;

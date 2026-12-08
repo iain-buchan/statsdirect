@@ -13,7 +13,8 @@ using System.Windows.Forms;
 namespace StatsDirect.UI.WebReports;
 
 /// <summary>
-/// The Script AI conversation as a page: each message's Markdown rendered, R code blocks with Copy and Open in R, the view following
+/// The AI conversation as a page: each message's Markdown rendered, R code blocks with Copy and Open in R (in Worksheet AI and
+/// Script AI inside one closed "Suggested R code" section per reply, after the explanation), the view following
 /// a streamed reply while the reader is at its end.  The page gets the whole conversation after every change and renders only what
 /// changed. Only the bundled page can load, and the host validates its action requests against the displayed conversation.
 /// </summary>
@@ -27,7 +28,8 @@ internal sealed class ConversationView : UserControl
     private int sequence, context;
     private bool starting, failed, disposing;
     internal Task Ready => ready.Task;
-    /// <summary>A code block's button: "copy" or "open", and the code.</summary>
+    /// <summary>A code block's button, "copy", "open" or "run", with the block's code, its message and its place among the
+    /// message's R blocks; or, for all of a reply's R code, "copyAll", "runAll" or "openAll" with the blocks joined in order and -1.</summary>
     internal event Action<string, string, int, int> CodeRequested;
     /// <summary>A native worksheet action token and the selected option.</summary>
     internal event Action<string, string> WorksheetActionRequested;
@@ -158,8 +160,29 @@ internal sealed class ConversationView : UserControl
             var messages = last?["messages"] as JsonArray;
             if (messages == null || messageIndex < 0 || messageIndex >= messages.Count) return;
             int request = m.TryGetProperty("request", out var rq) && rq.TryGetInt32(out int number) ? number : -1;
+            if (what is "copyAll" or "runAll" or "openAll")
+            {
+                // Copy all R code and Run all blocks, offered on a reply with several R blocks: the program's own R blocks of the
+                // saved reply, in the reply's order, only when they are an assistant's and show exactly the code the page sent for
+                // each block.  Otherwise it says so, and neither copies nor runs anything.  Run all needs the R session, as Run does.
+                // Open all in R is its counterpart where the code does not run in an R session.  None of the three is taken from
+                // a conversation that does not offer them.
+                bool session = last?["runInCurrentR"]?.GetValue<bool>() == true;
+                if (last?["allRCodeActions"]?.GetValue<bool>() != true) return;
+                if (what == "runAll" && (!session || Incomplete(messages[messageIndex]))) return;
+                if (what == "openAll" && session) return;
+                var shown = CompletedCodeBlocks.Codes(m);
+                var all = CompletedCodeBlocks.ReadBlocks(MessageText(messages[messageIndex], "text")).Where(b => b.R).ToList();
+                if (MessageText(messages[messageIndex], "role") != "assistant" || shown == null || all.Count == 0
+                    || !all.Select(b => b.Shown).SequenceEqual(shown))
+                { Notice?.Invoke(CompletedCodeBlocks.Unmatched); return; }
+                CodeRequested?.Invoke(what, string.Join("\n\n", all.Select(b => b.Text)), messageIndex, -1);
+                if (what == "copyAll" && request >= 0) Post(new JsonObject { ["action"] = "copied", ["request"] = request });
+                return;
+            }
             if (what is not ("copy" or "open" or "run") || code.Length == 0 || code.Length > 200_000) return;
             if (what != "copy" && (what == "run") != (last?["runInCurrentR"]?.GetValue<bool>() == true)) return;
+            if (what == "run" && Incomplete(messages[messageIndex])) return;
             // The program reads the saved reply itself and uses its own text of the block the click means (learning-v1.1.13,
             // HOST-CONTRACT.md, Code blocks).  Open in R and Run: its R block at the page's position, only when that block shows the
             // text clicked and its R blocks before it show the code the page sent in "before".  Copy: the block shown with that
@@ -217,7 +240,7 @@ internal sealed class ConversationView : UserControl
 
     /// <summary>The whole conversation, its streamed reply and any current worksheet action.</summary>
     internal void Update(JsonArray messages, string partial, bool reset, bool collapseRCode = false, string welcome = "",
-        JsonObject worksheetAction = null, bool runInCurrentR = false)
+        JsonObject worksheetAction = null, bool runInCurrentR = false, bool allRCodeActions = false)
     {
         var list = new JsonArray();
         foreach (var message in messages)
@@ -225,14 +248,17 @@ internal sealed class ConversationView : UserControl
             var item = new JsonObject { ["role"] = MessageText(message, "role"), ["text"] = MessageText(message, "text") };
             if (item["role"].GetValue<string>() == "assistant" && message is JsonObject row && row["worksheetReads"] is JsonArray reads)
                 item["worksheetReads"] = reads.DeepClone();
+            // A reply that was stopped before it was complete: the page keeps Copy on its completed code and offers no Run.
+            if (Incomplete(message)) item["incomplete"] = true;
             list.Add(item);
         }
         if (reset || last?["runInCurrentR"]?.GetValue<bool>() != runInCurrentR) context++;
-        var m = new JsonObject { ["action"] = "update", ["sequence"] = ++sequence, ["context"] = context, ["reset"] = reset, ["collapseRCode"] = collapseRCode, ["runInCurrentR"] = runInCurrentR, ["welcome"] = welcome, ["partial"] = partial ?? "", ["messages"] = list };
+        var m = new JsonObject { ["action"] = "update", ["sequence"] = ++sequence, ["context"] = context, ["reset"] = reset, ["collapseRCode"] = collapseRCode, ["runInCurrentR"] = runInCurrentR, ["allRCodeActions"] = allRCodeActions, ["welcome"] = welcome, ["partial"] = partial ?? "", ["messages"] = list };
         if (worksheetAction != null) m["worksheetAction"] = worksheetAction.DeepClone();
         last = m;
         if (!failed && ready.Task.IsCompletedSuccessfully) Post(m);
     }
+    private static bool Incomplete(JsonNode node) => node is JsonObject o && o["incomplete"] is JsonValue v && v.TryGetValue(out bool yes) && yes;
     private static string MessageText(JsonNode node, string key) => node is JsonObject o && o[key] is JsonValue v && v.TryGetValue(out string s) ? s : "";
     private void Post(JsonObject m)
     {

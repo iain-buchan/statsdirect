@@ -110,6 +110,22 @@ internal static class CompletedCodeBlocks
         return codes;
     }
 
+    /// <summary>
+    /// The page's <c>codes</c> field, sent with Copy all R code and Run all blocks: the code it shows in each R block of the
+    /// reply, in order. Null when it is absent or not a list of strings, which matches no reply.
+    /// </summary>
+    internal static IReadOnlyList<string> Codes(JsonElement message)
+    {
+        if (!message.TryGetProperty("codes", out var sent) || sent.ValueKind != JsonValueKind.Array) return null;
+        var codes = new List<string>();
+        foreach (var code in sent.EnumerateArray())
+        {
+            if (code.ValueKind != JsonValueKind.String) return null;
+            codes.Add(code.GetString());
+        }
+        return codes;
+    }
+
     /// <summary>The same for a message read as a <see cref="JsonObject"/>: the Learning page's openRCode.</summary>
     internal static IReadOnlyList<string> Before(JsonObject message, out bool valid)
     {

@@ -19832,31 +19832,58 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     const shownCode = (button) => button.closest(".code-block")?.querySelector("pre>code")?.textContent;
     const codeAction = (kind) => `.code-block>.code-actions>button[data-code${kind ? `="${kind}"` : ""}]`;
     const codeButtons = (element, selector) => [...element.querySelectorAll(selector)].filter((button) => typeof shownCode(button) === "string");
+    const rBlockActions = `${codeAction("open")}, ${codeAction("run")}`;
+    const allActions = ".r-code-disclosure>.r-code-all>button[data-code]";
     function render3(text3, foldRCode) {
       const body = document.createElement("div");
       body.className = "body";
       body.innerHTML = richText(text3);
-      for (const button of codeButtons(body, codeAction("r"))) {
+      const rButtons = codeButtons(body, codeAction("r"));
+      const several = foldRCode && rButtons.length > 1;
+      for (const button of rButtons) {
         button.dataset.code = runInCurrentR ? "run" : "open";
-        if (runInCurrentR) button.textContent = "Run in this R session";
+        if (runInCurrentR) button.textContent = several ? "Run this block" : "Run in this R session";
       }
-      if (foldRCode) {
-        for (const block2 of body.querySelectorAll(".code-block")) {
-          if (!block2.querySelector('[data-code="open"]')) continue;
-          const details = document.createElement("details");
-          details.className = "r-code-disclosure";
-          const summary = document.createElement("summary");
-          summary.innerHTML = '<span class="show-r-code">Show R code</span><span class="hide-r-code">Hide R code</span>';
-          block2.replaceWith(details);
-          details.append(summary, block2);
+      if (foldRCode && rButtons.length) {
+        const details = document.createElement("details");
+        details.className = "r-code-disclosure";
+        const summary = document.createElement("summary");
+        summary.textContent = "Suggested R code";
+        details.append(summary);
+        rButtons.forEach((button, index) => {
+          const block2 = button.closest(".code-block");
+          if (several) {
+            const name = `R block ${index + 1}`;
+            const caption = block2.querySelector(".code-actions>span");
+            if (caption) caption.textContent = name;
+            block2.setAttribute("role", "group");
+            block2.setAttribute("aria-label", name);
+          }
+          details.append(block2);
+        });
+        if (several && allRCodeActions) {
+          const all = document.createElement("div");
+          all.className = "r-code-all";
+          const add = (label, what) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.dataset.code = what;
+            button.textContent = label;
+            all.append(button);
+          };
+          add("Copy all R code", "copy-all");
+          if (runInCurrentR) add("Run all blocks", "run-all");
+          else add("Open all in R", "open-all");
+          details.append(all);
         }
+        body.append(details);
       }
       return body;
     }
     const rendered = [];
     let welcomeElement = null;
     let worksheetActionElement = null, worksheetActionKey = "";
-    let partialElement = null, partialText = "", renders = 0, applied = 0, context = 0, requests = 0, copying = null, collapseRCode = false, runInCurrentR = false;
+    let partialElement = null, partialText = "", renders = 0, applied = 0, context = 0, requests = 0, copying = null, collapseRCode = false, runInCurrentR = false, allRCodeActions = false;
     let followedTop = null;
     function bind(element) {
       element.querySelectorAll("a").forEach((a) => {
@@ -19871,7 +19898,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         if (typeof code !== "string") return;
         const request = ++requests;
         if (button.dataset.code === "copy") copying = { request, button };
-        const rButtons = codeButtons(element, `${codeAction("open")}, ${codeAction("run")}`), blockIndex = rButtons.indexOf(button);
+        const rButtons = codeButtons(element, rBlockActions), blockIndex = rButtons.indexOf(button);
         post({
           action: "code",
           what: button.dataset.code,
@@ -19881,6 +19908,20 @@ Please report this to https://github.com/markedjs/marked.`, e) {
           messageIndex: [...container.children].indexOf(element),
           blockIndex,
           before: rButtons.slice(0, Math.max(blockIndex, 0)).map(shownCode)
+        });
+      });
+      element.querySelectorAll(allActions).forEach((button) => button.onclick = () => {
+        const all = { "copy-all": "copyAll", "run-all": "runAll", "open-all": "openAll" }[button.dataset.code];
+        if (!all) return;
+        const request = ++requests;
+        if (all === "copyAll") copying = { request, button };
+        post({
+          action: "code",
+          what: all,
+          context,
+          request,
+          messageIndex: [...container.children].indexOf(element),
+          codes: codeButtons(element, rBlockActions).map(shownCode)
         });
       });
       element.querySelectorAll("a").forEach((a) => {
@@ -20106,9 +20147,10 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     }
     function update(m) {
       context = m.context;
-      const reset = m.reset || collapseRCode !== Boolean(m.collapseRCode) || runInCurrentR !== Boolean(m.runInCurrentR);
+      const reset = m.reset || collapseRCode !== Boolean(m.collapseRCode) || runInCurrentR !== Boolean(m.runInCurrentR) || allRCodeActions !== Boolean(m.allRCodeActions);
       collapseRCode = Boolean(m.collapseRCode);
       runInCurrentR = Boolean(m.runInCurrentR);
+      allRCodeActions = Boolean(m.allRCodeActions);
       const selection = reset ? null : saveSelection();
       const scroll = scroller();
       const top = scroll.scrollTop;
@@ -20158,7 +20200,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
           container.insertBefore(element, partialElement ?? worksheetActionElement);
         }
         if (role === "assistant") appendWorksheetReads(element, messages[j2].worksheetReads);
-        rendered.push({ role, text: text3, element });
+        rendered.push({ role, text: text3, element, incomplete: role === "assistant" && messages[j2].incomplete === true });
       }
       if (partial !== partialText) {
         if (!partial) {
@@ -20173,7 +20215,9 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         partialText = partial;
       }
       if (partialElement) partialElement.querySelectorAll("[data-code]").forEach((button) => button.disabled = true);
-      for (const row of rendered) row.element.querySelectorAll("[data-code]").forEach((button) => button.disabled = false);
+      for (const row of rendered) row.element.querySelectorAll("[data-code]").forEach((button) => {
+        button.disabled = row.incomplete && (button.dataset.code === "run" || button.dataset.code === "run-all");
+      });
       updateWorksheetAction(m.worksheetAction);
       restoreSelection(selection);
       scroll.scrollTop = follow ? scroll.scrollHeight : top;
@@ -20229,9 +20273,10 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       if (!copying || copying.request !== m.request) return;
       const button = copying.button;
       copying = null;
+      const label = button.dataset.code === "copy-all" ? "Copy all R code" : "Copy";
       button.textContent = "Copied";
       setTimeout(() => {
-        button.textContent = "Copy";
+        button.textContent = label;
       }, 1500);
     }
     window.chrome?.webview?.addEventListener("message", (e) => {

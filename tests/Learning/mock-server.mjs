@@ -88,6 +88,11 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
      }
      if(question==='PEFR_CONTEXT_SESSION') answer='Use the shared paired data.\n```r\nd <- before - after\n```\nThen analyse:\n```r\nprint(t.test(before, after, paired = TRUE))\nprint(t.test(d, mu = 0))\n```';
      if(question==='PEFR_FOLLOWUP') answer='Continue with the same differences.\n```r\nstopifnot(length(d) == 9)\nprint(mean(d))\n```';
+     // A reply that never finishes: one completed R block has arrived when the user stops it.
+     if(question==='SCRIPT_AI_STOP_AFTER_CODE') {
+       out({method:'item/agentMessage/delta',params:{threadId:p.threadId,turnId:id,itemId:'reply',delta:'A first step.\n```r\nstopped_reply_ran <- TRUE\n```\nAnd then'}});
+       return;
+     }
      if(question==='LOCAL_CONTEXT_PRIVACY') answer=text.includes('LOCAL_REPLAY_ONLY')?'PRIVATE_SNAPSHOT_LEAK':'LOCAL_METADATA_EXCLUDED';
      if(question.startsWith('TRE_GUIDANCE_PROBE')) {
        const tools=threadTools.get(p.threadId).map(t=>t.name);
@@ -206,6 +211,42 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
      const selectionRestart='TRE_METHOD_SELECTION_RESTART',selectionDesign='TRE_METHOD_SELECTION_DESIGN';
      const pairedCategories='Yes, both conditions use the same two categories.';
      const confirmedDetails=()=>{try{return JSON.parse(request.referenceContext).confirmedStudyDetails??[];}catch{return [];}};
+     // After I'm not sure on the investigation card the user describes the study. An assistant that asks for the goal card
+     // again is refused it (the fixture reads the tool results from the trace), and the description of the same patients
+     // before and after moves on to the paired size and distribution card. StatsDirect for Mac's mock does the same.
+     if(question==='I measured blood pressure in the same patients before and after treatment and want to know whether it changed.') {
+       const call=(tool,args)=>new Promise(resolve=>{
+         const rid='tool-'+(++sequence);
+         responses.set(rid,resolve);
+         out({id:rid,method:'item/tool/call',params:{threadId:p.threadId,turnId:id,callId:'call-'+sequence,tool,arguments:args}});
+       });
+       await call('statsdirect_clarify_worksheet_analysis',{dimension:'goal'});
+       await call('statsdirect_choose_worksheet_t_test',{design:'paired'});
+       answer='You measured the same patients twice, so this is a comparison of response of a group under different conditions. Review the card below.';
+     }
+     // I'm not sure on the scale or design card, and a description that leaves the investigation open: an assistant that asks
+     // for the same card again is refused it and asks about a concrete feature of the study instead. The typed answer about
+     // blood pressures moves on to the paired size and distribution card. StatsDirect for Mac refuses the repeated card too.
+     const unsureScale='I am not sure of the measurement scale. Help me identify it.';
+     const unsureDesign='I am not sure how the observations are related. Help me identify the study design.';
+     const scaleDetail='They are blood pressures in mmHg.';
+     const vagueStudy='I measured something in my patients and want to learn about it.';
+     if([unsureScale,unsureDesign,scaleDetail,vagueStudy].includes(question)) {
+       const call=(tool,args)=>new Promise(resolve=>{
+         const rid='tool-'+(++sequence);
+         responses.set(rid,resolve);
+         out({id:rid,method:'item/tool/call',params:{threadId:p.threadId,turnId:id,callId:'call-'+sequence,tool,arguments:args}});
+       });
+       const clarify=dimension=>call('statsdirect_clarify_worksheet_analysis',{dimension});
+       if(question===unsureScale) { await clarify('scale'); answer='Is each value a measurement in units, such as a blood pressure in mmHg?'; }
+       else if(question===unsureDesign) { await clarify('design'); answer='Was each person measured once, or more than once?'; }
+       else if(question===vagueStudy) { await clarify('goal'); answer='Were the same patients measured more than once?'; }
+       else {
+         await clarify('scale');
+         await call('statsdirect_choose_worksheet_t_test',{design:'paired'});
+         answer='A blood pressure in mmHg is on an interval scale. Review the card below.';
+       }
+     }
      if([nominalScale,associationGoal,repeatedDesign,selectionRestart,selectionDesign,pairedCategories].includes(question)
        || (question===intervalScale && confirmedDetails().includes(associationGoal))) {
        const call=(tool,args)=>new Promise(resolve=>{
