@@ -16,11 +16,11 @@ import {richText} from './Shared/Learning/rich-text.mjs';
   // The actions on all of a reply's R code, which come after its blocks in the reply's Suggested R code section.
   const allActions = '.r-code-disclosure>.r-code-all>button[data-code]';
   // Same offline, sanitized Markdown/TeX renderer as Learning and the Mac AI pane.
-  // A folded reply (Worksheet AI and Script AI) shows its explanation first and then one closed "Suggested R code" section
+  // A folded reply (the worksheet, script and report assistants) shows its explanation first and then one closed "Suggested R code" section
   // that holds every R block of the reply, in the reply's order, with all the R actions: Copy and Open in R on each block,
   // or, where the code runs in the script window's own R session, Copy and Run in this R session on a single block and
-  // Copy and Run this block on each of several.  Several blocks are numbered: R block 1, R block 2.  Script AI adds, after
-  // several blocks, Copy all R code and Run all blocks, or Open all in R where the code does not run in an R session.  Code in
+  // Copy and Run this block on each of several.  Several blocks are numbered: R block 1, R block 2.  The script and report
+  // assistants add, after several blocks, Copy all R code and Run all blocks, or Open all in R where the code does not run in an R session.  Code in
   // other languages stays where the reply has it.  StatsDirect for Mac lays the section out in the same way.
   function render(text, foldRCode) {
     const body = document.createElement('div');

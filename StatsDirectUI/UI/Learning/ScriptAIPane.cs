@@ -29,7 +29,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     private readonly UserControl view = new() { Dock = DockStyle.Fill, Font = new Font("Arial", 10) };
     private readonly ToolPaneSession session;
     private readonly Panel viewport = new() { Dock = DockStyle.Fill, AutoScroll = true, TabIndex = 1 };
-    private readonly TableLayoutPanel layout = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 3, Padding = new Padding(8) };
+    private readonly TableLayoutPanel layout = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 2, Padding = new Padding(8) };
     private readonly TableLayoutPanel footer = new() { Dock = DockStyle.Bottom, ColumnCount = 1, RowCount = 4, Padding = new Padding(8, 0, 8, 6), TabIndex = 2 };
     private readonly FlowLayoutPanel sharing = new() { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
     internal readonly ConversationView Transcript;   // the conversation as a page: Markdown rendered, code blocks with their buttons
@@ -47,11 +47,6 @@ internal sealed partial class ScriptAIPane : IDisposable
     };
     internal readonly LinkLabel SharingOptions = new() { Dock = DockStyle.Fill, Text = "Sharing for this session ▾", Margin = new Padding(6, 7, 3, 3) };
     private readonly Label status = new() { Name = "aiStatus", AutoSize = true, AutoEllipsis = true, Visible = false, Dock = DockStyle.Fill, AccessibleName = "AI status" };
-    // The report assistant's row under the conversation, for the last reply's R code. Worksheet AI and Script AI have no such
-    // row: every R action is inside the reply's Suggested R code section on the page.
-    private readonly FlowLayoutPanel replyCodeActions = new() { Name = "replyRCodeActions", AutoSize = true, Dock = DockStyle.Fill };
-    private readonly Button openCode = new() { AutoSize = true, Text = "Open R code" };
-    private readonly Button copyCode = new() { AutoSize = true, Text = "Copy R code" };
     private readonly Label warning = new() { AutoSize = true };
     private readonly Label questionCaption = new() { Text = "Your reply", AutoSize = true, Dock = DockStyle.Fill };
     private readonly Label worksheetSelection = new() { Name = "worksheetSelection", AutoEllipsis = true, Dock = DockStyle.Top,
@@ -98,8 +93,6 @@ internal sealed partial class ScriptAIPane : IDisposable
     private bool ReportMode => script is frmReportWebView;
     internal bool WorksheetMode => script is frmSpreadsheetGear;
     private bool RunInCurrentR => script is frmScript { CanRunAISuggestion: true };
-    /// <summary>Worksheet AI and Script AI show a reply's explanation first and its R code in one closed section after it.</summary>
-    private bool FoldRCode => WorksheetMode || script is frmScript;
     private string WorksheetName => string.IsNullOrWhiteSpace(script?.Text) ? "Worksheet" : script.Text.Trim();
     internal ScriptAIPane(frmMain main, LearningService service)
     {
@@ -126,13 +119,10 @@ internal sealed partial class ScriptAIPane : IDisposable
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         sharing.Controls.AddRange([warning, ShareScript, ShareWorkbook, Acknowledge]);
         layout.Controls.Add(sharing, 0, 0);
         Transcript.AccessibleName = "AI conversation";
         layout.Controls.Add(Transcript, 0, 1);
-        replyCodeActions.Controls.AddRange([copyCode, openCode]);
-        layout.Controls.Add(replyCodeActions, 0, 2);
         viewport.Controls.Add(layout);
 
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -206,8 +196,6 @@ internal sealed partial class ScriptAIPane : IDisposable
         };
         Send.Click += async (_, _) => await SendAsync(); stop.Click += (_, _) => Stop();
         Composer.KeyDown += (_, e) => { if (ComposerKey(e.KeyData)) { e.SuppressKeyPress = true; e.Handled = true; } };
-        copyCode.Click += (_, _) => { string code = LastCode(); if (code.Length > 0) Clipboard.SetText(code); else status.Text = "The last reply contains no R code block."; };
-        openCode.Click += async (_, _) => await OpenCodeAsync(LastReply(), -1, run: false);
         var detail = new ToolTip();
         const string replyKeys = "Enter sends. Shift+Enter adds a line.";
         detail.SetToolTip(questionCaption, replyKeys);
@@ -531,10 +519,6 @@ internal sealed partial class ScriptAIPane : IDisposable
         Acknowledge.Enabled = !busy && share;
         ShareScript.Enabled = !WorksheetMode && ShareWorkbook.Enabled;
         if (disabled && (ClearWorksheetAnalysis() || WorksheetMode)) Render();
-        replyCodeActions.Visible = ReportMode;
-        // The report assistant's two buttons under the conversation act on the last reply's R code: greyed while a reply is
-        // being written and when the last reply holds none, so that they never look active with nothing to do.
-        copyCode.Enabled = openCode.Enabled = !busy && ReportMode && LastCode().Length > 0;
         SharingOptions.Enabled = !busy && !sharingRestricted;
         bool showSharing = !sharingRestricted && (sharingExpanded || WorksheetMode && needsApproval);
         sharing.Visible = showSharing;
@@ -557,7 +541,10 @@ internal sealed partial class ScriptAIPane : IDisposable
     private void Render()
     {
         if (chat == null || disposed) return;
-        Transcript.Update(chat.Messages, partial, renderedChat != chat, collapseRCode: FoldRCode, allRCodeActions: script is frmScript,
+        // Every assistant shows a reply's explanation first and its R code in one closed Suggested R code section after it,
+        // with all the R actions inside: there is no row of R buttons under the conversation. The script and report
+        // assistants offer Copy all R code for several blocks; the worksheet assistant has Copy and Open in R on each block.
+        Transcript.Update(chat.Messages, partial, renderedChat != chat, collapseRCode: true, allRCodeActions: !WorksheetMode,
             welcome: WorksheetMode && !service.Tutor.Disabled
                 ? (workbookHasData ? WorksheetOpeningQuestion : "This workbook is empty.") : "",
             worksheetAction: VisibleWorksheetAction?.Display(), runInCurrentR: RunInCurrentR);
@@ -1156,8 +1143,6 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (service.Tutor.Email != null) return;
         try { await service.ConfigureTutorAsync(view); } catch (Exception ex) { if (!disposed) status.Text = ex.Message; }
     }
-    private int LastReply()
-    { for (int i = (chat?.Messages.Count ?? 0) - 1; i >= 0; i--) if (chat.Messages[i].S("role") == "assistant") return i; return -1; }
     private async Task OpenCodeAsync(int messageIndex, int blockIndex, bool run)
     {
         try
@@ -1178,8 +1163,6 @@ internal sealed partial class ScriptAIPane : IDisposable
         }
         catch (Exception ex) { if (!disposed) status.Text = ex.Message; }
     }
-    private string LastCode()
-    { return string.Join("\n\n", ConversationRScript.Blocks(chat?.Messages.LastOrDefault(m => m.S("role") == "assistant").S("text") ?? "")).Limit(100000); }
     internal void Hide() { nextWorksheet = null; SaveDraft(); Stop(); ClearWorksheetAnalysis(); session.Hide(); script?.Activate(); }
     internal void NewConversation()
     {
