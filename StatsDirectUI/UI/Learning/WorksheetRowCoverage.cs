@@ -10,6 +10,12 @@ namespace StatsDirect.UI.Learning;
 /// <summary>The rows present in the requested columns, independent of the sheet-wide Data used receipt.</summary>
 internal static class WorksheetRowCoverage
 {
+    // Only for matching a selection or report. The receipt and R snapshot keep the literal first row.
+    internal static bool MatchesFirstRow(int first, int intendedFirst, JsonArray columns) =>
+        first == intendedFirst || first == 1 && intendedFirst == 2 && columns.All(column =>
+            column.A("values")[0] is JsonValue value && value.TryGetValue<string>(out var heading)
+            && !string.IsNullOrWhiteSpace(heading));
+
     internal static JsonObject Bounds(IWorksheet sheet, int[] columns, int first, int last)
     {
         int top = int.MaxValue, bottom = -1;

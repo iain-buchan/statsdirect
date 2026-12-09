@@ -23,6 +23,24 @@ internal partial class frmSpreadsheetGear
             selection.AreaCount == 1 && selection.RowCount == 1 && selection.ColumnCount == 1);
     });
 
+    /// <summary>
+    /// The selection that bounds a Worksheet AI question's reads (see SelectionBounds): one bounded multi-cell rectangle, or
+    /// whole rows. Null for a lone cell, whole columns, several areas or no selection.
+    /// </summary>
+    internal SelectionBounds LearningSelectionBounds() => workbookView.WithLock(() =>
+    {
+        if (workbookView.ActiveWorksheet is not IWorksheet sheet || workbookView.RangeSelection is not IRange selected
+            || selected.AreaCount != 1 || selected.RowCount == 1 && selected.ColumnCount == 1
+            || selected.RowCount == sheet.Cells.RowCount) return null;
+        bool wholeRows = selected.ColumnCount == sheet.Cells.ColumnCount;
+        var used = sheet.UsedRange;
+        int left = wholeRows ? used.Column : selected.Column, right = wholeRows ? used.Column + used.ColumnCount - 1 : selected.Column + selected.ColumnCount - 1;
+        bool headed = selected.Row == 0 && Enumerable.Range(left, right - left + 1)
+            .All(column => sheet.Cells[0, column].Value is string heading && !string.IsNullOrWhiteSpace(heading));
+        return new SelectionBounds(Id(), sheet.Name, selected.Row + 1, selected.Row + selected.RowCount,
+            wholeRows ? null : selected.Column, wholeRows ? null : right, selected.RowCount - (headed ? 1 : 0));
+    });
+
     internal bool HasWorkbookData() => workbookView.WithLock(() =>
     {
         foreach (IWorksheet sheet in workbookView.ActiveWorkbook.Worksheets)
@@ -138,7 +156,8 @@ internal partial class frmSpreadsheetGear
                 && selected.RowCount != sheet.Cells.RowCount && selected.ColumnCount != sheet.Cells.ColumnCount
                 && selected.ColumnCount == columns.Length && columns.Min() == selected.Column
                 && columns.Max() == selected.Column + selected.ColumnCount - 1
-                && (first == selected.Row + 1 || selected.Row == 0 && first == 2 && headingColumns.Count == columns.Length)
+                && (WorksheetRowCoverage.MatchesFirstRow(first, selected.Row + 1, data)
+                    || selected.Row == 0 && first == 2 && headingColumns.Count == columns.Length)
                 && requestedLast == selected.Row + selected.RowCount;
             captureEvidence(new JsonObject { ["workbook"] = Text, ["sheet"] = sheet.Name, ["ranges"] = ranges,
                 ["partial"] = !coversUsedRange, ["selectedRows"] = selectedRows });

@@ -128,7 +128,29 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
        const negativeOffsetAccepted=available && (await call({offset:-1})).success;
        answer=JSON.stringify({available,first,second,foreignReportAccepted,negativeOffsetAccepted});
      }
-     if(question.startsWith('PEFR_ROWS_')) {
+     // A forced retry: the selection, or rows 2-6 (1-6 with the headings), then a wider read of all nine PEFR pairs. The code
+     // uses the wider read if it was served, else the first. The reply reports what each read returned, never its values.
+     if(question.startsWith('PEFR_BOUND_')) {
+       const call=(tool,args)=>new Promise(resolve=>{
+         const rid='tool-'+(++sequence);
+         responses.set(rid,r=>resolve(r.success ? {ok:true,data:JSON.parse(r.contentItems[0].text)} : {ok:false,text:r.contentItems[0].text}));
+         out({id:rid,method:'item/tool/call',params:{threadId:p.threadId,turnId:id,callId:'call-'+sequence,tool,arguments:args}});
+       });
+       const book=(await call('statsdirect_workspace',{})).data.documents.find(d=>d.kind==='grid');
+       const sheetIndex=book.worksheet.sheets.find(s=>s.name==='Parametric').index;
+       const read=(firstRow,lastRow)=>call('statsdirect_read_data',{documentId:book.documentId,sheetIndex,columns:[0,1],firstRow,lastRow});
+       const headings=question.startsWith('PEFR_BOUND_HEADINGS');
+       const first=question.startsWith('PEFR_BOUND_SELECTION') ? await call('statsdirect_read_data',{documentId:book.documentId})
+         : await read(headings ? 1 : 2,6);
+       const second=await read(2,10);
+       const used=second.ok ? second.data : first.ok ? first.data : null;
+       const skip=used===first.data && headings ? '[-1L]' : '';
+       const r=used ? 'pair <- .statsdirect_data[['+JSON.stringify(used.datasetId)+']]\nfit <- t.test(as.numeric(pair$column_0'+skip+'), as.numeric(pair$column_1'+skip+'), paired=TRUE)\nprint(fit)'
+         : 'mean(2:4)';
+       const outcome=result=>result.ok ? {served:result.data.range,rows:result.data.rowCount} : {refused:result.text};
+       answer='Retry '+JSON.stringify({first:outcome(first),second:outcome(second)})+'\n```r\n'+r+'\n```';
+     }
+     respond: if(question.startsWith('PEFR_ROWS_')) {
        const call=(tool,args)=>new Promise(resolve=>{
          const rid='tool-'+(++sequence);
          responses.set(rid,r=>resolve(r.success ? JSON.parse(r.contentItems[0].text) : null));
@@ -136,14 +158,17 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
        });
        const book=(await call('statsdirect_workspace',{})).documents.find(d=>d.kind==='grid');
        const sheetIndex=book.worksheet.sheets.find(s=>s.name==='Parametric').index;
-       const read=lastRow=>call('statsdirect_read_data',{documentId:book.documentId,sheetIndex,columns:[0,1],firstRow:2,lastRow});
+       const withHeadings=question==='PEFR_ROWS_WITH_HEADINGS';
+       const read=lastRow=>call('statsdirect_read_data',{documentId:book.documentId,sheetIndex,columns:[0,1],firstRow:withHeadings ? 1 : 2,lastRow});
        const preview=await read(6);
+       if(!preview){answer='READ_REFUSED';break respond;}
        const full=question.endsWith('_REREAD') ? await read(preview.rowCoverage?.lastDataRow ?? 6) : null;
        const used=question==='PEFR_ROWS_FULL_REREAD' ? full : preview;
        const binding=question==='PEFR_ROWS_POSITIONAL_REREAD'
          ? '# Second read .statsdirect_data[['+JSON.stringify(full.datasetId)+']]\npair <- .statsdirect_data[[1]]'
          : 'pair <- .statsdirect_data[['+JSON.stringify(used.datasetId)+']]';
        const r=question==='PEFR_ROWS_INDEPENDENT' ? 'mean(2:4)'
+         : withHeadings ? binding+'\nfit <- t.test(as.numeric(pair$column_0[-1L]), as.numeric(pair$column_1[-1L]), paired=TRUE)'
          : binding+'\nfit <- t.test(pair$column_0, pair$column_1, paired=TRUE)';
        answer='Paired comparison.\n```r\n'+r+'\n```';
      }

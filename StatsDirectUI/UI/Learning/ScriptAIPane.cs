@@ -74,6 +74,9 @@ internal sealed partial class ScriptAIPane : IDisposable
         // The answers given on the worksheet buttons for the method selection in hand, and whether the assistant's last
         // reply asked for a further detail, which a typed answer then continues. StatsDirect for Mac does the same.
         internal MethodAnswers MethodAnswers = new(); internal bool AwaitsMethodDetail, AwaitsStudyDescription;
+        // The user's own words that decide how far the selection bounds the reads: the last typed question, or the question
+        // a report permission answers. An answer chosen on a card keeps them. StatsDirect for Mac does the same.
+        internal string ScopeQuestion = "";
         private bool shareWorkbook;
         internal bool ShareWorkbook { get => shareWorkbook; set { shareWorkbook = value; if (!value) ReportsAllowed.Clear(); } }
     }
@@ -667,6 +670,8 @@ internal sealed partial class ScriptAIPane : IDisposable
         string question = reportPermission?.Question?.S("text") ?? choiceAnswer ?? Composer.Text.Trim();
         if (question.Length == 0) { status.Text = "Enter a question."; return; }
         if (ReviewExampleSharing()) return;
+        // The selection at Send bounds the reads of this question (SelectionBounds).
+        var sendSelection = WorksheetMode && origin is frmSpreadsheetGear selectedGrid ? selectedGrid.LearningSelectionBounds() : null;
         RefreshWorkbooks(); SyncAcceptance();
         bool guidanceOnly = service.Tutor.DataSharingDisabled;
         bool worksheetMode = WorksheetMode;
@@ -690,6 +695,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         // The answers, and with them the cards that are not shown again, last no longer than the selection: a later typed
         // question that answers nothing the assistant asked starts afresh.
         bool typed = choiceAnswer == null;
+        if (typed || reportPermission != null) current.ScopeQuestion = question;
         var continuation = methodAnswers
             ?? (typed && (current.AwaitsMethodDetail || current.AwaitsStudyDescription) ? current.MethodAnswers : null);
         var confirmedAnswers = guidanceOnly || !worksheetMode ? null : continuation?.Copy();
@@ -723,6 +729,9 @@ internal sealed partial class ScriptAIPane : IDisposable
         {
             context = new QuestionContext(approved, true, request.Token, service.Sharing, service.Tutor, guidanceOnly,
                 trackWorksheetReads: worksheetMode, automaticExample: worksheetMode && approved.Length > 0 ? AutomaticallySharedExample : null);
+            if (worksheetMode && sendSelection != null && approved.Contains(origin)
+                && !SelectionBounds.AsksBeyond(current.ScopeQuestion, sendSelection.DataRows))
+                context.BoundBySelection(sendSelection, SelectionBounds.NamesSelection(current.ScopeQuestion));
             await context.CaptureReportsAsync(focusedResultId);
             var initial = guidanceOnly ? new JsonObject() : context.InitialContext();
             var tools = context.Tools;
