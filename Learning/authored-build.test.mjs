@@ -172,6 +172,12 @@ test('an output replacement failure preserves the prior complete three-file buil
 
 test('compiled browser UI preserves authored pathways, counts, key, feedback and saved snapshots', { skip: !process.env.STATSDIRECT_PLAYWRIGHT_PATH }, async () => {
   const result = await run(); assert.equal(result.code, 0, result.stderr);
+  // The browser saves a packed portfolio. Read it through the same shared reader as the application,
+  // with the fixture's bank in the disposable checkout, before inspecting the restored question IDs.
+  const fixture = path.join(learning, 'Shared', 'Learning');
+  await fs.copyFile(path.join(authored, 'bank.mjs'), path.join(fixture, 'bank.mjs'));
+  const { restorePortfolio } = await import(pathToFileURL(path.join(fixture, 'portfolio.mjs')).href);
+  const savedPortfolio = async page => restorePortfolio(await page.evaluate(() => JSON.parse(localStorage.getItem('statsdirect-learning-preview'))));
   const { chromium } = createRequire(import.meta.url)(process.env.STATSDIRECT_PLAYWRIGHT_PATH);
   const browser = await chromium.launch({ channel: process.env.STATSDIRECT_BROWSER_CHANNEL || 'msedge', headless: true });
   const base = path.join(root, 'StatsDirectUI/Assets'), errors = [], external = [];
@@ -204,7 +210,10 @@ test('compiled browser UI preserves authored pathways, counts, key, feedback and
       const feedback = await page.locator('#feedback').innerText(); assert.ok(feedback.includes(content['questions.json'][0].options.find(o => o.id === choice).feedback)); assert.ok(feedback.includes(content['questions.json'][0].explanation));
       assert.equal(await page.locator('#feedback h2').innerText(), choice === 'A' ? 'Correct' : 'A useful point to revisit');
       if (evidence && choice === 'A') await page.screenshot({ path: path.join(evidence, 'compiled-authored-feedback.png'), fullPage: true });
-      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('statsdirect-learning-preview'))); assert.equal(saved.quiz.questionIds.filter(id => id === 'QA-NEW-01').length, 1); assert.equal(saved.quiz.answers[0].correct, choice === 'A'); assert.equal(new Set(saved.quiz.questionIds).size, saved.quiz.questionIds.length);
+      const saved = await savedPortfolio(page);
+      assert.equal(saved.quiz.questionIds.filter(id => id === 'QA-NEW-01').length, 1);
+      assert.equal(saved.quiz.answers[0].correct, choice === 'A');
+      assert.equal(new Set(saved.quiz.questionIds).size, saved.quiz.questionIds.length);
       await page.reload(); assert.equal(await page.locator('#loadError').count(), 0); assert.ok((await page.locator('.question').innerText()).length > 0); assert.ok(!await page.locator('.question').innerText().then(text => text.includes('12 / 60')));
       if (evidence && choice === 'A') { await fs.mkdir(evidence, { recursive: true }); await page.screenshot({ path: path.join(evidence, 'compiled-practice.png'), fullPage: true }); }
       if (choice === 'A') {
@@ -214,7 +223,7 @@ test('compiled browser UI preserves authored pathways, counts, key, feedback and
         await page.locator('#independent').click();
         await page.reload();
         await page.locator('.question').waitFor();
-        const all = await page.evaluate(() => JSON.parse(localStorage.getItem('statsdirect-learning-preview')));
+        const all = await savedPortfolio(page);
         assert.equal(all.profile, 'qaHealth');
         assert.equal(all.quiz.track, 'qaHealth');
         assert.equal(all.quiz.questionSet, 'all');
