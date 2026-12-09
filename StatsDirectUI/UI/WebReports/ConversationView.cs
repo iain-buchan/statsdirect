@@ -247,7 +247,11 @@ internal sealed class ConversationView : UserControl
         {
             var item = new JsonObject { ["role"] = MessageText(message, "role"), ["text"] = MessageText(message, "text") };
             if (item["role"].GetValue<string>() == "assistant" && message is JsonObject row && row["worksheetReads"] is JsonArray reads)
+            {
                 item["worksheetReads"] = reads.DeepClone();
+                if (MessageText(row, "worksheetRowNotice") is { Length: > 0 } notice)
+                    item["worksheetRowNotice"] = notice;
+            }
             // A reply that was stopped before it was complete: the page keeps Copy on its completed code and offers no Run.
             if (Incomplete(message)) item["incomplete"] = true;
             list.Add(item);

@@ -64,6 +64,8 @@ internal static partial class Program
             Check(pristineReply.B("read") && !service.Sharing.Accepts([example.Id()]),
                 "the mock can read the unchanged example without granting session-wide sharing");
 
+            await TestExampleRowCoverage(example, pane, service, trace);
+
             const string waitingQuestion = "WORKSHEET_AI_FOCUS_GATED_EXAMPLE_EDIT";
             pane.Composer.Text = waitingQuestion;
             var pending = pane.SendAsync();

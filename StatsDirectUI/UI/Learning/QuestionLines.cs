@@ -126,7 +126,7 @@ internal static class QuestionLines
     private static readonly Regex Trace = new(@"agreement|bland(?:[\W_\d]*|\s+and\s+)altman|(?<![a-z])loa(?![a-z])", AnyCase);
 
     // A recognised plot title survives masking so it can be checked as a named argument, never a standalone string.
-    private static readonly Regex RLiteralOrComment = new(
+    internal static readonly Regex RLiteralOrComment = new(
         """
         \#[^\r\n]* |
         \b[rR](?<quote>["'])(?<dashes>-*)(?:\((?s:.*?)\)|\[(?s:.*?)\]|\{(?s:.*?)\})\k<dashes>\k<quote> |

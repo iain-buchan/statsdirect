@@ -39,6 +39,7 @@ body { font: 10pt Arial, "Segoe UI", sans-serif; line-height: 1.45; }
 .worksheet-evidence { margin: 0.45em 0 0.2em; color: #4a5a62; font-size: 0.9em; overflow-wrap: anywhere; }
 .worksheet-evidence > summary { width: fit-content; cursor: pointer; color: #175e79; font-weight: bold; }
 .worksheet-evidence > ul { margin: 0.25em 0; padding-left: 1.5em; }
+.worksheet-row-notice { margin-top: 0.6em; border-left: 0.25em solid #ad6300; padding-left: 0.6em; font-weight: 600; white-space: pre-line; overflow-wrap: anywhere; }
 .worksheet-analysis { border: 1px solid #dce5e9; }
 .worksheet-analysis > p, .worksheet-analysis h2 { margin: 0 0 6px; }
 .worksheet-analysis h2 { color: #173c52; font-size: 1.1em; line-height: 1.25; }

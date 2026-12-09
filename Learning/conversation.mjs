@@ -376,7 +376,16 @@ import {richText} from './Shared/Learning/rich-text.mjs';
         element.classList.remove('partial'); partialElement = null; partialText = '';
       }
       else { element = block(role, text); container.insertBefore(element, partialElement ?? worksheetActionElement); }
-      if (role === 'assistant') appendWorksheetReads(element, messages[j].worksheetReads);
+      if (role === 'assistant') {
+        const disclosure = element.querySelector('.r-code-disclosure');
+        if (disclosure && messages[j].worksheetRowNotice) {
+          const notice = document.createElement('div');
+          notice.className = 'worksheet-row-notice';
+          notice.textContent = messages[j].worksheetRowNotice;
+          disclosure.before(notice);
+        }
+        appendWorksheetReads(element, messages[j].worksheetReads);
+      }
       rendered.push({ role, text, element, incomplete: role === 'assistant' && messages[j].incomplete === true });
     }
     if (partial !== partialText) {

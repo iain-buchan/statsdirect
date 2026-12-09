@@ -109,8 +109,10 @@ internal partial class frmSpreadsheetGear
             string title = heading?.Limit(200) ?? "Column " + (column + 1);
             data.Add(new JsonObject { ["index"] = column, ["title"] = title, ["values"] = values, ["text"] = texts });
         }
+        JsonObject coverage = null;
         if (captureEvidence != null)
         {
+            coverage = WorksheetRowCoverage.Bounds(sheet, columns, first, last);
             var ranges = new JsonArray();
             void AddRanges(int top, int bottom, int[] ordered, string suffix)
             {
@@ -130,11 +132,21 @@ internal partial class frmSpreadsheetGear
             bool InUsedColumns(int column) => column >= used.Column && column <= usedRight;
             bool coversTop = first <= used.Row + 1 || first == 2 && headingColumns?.Count(InUsedColumns) == used.ColumnCount;
             bool coversUsedRange = coversTop && requestedLast >= used.Row + used.RowCount && columns.Count(InUsedColumns) == used.ColumnCount;
-            captureEvidence(new JsonObject { ["workbook"] = Text, ["sheet"] = sheet.Name, ["ranges"] = ranges, ["partial"] = !coversUsedRange });
+            // A single active cell or the fallback UsedRange on a different sheet is not a choice of data rows.
+            bool selectedRows = workbookView.ActiveWorksheet == sheet && selected.AreaCount == 1
+                && (selected.RowCount > 1 || selected.ColumnCount > 1)
+                && selected.RowCount != sheet.Cells.RowCount && selected.ColumnCount != sheet.Cells.ColumnCount
+                && selected.ColumnCount == columns.Length && columns.Min() == selected.Column
+                && columns.Max() == selected.Column + selected.ColumnCount - 1
+                && (first == selected.Row + 1 || selected.Row == 0 && first == 2 && headingColumns.Count == columns.Length)
+                && requestedLast == selected.Row + selected.RowCount;
+            captureEvidence(new JsonObject { ["workbook"] = Text, ["sheet"] = sheet.Name, ["ranges"] = ranges,
+                ["partial"] = !coversUsedRange, ["selectedRows"] = selectedRows });
         }
         var result = new JsonObject { ["documentId"] = Id(), ["columns"] = data, ["rowCount"] = count, ["firstRow"] = first, ["lastRow"] = last, ["sheetIndex"] = sheetIndex, ["sheet"] = sheet.Name, ["workbook"] = Text, ["range"] = sheet.Cells[first - 1, columns.Min(), last - 1, columns.Max()].Address,
             ["complete"] = true, ["hasErrors"] = errors, ["hasStaleFormulas"] = workbookView.ActiveWorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic,
             ["headerRow"] = false, ["note"] = "Rows are literal worksheet rows; select firstRow 2 to exclude row-1 headings where appropriate." };
+        if (coverage != null) result["rowCoverage"] = coverage;
         if (requestedLast > last)
             result["blankRowsOmitted"] = $"Rows {last + 1} to {requestedLast} are blank in every requested column and were left out.";
         return result;

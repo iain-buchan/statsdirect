@@ -15,6 +15,31 @@ internal static class ConversationRScript
 {
     internal static string[] Blocks(string markdown, bool rOnly = true) => WebReports.CompletedCodeBlocks.Read(markdown, rOnly);
 
+    // Filter snapshots only when the code names them directly. Positional indexing or an
+    // unknown key can depend on the whole list. A bare ID in a comment is not a dataset reference.
+    internal static (bool UsesData, HashSet<string> Ids) ReferencedDatasets(IEnumerable<string> blocks)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var block in blocks)
+        {
+            if (!block.Contains(".statsdirect_data", StringComparison.Ordinal)) continue;
+            // Only quoted keys can prove a specific reference. Treat an indirect lookup, e.g.
+            // get(".statsdirect_data"), as ambiguous. A commented-out full read proves nothing.
+            var code = QuestionLines.RLiteralOrComment.Replace(block, token =>
+            {
+                if (token.Value[0] == '#') return " ";
+                if (token.Length == 34 && token.Groups["quoted"].Success) return token.Value;
+                return token.Value.Contains(".statsdirect_data", StringComparison.Ordinal) ? " .statsdirect_data " : " ";
+            });
+            foreach (Match match in Regex.Matches(code, """\.statsdirect_data(?:\s*\[\[\s*(["'])([a-f0-9]{32})\1\s*\]\])?"""))
+            {
+                if (!match.Groups[2].Success) return (true, []);
+                ids.Add(match.Groups[2].Value);
+            }
+        }
+        return (ids.Count > 0, ids);
+    }
+
     internal static string Build(JsonArray messages, int messageIndex, int blockIndex = -1, bool currentReplyOnly = false)
     {
         var selected = SelectedBlocks(messages, messageIndex, blockIndex);
@@ -79,7 +104,9 @@ internal static class ConversationRScript
         string key = RScriptWriter.Quote(data.S("datasetId"));
         var columns = data.A("columns");
         // Explicit column indices avoid collisions/guessed aliases and preserve blank rows.
-        return "if (!exists(\".statsdirect_data\", inherits = FALSE)) .statsdirect_data <- list()\n" +
+        string notice = WorksheetRowCoverage.Notice(data);
+        return (notice == null ? "" : "# Check the rows. " + notice + "\n") +
+            "if (!exists(\".statsdirect_data\", inherits = FALSE)) .statsdirect_data <- list()\n" +
             ".statsdirect_data[[" + key + "]] <- setNames(list(\n" +
             string.Join(",\n", columns.Select(c => "  c(" + string.Join(", ", c.A("values").Select(Literal)) + ")")) +
             "\n), c(" + string.Join(", ", columns.Select(c => RScriptWriter.Quote("column_" + c.I("index")))) + "))\n" +
