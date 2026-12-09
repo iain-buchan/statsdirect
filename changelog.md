@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.41]
+##[v5.3.41] 2026-12-09
 
 ### Fixed
 - In AI Assist, an analysis of columns that you named, with no rows selected, could use only the first rows read and not say so. ChatGPT is now told which rows of those columns hold data, and is asked to read them all and to state the rows it used.
