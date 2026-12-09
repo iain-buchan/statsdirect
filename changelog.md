@@ -5,6 +5,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ##[v5.3.42]
 
 ### Fixed
+- AI Assist now keeps to the rows you select when you ask it to analyse your selection.
 - Open in R no longer asks you to check the data rows when ChatGPT read the rows you selected, or the rows of a report you allowed, together with the column headings above them.
 
 ##[v5.3.41] 2026-12-09
