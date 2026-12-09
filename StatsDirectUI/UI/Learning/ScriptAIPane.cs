@@ -704,8 +704,9 @@ internal sealed partial class ScriptAIPane : IDisposable
         WorksheetAction reportCard = null;
         JsonObject AssistantMessage(string message)
         {
-            var item = new JsonObject { ["role"] = "assistant", ["text"] = message, ["rData"] = context?.RData };
-            if (worksheetMode) item["worksheetReads"] = context?.WorksheetReads ?? new JsonArray();
+            var item = new JsonObject { ["role"] = "assistant", ["text"] = message };
+            if (worksheetMode && context != null) context.AttachWorksheetReads(item);
+            else item["rData"] = context?.RData;
             return item;
         }
         // StatsDirect's question about the report is its card alone. A turn that had already read worksheet cells keeps
@@ -1159,6 +1160,14 @@ internal sealed partial class ScriptAIPane : IDisposable
                 return;
             }
             string code = ConversationRScript.Build(chat.Messages, messageIndex, blockIndex, currentReplyOnly: WorksheetMode);
+            if (WorksheetMode && chat.Messages[messageIndex].B("confirmWorksheetRows"))
+            {
+                var current = chat;
+                string warning = current.Messages[messageIndex].S("worksheetRowNotice");
+                if (MessageBox.Show(view, warning + "\n\nOpen this code for review with only the rows read?",
+                    "Check the data rows", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
+                    != DialogResult.Yes || disposed || !IsOpen || chat != current) return;
+            }
             service.OpenScript(code, "AI suggestion — review before running", false, reportOutput: WorksheetMode);
         }
         catch (Exception ex) { if (!disposed) status.Text = ex.Message; }

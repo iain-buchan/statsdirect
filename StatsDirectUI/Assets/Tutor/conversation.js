@@ -20246,7 +20246,16 @@ Please report this to https://github.com/markedjs/marked.`;
           element = block(role, text3);
           container.insertBefore(element, partialElement ?? worksheetActionElement);
         }
-        if (role === "assistant") appendWorksheetReads(element, messages[j2].worksheetReads);
+        if (role === "assistant") {
+          const disclosure = element.querySelector(".r-code-disclosure");
+          if (disclosure && messages[j2].worksheetRowNotice) {
+            const notice = document.createElement("div");
+            notice.className = "worksheet-row-notice";
+            notice.textContent = messages[j2].worksheetRowNotice;
+            disclosure.before(notice);
+          }
+          appendWorksheetReads(element, messages[j2].worksheetReads);
+        }
         rendered.push({ role, text: text3, element, incomplete: role === "assistant" && messages[j2].incomplete === true });
       }
       if (partial !== partialText) {

@@ -128,6 +128,25 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
        const negativeOffsetAccepted=available && (await call({offset:-1})).success;
        answer=JSON.stringify({available,first,second,foreignReportAccepted,negativeOffsetAccepted});
      }
+     if(question.startsWith('PEFR_ROWS_')) {
+       const call=(tool,args)=>new Promise(resolve=>{
+         const rid='tool-'+(++sequence);
+         responses.set(rid,r=>resolve(r.success ? JSON.parse(r.contentItems[0].text) : null));
+         out({id:rid,method:'item/tool/call',params:{threadId:p.threadId,turnId:id,callId:'call-'+sequence,tool,arguments:args}});
+       });
+       const book=(await call('statsdirect_workspace',{})).documents.find(d=>d.kind==='grid');
+       const sheetIndex=book.worksheet.sheets.find(s=>s.name==='Parametric').index;
+       const read=lastRow=>call('statsdirect_read_data',{documentId:book.documentId,sheetIndex,columns:[0,1],firstRow:2,lastRow});
+       const preview=await read(6);
+       const full=question.endsWith('_REREAD') ? await read(preview.rowCoverage?.lastDataRow ?? 6) : null;
+       const used=question==='PEFR_ROWS_FULL_REREAD' ? full : preview;
+       const binding=question==='PEFR_ROWS_POSITIONAL_REREAD'
+         ? '# Second read .statsdirect_data[['+JSON.stringify(full.datasetId)+']]\npair <- .statsdirect_data[[1]]'
+         : 'pair <- .statsdirect_data[['+JSON.stringify(used.datasetId)+']]';
+       const r=question==='PEFR_ROWS_INDEPENDENT' ? 'mean(2:4)'
+         : binding+'\nfit <- t.test(pair$column_0, pair$column_1, paired=TRUE)';
+       answer='Paired comparison.\n```r\n'+r+'\n```';
+     }
      if(question.startsWith('WORKSHEET_AI_') || question==='What is the mean age?') {
        if(question==='WORKSHEET_AI_RECEIPT_STOP_BEFORE_READ') return;
        const call=(tool,args)=>new Promise(resolve=>{

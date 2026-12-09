@@ -31,6 +31,8 @@ internal sealed class QuestionContext
     private readonly List<JsonObject> worksheetReads = new();
     private readonly Dictionary<string, (frmSpreadsheetGear Grid, JsonObject Data)> datasets = new();
     private readonly Dictionary<string, (frmSpreadsheetGear Grid, JsonObject Data, JsonObject Evidence)> pendingWorksheetReads = new();
+    private readonly HashSet<string> intendedRowSubsets = new();
+    private ReportSourceRange worksheetReportSource;
     private readonly Dictionary<string, Task<JsonNode>> calculations = new();
     // Full local source is kept for Open R code, independently of the bounded AI excerpt.
     internal string RSource { get; }
@@ -120,7 +122,11 @@ internal sealed class QuestionContext
     {
         Check();
         var approved = documents.OfType<frmSpreadsheetGear>().ToArray();
-        return approved.Length == 0 ? null : ReportSourceRange.FromRecord(record)?.Note(approved);
+        if (approved.Length == 0) return null;
+        var range = ReportSourceRange.FromRecord(record);
+        var note = range?.Note(approved);
+        if (trackWorksheetReads) worksheetReportSource = note != null && approved.Length == 1 ? range : null;
+        return note;
     }
     internal static JsonObject Tool(string name, string description, JsonObject properties, params string[] required) => new() { ["type"] = "function", ["name"] = name, ["description"] = description, ["inputSchema"] = new JsonObject { ["type"] = "object", ["properties"] = properties, ["required"] = new JsonArray(required.Select(s => (JsonNode)JsonValue.Create(s)).ToArray()), ["additionalProperties"] = false } };
     private static JsonObject StringType => new() { ["type"] = "string" };
@@ -132,7 +138,9 @@ internal sealed class QuestionContext
             var tools = new JsonArray(Tool("statsdirect_method_help", "Read bundled method help using a StatsDirect operation ID, never a path or URL.", new() { ["operation"] = StringType }, "operation"));
             if (guidanceOnly) return tools;
             tools.Insert(0, Tool("statsdirect_workspace", "List only documents approved for this question.", new()));
-            if (documents.OfType<frmSpreadsheetGear>().Any()) tools.Add(Tool("statsdirect_read_data", "Read literal worksheet rows from one approved workbook, preserving blanks and text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. Use its documentId from statsdirect_workspace; titles can repeat. The result identifies the workbook and worksheet. Row numbers are 1-based; columns/sheetIndex 0-based. At most 32 columns and 4,000 cells. Never silently sampled. Exclude heading rows explicitly when calculating.", new() { ["documentId"] = StringType, ["sheetIndex"] = IntegerType, ["firstRow"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 }, ["lastRow"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 }, ["columns"] = new JsonObject { ["type"] = "array", ["items"] = IntegerType, ["minItems"] = 1, ["maxItems"] = 32 } }, "documentId"));
+            if (documents.OfType<frmSpreadsheetGear>().Any()) tools.Add(Tool("statsdirect_read_data", "Read literal worksheet rows from one approved workbook, preserving blanks and text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. Use its documentId from statsdirect_workspace; titles can repeat. The result identifies the workbook and worksheet. Row numbers are 1-based; columns/sheetIndex 0-based. At most 32 columns and 4,000 cells. Never silently sampled. Exclude heading rows explicitly when calculating."
+                + (trackWorksheetReads ? " complete refers only to the requested range. rowCoverage gives firstDataRow and lastDataRow for these columns (excluding row-1 text titles), and hasEarlierRows and hasLaterRows. Check these before using a preview." : ""),
+                new() { ["documentId"] = StringType, ["sheetIndex"] = IntegerType, ["firstRow"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 }, ["lastRow"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 }, ["columns"] = new JsonObject { ["type"] = "array", ["items"] = IntegerType, ["minItems"] = 1, ["maxItems"] = 32 } }, "documentId"));
             if (documents.Any(d => d is frmScript or frmReportWebView)) tools.Add(Tool("statsdirect_read_document", "Read approved script/output snapshot or report. Does not run or edit code.", new() { ["documentId"] = StringType }, "documentId"));
             if (!scriptOnly && documents.OfType<frmSpreadsheetGear>().Any()) tools.Add(Tool("statsdirect_open_analysis", "Open a documented analysis in StatsDirect for the learner to select options and run. This does not itself calculate results.", new() { ["operation"] = StringType, ["documentId"] = StringType }, "operation", "documentId"));
             if (!scriptOnly && documents.OfType<frmSpreadsheetGear>().Any()) tools.Add(Tool("statsdirect_run_analysis", "Run the unchanged StatsDirect engine on a datasetId from an approved read in this question. Adds the real output and Continue in R record to the active report. Exclude headings; preserve missing rows. For contingency tables ask which study design applies and supply studyType explicitly. Uses normal default options; open the analysis form for other options. Never supply values or code.", new() { ["datasetId"] = StringType, ["operation"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray(TutorCalculation.Allowed.Select(s => (JsonNode)JsonValue.Create(s)).ToArray()) }, ["agreement"] = new JsonObject { ["type"] = "boolean" }, ["studyType"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("casecontrol", "cohort", "neither") } }, "datasetId", "operation"));
@@ -187,8 +195,36 @@ internal sealed class QuestionContext
         string id = response.S("datasetId");
         if (!pendingWorksheetReads.Remove(id, out var read)) return;
         datasets.Add(id, (read.Grid, read.Data));
+        if (read.Evidence.B("selectedRows") || worksheetReportSource is { } source
+            && source.Sheet == read.Data.S("sheet") && source.FirstRow == read.Data.I("firstRow")
+            && source.LastRow == read.Data.I("lastRow")
+            && source.Columns.SequenceEqual(read.Data.A("columns").Select(c => c.I("index") + 1)))
+            intendedRowSubsets.Add(id);
+        read.Evidence.Remove("selectedRows");
         if (!worksheetReads.Any(existing => JsonNode.DeepEquals(existing, read.Evidence)))
             worksheetReads.Add(read.Evidence);
+    }
+
+    // Receipts include every delivered read. Keep the R snapshots specific to the code in this reply,
+    // so an initial preview cannot contaminate a later full read. With no explicit IDs, warn conservatively.
+    internal void AttachWorksheetReads(JsonObject message)
+    {
+        message["worksheetReads"] = WorksheetReads;
+        if (datasets.Count == 0) return;
+        var blocks = ConversationRScript.Blocks(message.S("text"));
+        var (usesData, ids) = ConversationRScript.ReferencedDatasets(blocks);
+        var bindings = ids.Count > 0 && ids.All(datasets.ContainsKey)
+            ? datasets.Where(pair => ids.Contains(pair.Key)).ToArray() : datasets.ToArray();
+        message["rData"] = string.Join("\n", bindings.Select(pair => ConversationRScript.Dataset(pair.Value.Data)));
+        if (blocks.Length == 0) return;
+        var notices = new List<string>();
+        foreach (var (id, read) in bindings)
+        {
+            if (WorksheetRowCoverage.Notice(read.Data) is not string notice) continue;
+            notices.Add(read.Data.S("sheet") + " — " + notice);
+            if (usesData && !intendedRowSubsets.Contains(id)) message["confirmWorksheetRows"] = true;
+        }
+        if (notices.Count > 0) message["worksheetRowNotice"] = string.Join("\n", notices.Distinct());
     }
     private async Task<JsonNode> CalculateAsync(frmSpreadsheetGear grid, JsonObject data, JsonObject arguments)
     {

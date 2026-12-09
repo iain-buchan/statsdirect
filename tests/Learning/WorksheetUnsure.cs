@@ -165,10 +165,11 @@ internal static partial class Program
     private delegate bool ThreadWindow(IntPtr window, IntPtr parameter);
 
     /// <summary>
-    /// Waits for a message box of this program with the given title and answers it with Cancel. Call it on the window thread
+    /// Waits for a message box of this program with the given title and answers it. Call it on the window thread
     /// before the action that opens the box: the wait goes on inside the box's own message loop. False when none appeared.
     /// </summary>
-    private static async Task<bool> CancelMessageBox(string title, int ms = 15000)
+    private static Task<bool> CancelMessageBox(string title, int ms = 15000) => AnswerMessageBox(title, 2 /* IDCANCEL */, ms);
+    private static async Task<bool> AnswerMessageBox(string title, int answer, int ms = 15000)
     {
         uint thread = GetCurrentThreadId();
         var until = DateTime.UtcNow.AddMilliseconds(ms);
@@ -187,7 +188,7 @@ internal static partial class Program
             }, IntPtr.Zero);
             if (box != IntPtr.Zero)
             {
-                PostMessage(box, 0x0111 /* WM_COMMAND */, 2 /* IDCANCEL */, IntPtr.Zero);
+                PostMessage(box, 0x0111 /* WM_COMMAND */, answer, IntPtr.Zero);
                 return true;
             }
             await Task.Delay(30);

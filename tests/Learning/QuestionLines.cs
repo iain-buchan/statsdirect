@@ -802,6 +802,7 @@ internal static partial class Program
             string path = Path.Combine(root, "worksheet-report-source.xlsx");
             string record = SaveQuestionLinesWorkbook(workbook, path);
             Select(workbook, "A1");
+            await TestRecordedRowSubset(workbook);
             await report.LearningReport.AppendAsync(PairedWithLimits, "Paired Student t test", "TPaired", 0, record);
             report.Text = reportTitle;
             pane = await OpenWorksheetAssistant(main, service, workbook);

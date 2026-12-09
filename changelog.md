@@ -2,6 +2,17 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.41]
+
+### Fixed
+- In AI Assist, an analysis of columns that you named, with no rows selected, could use only the first rows read and not say so. ChatGPT is now told which rows of those columns hold data, and is asked to read them all and to state the rows it used.
+- When a reply's R code uses only part of the data rows in the columns read, a note above Suggested R code now names the cells read and the rows that hold data, and Open in R asks you to check the data rows before it opens that code. It does not ask when those are the rows you selected or the range of a report you allowed.
+- AI Assist is asked to mention R code only in a reply that contains it.
+
+### Changed
+- Setting up ChatGPT now installs OpenAI's Codex app-server 0.175.0, in place of 0.174.0. StatsDirect sets it up again the first time you use ChatGPT after this update; the download is about 160 MB.
+- The Help page for Worksheet Learn and AI Assist describes the note about data rows and the question that Open in R asks.
+
 ##[v5.3.40] 2026-12-09
 
 ### Fixed

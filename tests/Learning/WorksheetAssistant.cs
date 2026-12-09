@@ -379,6 +379,7 @@ internal static partial class Program
                 "an oversized packaged Help index leaves worksheet questions available");
 
             await TestWorksheetReadEvidence(grid);
+            await TestRequestedColumnBounds(main);
 
             if (service.Tutor.Email == null) await service.Tutor.SignInAsync();
             await service.Tutor.RefreshAccountAsync();

@@ -2323,6 +2323,9 @@ internal static partial class Program
         int lastTurn = Array.FindLastIndex(requests, request => request.S("method") == "turn/start");
         var parameters = requests.Take(lastTurn).LastOrDefault(request => request.S("method") == "thread/start")?["params"];
         string prompt = parameters.S("baseInstructions");
+        Check(prompt.Contains("Before using worksheet values in a calculation or R code, check rowCoverage for the requested columns. A complete read of the requested range can still be a preview. Use the rows the user requested, the relevant selection or the approved report's recorded range. Otherwise read all the data rows for those columns, including rows after gaps, before analysing them. If a read misses rows, read the intended range again within the tool limits. If you cannot establish or read the intended range, explain what is missing and ask the user to select it. Never substitute a preview for the intended data. State the rows used and, for paired data, the number of complete pairs.", StringComparison.Ordinal)
+            && prompt.Contains("StatsDirect shows R code in a closed Suggested R code section. Do not refer to code as above or below. Refer to code in your reply only if you include a complete fenced R code block in that reply.", StringComparison.Ordinal),
+            "worksheet instructions require checking requested-column coverage and only describe R code actually supplied");
         const string helpUrl = "https://www.statsdirect.com/help/methods/method_selection.htm";
         Check(lastTurn > 0 && parameters.S("serviceName") == "statsdirect-worksheet-assistant",
             "the question starts after the assistant thread is configured");
