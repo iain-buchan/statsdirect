@@ -138,7 +138,8 @@ internal partial class frmSpreadsheetGear
                 && selected.RowCount != sheet.Cells.RowCount && selected.ColumnCount != sheet.Cells.ColumnCount
                 && selected.ColumnCount == columns.Length && columns.Min() == selected.Column
                 && columns.Max() == selected.Column + selected.ColumnCount - 1
-                && (first == selected.Row + 1 || selected.Row == 0 && first == 2 && headingColumns.Count == columns.Length)
+                && (WorksheetRowCoverage.MatchesFirstRow(first, selected.Row + 1, data)
+                    || selected.Row == 0 && first == 2 && headingColumns.Count == columns.Length)
                 && requestedLast == selected.Row + selected.RowCount;
             captureEvidence(new JsonObject { ["workbook"] = Text, ["sheet"] = sheet.Name, ["ranges"] = ranges,
                 ["partial"] = !coversUsedRange, ["selectedRows"] = selectedRows });

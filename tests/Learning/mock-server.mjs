@@ -136,7 +136,8 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
        });
        const book=(await call('statsdirect_workspace',{})).documents.find(d=>d.kind==='grid');
        const sheetIndex=book.worksheet.sheets.find(s=>s.name==='Parametric').index;
-       const read=lastRow=>call('statsdirect_read_data',{documentId:book.documentId,sheetIndex,columns:[0,1],firstRow:2,lastRow});
+       const withHeadings=question==='PEFR_ROWS_WITH_HEADINGS';
+       const read=lastRow=>call('statsdirect_read_data',{documentId:book.documentId,sheetIndex,columns:[0,1],firstRow:withHeadings ? 1 : 2,lastRow});
        const preview=await read(6);
        const full=question.endsWith('_REREAD') ? await read(preview.rowCoverage?.lastDataRow ?? 6) : null;
        const used=question==='PEFR_ROWS_FULL_REREAD' ? full : preview;
@@ -144,6 +145,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
          ? '# Second read .statsdirect_data[['+JSON.stringify(full.datasetId)+']]\npair <- .statsdirect_data[[1]]'
          : 'pair <- .statsdirect_data[['+JSON.stringify(used.datasetId)+']]';
        const r=question==='PEFR_ROWS_INDEPENDENT' ? 'mean(2:4)'
+         : withHeadings ? binding+'\nfit <- t.test(as.numeric(pair$column_0[-1L]), as.numeric(pair$column_1[-1L]), paired=TRUE)'
          : binding+'\nfit <- t.test(pair$column_0, pair$column_1, paired=TRUE)';
        answer='Paired comparison.\n```r\n'+r+'\n```';
      }

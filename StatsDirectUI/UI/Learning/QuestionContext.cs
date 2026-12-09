@@ -196,7 +196,8 @@ internal sealed class QuestionContext
         if (!pendingWorksheetReads.Remove(id, out var read)) return;
         datasets.Add(id, (read.Grid, read.Data));
         if (read.Evidence.B("selectedRows") || worksheetReportSource is { } source
-            && source.Sheet == read.Data.S("sheet") && source.FirstRow == read.Data.I("firstRow")
+            && source.Sheet == read.Data.S("sheet")
+            && WorksheetRowCoverage.MatchesFirstRow(read.Data.I("firstRow"), source.FirstRow, read.Data.A("columns"))
             && source.LastRow == read.Data.I("lastRow")
             && source.Columns.SequenceEqual(read.Data.A("columns").Select(c => c.I("index") + 1)))
             intendedRowSubsets.Add(id);

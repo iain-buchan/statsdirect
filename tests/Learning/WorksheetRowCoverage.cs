@@ -53,6 +53,18 @@ internal static partial class Program
             Check(distant["rowCoverage"].I("lastDataRow") == 2501 && distant["rowCoverage"].B("hasLaterRows"),
                 "an observation after a long gap is visible in coverage");
             await Reject(() => Read(2, 2501, 0, 4), "row coverage does not expand or bypass the 4,000 cell read limit");
+            Select(grid, "C2:D4");
+            bool MatchesSelection()
+            {
+                JsonObject evidence = null;
+                grid.LearningRead(new JsonObject { ["firstRow"] = 1, ["lastRow"] = 4 }, read => evidence = read);
+                return evidence.B("selectedRows");
+            }
+            Check(!MatchesSelection(), "a heading in C1 cannot hide an extra numeric observation in D1");
+            WithWorksheet(view, sheet => { sheet.Cells["D1"].Value = null; return true; });
+            Check(!MatchesSelection(), "a blank D1 is not a second heading");
+            WithWorksheet(view, sheet => { sheet.Cells["D1"].Value = "   "; return true; });
+            Check(!MatchesSelection(), "white space in D1 is not a second heading");
             WithWorksheet(view, sheet =>
             {
                 sheet.Cells["C1:C9"].AutoFilter(0, "<>42", SpreadsheetGear.AutoFilterOperator.And, null, true);
@@ -71,13 +83,14 @@ internal static partial class Program
         var record = JsonNode.Parse(RunOnGrid(workbook, "TPaired",
             new() { ["data"] = "A1:B6", ["gamma"] = .95, ["doAgreement"] = true }).run.Record);
         Select(workbook, "H20");
-        async Task<JsonObject> Snapshot(bool consent, int end)
+        async Task<JsonObject> Snapshot(bool consent, int end, int first = 2, bool reverse = false)
         {
             var context = new QuestionContext([workbook], true, CancellationToken.None, trackWorksheetReads: true);
             if (consent) Check(context.ReportSourceNote(record)?.Contains("rows 2 to 6") == true,
                 "the permitted report identifies the exact five-pair subset of the saved workbook");
             var data = await context.CallAsync("statsdirect_read_data", new JsonObject
-                { ["documentId"] = workbook.Id(), ["columns"] = new JsonArray(0, 1), ["firstRow"] = 2, ["lastRow"] = end });
+                { ["documentId"] = workbook.Id(), ["columns"] = reverse ? new JsonArray(1, 0) : new JsonArray(0, 1),
+                    ["firstRow"] = first, ["lastRow"] = end });
             context.WorksheetReadSent(data);
             var reply = new JsonObject { ["text"] = "```r\nprint(.statsdirect_data[[1]])\n```" };
             context.AttachWorksheetReads(reply);
@@ -90,6 +103,15 @@ internal static partial class Program
             "a permitted report's exact five-row subset is labelled but can reopen directly");
         Check((await Snapshot(true, 5)).B("confirmWorksheetRows"),
             "a shorter read cannot inherit the approved report's intended range");
+        Check((await Snapshot(false, 6, first: 1)).B("confirmWorksheetRows"),
+            "including headings does not replace report permission");
+        Check((await Snapshot(true, 5, first: 1)).B("confirmWorksheetRows")
+            && (await Snapshot(true, 6, first: 1, reverse: true)).B("confirmWorksheetRows"),
+            "including headings still requires the recorded last row and column order");
+        var withHeadings = await Snapshot(true, 6, first: 1);
+        Check(!withHeadings.B("confirmWorksheetRows") && withHeadings.S("worksheetRowNotice").Contains("A1:B6")
+            && withHeadings.A("worksheetReads").Single().A("ranges").Single().GetValue<string>() == "A1:B6",
+            "a permitted report for rows 2 to 6 matches A1:B6 with both headings and keeps the literal receipt");
         Select(workbook, "A1");
     }
 
@@ -142,21 +164,25 @@ internal static partial class Program
         await OpenLatest();
         Check(await accept, "a repeated request to open the partial PEFR snapshot asks again");
         await Wait(() => service.Documents.OfType<frmScript>().Count() == before + 1, "confirming opens one R script for review");
-        var script = (frmScript)example.MdiParent.ActiveMdiChild;
-        try
+        async Task<string> ReviewedScript(string range)
         {
-            Check(!script.LearningRunning && script.LearningOutput.Length == 0 && script.LearningScript.Contains("This snapshot covers only A2:B6."),
-                "confirming leaves the five-row warning in the script without running it");
-            await RunConversationR(script.LearningScript, "pefr-five-reviewed",
-                "stopifnot(fit$parameter==4, abs(unname(fit$estimate)-62.6)<1e-10)\ncat('PEFR_REVIEWED_OK\\n')", "PEFR_REVIEWED_OK");
+            var script = (frmScript)example.MdiParent.ActiveMdiChild;
+            try
+            {
+                Check(!script.LearningRunning && script.LearningOutput.Length == 0 && script.LearningScript.Contains($"This snapshot covers only {range}."),
+                    $"the {range} script retains its row note and does not run automatically");
+                return script.LearningScript;
+            }
+            finally
+            {
+                CloseTestDocument(script);
+                await Wait(() => script.IsDisposed && !((System.Windows.Forms.Timer)Field(example.MdiParent, "postTabTimer")).Enabled,
+                    "the reviewed partial script closes and its tab change settles");
+                example.Activate();
+            }
         }
-        finally
-        {
-            CloseTestDocument(script);
-            await Wait(() => script.IsDisposed && !((System.Windows.Forms.Timer)Field(example.MdiParent, "postTabTimer")).Enabled,
-                "the reviewed partial script closes and its tab change settles");
-            example.Activate();
-        }
+        await RunConversationR(await ReviewedScript("A2:B6"), "pefr-five-reviewed",
+            "stopifnot(fit$parameter==4, abs(unname(fit$estimate)-62.6)<1e-10)\ncat('PEFR_REVIEWED_OK\\n')", "PEFR_REVIEWED_OK");
         var full = await Send("FULL_REREAD");
         Check(full.A("worksheetReads").Count == 2 && full.S("worksheetRowNotice") == "" && !full.B("confirmWorksheetRows")
             && !full.S("rData").Contains("Check the rows") && await VisibleNotice() == "false",
@@ -182,12 +208,25 @@ internal static partial class Program
             "only explicit dataset keys select a binding, while indirect lookup remains ambiguous and comments are ignored");
         Select("A:B");
         Check((await Send("PREVIEW")).B("confirmWorksheetRows"), "choosing whole columns does not authorise a five-row preview");
+        Select("A3:B6");
+        Check((await Send("WITH_HEADINGS")).B("confirmWorksheetRows"),
+            "a read including headings cannot silently add the observation above the selection");
         Select("A2:B6");
         var chosen = await Send("PREVIEW");
         Check(!chosen.B("confirmWorksheetRows") && await VisibleNotice() == "true",
             "a deliberately selected five-pair range is labelled and remains available for review");
         await RunConversationR(ConversationRScript.Build(messages, messages.Count - 1, currentReplyOnly: true), "pefr-five-selected",
             "stopifnot(fit$parameter==4, abs(unname(fit$estimate)-62.6)<1e-10)\ncat('PEFR_FIVE_OK\\n')", "PEFR_FIVE_OK");
+        var withHeadings = await Send("WITH_HEADINGS");
+        Check(!withHeadings.B("confirmWorksheetRows") && withHeadings.S("worksheetRowNotice").Contains("A1:B6")
+            && withHeadings.A("worksheetReads").Single().A("ranges").Single().GetValue<string>() == "A1:B6",
+            "selecting A2:B6 matches a read of A1:B6 with both PEFR headings and keeps the literal receipt");
+        await OpenLatest();
+        await Wait(() => service.Documents.OfType<frmScript>().Count() == before + 1,
+            "Open in R opens the selected data with headings directly for review");
+        await RunConversationR(await ReviewedScript("A1:B6"), "pefr-five-with-headings",
+            "stopifnot(pair$column_0[1]=='PEFR Before', pair$column_1[1]=='PEFR After', fit$parameter==4, " +
+            "abs(unname(fit$estimate)-62.6)<1e-10, abs(unname(fit$statistic)-3.79317317372)<1e-10)\ncat('PEFR_HEADINGS_OK\\n')", "PEFR_HEADINGS_OK");
         Check(LastWorksheetRequest(trace).A("conversation").All(row => row["worksheetRowNotice"] == null && row["confirmWorksheetRows"] == null
             && row["worksheetReads"] == null && row["rData"] == null && !row.S("text").Contains("This snapshot covers only")),
             "later requests do not receive local warnings, confirmations or snapshot metadata");
