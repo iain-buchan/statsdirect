@@ -33,6 +33,9 @@ internal sealed class QuestionContext
     private readonly Dictionary<string, (frmSpreadsheetGear Grid, JsonObject Data, JsonObject Evidence)> pendingWorksheetReads = new();
     private readonly HashSet<string> intendedRowSubsets = new();
     private ReportSourceRange worksheetReportSource;
+    // The selection at Send that bounds this question's reads of its workbook, and whether the question names the selection.
+    private SelectionBounds selectionBounds;
+    private bool namesSelection;
     private readonly Dictionary<string, Task<JsonNode>> calculations = new();
     // Full local source is kept for Open R code, independently of the bounded AI excerpt.
     internal string RSource { get; }
@@ -173,6 +176,10 @@ internal sealed class QuestionContext
             JsonObject evidence = null;
             var data = grid.LearningRead(arguments, trackWorksheetReads ? read => evidence = read : null);
             Check();
+            // A read outside the selection at Send is refused before anything of it is kept: no values, receipt or R binding.
+            if (selectionBounds is { } bounds && bounds.DocumentId == grid.Id() && !bounds.Contains(data)
+                && (namesSelection || !IsReportSource(data)))
+                throw new InvalidOperationException(bounds.Refusal);
             string id = Guid.NewGuid().ToString("N"); data["datasetId"] = id;
             var snapshot = (JsonObject)data.DeepClone();
             if (evidence == null) datasets[id] = (grid, snapshot);
@@ -190,16 +197,28 @@ internal sealed class QuestionContext
         { ((frmMain)doc.MdiParent).OpenLearningAnalysis(arguments.S("operation"), doc); return new JsonObject { ["state"] = "awaiting_user_input", ["message"] = "The method is opening. No calculation has been completed by this tool." }; }
         throw new InvalidOperationException("This document does not support that action.");
     }
+    /// <summary>
+    /// Bounds this question's reads of the selection's workbook by the selection at Send. A question that names the selection
+    /// is not widened by an approved report's recorded range.
+    /// </summary>
+    internal void BoundBySelection(SelectionBounds bounds, bool questionNamesSelection)
+    {
+        selectionBounds = bounds; namesSelection = questionNamesSelection;
+    }
+
+    /// <summary>Whether a read is exactly the approved report's recorded range: sheet, rows and ordered columns.</summary>
+    private bool IsReportSource(JsonNode data) => worksheetReportSource is { } source
+        && source.Sheet == data.S("sheet")
+        && WorksheetRowCoverage.MatchesFirstRow(data.I("firstRow"), source.FirstRow, data.A("columns"))
+        && source.LastRow == data.I("lastRow")
+        && source.Columns.SequenceEqual(data.A("columns").Select(c => c.I("index") + 1));
+
     internal void WorksheetReadSent(JsonNode response)
     {
         string id = response.S("datasetId");
         if (!pendingWorksheetReads.Remove(id, out var read)) return;
         datasets.Add(id, (read.Grid, read.Data));
-        if (read.Evidence.B("selectedRows") || worksheetReportSource is { } source
-            && source.Sheet == read.Data.S("sheet")
-            && WorksheetRowCoverage.MatchesFirstRow(read.Data.I("firstRow"), source.FirstRow, read.Data.A("columns"))
-            && source.LastRow == read.Data.I("lastRow")
-            && source.Columns.SequenceEqual(read.Data.A("columns").Select(c => c.I("index") + 1)))
+        if (read.Evidence.B("selectedRows") || IsReportSource(read.Data))
             intendedRowSubsets.Add(id);
         read.Evidence.Remove("selectedRows");
         if (!worksheetReads.Any(existing => JsonNode.DeepEquals(existing, read.Evidence)))

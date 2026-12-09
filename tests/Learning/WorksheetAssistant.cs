@@ -324,6 +324,9 @@ internal static partial class Program
             sheet.Cells["C2:C4"].Value = cell;
             return true;
         });
+        // The reads of column C stay inside the selection, so that the transport limit, not the selection's bound, refuses them.
+        string selection = WithWorksheet(view, sheet => view.RangeSelection.Address);
+        WithWorksheet(view, sheet => { view.RangeSelection = sheet.Cells["A1:C4"]; return true; });
         try
         {
             int trafficStart = WorksheetAnalysisDataTraffic(trace).Length;
@@ -350,6 +353,7 @@ internal static partial class Program
             WithWorksheet(view, sheet =>
             {
                 sheet.Cells["C2:C4"].ClearContents();
+                view.RangeSelection = sheet.Cells[selection];
                 return true;
             });
         }

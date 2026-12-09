@@ -112,6 +112,60 @@ internal static partial class Program
         Check(!withHeadings.B("confirmWorksheetRows") && withHeadings.S("worksheetRowNotice").Contains("A1:B6")
             && withHeadings.A("worksheetReads").Single().A("ranges").Single().GetValue<string>() == "A1:B6",
             "a permitted report for rows 2 to 6 matches A1:B6 with both headings and keeps the literal receipt");
+
+        // The selection at Send bounds the reads; an exact reproduction of the approved report's recorded range may go outside
+        // it unless the question names the selection (Codex's rule of 9 December 2026, as on the Mac).
+        Select(workbook, "A2:B4");
+        var bounds = workbook.LearningSelectionBounds();
+        string refusal = bounds?.Refusal;
+        async Task<string> BoundedRead(bool namesSelection, int first, int last, bool reverse = false, bool report = true)
+        {
+            var context = new QuestionContext([workbook], true, CancellationToken.None, trackWorksheetReads: true);
+            if (report) context.ReportSourceNote(record);
+            context.BoundBySelection(bounds, namesSelection);
+            try
+            {
+                return (await context.CallAsync("statsdirect_read_data", new JsonObject { ["documentId"] = workbook.Id(),
+                    ["columns"] = reverse ? new JsonArray(1, 0) : new JsonArray(0, 1), ["firstRow"] = first, ["lastRow"] = last })).S("range");
+            }
+            catch (InvalidOperationException error) { return error.Message; }
+        }
+        Check(bounds is { FirstRow: 2, LastRow: 4, FirstColumn: 0, LastColumn: 1, DataRows: 3 }
+            && refusal == "The selection covers rows 2 to 4. Use only the selected cells. Pass just documentId to read the selection, or request a smaller range inside it. Do not include other rows from rowCoverage.",
+            "a bounded selection gives its rows, columns, data rows and the refusal");
+        Check(await BoundedRead(false, 2, 6) == "$A$2:$B$6" && await BoundedRead(false, 1, 6) == "$A$1:$B$6",
+            "the approved report's exact range may be reproduced outside the selection, with or without its headings");
+        Check(await BoundedRead(true, 2, 6) == refusal, "a question that names the selection is not widened by the report's range");
+        Check(await BoundedRead(false, 2, 7) == refusal && await BoundedRead(false, 2, 6, reverse: true) == refusal
+            && await BoundedRead(false, 2, 6, report: false) == refusal,
+            "a read that is not exactly the report's range, with its columns in order, stays bounded");
+        Check(await BoundedRead(true, 3, 4) == "$A$3:$B$4" && await BoundedRead(true, 1, 4) == "$A$1:$B$4",
+            "a smaller range inside the selection, or the selection with its headings, is read");
+        Select(workbook, "A2:B10");
+        var sent = new QuestionContext([workbook], true, CancellationToken.None, trackWorksheetReads: true);
+        sent.BoundBySelection(bounds, false);
+        string selectionRead;
+        try { selectionRead = (await sent.CallAsync("statsdirect_read_data", new JsonObject { ["documentId"] = workbook.Id() })).S("range"); }
+        catch (InvalidOperationException error) { selectionRead = error.Message; }
+        Check(selectionRead == refusal, "a selection widened after Send cannot widen the reads of the question already sent");
+        Select(workbook, "2:4");
+        Check(workbook.LearningSelectionBounds() is { FirstRow: 2, LastRow: 4, FirstColumn: null, LastColumn: null },
+            "whole rows bound the rows but not the columns");
+        foreach (string unbounded in new[] { "A1", "A:B" })
+        {
+            Select(workbook, unbounded);
+            Check(workbook.LearningSelectionBounds() == null, $"a selection of {unbounded} leaves the reads unbounded");
+        }
+        Check(SelectionBounds.AsksBeyond("Please use all nine pairs.", 5) && SelectionBounds.AsksBeyond("Use all 9 pairs", 5)
+            && SelectionBounds.AsksBeyond("Use all the rows in these columns.", 5) && SelectionBounds.AsksBeyond("Analyse the whole columns.", 5)
+            && !SelectionBounds.AsksBeyond("Use all five pairs.", 5) && !SelectionBounds.AsksBeyond("Use all selected rows.", 5)
+            && !SelectionBounds.AsksBeyond("Do not use all nine pairs.", 5) && !SelectionBounds.AsksBeyond("Use all the rows I have selected.", 5)
+            && !SelectionBounds.AsksBeyond("Use all rows in my selection.", 5) && !SelectionBounds.AsksBeyond("Don't use all rows.", 5)
+            && !SelectionBounds.AsksBeyond("using only the rows I have selected", 5),
+            "only the user's express request for all the rows, or for more pairs than are selected, lifts the bound");
+        Check(SelectionBounds.NamesSelection("using only the rows I have selected") && SelectionBounds.NamesSelection("my selection")
+            && !SelectionBounds.NamesSelection("Reproduce the paired t test in Report 1."),
+            "a question names the selection in its own words");
         Select(workbook, "A1");
     }
 
@@ -142,6 +196,56 @@ internal static partial class Program
                     note.textContent.includes('This snapshot covers only A2:B6. Data in these columns span rows 2 to 10.');
             })()
             """);
+        // The selection at Send bounds every read of the question, from the first: a forced wider retry is refused with the
+        // selected rows and no values, and leaves no receipt or R binding. Codex's rule of 9 December 2026, as on the Mac.
+        const string refusal = "The selection covers rows 2 to 6. Use only the selected cells. Pass just documentId to read the selection, or request a smaller range inside it. Do not include other rows from rowCoverage.";
+        async Task<JsonNode> Bound(string scenario, string words)
+        {
+            pane.Composer.Text = "PEFR_BOUND_" + scenario + ": " + words;
+            await pane.SendAsync();
+            await pane.Transcript.SettledAsync();
+            return messages.Last();
+        }
+        static string Outcome(JsonNode reply) => reply.S("text").Split('\n')[0];
+        bool Refused(JsonNode reply) => Outcome(reply).Contains("\"second\":{\"refused\":\"" + refusal + "\"}");
+        bool ServedNine(JsonNode reply) => Outcome(reply).Contains("\"second\":{\"served\":\"$A$2:$B$10\",\"rows\":9}");
+        Select("A2:B6");
+        var retry = await Bound("SELECTION", "Please run a paired t test on PEFR Before and After using only the rows I have selected, and give the R code.");
+        string replyScript = ConversationRScript.Build(messages, messages.Count - 1, currentReplyOnly: true);
+        string conversationScript = ConversationRScript.Build(messages, messages.Count - 1);
+        var receipts = retry.A("worksheetReads");
+        Console.WriteLine("BOUND_RETRY " + Outcome(retry) + " receipts=" + receipts.ToJsonString()
+            + " nineRowsInReplyR=" + replyScript.Contains("296, 254") + " nineRowsInConversationR=" + conversationScript.Contains("296, 254"));
+        await RunConversationR(replyScript, "pefr-bound-observed",
+            "cat('BOUND_R df', fit$parameter, 'mean', format(unname(fit$estimate), digits = 8), 't', format(unname(fit$statistic), digits = 8), 'p', format(fit$p.value, digits = 6), '\\n')\ncat('PEFR_BOUND_OBSERVED\\n')",
+            "PEFR_BOUND_OBSERVED");
+        Check(Refused(retry) && receipts.Count == 1 && receipts[0].A("ranges").Last().GetValue<string>() == "A2:B6"
+            && !retry.S("rData").Contains("296, 254") && replyScript.Contains("388, 296")
+            && !replyScript.Contains("296, 254") && !conversationScript.Contains("296, 254"),
+            "with A2:B6 selected, a wider retry for A2:B10 is refused with the selected rows, and leaves no receipt or R binding in either scope");
+        await RunConversationR(replyScript, "pefr-bound-reply",
+            "stopifnot(fit$parameter==4, abs(unname(fit$estimate)-62.6)<1e-10)\ncat('PEFR_BOUND_REPLY_OK\\n')", "PEFR_BOUND_REPLY_OK");
+        await RunConversationR(conversationScript, "pefr-bound-conversation",
+            "stopifnot(fit$parameter==4, abs(unname(fit$estimate)-62.6)<1e-10)\ncat('PEFR_BOUND_CONVERSATION_OK\\n')", "PEFR_BOUND_CONVERSATION_OK");
+        var plain = await Bound("EXPLICIT", "Paired t test on PEFR Before and After, with R code.");
+        Check(Refused(plain) && plain.A("worksheetReads").Count == 1, "an unqualified question is bounded by the selected rows too");
+        var headed = await Bound("HEADINGS", "Paired t test on these rows with their column names, with R code.");
+        Check(Refused(headed) && headed.A("worksheetReads").Single().A("ranges").Single().GetValue<string>() == "A1:B6",
+            "the row-1 headings above the selection may be read with it, while the wider retry is still refused");
+        await RunConversationR(ConversationRScript.Build(messages, messages.Count - 1, currentReplyOnly: true), "pefr-bound-headings",
+            "stopifnot(fit$parameter==4, abs(unname(fit$estimate)-62.6)<1e-10)\ncat('PEFR_BOUND_HEADINGS_OK\\n')", "PEFR_BOUND_HEADINGS_OK");
+        foreach (string words in new[] { "Use all five pairs.", "Use all selected rows.", "Do not use all nine pairs.", "Use all the rows I have selected." })
+            Check(Refused(await Bound("EXPLICIT", words)), $"\"{words}\" does not lift the selection's bound");
+        var allNine = await Bound("EXPLICIT", "Please use all nine pairs in PEFR Before and After, and give the R code.");
+        Check(ServedNine(allNine) && allNine.A("worksheetReads").Count == 2, "the user's own request for all nine pairs lifts the bound");
+        await RunConversationR(ConversationRScript.Build(messages, messages.Count - 1, currentReplyOnly: true), "pefr-bound-all-nine",
+            "stopifnot(fit$parameter==8, abs(unname(fit$estimate)-505/9)<1e-10)\ncat('PEFR_BOUND_NINE_OK\\n')", "PEFR_BOUND_NINE_OK");
+        Check(ServedNine(await Bound("EXPLICIT", "Use all the rows in these columns.")), "a request for all the rows lifts the bound");
+        Select("A:B");
+        Check(ServedNine(await Bound("EXPLICIT", "Paired t test, with R code.")), "whole columns leave the reads unbounded");
+        Select("A1");
+        Check(ServedNine(await Bound("EXPLICIT", "Paired t test, with R code.")), "a lone cursor leaves the reads unbounded");
+
         Select("A1");
         var partial = await Send("PREVIEW");
         Check(partial.B("confirmWorksheetRows") && await VisibleNotice() == "true"
@@ -209,8 +313,9 @@ internal static partial class Program
         Select("A:B");
         Check((await Send("PREVIEW")).B("confirmWorksheetRows"), "choosing whole columns does not authorise a five-row preview");
         Select("A3:B6");
-        Check((await Send("WITH_HEADINGS")).B("confirmWorksheetRows"),
-            "a read including headings cannot silently add the observation above the selection");
+        var above = await Send("WITH_HEADINGS");
+        Check(above.S("text") == "READ_REFUSED" && above.A("worksheetReads").Count == 0 && !above.B("confirmWorksheetRows"),
+            "a read including headings cannot add the observation above the selection: it is refused and leaves no receipt");
         Select("A2:B6");
         var chosen = await Send("PREVIEW");
         Check(!chosen.B("confirmWorksheetRows") && await VisibleNotice() == "true",
