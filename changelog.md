@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.42]
+##[v5.3.42] 2026-12-09
 
 ### Fixed
 - AI Assist now keeps to the rows you select when you ask it to analyse your selection.
