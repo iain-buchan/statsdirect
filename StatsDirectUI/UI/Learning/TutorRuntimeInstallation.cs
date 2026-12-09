@@ -20,19 +20,19 @@ internal readonly record struct TutorInstallProgress(string Stage, long Received
 /// Update the archive and extracted-file pins together after reviewing a new release.</summary>
 internal sealed class TutorRuntimeInstallation
 {
-    internal const string Version = "0.174.0";
-    internal const string Sha256 = "e0638acf2a8563038b63e2a220f33c7bd31264cb75ea12059656285c21e3dd2c";
-    internal const long DownloadBytes = 159983272;
+    internal const string Version = "0.175.0";
+    internal const string Sha256 = "1c0ee778f9f0d0ccb30d089cb6b25ffc6b7a5cf6b50349ef5bcd3fcff1d82eb5";
+    internal const long DownloadBytes = 160663882;
     internal static readonly Uri DownloadUri = new("https://github.com/openai/codex/releases/download/rust-v" + Version + "/codex-app-server-package-x86_64-pc-windows-msvc.tar.gz");
     private static readonly Dictionary<string, (long Size, string Hash)> Files = new(StringComparer.Ordinal)
     {
-        ["codex-package.json"] = (283, "e781695bbd9bc814cae4ae08327fcb77bcfce65ebcd4d05e3a9ae6957c541654"),
-        ["bin/codex-app-server.exe"] = (292786480, "cc6fd93677861a13631a4229bdffa111179779f781897b33998bb630469b91ff"),
-        ["bin/codex-code-mode-host.exe"] = (67914032, "6d736b787fb5c873e7357ee0ec252e1cf93fc523efb2b8668e00b03a7371d148"),
-        ["bin/codex-exec-server.exe"] = (85791536, "0daabe8337213d1ddd2a6dce8ac043d02891156e3c754771cf295bde021fc921"),
+        ["codex-package.json"] = (283, "df2d6e5c69c0fa7dacbe35063e0584f61fa96e03b745fac3815ec8982f86b399"),
+        ["bin/codex-app-server.exe"] = (294182704, "340319fbcc0c9046762ac8d58730ae25242ab6631f45391630fb17e61950c1b5"),
+        ["bin/codex-code-mode-host.exe"] = (67964720, "ce5210d322b749d8482311851d54a89972332b2635126f1e54ec88fb905f60aa"),
+        ["bin/codex-exec-server.exe"] = (86025008, "b0667b7635b8a5c5a590cc1b063e52e6509a6c43ea87ddc76f17b8e07b011456"),
         ["codex-path/rg.exe"] = (4074496, "a140ac0ec5346e6aa59e13bdb09f001237632bafcede54c13b885e08efcecf64"),
-        ["codex-resources/codex-command-runner.exe"] = (2264368, "a47c6b16299b2cb9659c233ecb24aaafb2330fbf894380672f00568f98e6299a"),
-        ["codex-resources/codex-windows-sandbox-setup.exe"] = (8682800, "5ec6df756e2c09bd03ad1d7c44283aa154aff234d8a912a650f9a5f1ac2b3e3c"),
+        ["codex-resources/codex-command-runner.exe"] = (2265904, "91124616ff59639ab942db6b64e5f82ba3bd78fa78687161e981ed2efd669bc0"),
+        ["codex-resources/codex-windows-sandbox-setup.exe"] = (8744240, "442b653dce5f74b769480089db5c28e3c40ab4f3a76d3ec696bd136e7dcb150f"),
         ["LICENSE"] = (10926, "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc"),
         ["NOTICE"] = (242, "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915")
     };
