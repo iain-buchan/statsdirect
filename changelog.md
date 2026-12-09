@@ -2,6 +2,19 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.40]
+
+### Fixed
+- In AI Assist, Help me choose a method no longer shows the same list again after you answer I'm not sure. For the sort of investigation, StatsDirect now asks what you measured and what you would like to find out, and waits for your description. For the measurement scale and the study design, the assistant asks about your data in everyday words. Before, the same list could return each time.
+- In AI Assist with no ChatGPT account connected, an answer that the assistant must take further now stays on its card, and StatsDirect says to connect first and then choose the answer again. Before, the card was cleared.
+
+### Changed
+- In AI Assist, Script AI and Report AI, a reply's R code now follows the explanation in one closed Suggested R code section; open it to see the code and its buttons. In Script AI and Report AI, a reply with several R blocks has Copy all R code after them, with Run all blocks in an R script window and Open all in R elsewhere. The row of R buttons under the conversation has gone.
+- Code in a reply that you stopped before it was complete can be copied, but no longer run from the conversation.
+- The Help page for Script AI describes the Suggested R code section and its buttons.
+- Setup includes the .NET 10.0.16 Desktop security update of 8 December 2026 and upgrades an older .NET 10 Desktop runtime; the standalone MSI keeps its runtime minimum.
+- StatsDirect is built with the newest releases of SpreadsheetGear (9.3.94), marked (18.4.1) and emf-converter (5.0.14).
+
 ##[v5.3.39] 2026-12-07
 
 ### Fixed

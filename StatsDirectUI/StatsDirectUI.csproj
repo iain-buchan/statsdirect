@@ -16,7 +16,7 @@
          -test-operations 2.4 s off, 1.4 s on); a few calculation-heavy analyses take slightly longer the first time they run, and the longest calculations
          change by a few per cent either way (hot loops are re-optimised while they run). Results are the same either way. Measure before changing it. -->
     <RunPostBuildEvent>OnBuildSuccess</RunPostBuildEvent>
-    <Version>5.3.39</Version>
+    <Version>5.3.40</Version>
     <AssemblyTitle>StatsDirect</AssemblyTitle>
     <AssemblyDescription>StatsDirect statistical analysis workbench</AssemblyDescription>
     <Company>StatsDirect Limited</Company>
@@ -73,8 +73,8 @@
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="PresentationFramework" Version="4.6.0" />
     <PackageReference Include="RtfPipe" Version="2.0.7677.4303" />
-    <PackageReference Include="SpreadsheetGear" Version="9.3.91" />
-    <PackageReference Include="SpreadsheetGear.Windows" Version="9.3.91" />
+    <PackageReference Include="SpreadsheetGear" Version="9.3.94" />
+    <PackageReference Include="SpreadsheetGear.Windows" Version="9.3.94" />
   </ItemGroup>
   <ItemGroup>
     <!-- The mapping workbook is a note for whoever maintains the help and does not belong on users' machines. Nor do the build records that
