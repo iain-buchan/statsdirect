@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.40]
+##[v5.3.40] 2026-12-09
 
 ### Fixed
 - In AI Assist, Help me choose a method no longer shows the same list again after you answer I'm not sure. For the sort of investigation, StatsDirect now asks what you measured and what you would like to find out, and waits for your description. For the measurement scale and the study design, the assistant asks about your data in everyday words. Before, the same list could return each time.
