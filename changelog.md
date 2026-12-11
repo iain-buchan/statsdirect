@@ -11,6 +11,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ### Changed
 - Setup includes Microsoft's newest WebView2 Runtime installer (1.3.327.23).
 - StatsDirect is built with the newest release of emf-converter (5.0.15).
+- The Help page for Worksheet Learn and AI Assist describes the plot and the record kept after Continue to analysis.
 
 ##[v5.3.42] 2026-12-09
 
