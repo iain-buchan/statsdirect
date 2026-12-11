@@ -5419,19 +5419,19 @@ Please report this to https://github.com/markedjs/marked.`;
           error += " at position " + (start + 1) + ": ";
         }
         var underlined = input.slice(start, end).replace(/[^]/g, "$&\u0332");
-        var left;
+        var left2;
         if (start > 15) {
-          left = "\u2026" + input.slice(start - 15, start);
+          left2 = "\u2026" + input.slice(start - 15, start);
         } else {
-          left = input.slice(0, start);
+          left2 = input.slice(0, start);
         }
-        var right;
+        var right2;
         if (end + 15 < input.length) {
-          right = input.slice(end, end + 15) + "\u2026";
+          right2 = input.slice(end, end + 15) + "\u2026";
         } else {
-          right = input.slice(end);
+          right2 = input.slice(end);
         }
-        error += left + underlined + right;
+        error += left2 + underlined + right2;
       }
       super(error);
       this.name = "ParseError";
@@ -11429,11 +11429,11 @@ Please report this to https://github.com/markedjs/marked.`;
         accentBody.classes.push("accent-full");
         clearance = body.height;
       }
-      var left = skew;
+      var left2 = skew;
       if (!accentFull) {
-        left -= width / 2;
+        left2 -= width / 2;
       }
-      accentBody.style.left = makeEm(left);
+      accentBody.style.left = makeEm(left2);
       if (group.label === "\\textcircled") {
         accentBody.style.top = ".2em";
       }
@@ -13013,14 +13013,14 @@ Please report this to https://github.com/markedjs/marked.`;
       var body = parser.parseExpression(false);
       --parser.leftrightDepth;
       parser.expect("\\right", false);
-      var right = assertNodeType(parser.parseFunction(), "leftright-right");
+      var right2 = assertNodeType(parser.parseFunction(), "leftright-right");
       return {
         type: "leftright",
         mode: parser.mode,
         body,
         left: delim.text,
-        right: right.delim,
-        rightColor: right.color
+        right: right2.delim,
+        rightColor: right2.color
       };
     },
     htmlBuilder: (group, options) => {
@@ -17607,10 +17607,10 @@ Please report this to https://github.com/markedjs/marked.`;
   defineMacro("\\Bra", "\\left\\langle#1\\right|");
   defineMacro("\\Ket", "\\left|#1\\right\\rangle");
   var braketHelper = (one) => (context) => {
-    var left = context.consumeArg().tokens;
+    var left2 = context.consumeArg().tokens;
     var middle = context.consumeArg().tokens;
     var middleDouble = context.consumeArg().tokens;
-    var right = context.consumeArg().tokens;
+    var right2 = context.consumeArg().tokens;
     var oldMiddle = context.macros.get("|");
     var oldMiddleDouble = context.macros.get("\\|");
     context.macros.beginGroup();
@@ -17640,9 +17640,9 @@ Please report this to https://github.com/markedjs/marked.`;
     }
     var arg = context.consumeArg().tokens;
     var expanded = context.expandTokens([
-      ...right,
+      ...right2,
       ...arg,
-      ...left
+      ...left2
       // reversed
     ]);
     context.macros.endGroup();
@@ -19868,6 +19868,29 @@ Please report this to https://github.com/markedjs/marked.`;
   }
 
   // paired-difference-plot.mjs
+  var tallestStack = 12;
+  var left = 18;
+  var right = 282;
+  function pairedDifferenceLayout(plot) {
+    const { min, max } = plot;
+    const span = max - min;
+    const fraction = (value) => Number.isFinite(span) ? (value - min) / span : (value / 2 - min / 2) / (max / 2 - min / 2);
+    const position = (value) => min === max ? (left + right) / 2 : left + fraction(value) * (right - left);
+    if (!plot.values) return { position, bins: plot.bins };
+    const sorted = [...plot.values].sort((a, b) => a - b);
+    const lastX = [];
+    const dots = sorted.map((value) => {
+      const x2 = position(value);
+      let lane = lastX.findIndex((previous) => x2 - previous >= 7);
+      if (lane < 0) lane = lastX.length;
+      lastX[lane] = x2;
+      return { x: x2, lane, value };
+    });
+    if (lastX.length <= tallestStack) return { position, sorted, dots, lanes: lastX.length };
+    const bins = new Array(min === max ? 1 : 16).fill(0);
+    for (const value of sorted) bins[min === max ? 0 : Math.min(Math.floor(fraction(value) * bins.length), bins.length - 1)]++;
+    return { position, bins };
+  }
   function pairedDifferencePlot(plot) {
     const figure = document.createElement("figure");
     figure.className = "paired-difference-plot";
@@ -19884,13 +19907,9 @@ Please report this to https://github.com/markedjs/marked.`;
       return el;
     };
     const { min, max } = plot;
-    const left = 18, right = 282, width = right - left;
-    const position = (value) => {
-      if (min === max) return (left + right) / 2;
-      const span = max - min;
-      const fraction = Number.isFinite(span) ? (value - min) / span : (value / 2 - min / 2) / (max / 2 - min / 2);
-      return left + fraction * width;
-    };
+    const width = right - left;
+    const layout = pairedDifferenceLayout(plot);
+    const { position } = layout;
     function compact(value) {
       const magnitude = Math.abs(value);
       const scientific = magnitude >= 1e7 || magnitude > 0 && magnitude < 1e-4;
@@ -19899,36 +19918,28 @@ Please report this to https://github.com/markedjs/marked.`;
     const format = min !== max && compact(min) === compact(max) ? String : compact;
     let baseline;
     let description;
-    if (plot.values) {
-      const sorted = [...plot.values].sort((a, b) => a - b);
-      const lastX = [];
-      const dots = sorted.map((value) => {
-        const x2 = position(value);
-        let lane = lastX.findIndex((previous) => x2 - previous >= 7);
-        if (lane < 0) lane = lastX.length;
-        lastX[lane] = x2;
-        return { x: x2, lane, value };
-      });
-      baseline = Math.max(32, 12 + 7 * lastX.length);
-      for (const { x: x2, lane, value } of dots)
+    if (layout.dots) {
+      baseline = Math.max(32, 12 + 7 * layout.lanes);
+      for (const { x: x2, lane, value } of layout.dots)
         add("circle", { cx: x2, cy: baseline - 4 - 7 * lane, r: 2.9, "data-value": value });
-      description = "Paired differences, in ascending order: " + sorted.map(format).join(", ") + ".";
+      description = "Paired differences, in ascending order: " + layout.sorted.map(format).join(", ") + ".";
     } else {
+      const { bins } = layout;
       baseline = 86;
-      const highest = Math.max(...plot.bins);
-      const binWidth = width / plot.bins.length;
-      plot.bins.forEach((count, index) => {
+      const highest = Math.max(...bins);
+      const binWidth = width / bins.length;
+      bins.forEach((count, index) => {
         if (!count) return;
         const height = count / highest * 70;
         add("rect", {
-          x: plot.bins.length === 1 ? position(min) - 4 : left + index * binWidth + 0.5,
+          x: bins.length === 1 ? position(min) - 4 : left + index * binWidth + 0.5,
           y: baseline - height,
-          width: plot.bins.length === 1 ? 8 : binWidth - 1,
+          width: bins.length === 1 ? 8 : binWidth - 1,
           height,
           "data-count": count
         });
       });
-      description = `Histogram from ${format(min)} to ${format(max)}. Counts from left to right: ${plot.bins.join(", ")}.`;
+      description = `Histogram from ${format(min)} to ${format(max)}. Counts from left to right: ${bins.join(", ")}.`;
       add("text", { x: right, y: 10, "text-anchor": "end" }, `Highest count ${highest}`);
     }
     svg2.setAttribute("viewBox", `0 0 300 ${baseline + 22}`);

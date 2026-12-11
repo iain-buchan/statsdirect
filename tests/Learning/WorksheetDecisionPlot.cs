@@ -96,6 +96,32 @@ internal static partial class Program
             "choosing the alternate branch retains the signed-rank rationale, including its symmetry assumption");
     }
 
+    // 99 close differences and one far one once stacked 99 points in a column over 1,000 px tall at 440 px wide,
+    // pushing the method buttons out of reach. They are now counted in the histogram used above 100 pairs.
+    private static async Task CheckCrowdedPairedPlot(ScriptAIPane pane, Action<double[]> select)
+    {
+        select([.. Enumerable.Range(0, 99).Select(i => 10 + i / 10.0), 400]);
+        await WaitForWorksheetEvidence(pane, "paired-interval", "100 complete pairs", "Plot paired differences");
+        await ClickWorksheetAction(pane, "plot");
+        await WaitForWorksheetEvidence(pane, "paired-interval", "Hide paired differences");
+        var plot = await ReadPairedPlot(pane);
+        int[] bars = [.. plot.A("bars").Select(n => n.GetValue<int>())];
+        var size = JsonNode.Parse(await pane.Transcript.Browser.CoreWebView2.ExecuteScriptAsync("""
+            (() => {
+                const figure = document.querySelector('.paired-difference-plot');
+                const [, , width, height] = figure.querySelector('svg').getAttribute('viewBox').split(' ').map(Number);
+                const methods = [...document.querySelectorAll('button[data-choice=normal], button[data-choice=non-normal]')];
+                return { height: 440 * height / width, methods: methods.length,
+                    reach: Math.max(...methods.map(b => b.getBoundingClientRect().bottom)) - figure.getBoundingClientRect().top };
+            })()
+            """));
+        Check(plot.A("dots").Count == 0 && bars.Sum() == 100 && bars[^1] == 1 && size["height"].GetValue<double>() <= 176
+            && size["methods"].GetValue<int>() == 2 && size["reach"].GetValue<double>() <= 400,
+            "100 close differences and one far one are counted in a short histogram that keeps the method buttons in reach");
+        await ClickWorksheetAction(pane, "plot");
+        await WaitForWorksheetEvidence(pane, "paired-interval", "Plot paired differences");
+    }
+
     private static void CheckPairedPlotInputs(frmMain main)
     {
         var grid = (frmSpreadsheetGear)main.CreateGrid("Paired plot edge cases");

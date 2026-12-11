@@ -643,6 +643,7 @@ internal static partial class Program
             await CheckRecommendationForDifferences([3, 3, 3, 3, 3, 3], null, "variation");
             await CheckRecommendationForDifferences(Enumerable.Repeat(3.0, 101).ToArray(), null, "variation");
             await CheckRecommendationForDifferences([1, 2], null);
+            await CheckCrowdedPairedPlot(pane, SelectPairedDifferences);
             await CheckLargePairedShapes(main, pane, grid, workbook, trace, oracle);
             Check(before.SequenceEqual(WorksheetAnalysisDataTraffic(trace)) && !main.InOperation,
                 "updating the paired recommendation from new local data sends no AI request and runs no analysis");
