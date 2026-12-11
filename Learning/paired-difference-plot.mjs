@@ -67,7 +67,8 @@ export function pairedDifferencePlot(plot) {
     const binWidth = width / bins.length;
     bins.forEach((count, index) => {
       if (!count) return;
-      const height = count / highest * 70;
+      // Every count stays visible, so a single far difference shows beside a tall bar.
+      const height = Math.max(count / highest * 70, 3);
       add('rect', { x: bins.length === 1 ? position(min) - 4 : left + index * binWidth + 0.5,
         y: baseline - height, width: bins.length === 1 ? 8 : binWidth - 1, height, 'data-count': count });
     });

@@ -97,7 +97,8 @@ internal static partial class Program
     }
 
     // 99 close differences and one far one once stacked 99 points in a column over 1,000 px tall at 440 px wide,
-    // pushing the method buttons out of reach. They are now counted in the histogram used above 100 pairs.
+    // pushing the method buttons out of reach. They are now counted in the histogram used above 100 pairs,
+    // where the far difference's bar of 1 must stay visible beside the bar of 99.
     private static async Task CheckCrowdedPairedPlot(ScriptAIPane pane, Action<double[]> select)
     {
         select([.. Enumerable.Range(0, 99).Select(i => 10 + i / 10.0), 400]);
@@ -112,12 +113,13 @@ internal static partial class Program
                 const [, , width, height] = figure.querySelector('svg').getAttribute('viewBox').split(' ').map(Number);
                 const methods = [...document.querySelectorAll('button[data-choice=normal], button[data-choice=non-normal]')];
                 return { height: 440 * height / width, methods: methods.length,
+                    far: +([...figure.querySelectorAll('rect')].at(-1)?.getAttribute('height') ?? 0),
                     reach: Math.max(...methods.map(b => b.getBoundingClientRect().bottom)) - figure.getBoundingClientRect().top };
             })()
             """));
-        Check(plot.A("dots").Count == 0 && bars.Sum() == 100 && bars[^1] == 1 && size["height"].GetValue<double>() <= 176
-            && size["methods"].GetValue<int>() == 2 && size["reach"].GetValue<double>() <= 400,
-            "100 close differences and one far one are counted in a short histogram that keeps the method buttons in reach");
+        Check(plot.A("dots").Count == 0 && bars.Sum() == 100 && bars[^1] == 1 && size["far"].GetValue<double>() >= 3
+            && size["height"].GetValue<double>() <= 176 && size["methods"].GetValue<int>() == 2 && size["reach"].GetValue<double>() <= 400,
+            "100 close differences and one far one are counted in a short histogram that shows the far one and keeps the method buttons in reach");
         await ClickWorksheetAction(pane, "plot");
         await WaitForWorksheetEvidence(pane, "paired-interval", "Plot paired differences");
     }

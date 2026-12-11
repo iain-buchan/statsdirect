@@ -19930,7 +19930,7 @@ Please report this to https://github.com/markedjs/marked.`;
       const binWidth = width / bins.length;
       bins.forEach((count, index) => {
         if (!count) return;
-        const height = count / highest * 70;
+        const height = Math.max(count / highest * 70, 3);
         add("rect", {
           x: bins.length === 1 ? position(min) - 4 : left + index * binWidth + 0.5,
           y: baseline - height,
