@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.43]
+##[v5.3.43] 2026-12-11
 
 ### Added
 - In AI Assist, the card for choosing a paired test can plot the paired differences. It shows a histogram above 100 pairs, or when the points would stack more than 12 high.
