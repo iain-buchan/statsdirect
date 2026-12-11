@@ -307,6 +307,24 @@ internal sealed partial class ScriptAIPane
     {
         internal string Token { get; init; } = Guid.NewGuid().ToString("N");
         internal ReportPermission Permission { get; init; }
+        internal JsonObject Plot { get; init; }
+
+        // Local transcript details are separate from the role/text history sent with a later question.
+        internal JsonObject DecisionRecord()
+        {
+            string selection = Source.WorksheetName + " · " + Source.Selection.Replace("$", "", StringComparison.Ordinal);
+            string reason = Interval?.Advice(IntervalBranch);
+            if (Interval?.Pairs is { } pairs)
+            {
+                selection += pairs.Count == 1 ? " · 1 complete pair" : $" · {pairs.Count} complete pairs";
+                var suggestion = IntervalDecision.SuggestPairedBranch(pairs);
+                if (suggestion.Branch == IntervalBranch || suggestion.Branch == null)
+                    reason = suggestion.Reason + " " + reason;
+            }
+            else if (Interval?.Columns is { } groups)
+                selection += $" · Group sizes {groups.First.Count} and {groups.Second.Count}";
+            return new JsonObject { ["method"] = Proposal.MethodName, ["selection"] = selection, ["reason"] = reason };
+        }
 
         internal JsonObject Display()
         {
@@ -326,6 +344,8 @@ internal sealed partial class ScriptAIPane
                 var (branch, reason) = IntervalDecision.SuggestPairedBranch(pairs);
                 card["suggestedBranch"] = branch;
                 card["recommendation"] = reason;
+                card["canPlot"] = pairs.Count > 0;
+                if (Plot != null) card["plot"] = Plot.DeepClone();
             }
             if (Feedback != null) card["feedback"] = Feedback;
             if (Kind == "confirm")
@@ -556,7 +576,7 @@ internal sealed partial class ScriptAIPane
 
         if (!newCard && current == action.Source) return action;
         // A delayed click belongs to the selection and evidence the user saw.
-        var updated = action with { Source = current, Feedback = null, Token = Guid.NewGuid().ToString("N") };
+        var updated = action with { Source = current, Feedback = null, Plot = null, Token = Guid.NewGuid().ToString("N") };
         if (action.Interval == null) return updated;
 
         var interval = new IntervalDecision(action.Interval.Paired);
@@ -665,6 +685,11 @@ internal sealed partial class ScriptAIPane
                     var interval = new IntervalDecision(choice == "paired");
                     worksheetAction = WithCurrentWorksheetSelection(
                         new WorksheetAction(interval.Kind, action.Source, Interval: interval), newCard: true);
+                    break;
+                case ("paired-interval", "plot") when action.Interval?.Pairs?.Count > 0:
+                    grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
+                    worksheetAction = action with { Plot = action.Plot == null ? grid.SelectedPairedDifferencePlot() : null,
+                        Token = Guid.NewGuid().ToString("N") };
                     break;
                 case ("paired-interval" or "independent-interval", "check") when action.Interval.CanCheck:
                     try
@@ -805,7 +830,8 @@ internal sealed partial class ScriptAIPane
                     JsonObject[] opened = opening == null ? [] :
                     [
                         new() { ["role"] = "user", ["text"] = "Continue to analysis." },
-                        new() { ["role"] = "assistant", ["text"] = action.Proposal.OpenedNotice, ["worksheetReads"] = new JsonArray() }
+                        new() { ["role"] = "assistant", ["text"] = action.Proposal.OpenedNotice, ["worksheetReads"] = new JsonArray(),
+                            ["worksheetDecision"] = action.DecisionRecord() }
                     ];
                     foreach (var message in opened) opening.Messages.Add(message);
                     Render();

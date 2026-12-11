@@ -99,7 +99,7 @@ internal static partial class Program
             await ClickWorksheetAction(pane, "paired");
             var pairedChoices = await WaitForWorksheetAction(pane, "paired-interval");
             Check(pairedChoices.A("choices").Select(item => item.GetValue<string>()).ToHashSet()
-                    .SetEquals(["normal", "non-normal", "back"]),
+                    .SetEquals(["plot", "normal", "non-normal", "back"]),
                 "five matched measurements ask about the distribution of differences, and do not offer the large-sample branch");
             Check(pairedChoices.S("text").Contains("5 complete pairs", StringComparison.OrdinalIgnoreCase)
                 && !pairedChoices.S("text").Contains("How many complete pairs", StringComparison.OrdinalIgnoreCase)
@@ -110,8 +110,8 @@ internal static partial class Program
             Check(!(await WorksheetActionSnapshot(pane)).S("text").Contains("limited evidence", StringComparison.Ordinal)
                 && !(await WorksheetActionSnapshot(pane)).S("text").Contains("answers the question about the mean difference", StringComparison.Ordinal),
                 "the paired card's reason is the verdict alone, without the longer caveat");
-            Check((await WorksheetActionSnapshot(pane)).S("text").Contains("Also look at a plot of the differences.", StringComparison.Ordinal),
-                "the paired card tells the user to look at a plot of the differences as well");
+            Check((await WorksheetActionSnapshot(pane)).S("text").Contains("Plot paired differences", StringComparison.Ordinal),
+                "the paired card offers the local plot directly");
             var diagnostics = grid.CheckSelectedPairedDifferences();
             // R 4.6.2: shapiro.test(c(11,14,17,22,23) - c(10,11,15,20,19)).
             Check(diagnostics.Count == 5 && diagnostics.ShapiroWilkW is double w && diagnostics.ShapiroWilkP is double p
@@ -405,6 +405,7 @@ internal static partial class Program
 
             securityLevel = AISecurityLevel.DataSharingRestricted;
             await CheckWorksheetOpening(main, service, otherWorkbook, trace);
+            CheckPairedPlotInputs(main);
         }
         finally
         {
@@ -602,8 +603,14 @@ internal static partial class Program
                 && largeCard.S("text").Contains("Non-normal differences", StringComparison.Ordinal),
                 "the non-normal button has no small-sample qualifier at the 101-pair boundary");
             CheckPairedShapeOracle(grid.CheckSelectedPairedDifferences(), oracle["boundary101"], "101-pair boundary");
-            Check(largeCard.A("choices").Select(choice => choice.GetValue<string>()).SequenceEqual(["large", "non-normal", "back"]),
+            Check(largeCard.A("choices").Select(choice => choice.GetValue<string>()).SequenceEqual(["plot", "large", "non-normal", "back"]),
                 "above 100 pairs the card offers the large-sample and non-normal branches, and not the small or medium one");
+            await ClickWorksheetAction(pane, "plot");
+            await WaitForWorksheetEvidence(pane, "paired-interval", "Hide paired differences");
+            var histogram = await ReadPairedPlot(pane);
+            Check(histogram.A("bars").Sum(n => n.GetValue<int>()) == 101 && histogram.A("dots").Count == 0,
+                "the large-sample histogram counts all 101 complete pairs and omits the unmatched observation");
+            largeCard = await WorksheetActionSnapshot(pane);
             await PostWorksheetAction(pane, largeCard.S("token"), "normal");
             await WaitForWorksheetEvidence(pane, "paired-interval", "more than 100 complete pairs", "large-sample", "non-normal");
             await ClickWorksheetAction(pane, "non-normal");
@@ -636,6 +643,7 @@ internal static partial class Program
             await CheckRecommendationForDifferences([3, 3, 3, 3, 3, 3], null, "variation");
             await CheckRecommendationForDifferences(Enumerable.Repeat(3.0, 101).ToArray(), null, "variation");
             await CheckRecommendationForDifferences([1, 2], null);
+            await CheckCrowdedPairedPlot(pane, SelectPairedDifferences);
             await CheckLargePairedShapes(main, pane, grid, workbook, trace, oracle);
             Check(before.SequenceEqual(WorksheetAnalysisDataTraffic(trace)) && !main.InOperation,
                 "updating the paired recommendation from new local data sends no AI request and runs no analysis");
@@ -1098,6 +1106,7 @@ internal static partial class Program
                 && Math.Abs(w - 0.9393052) < 0.000005 && Math.Abs(p - 0.5746038) < 0.000005
                 && before.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
                 "checking whole columns A:B of the bundled PEFR example agrees with R and sends nothing to the AI");
+            await CheckExampleDecisionPlot(main, pane, example, exampleView, trace);
         }
         finally { CloseTestDocument(example); }
     }

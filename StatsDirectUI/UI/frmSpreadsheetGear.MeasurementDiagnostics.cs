@@ -3,6 +3,8 @@ using StatsDirect.Builtins;
 using StatsDirect.Templates;
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Nodes;
 
 namespace StatsDirect.UI;
 
@@ -37,8 +39,14 @@ internal partial class frmSpreadsheetGear
 {
     internal PairedDifferenceDiagnostics CheckSelectedPairedDifferences()
     {
+        var (differences, min, max) = ReadPairedDifferences();
+        return SummarizePaired(differences, min, max);
+    }
+
+    private (List<double> Values, double Min, double Max) ReadPairedDifferences()
+    {
         var differences = new List<double>();
-        double minimum = double.PositiveInfinity, maximum = double.NegativeInfinity;
+        double min = double.PositiveInfinity, max = double.NegativeInfinity;
         ReadSelectedMeasurementRows("Select two adjacent, visible columns of matched measurements in one worksheet range.", (before, after) =>
         {
             if (RunRecord.Missing(before) || RunRecord.Missing(after)) return;
@@ -46,10 +54,50 @@ internal partial class frmSpreadsheetGear
             if (RunRecord.Missing(difference))
                 throw new InvalidOperationException("A paired difference is too large to check. Rescale the measurements and try again.");
             differences.Add(difference);
-            minimum = Math.Min(minimum, difference);
-            maximum = Math.Max(maximum, difference);
+            min = Math.Min(min, difference);
+            max = Math.Max(max, difference);
         });
-        return SummarizePaired(differences, minimum, maximum);
+        return (differences, min, max);
+    }
+
+    // This payload goes only to the local decision card. For a large selection send bin counts,
+    // so the size of the chart and its WebView message is bounded.
+    internal JsonObject SelectedPairedDifferencePlot()
+    {
+        var (values, min, max) = ReadPairedDifferences();
+        if (values.Count == 0) throw new InvalidOperationException("Select at least one complete pair to plot.");
+        var selection = workbookView.RangeSelection;
+        string Title(int column)
+        {
+            var selected = new CellColumnSelection(this) { ColumnIndex = column, RowIndex = selection.Row, RowCount = 1 };
+            string title = selected.ColumnTitle;
+            return title == ((IGetCells)this).GetColumnTitle(column) ? Utilities.Formatting.ToExcelColumnName(column) : title;
+        }
+        string first = Title(selection.Column), second = Title(selection.Column + 1);
+        if (string.Equals(first, second, StringComparison.OrdinalIgnoreCase))
+        {
+            first += " (" + Utilities.Formatting.ToExcelColumnName(selection.Column) + ")";
+            second += " (" + Utilities.Formatting.ToExcelColumnName(selection.Column + 1) + ")";
+        }
+        var plot = new JsonObject {
+            ["first"] = first, ["second"] = second,
+            ["count"] = values.Count, ["min"] = min, ["max"] = max
+        };
+        if (values.Count <= MeasurementDistributionDiagnostics.LargeSampleThreshold)
+            plot["values"] = new JsonArray(values.Select(v => (JsonNode)JsonValue.Create(v)).ToArray());
+        else
+        {
+            var bins = new int[min == max ? 1 : 16];
+            double span = max - min;
+            foreach (double value in values)
+            {
+                double fraction = min == max ? 0 : double.IsInfinity(span)
+                    ? (value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5) : (value - min) / span;
+                bins[Math.Clamp((int)(fraction * bins.Length), 0, bins.Length - 1)]++;
+            }
+            plot["bins"] = new JsonArray(bins.Select(n => (JsonNode)JsonValue.Create(n)).ToArray());
+        }
+        return plot;
     }
 
     internal IndependentSampleDiagnostics CheckSelectedIndependentSamples()

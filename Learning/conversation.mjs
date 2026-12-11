@@ -1,4 +1,5 @@
 import {richText} from './Shared/Learning/rich-text.mjs';
+import {pairedDifferencePlot} from './paired-difference-plot.mjs';
 // The Script AI conversation page.  The program posts the whole conversation after every change: the messages so far and the reply
 // being streamed.  Each message is rendered from its Markdown once; only the streamed reply is rendered again as it grows, and the
 // view follows each new question and its reply, staying put if the reader scrolls back or selects text. Everything in a
@@ -153,6 +154,7 @@ import {richText} from './Shared/Learning/rich-text.mjs';
     const key = available ? JSON.stringify(action) : '';
     if (key === worksheetActionKey) return;
     const transferFocus = worksheetActionElement?.contains(document.activeElement);
+    const focusedChoice = transferFocus ? document.activeElement.dataset.choice : null;
     worksheetActionElement?.remove();
     worksheetActionElement = null;
     worksheetActionKey = key;
@@ -181,6 +183,7 @@ import {richText} from './Shared/Learning/rich-text.mjs';
       option.dataset.choice = choice;
       option.addEventListener('click', () => post({ action: 'worksheetAnalysis', token: action.token, choice, context: requestContext }));
       actions.append(option);
+      return option;
     }
     function paragraph(text) {
       const p = document.createElement('p');
@@ -232,7 +235,13 @@ import {richText} from './Shared/Learning/rich-text.mjs';
           paragraph('Select one:');
         }
         // The user is told to look at plots as well. Without counts there is no result to add to.
-        paragraph(action.plotAdvice || 'Look at plots of the data before you choose.');
+        if (paired && action.canPlot) {
+          const toggle = button(action.plot ? 'Hide paired differences' : 'Plot paired differences', 'plot');
+          toggle.setAttribute('aria-expanded', String(!!action.plot));
+          if (action.plot) section.append(pairedDifferencePlot(action.plot));
+        } else if (!paired || !diagnostics.length) {
+          paragraph(action.plotAdvice || 'Look at plots of the data before you choose.');
+        }
         showFeedback();
         if (action.canCheck) button(paired ? 'Check selected pairs' : 'Check two sample columns', 'check');
         // The Help's three choices, in its words; only those that fit the counts shown are offered. Without counts all are.
@@ -296,7 +305,10 @@ import {richText} from './Shared/Learning/rich-text.mjs';
     section.append(actions);
     container.append(section);
     worksheetActionElement = section;
-    if (transferFocus) actions.querySelector('button')?.focus({ preventScroll: true });
+    if (transferFocus) {
+      const target = [...actions.querySelectorAll('button')].find(option => option.dataset.choice === focusedChoice);
+      (target ?? actions.querySelector('button'))?.focus({ preventScroll: true });
+    }
   }
 
   // A streamed paragraph can be replaced when its Markdown changes. Bookmark the
@@ -385,6 +397,22 @@ import {richText} from './Shared/Learning/rich-text.mjs';
           disclosure.before(notice);
         }
         appendWorksheetReads(element, messages[j].worksheetReads);
+        const choice = messages[j].worksheetDecision;
+        if (choice) {
+          const record = document.createElement('div');
+          record.className = 'worksheet-decision';
+          const method = document.createElement('strong');
+          method.textContent = choice.method;
+          const selection = document.createElement('div');
+          selection.textContent = 'Selection at Continue · ' + choice.selection;
+          record.append(method, selection);
+          if (choice.reason) {
+            const reason = document.createElement('p');
+            reason.textContent = choice.reason;
+            record.append(reason);
+          }
+          element.append(record);
+        }
       }
       rendered.push({ role, text, element, incomplete: role === 'assistant' && messages[j].incomplete === true });
     }

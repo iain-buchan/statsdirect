@@ -2,6 +2,18 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.43]
+
+### Added
+- In AI Assist, the card for choosing a paired test can plot the paired differences. It shows a histogram above 100 pairs, or when the points would stack more than 12 high.
+- After Continue to analysis, the conversation keeps the method you chose, the selection it used and the reason for the choice.
+
+### Changed
+- Setup includes Microsoft's newest WebView2 Runtime installer (1.3.327.23).
+- Setting up ChatGPT now installs OpenAI's Codex app-server 0.177.1, in place of 0.175.0. StatsDirect sets it up again the first time you use ChatGPT after this update; the download is about 163 MB.
+- StatsDirect is built with the newest release of emf-converter (5.0.15).
+- The Help page for Worksheet Learn and AI Assist describes the plot and the record kept after Continue to analysis.
+
 ##[v5.3.42] 2026-12-09
 
 ### Fixed

@@ -5419,19 +5419,19 @@ Please report this to https://github.com/markedjs/marked.`;
           error += " at position " + (start + 1) + ": ";
         }
         var underlined = input.slice(start, end).replace(/[^]/g, "$&\u0332");
-        var left;
+        var left2;
         if (start > 15) {
-          left = "\u2026" + input.slice(start - 15, start);
+          left2 = "\u2026" + input.slice(start - 15, start);
         } else {
-          left = input.slice(0, start);
+          left2 = input.slice(0, start);
         }
-        var right;
+        var right2;
         if (end + 15 < input.length) {
-          right = input.slice(end, end + 15) + "\u2026";
+          right2 = input.slice(end, end + 15) + "\u2026";
         } else {
-          right = input.slice(end);
+          right2 = input.slice(end);
         }
-        error += left + underlined + right;
+        error += left2 + underlined + right2;
       }
       super(error);
       this.name = "ParseError";
@@ -11429,11 +11429,11 @@ Please report this to https://github.com/markedjs/marked.`;
         accentBody.classes.push("accent-full");
         clearance = body.height;
       }
-      var left = skew;
+      var left2 = skew;
       if (!accentFull) {
-        left -= width / 2;
+        left2 -= width / 2;
       }
-      accentBody.style.left = makeEm(left);
+      accentBody.style.left = makeEm(left2);
       if (group.label === "\\textcircled") {
         accentBody.style.top = ".2em";
       }
@@ -13013,14 +13013,14 @@ Please report this to https://github.com/markedjs/marked.`;
       var body = parser.parseExpression(false);
       --parser.leftrightDepth;
       parser.expect("\\right", false);
-      var right = assertNodeType(parser.parseFunction(), "leftright-right");
+      var right2 = assertNodeType(parser.parseFunction(), "leftright-right");
       return {
         type: "leftright",
         mode: parser.mode,
         body,
         left: delim.text,
-        right: right.delim,
-        rightColor: right.color
+        right: right2.delim,
+        rightColor: right2.color
       };
     },
     htmlBuilder: (group, options) => {
@@ -17607,10 +17607,10 @@ Please report this to https://github.com/markedjs/marked.`;
   defineMacro("\\Bra", "\\left\\langle#1\\right|");
   defineMacro("\\Ket", "\\left|#1\\right\\rangle");
   var braketHelper = (one) => (context) => {
-    var left = context.consumeArg().tokens;
+    var left2 = context.consumeArg().tokens;
     var middle = context.consumeArg().tokens;
     var middleDouble = context.consumeArg().tokens;
-    var right = context.consumeArg().tokens;
+    var right2 = context.consumeArg().tokens;
     var oldMiddle = context.macros.get("|");
     var oldMiddleDouble = context.macros.get("\\|");
     context.macros.beginGroup();
@@ -17640,9 +17640,9 @@ Please report this to https://github.com/markedjs/marked.`;
     }
     var arg = context.consumeArg().tokens;
     var expanded = context.expandTokens([
-      ...right,
+      ...right2,
       ...arg,
-      ...left
+      ...left2
       // reversed
     ]);
     context.macros.endGroup();
@@ -19867,6 +19867,101 @@ Please report this to https://github.com/markedjs/marked.`;
     return purify_default.sanitize(T.parse(String(text3)), { USE_PROFILES: { html: true, mathMl: true, svg: true }, FORBID_TAGS: ["img", "video", "audio", "iframe", "style", "form", "input", "textarea", "select"], FORBID_ATTR: ["id", "name"], ALLOW_DATA_ATTR: true });
   }
 
+  // paired-difference-plot.mjs
+  var tallestStack = 12;
+  var left = 18;
+  var right = 282;
+  function pairedDifferenceLayout(plot) {
+    const { min, max } = plot;
+    const span = max - min;
+    const fraction = (value) => Number.isFinite(span) ? (value - min) / span : (value / 2 - min / 2) / (max / 2 - min / 2);
+    const position = (value) => min === max ? (left + right) / 2 : left + fraction(value) * (right - left);
+    const x2 = min < 0 && max > 0 ? position(0) : null;
+    const zero = x2 == null ? null : { x: x2, top: x2 - left <= 46 || right - x2 <= 46 };
+    if (!plot.values) return { position, zero, bins: plot.bins };
+    const sorted = [...plot.values].sort((a, b) => a - b);
+    const lastX = [];
+    const dots = sorted.map((value) => {
+      const x3 = position(value);
+      let lane = lastX.findIndex((previous) => x3 - previous >= 7);
+      if (lane < 0) lane = lastX.length;
+      lastX[lane] = x3;
+      return { x: x3, lane, value };
+    });
+    if (lastX.length <= tallestStack) return { position, zero, sorted, dots, lanes: lastX.length };
+    const bins = new Array(min === max ? 1 : 16).fill(0);
+    for (const value of sorted) bins[min === max ? 0 : Math.min(Math.floor(fraction(value) * bins.length), bins.length - 1)]++;
+    return { position, zero, bins };
+  }
+  function pairedDifferencePlot(plot) {
+    const figure = document.createElement("figure");
+    figure.className = "paired-difference-plot";
+    const caption = document.createElement("figcaption");
+    caption.textContent = `${plot.first} \u2212 ${plot.second} \xB7 ${plot.count} complete ${plot.count === 1 ? "pair" : "pairs"}`;
+    figure.append(caption);
+    const svg2 = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg2.setAttribute("role", "img");
+    const add = (tag, attributes, text3) => {
+      const el = document.createElementNS(svg2.namespaceURI, tag);
+      for (const [key, value] of Object.entries(attributes)) el.setAttribute(key, String(value));
+      if (text3 != null) el.textContent = text3;
+      svg2.append(el);
+      return el;
+    };
+    const { min, max } = plot;
+    const width = right - left;
+    const layout = pairedDifferenceLayout(plot);
+    const { position } = layout;
+    function compact(value) {
+      const magnitude = Math.abs(value);
+      const scientific = magnitude >= 1e7 || magnitude > 0 && magnitude < 1e-4;
+      return value.toLocaleString(void 0, { maximumSignificantDigits: 6, notation: scientific ? "scientific" : "standard" });
+    }
+    const format = min !== max && compact(min) === compact(max) ? String : compact;
+    let baseline;
+    let description;
+    if (layout.dots) {
+      baseline = Math.max(32, 12 + 7 * layout.lanes);
+      for (const { x: x2, lane, value } of layout.dots)
+        add("circle", { cx: x2, cy: baseline - 4 - 7 * lane, r: 2.9, "data-value": value });
+      description = "Paired differences, in ascending order: " + layout.sorted.map(format).join(", ") + ".";
+    } else {
+      const { bins } = layout;
+      baseline = 86;
+      const highest = Math.max(...bins);
+      const binWidth = width / bins.length;
+      bins.forEach((count, index) => {
+        if (!count) return;
+        const height = Math.max(count / highest * 70, 3);
+        add("rect", {
+          x: bins.length === 1 ? position(min) - 4 : left + index * binWidth + 0.5,
+          y: baseline - height,
+          width: bins.length === 1 ? 8 : binWidth - 1,
+          height,
+          "data-count": count
+        });
+      });
+      description = `Histogram from ${format(min)} to ${format(max)}. Counts from left to right: ${bins.join(", ")}.`;
+      const clear = layout.zero?.top && layout.zero.x > (left + right) / 2;
+      add("text", clear ? { x: left, y: 10 } : { x: right, y: 10, "text-anchor": "end" }, `Highest count ${highest}`);
+    }
+    svg2.setAttribute("viewBox", `0 0 300 ${baseline + 22}`);
+    svg2.setAttribute("aria-label", caption.textContent + ". " + description);
+    add("line", { x1: left, x2: right, y1: baseline, y2: baseline });
+    if (layout.zero) {
+      const { x: x2, top } = layout.zero;
+      add("line", { x1: x2, x2, y1: 12, y2: baseline, "stroke-dasharray": "2 3", opacity: 0.5 });
+      add("text", { x: x2, y: top ? 10 : baseline + 15, "text-anchor": "middle" }, "0");
+    }
+    if (min === max) add("text", { x: position(min), y: baseline + 15, "text-anchor": "middle" }, format(min));
+    else {
+      add("text", { x: left, y: baseline + 15 }, format(min));
+      add("text", { x: right, y: baseline + 15, "text-anchor": "end" }, format(max));
+    }
+    figure.append(svg2);
+    return figure;
+  }
+
   // conversation.mjs
   (() => {
     const container = document.getElementById("conversation");
@@ -20029,6 +20124,7 @@ Please report this to https://github.com/markedjs/marked.`;
       const key = available ? JSON.stringify(action) : "";
       if (key === worksheetActionKey) return;
       const transferFocus = worksheetActionElement?.contains(document.activeElement);
+      const focusedChoice = transferFocus ? document.activeElement.dataset.choice : null;
       worksheetActionElement?.remove();
       worksheetActionElement = null;
       worksheetActionKey = key;
@@ -20051,6 +20147,7 @@ Please report this to https://github.com/markedjs/marked.`;
         option.dataset.choice = choice;
         option.addEventListener("click", () => post({ action: "worksheetAnalysis", token: action.token, choice, context: requestContext }));
         actions.append(option);
+        return option;
       }
       function paragraph(text3) {
         const p = document.createElement("p");
@@ -20098,7 +20195,13 @@ Please report this to https://github.com/markedjs/marked.`;
             if (action.normality) paragraph(action.normality);
             paragraph("Select one:");
           }
-          paragraph(action.plotAdvice || "Look at plots of the data before you choose.");
+          if (paired && action.canPlot) {
+            const toggle = button(action.plot ? "Hide paired differences" : "Plot paired differences", "plot");
+            toggle.setAttribute("aria-expanded", String(!!action.plot));
+            if (action.plot) section.append(pairedDifferencePlot(action.plot));
+          } else if (!paired || !diagnostics.length) {
+            paragraph(action.plotAdvice || "Look at plots of the data before you choose.");
+          }
           showFeedback();
           if (action.canCheck) button(paired ? "Check selected pairs" : "Check two sample columns", "check");
           if (largeSample !== false) button("Large sample (n > 100)", "large");
@@ -20159,7 +20262,10 @@ Please report this to https://github.com/markedjs/marked.`;
       section.append(actions);
       container.append(section);
       worksheetActionElement = section;
-      if (transferFocus) actions.querySelector("button")?.focus({ preventScroll: true });
+      if (transferFocus) {
+        const target = [...actions.querySelectorAll("button")].find((option) => option.dataset.choice === focusedChoice);
+        (target ?? actions.querySelector("button"))?.focus({ preventScroll: true });
+      }
     }
     function saveSelection() {
       const selection = getSelection();
@@ -20255,6 +20361,22 @@ Please report this to https://github.com/markedjs/marked.`;
             disclosure.before(notice);
           }
           appendWorksheetReads(element, messages[j2].worksheetReads);
+          const choice = messages[j2].worksheetDecision;
+          if (choice) {
+            const record = document.createElement("div");
+            record.className = "worksheet-decision";
+            const method = document.createElement("strong");
+            method.textContent = choice.method;
+            const selection2 = document.createElement("div");
+            selection2.textContent = "Selection at Continue \xB7 " + choice.selection;
+            record.append(method, selection2);
+            if (choice.reason) {
+              const reason = document.createElement("p");
+              reason.textContent = choice.reason;
+              record.append(reason);
+            }
+            element.append(record);
+          }
         }
         rendered.push({ role, text: text3, element, incomplete: role === "assistant" && messages[j2].incomplete === true });
       }
