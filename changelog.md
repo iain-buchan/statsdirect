@@ -10,6 +10,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
 ### Changed
 - Setup includes Microsoft's newest WebView2 Runtime installer (1.3.327.23).
+- Setting up ChatGPT now installs OpenAI's Codex app-server 0.177.1, in place of 0.175.0. StatsDirect sets it up again the first time you use ChatGPT after this update; the download is about 163 MB.
 - StatsDirect is built with the newest release of emf-converter (5.0.15).
 - The Help page for Worksheet Learn and AI Assist describes the plot and the record kept after Continue to analysis.
 

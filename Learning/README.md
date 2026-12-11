@@ -181,8 +181,8 @@ are deleted. These checks never replace the checkout's application assets.
 
 Normal builds and installers do not bundle the 462 MB runtime and do not require
 a preparatory download. On the first explicit **Use my ChatGPT** action, a setup
-dialog automatically downloads the reviewed official OpenAI app-server 0.175.0
-Windows x64 archive (160,663,882 bytes), shows download and verification progress,
+dialog automatically downloads the reviewed official OpenAI app-server 0.177.1
+Windows x64 archive (162,936,333 bytes), shows download and verification progress,
 and installs without administrator rights. Success closes setup before continuing
 the existing account/sign-in flow. Cancel preserves the question and offers Retry;
 closing the dialog waits for cleanup. Network/verification failures offer Retry or
