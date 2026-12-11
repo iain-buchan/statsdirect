@@ -49,6 +49,13 @@ body { font: 10pt Arial, "Segoe UI", sans-serif; line-height: 1.45; }
 .worksheet-analysis .worksheet-analysis-effect { color: #4a5a62; margin: 0 0 8px; }
 .worksheet-analysis .worksheet-analysis-feedback { color: #823d12; font-weight: 600; }
 .worksheet-analysis .worksheet-analysis-pairing { font-weight: 600; }
+.paired-difference-plot { margin: 6px 0 8px; color: #175e79; }
+.paired-difference-plot figcaption { font-weight: 600; overflow-wrap: anywhere; }
+.paired-difference-plot svg { display: block; width: 100%; max-width: 440px; fill: currentColor; }
+.paired-difference-plot svg text { font: 11px system-ui, sans-serif; fill: CanvasText; }
+.paired-difference-plot line { stroke: currentColor; }
+.worksheet-decision { margin: .5em 0; border-inline-start: 3px solid #728f9c; padding-inline-start: .65em; overflow-wrap: anywhere; }
+.worksheet-decision p { margin: .25em 0 0; }
 .worksheet-analysis-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .worksheet-analysis-actions.worksheet-analysis-explained { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .worksheet-analysis-explained button { justify-self: start; text-align: left; white-space: normal; }

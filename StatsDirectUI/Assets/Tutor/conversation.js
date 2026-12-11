@@ -19867,6 +19867,87 @@ Please report this to https://github.com/markedjs/marked.`;
     return purify_default.sanitize(T.parse(String(text3)), { USE_PROFILES: { html: true, mathMl: true, svg: true }, FORBID_TAGS: ["img", "video", "audio", "iframe", "style", "form", "input", "textarea", "select"], FORBID_ATTR: ["id", "name"], ALLOW_DATA_ATTR: true });
   }
 
+  // paired-difference-plot.mjs
+  function pairedDifferencePlot(plot) {
+    const figure = document.createElement("figure");
+    figure.className = "paired-difference-plot";
+    const caption = document.createElement("figcaption");
+    caption.textContent = `${plot.first} \u2212 ${plot.second} \xB7 ${plot.count} complete ${plot.count === 1 ? "pair" : "pairs"}`;
+    figure.append(caption);
+    const svg2 = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg2.setAttribute("role", "img");
+    const add = (tag, attributes, text3) => {
+      const el = document.createElementNS(svg2.namespaceURI, tag);
+      for (const [key, value] of Object.entries(attributes)) el.setAttribute(key, String(value));
+      if (text3 != null) el.textContent = text3;
+      svg2.append(el);
+      return el;
+    };
+    const { min, max } = plot;
+    const left = 18, right = 282, width = right - left;
+    const position = (value) => {
+      if (min === max) return (left + right) / 2;
+      const span = max - min;
+      const fraction = Number.isFinite(span) ? (value - min) / span : (value / 2 - min / 2) / (max / 2 - min / 2);
+      return left + fraction * width;
+    };
+    function compact(value) {
+      const magnitude = Math.abs(value);
+      const scientific = magnitude >= 1e7 || magnitude > 0 && magnitude < 1e-4;
+      return value.toLocaleString(void 0, { maximumSignificantDigits: 6, notation: scientific ? "scientific" : "standard" });
+    }
+    const format = min !== max && compact(min) === compact(max) ? String : compact;
+    let baseline;
+    let description;
+    if (plot.values) {
+      const sorted = [...plot.values].sort((a, b) => a - b);
+      const lastX = [];
+      const dots = sorted.map((value) => {
+        const x2 = position(value);
+        let lane = lastX.findIndex((previous) => x2 - previous >= 7);
+        if (lane < 0) lane = lastX.length;
+        lastX[lane] = x2;
+        return { x: x2, lane, value };
+      });
+      baseline = Math.max(32, 12 + 7 * lastX.length);
+      for (const { x: x2, lane, value } of dots)
+        add("circle", { cx: x2, cy: baseline - 4 - 7 * lane, r: 2.9, "data-value": value });
+      description = "Paired differences, in ascending order: " + sorted.map(format).join(", ") + ".";
+    } else {
+      baseline = 86;
+      const highest = Math.max(...plot.bins);
+      const binWidth = width / plot.bins.length;
+      plot.bins.forEach((count, index) => {
+        if (!count) return;
+        const height = count / highest * 70;
+        add("rect", {
+          x: plot.bins.length === 1 ? position(min) - 4 : left + index * binWidth + 0.5,
+          y: baseline - height,
+          width: plot.bins.length === 1 ? 8 : binWidth - 1,
+          height,
+          "data-count": count
+        });
+      });
+      description = `Histogram from ${format(min)} to ${format(max)}. Counts from left to right: ${plot.bins.join(", ")}.`;
+      add("text", { x: right, y: 10, "text-anchor": "end" }, `Highest count ${highest}`);
+    }
+    svg2.setAttribute("viewBox", `0 0 300 ${baseline + 22}`);
+    svg2.setAttribute("aria-label", caption.textContent + ". " + description);
+    add("line", { x1: left, x2: right, y1: baseline, y2: baseline });
+    if (min < 0 && max > 0) {
+      const zero = position(0);
+      add("line", { x1: zero, x2: zero, y1: 12, y2: baseline, "stroke-dasharray": "2 3", opacity: 0.5 });
+      if (zero - left > 46 && right - zero > 46) add("text", { x: zero, y: baseline + 15, "text-anchor": "middle" }, "0");
+    }
+    if (min === max) add("text", { x: position(min), y: baseline + 15, "text-anchor": "middle" }, format(min));
+    else {
+      add("text", { x: left, y: baseline + 15 }, format(min));
+      add("text", { x: right, y: baseline + 15, "text-anchor": "end" }, format(max));
+    }
+    figure.append(svg2);
+    return figure;
+  }
+
   // conversation.mjs
   (() => {
     const container = document.getElementById("conversation");
@@ -20029,6 +20110,7 @@ Please report this to https://github.com/markedjs/marked.`;
       const key = available ? JSON.stringify(action) : "";
       if (key === worksheetActionKey) return;
       const transferFocus = worksheetActionElement?.contains(document.activeElement);
+      const focusedChoice = transferFocus ? document.activeElement.dataset.choice : null;
       worksheetActionElement?.remove();
       worksheetActionElement = null;
       worksheetActionKey = key;
@@ -20051,6 +20133,7 @@ Please report this to https://github.com/markedjs/marked.`;
         option.dataset.choice = choice;
         option.addEventListener("click", () => post({ action: "worksheetAnalysis", token: action.token, choice, context: requestContext }));
         actions.append(option);
+        return option;
       }
       function paragraph(text3) {
         const p = document.createElement("p");
@@ -20098,7 +20181,13 @@ Please report this to https://github.com/markedjs/marked.`;
             if (action.normality) paragraph(action.normality);
             paragraph("Select one:");
           }
-          paragraph(action.plotAdvice || "Look at plots of the data before you choose.");
+          if (paired && action.canPlot) {
+            const toggle = button(action.plot ? "Hide paired differences" : "Plot paired differences", "plot");
+            toggle.setAttribute("aria-expanded", String(!!action.plot));
+            if (action.plot) section.append(pairedDifferencePlot(action.plot));
+          } else if (!paired || !diagnostics.length) {
+            paragraph(action.plotAdvice || "Look at plots of the data before you choose.");
+          }
           showFeedback();
           if (action.canCheck) button(paired ? "Check selected pairs" : "Check two sample columns", "check");
           if (largeSample !== false) button("Large sample (n > 100)", "large");
@@ -20159,7 +20248,10 @@ Please report this to https://github.com/markedjs/marked.`;
       section.append(actions);
       container.append(section);
       worksheetActionElement = section;
-      if (transferFocus) actions.querySelector("button")?.focus({ preventScroll: true });
+      if (transferFocus) {
+        const target = [...actions.querySelectorAll("button")].find((option) => option.dataset.choice === focusedChoice);
+        (target ?? actions.querySelector("button"))?.focus({ preventScroll: true });
+      }
     }
     function saveSelection() {
       const selection = getSelection();
@@ -20255,6 +20347,22 @@ Please report this to https://github.com/markedjs/marked.`;
             disclosure.before(notice);
           }
           appendWorksheetReads(element, messages[j2].worksheetReads);
+          const choice = messages[j2].worksheetDecision;
+          if (choice) {
+            const record = document.createElement("div");
+            record.className = "worksheet-decision";
+            const method = document.createElement("strong");
+            method.textContent = choice.method;
+            const selection2 = document.createElement("div");
+            selection2.textContent = "Selection at Continue \xB7 " + choice.selection;
+            record.append(method, selection2);
+            if (choice.reason) {
+              const reason = document.createElement("p");
+              reason.textContent = choice.reason;
+              record.append(reason);
+            }
+            element.append(record);
+          }
         }
         rendered.push({ role, text: text3, element, incomplete: role === "assistant" && messages[j2].incomplete === true });
       }
