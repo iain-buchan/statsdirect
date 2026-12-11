@@ -19876,20 +19876,22 @@ Please report this to https://github.com/markedjs/marked.`;
     const span = max - min;
     const fraction = (value) => Number.isFinite(span) ? (value - min) / span : (value / 2 - min / 2) / (max / 2 - min / 2);
     const position = (value) => min === max ? (left + right) / 2 : left + fraction(value) * (right - left);
-    if (!plot.values) return { position, bins: plot.bins };
+    const x2 = min < 0 && max > 0 ? position(0) : null;
+    const zero = x2 == null ? null : { x: x2, top: x2 - left <= 46 || right - x2 <= 46 };
+    if (!plot.values) return { position, zero, bins: plot.bins };
     const sorted = [...plot.values].sort((a, b) => a - b);
     const lastX = [];
     const dots = sorted.map((value) => {
-      const x2 = position(value);
-      let lane = lastX.findIndex((previous) => x2 - previous >= 7);
+      const x3 = position(value);
+      let lane = lastX.findIndex((previous) => x3 - previous >= 7);
       if (lane < 0) lane = lastX.length;
-      lastX[lane] = x2;
-      return { x: x2, lane, value };
+      lastX[lane] = x3;
+      return { x: x3, lane, value };
     });
-    if (lastX.length <= tallestStack) return { position, sorted, dots, lanes: lastX.length };
+    if (lastX.length <= tallestStack) return { position, zero, sorted, dots, lanes: lastX.length };
     const bins = new Array(min === max ? 1 : 16).fill(0);
     for (const value of sorted) bins[min === max ? 0 : Math.min(Math.floor(fraction(value) * bins.length), bins.length - 1)]++;
-    return { position, bins };
+    return { position, zero, bins };
   }
   function pairedDifferencePlot(plot) {
     const figure = document.createElement("figure");
@@ -19940,15 +19942,16 @@ Please report this to https://github.com/markedjs/marked.`;
         });
       });
       description = `Histogram from ${format(min)} to ${format(max)}. Counts from left to right: ${bins.join(", ")}.`;
-      add("text", { x: right, y: 10, "text-anchor": "end" }, `Highest count ${highest}`);
+      const clear = layout.zero?.top && layout.zero.x > (left + right) / 2;
+      add("text", clear ? { x: left, y: 10 } : { x: right, y: 10, "text-anchor": "end" }, `Highest count ${highest}`);
     }
     svg2.setAttribute("viewBox", `0 0 300 ${baseline + 22}`);
     svg2.setAttribute("aria-label", caption.textContent + ". " + description);
     add("line", { x1: left, x2: right, y1: baseline, y2: baseline });
-    if (min < 0 && max > 0) {
-      const zero = position(0);
-      add("line", { x1: zero, x2: zero, y1: 12, y2: baseline, "stroke-dasharray": "2 3", opacity: 0.5 });
-      if (zero - left > 46 && right - zero > 46) add("text", { x: zero, y: baseline + 15, "text-anchor": "middle" }, "0");
+    if (layout.zero) {
+      const { x: x2, top } = layout.zero;
+      add("line", { x1: x2, x2, y1: 12, y2: baseline, "stroke-dasharray": "2 3", opacity: 0.5 });
+      add("text", { x: x2, y: top ? 10 : baseline + 15, "text-anchor": "middle" }, "0");
     }
     if (min === max) add("text", { x: position(min), y: baseline + 15, "text-anchor": "middle" }, format(min));
     else {

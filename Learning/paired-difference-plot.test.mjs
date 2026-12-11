@@ -43,3 +43,11 @@ test('bins sent for more than 100 pairs are drawn as sent', () => {
   const bins = [1, 0, 99, 1];
   assert.equal(pairedDifferenceLayout({ bins, min: 0, max: 4 }).bins, bins);
 });
+
+test('zero is labelled at the top of its line beside an end of the axis, and on the axis elsewhere', () => {
+  assert.equal(layout([12, 41, 108, 76, 76]).zero, null);
+  assert.equal(layout([12, 41, 108, 76, 76, -2, 63, 72, 59]).zero.top, true);
+  assert.equal(layout([-5, -1, 0, 1, 5]).zero.top, false);
+  assert.equal(layout([-108, -76, 2]).zero.top, true);
+  assert.equal(pairedDifferenceLayout({ bins: [1, 99], min: -1, max: 100 }).zero.top, true);
+});

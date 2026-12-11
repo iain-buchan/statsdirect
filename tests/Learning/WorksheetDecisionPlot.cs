@@ -12,11 +12,14 @@ internal static partial class Program
             (() => {
                 const figure = document.querySelector('.paired-difference-plot');
                 if (!figure) return null;
+                const line = figure.querySelector('line[stroke-dasharray]');
+                const zero = line && [...figure.querySelectorAll('text')].find(t => t.textContent === '0' && t.getAttribute('x') === line.getAttribute('x1'));
                 return {
                     caption: figure.querySelector('figcaption').textContent,
                     label: figure.querySelector('svg').getAttribute('aria-label'),
                     dots: Array.from(figure.querySelectorAll('circle'), c => [+c.dataset.value, +c.getAttribute('cx'), +c.getAttribute('cy')]),
-                    bars: Array.from(figure.querySelectorAll('rect'), r => +r.dataset.count)
+                    bars: Array.from(figure.querySelectorAll('rect'), r => +r.dataset.count),
+                    zero: zero ? [+zero.getAttribute('y'), +line.getAttribute('y1')] : null
                 };
             })()
             """));
@@ -44,6 +47,8 @@ internal static partial class Program
         var nine = await Plot(9);
         Check(nine.A("dots").Select(p => p[0].GetValue<double>()).SequenceEqual([-2, 12, 41, 59, 63, 72, 76, 76, 108]),
             "the nine plotted PEFR differences match the public workbook and include its negative difference");
+        Check(nine["zero"] is JsonArray zero && zero[0].GetValue<double>() < zero[1].GetValue<double>(),
+            "the nine-pair plot labels zero at the top of its dashed line, clear of the −2 at the end of the axis");
         var old = await WorksheetActionSnapshot(pane);
         Select("A2:B6");
         await PostWorksheetAction(pane, old.S("token"), "plot");
