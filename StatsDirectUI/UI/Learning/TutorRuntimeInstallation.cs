@@ -191,7 +191,8 @@ internal sealed class TutorRuntimeInstallation
         if (seen.Count != Files.Count - 2) throw new IOException("The ChatGPT package is incomplete.");
     }
     // StatsDirect uses one version of the component. Each update used to leave the version before it behind, about 440 MB
-    // a time. Folders that StatsDirect installed here under another version are removed once this version is in place.
+    // a time. Folders that StatsDirect installed here under another version are removed once this version is in place:
+    // those named version-hash whose marker names the same package.
     private static readonly Regex ComponentFolder = new(@"^\d+\.\d+\.\d+-[0-9a-f]{12}$", RegexOptions.CultureInvariant);
     private int tidying;
     /// <summary>Removes earlier components in the background, once for this object. It never waits and never fails.</summary>
@@ -209,7 +210,7 @@ internal sealed class TutorRuntimeInstallation
                 if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
                 if (!name.StartsWith(".install-", StringComparison.Ordinal) && !name.StartsWith(".remove-", StringComparison.Ordinal))
                 {
-                    if (!ComponentFolder.IsMatch(name) || name == Path.GetFileName(DirectoryPath) || !File.Exists(Path.Combine(path, "STATSDIRECT-RUNTIME.sha256")) || InUse(path)) continue;
+                    if (!ComponentFolder.IsMatch(name) || name == Path.GetFileName(DirectoryPath) || !MarkedAs(path, name) || InUse(path)) continue;
                     // Renamed first, so that a removal that is cut short never leaves half a component under its own name.
                     path = Path.Combine(root, ".remove-" + Guid.NewGuid().ToString("N"));
                     try { Directory.Move(found, path); }
@@ -221,6 +222,19 @@ internal sealed class TutorRuntimeInstallation
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+    // StatsDirect's marker holds the package's hash, and the folder's name ends with the start of that hash.
+    private static bool MarkedAs(string folder, string name)
+    {
+        try
+        {
+            var marker = new FileInfo(Path.Combine(folder, "STATSDIRECT-RUNTIME.sha256"));
+            if (!marker.Exists || marker.Length != 64 || (marker.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            string hash = File.ReadAllText(marker.FullName);
+            return Regex.IsMatch(hash, @"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant) && hash.StartsWith(name[(name.LastIndexOf('-') + 1)..], StringComparison.Ordinal);
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
     // A component with a program still running stays whole. Windows would let its folder be renamed, but the program keeps
     // its own file open, so that file cannot be opened here for writing with nothing shared.

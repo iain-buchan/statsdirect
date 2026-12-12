@@ -96,6 +96,8 @@ internal static class Program
     }
     // Earlier components are removed once this version is in place. The current one is stood in for by files of the pinned sizes:
     // that is all the cheap installed check reads, and the removal never opens the current folder.
+    // The marker of a component: its package's hash, which begins with the end of the folder's name.
+    private static string MarkerFor(string name) => name[(name.LastIndexOf('-') + 1)..] + new string('0', 52);
     private static async Task TestSupersededAsync(string notices)
     {
         string home = Path.Combine(root, "superseded"), link = Path.Combine(home, "0.160.0-aaaaaaaaaaaa");
@@ -110,7 +112,7 @@ internal static class Program
         {
             string folder = Path.Combine(home, name); Directory.CreateDirectory(Path.Combine(folder, "bin"));
             File.WriteAllText(Path.Combine(folder, "bin", "codex-app-server.exe"), "earlier"); File.WriteAllText(Path.Combine(folder, "codex-package.json"), "{}");
-            if (marker) File.WriteAllText(Path.Combine(folder, "STATSDIRECT-RUNTIME.sha256"), "earlier");
+            if (marker) File.WriteAllText(Path.Combine(folder, "STATSDIRECT-RUNTIME.sha256"), MarkerFor(name));
             return folder;
         }
         bool Whole(string folder) => File.Exists(Path.Combine(folder, "bin", "codex-app-server.exe")) && File.Exists(Path.Combine(folder, "codex-package.json")) && File.Exists(Path.Combine(folder, "STATSDIRECT-RUNTIME.sha256"));
@@ -133,11 +135,15 @@ internal static class Program
         Check(Whole(first) && Whole(second) && Whole(running) && Directory.Exists(staging), "nothing is removed while another StatsDirect holds the installation lock");
 
         // What is not an earlier component stays: a folder with another kind of name, even with a marker in it, a folder with a
-        // component's name but no marker, and a link.
-        string notes = Path.Combine(home, "notes"); Directory.CreateDirectory(notes); File.WriteAllText(Path.Combine(notes, "keep.txt"), "keep");
-        File.WriteAllText(Path.Combine(notes, "STATSDIRECT-RUNTIME.sha256"), "not a component");
+        // component's name but no marker or the marker of another package, and a link.
+        string notes = Path.Combine(home, "notes-0123456789ab"); Directory.CreateDirectory(notes); File.WriteAllText(Path.Combine(notes, "keep.txt"), "keep");
+        File.WriteAllText(Path.Combine(notes, "STATSDIRECT-RUNTIME.sha256"), MarkerFor("notes-0123456789ab"));
+        string mismarked = Component("0.151.0-cccccccccccc", false), shortMarked = Component("0.152.0-dddddddddddd", false), notHash = Component("0.153.0-ffffffffffff", false);
+        File.WriteAllText(Path.Combine(mismarked, "STATSDIRECT-RUNTIME.sha256"), MarkerFor("0.151.0-eeeeeeeeeeee"));
+        File.WriteAllText(Path.Combine(shortMarked, "STATSDIRECT-RUNTIME.sha256"), "dddddddddddd");
+        File.WriteAllText(Path.Combine(notHash, "STATSDIRECT-RUNTIME.sha256"), "ffffffffffff" + new string('Z', 52));
         string unmarked = Component("0.150.0-0123456789ab", false), outside = Path.Combine(root, "superseded-outside");
-        Directory.CreateDirectory(outside); File.WriteAllText(Path.Combine(outside, "STATSDIRECT-RUNTIME.sha256"), "elsewhere");
+        Directory.CreateDirectory(outside); File.WriteAllText(Path.Combine(outside, "STATSDIRECT-RUNTIME.sha256"), MarkerFor("0.160.0-aaaaaaaaaaaa"));
         using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/d /c mklink /J \"{link}\" \"{outside}\"") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!)
             await mklink.WaitForExitAsync();
         Check(File.Exists(Path.Combine(link, "STATSDIRECT-RUNTIME.sha256")), "a link named like a component is in place for the check");
@@ -156,6 +162,7 @@ internal static class Program
         }
         Check(!Directory.Exists(staging) && !Directory.Exists(leftover), "staging folders left by attempts that were cut short are removed");
         Check(store.IsInstalled && File.Exists(Path.Combine(notes, "keep.txt")) && Directory.Exists(unmarked) && File.Exists(Path.Combine(home, "install.lock")), "this version, other folders and an unmarked folder are left alone");
+        Check(Directory.Exists(mismarked) && Directory.Exists(shortMarked) && Directory.Exists(notHash), "a folder whose marker names another package, or is not a package hash, is left alone");
         Check(Directory.Exists(link) && File.Exists(Path.Combine(outside, "STATSDIRECT-RUNTIME.sha256")), "a link is neither removed nor followed");
         // Windows lets go of an ended program's file a moment after the program has ended.
         await Wait(() => { store.RemoveSuperseded(); return !Directory.Exists(running) && !Directory.EnumerateDirectories(home, ".remove-*").Any(); });
