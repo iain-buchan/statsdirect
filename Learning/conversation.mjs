@@ -393,7 +393,7 @@ import {pairedDifferencePlot} from './paired-difference-plot.mjs';
       welcomeElement = null;
     }
     let same = 0;
-    while (same < rendered.length && same < messages.length && rendered[same].role === messages[same].role && rendered[same].text === messages[same].text) same++;
+    while (same < rendered.length && same < messages.length && rendered[same].role === messages[same].role && rendered[same].text === messages[same].text && rendered[same].model === messages[same].model) same++;
     for (let j = rendered.length - 1; j >= same; j--) { rendered[j].element.remove(); rendered.pop(); }
     for (let j = same; j < messages.length; j++) {
       const role = messages[j].role === 'user' ? 'user' : 'assistant', text = String(messages[j].text ?? '');
@@ -406,6 +406,8 @@ import {pairedDifferencePlot} from './paired-difference-plot.mjs';
       }
       else { element = block(role, text); container.insertBefore(element, partialElement ?? worksheetActionElement); }
       if (role === 'assistant') {
+        // This may be the same DOM node as the partial reply. The model comes from the host, never from Markdown.
+        element.querySelector('.who').textContent = 'StatsDirect AI' + (messages[j].model ? ' · ' + messages[j].model : '');
         const disclosure = element.querySelector('.r-code-disclosure');
         if (disclosure && messages[j].worksheetRowNotice) {
           const notice = document.createElement('div');
@@ -431,7 +433,7 @@ import {pairedDifferencePlot} from './paired-difference-plot.mjs';
           element.append(record);
         }
       }
-      rendered.push({ role, text, element, incomplete: role === 'assistant' && messages[j].incomplete === true });
+      rendered.push({ role, text, model: messages[j].model, element, incomplete: role === 'assistant' && messages[j].incomplete === true });
     }
     if (partial !== partialText) {
       if (!partial) { if (partialElement) partialElement.remove(); partialElement = null; }

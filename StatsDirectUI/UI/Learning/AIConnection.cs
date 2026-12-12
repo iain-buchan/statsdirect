@@ -22,10 +22,10 @@ internal sealed record AIAccount(string Email, string Workspace, string Recipien
     internal string Name => Email == null ? null : Workspace == null ? Email : Email + " (" + Workspace + ")";
 
     /// <summary>One line of provider text for the screen, without control or invisible formatting characters, or null when empty.</summary>
-    internal static string Line(string text)
+    internal static string Line(string text, int maximum = 120)
     {
         string line = new string((text ?? "").Where(c => !char.IsControl(c) && char.GetUnicodeCategory(c) != UnicodeCategory.Format).ToArray()).Trim();
-        return line.Length == 0 ? null : line.Length <= 120 ? line : line[..119] + "…";
+        return line.Length == 0 ? null : line.Length <= maximum ? line : line[..(maximum - 1)] + "…";
     }
 }
 
@@ -33,8 +33,8 @@ internal sealed record AIAccount(string Email, string Workspace, string Recipien
 internal sealed class AIRecipientChangedException() : InvalidOperationException("The ChatGPT account changed.");
 
 /// <summary>
-/// What StatsDirect remembers about the AI connection for this Windows user: the provider they chose, whether a sign-in was
-/// last confirmed here, and the secret behind the recipient keys. It holds no name, address or credential.
+/// What StatsDirect remembers about the AI connection for this Windows user: the provider, whether a sign-in was confirmed,
+/// and the selected model's id and label. The separate key file holds the recipient secret. Neither holds account details.
 /// </summary>
 internal sealed class AIConnectionStore(string folder)
 {
@@ -57,7 +57,28 @@ internal sealed class AIConnectionStore(string folder)
     internal void Record(string provider, bool signInChecked)
     {
         if (SignInChecked(provider) == signInChecked) return;
+        Write(provider, signInChecked, ReadModel(provider));
+    }
+
+    internal AIModelChoice ReadModel(string provider)
+    {
+        _ = SignInChecked(provider);
+        string id = record.S("modelId");
+        if (record.S("provider") != provider || string.IsNullOrWhiteSpace(id) || id.Length > 256 ||
+            id.Any(char.IsControl) || id == "gpt-reserve") return null;
+        return new(id, AIAccount.Line(record.S("modelDisplayName")) ?? id);
+    }
+
+    internal void SaveModel(string provider, AIModelChoice model) => Write(provider, SignInChecked(provider) == true, model);
+
+    private void Write(string provider, bool signInChecked, AIModelChoice model)
+    {
         record = new JsonObject { ["schemaVersion"] = 1, ["provider"] = provider, ["signInChecked"] = signInChecked };
+        if (model != null)
+        {
+            record["modelId"] = model.Id;
+            record["modelDisplayName"] = model.Name;
+        }
         try { LearningJson.Save(RecordPath, record, 10_000); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
@@ -177,7 +198,7 @@ internal static class AIConnectionText
         _ => "Choose an AI provider and sign in. Your draft is kept."
     };
 
-    private const string QuestionBack = "Your question is back in the question box.";
+    internal const string QuestionBack = "Your question is back in the question box.";
     private const string QuestionNotSent = "Your question was not sent and is back in the question box.";
     private const string EarlierStay = " Earlier messages stay on this computer and are not sent. Check the account, then choose Send.";
 
