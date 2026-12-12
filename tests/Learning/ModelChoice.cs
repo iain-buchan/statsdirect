@@ -346,10 +346,10 @@ internal static partial class Program
                 "the reply label is not sent with the conversation");
 
             int reads = provider.Requests("account/rateLimits/read");
-            async Task Failure(string kind, string message, bool withDraft = false)
+            async Task Failure(string kind, string message, bool withDraft = false, object info = null)
             {
                 int turns = provider.Questions;
-                provider.Set("turnFailure", kind);
+                provider.Set("turnFailure", info ?? kind);
                 string question = "MODEL_FAIL_" + kind;
                 var send = Send(question);
                 if (withDraft)
@@ -364,6 +364,13 @@ internal static partial class Program
             }
             await Failure("rateLimitExceeded", ChatGPTTutor.BusyMessage);
             await Failure("serverOverloaded", ChatGPTTutor.BusyMessage, withDraft: true);
+            await Failure("policyCapacityUnavailable", ChatGPTTutor.BusyMessage);
+            await Failure("responseTooManyFailedAttempts", ChatGPTTutor.BusyMessage,
+                info: new { responseTooManyFailedAttempts = new { httpStatusCode = 429 } });
+            provider.Set("turnFailure", new { responseTooManyFailedAttempts = new { httpStatusCode = 503 } });
+            await Send("MODEL_FAIL_OTHER_STATUS");
+            Check(Status() == "ChatGPT could not complete the reply. Check your connection and account access, then try again.",
+                "retries that ended on another status are not called a busy service [" + Status() + "]");
             Check(provider.Requests("account/rateLimits/read") == reads, "temporary limits never request a reset time");
             provider.Set("allowance", new { rateLimits = new { primary = new { usedPercent = 100, resetsAt = EarlierReset },
                 secondary = new { usedPercent = 100, resetsAt = LaterReset } } });

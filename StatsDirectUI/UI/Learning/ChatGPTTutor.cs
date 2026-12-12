@@ -529,6 +529,11 @@ internal sealed partial class ChatGPTTutor : IDisposable
         var info = (error as JsonObject)?["codexErrorInfo"] ?? (data as JsonObject)?["codexErrorInfo"];
         string kind = info is JsonValue code && code.TryGetValue<string>(out var tag) ? tag
             : info is JsonObject tagged ? tagged.FirstOrDefault().Key : null;
+        // OpenAI's own client reads these two as a busy service too: capacity that is withheld for now, and a rate limit
+        // that outlasted the component's retries.
+        if (kind == "policyCapacityUnavailable" || kind == "responseTooManyFailedAttempts"
+            && (info as JsonObject)?[kind] is JsonObject attempts && attempts.I("httpStatusCode", 0) == 429)
+            kind = "rateLimitExceeded";
         bool changing = reason is "account changed during workspace routing discovery" or "configuration changed during workspace routing discovery; retry account/read";
         string value = error?.ToJsonString().ToLowerInvariant() ?? "";
         string text = refused ? SignInRefusedMessage
