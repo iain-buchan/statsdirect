@@ -14,7 +14,8 @@ public partial class frmMain
     {
         helpToolStripMenuItem.DropDownItems.Insert(0, new ToolStripMenuItem("&Learning", null, (_, _) => BeginInvoke(new Action(() => Learning.Show(false)))) { Name = "learningMenuItem" });
         helpToolStripMenuItem.DropDownItems.Insert(1, new ToolStripMenuItem("Learning &Options…", null, (_, _) => BeginInvoke(new Action(() => Learning.Show(true)))) { Name = "learningOptionsMenuItem" });
-        helpToolStripMenuItem.DropDownItems.Insert(2, new ToolStripSeparator());
+        helpToolStripMenuItem.DropDownItems.Insert(2, new ToolStripMenuItem("A&I Options…", null, (_, _) => BeginInvoke(new Action(() => Learning.ShowAIOptions(this)))) { Name = "aiOptionsMenuItem" });
+        helpToolStripMenuItem.DropDownItems.Insert(3, new ToolStripSeparator());
         int updatesIndex = helpToolStripMenuItem.DropDownItems.IndexOf(aboutsStatsDirectToolStripMenuItem);
         helpToolStripMenuItem.DropDownItems.Insert(updatesIndex++, new ToolStripMenuItem("&Example workbook", null, (_, _) => BeginInvoke(new Action(OpenExampleWorkbook))) { Name = "exampleWorkbookMenuItem" });
         helpToolStripMenuItem.DropDownItems.Insert(updatesIndex++, new ToolStripSeparator());

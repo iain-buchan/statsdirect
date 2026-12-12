@@ -45,7 +45,7 @@ internal static partial class Program
         using (var firstUse = ChatGPTTutor.OnDemand(Path.Combine(root,"first-use-account"),missing))
         {
             await firstUse.RefreshAccountAsync();
-            Check(firstUse.Email==null&&firstUse.Status.Contains("Use my ChatGPT")&&!Directory.Exists(Path.GetDirectoryName(missing.DirectoryPath)),"opening Learning or AI before setup performs no download or runtime startup");
+            Check(firstUse.Email==null&&firstUse.Status=="Not connected"&&!Directory.Exists(Path.GetDirectoryName(missing.DirectoryPath)),"opening Learning or AI before setup performs no download or runtime startup");
         }
         await tutor.RefreshAccountAsync();Check(tutor.Email==null,"fresh isolated account starts disconnected");
         await TestPrivateDiagnostics();

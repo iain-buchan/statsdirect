@@ -2,6 +2,25 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.44]
+
+### Added
+- Help > AI Options… shows your AI provider and the account you are signed in with. You can sign in, switch account and sign out there.
+- Rest the pointer on Send, or move to it with the keyboard, to see which ChatGPT account your question goes to. Learning and every AI pane show it.
+
+### Changed
+- Use my ChatGPT is now Use my AI…, and opens AI Options.
+- StatsDirect checks your saved ChatGPT sign-in first. You sign in again only after you sign out, or when ChatGPT no longer accepts the saved sign-in.
+- When ChatGPT cannot be reached, Send changes to Retry and your draft is kept.
+- After a change of ChatGPT account or workspace, StatsDirect sends nothing that was said or shared before it. Earlier messages stay on your computer, and StatsDirect asks again before it shares a document.
+- A question written for one account is not sent to another. It goes back to its box and StatsDirect says why.
+- Signing out takes away any question card or permission that was waiting.
+- The choices to share a document name ChatGPT.
+
+### Fixed
+- Asking to sign in more than once opens one ChatGPT sign-in page.
+- In Learning, the list of documents to share starts each line with a bullet instead of stray characters.
+
 ##[v5.3.43] 2026-12-11
 
 ### Added

@@ -165,7 +165,7 @@ internal static partial class Program
             setPolicy(AISecurityLevel.AIRestricted);
             await view.CallAsync("settings", service.Settings());
             await JS(view, "document.querySelector('[data-lesson=precision]').click()");
-            Check(service.Tutor.Disabled && !service.Settings().B("configured") &&
+            Check(service.Tutor.Disabled && service.Settings().S("state") == "disabled" && service.Settings()["recipient"] == null && service.Settings()["account"] == null &&
                 (await JS(view, "document.getElementById('send').disabled && document.querySelector('[data-action=r]')?.disabled === false")).GetValue<bool>(),
                 "level 3 disables online Learning while keeping the bundled R example available");
 

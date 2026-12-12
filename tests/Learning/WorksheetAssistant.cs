@@ -390,7 +390,7 @@ internal static partial class Program
             await Wait(() => service.Tutor.Email == "mock@example.invalid", "the worksheet assistant test is connected to a mock account");
             pane = await OpenWorksheetAssistant(main, service, grid);
             Check(pane.Composer.Text.Length == 0 && pane.SharingOptions.Visible && !pane.ShareWorkbook.Visible
-                && pane.ShareWorkbook.Text == $"Share open workbook data ({grid.Text})" && !pane.ShareWorkbook.Checked
+                && pane.ShareWorkbook.Text == $"Share open workbook data ({grid.Text}) with ChatGPT" && !pane.ShareWorkbook.Checked
                 && !pane.Acknowledge.Visible && !pane.Acknowledge.Enabled && !pane.Acknowledge.Checked,
                 "the worksheet pane names its workbook and starts with sharing details closed");
             Check(((Label)Field(pane, "warning")).Text == "Remove names, IDs and anything else that could identify someone before sharing."

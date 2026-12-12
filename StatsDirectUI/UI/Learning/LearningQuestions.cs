@@ -20,7 +20,7 @@ internal sealed partial class LearningService
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), RowCount = 4, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(525, 0), Text = "OpenAI will receive these document names and headings and may read their values or text for this question. The learning assistant can run supported StatsDirect analyses on approved worksheet ranges and add results to your report. Remove names, dates of birth, patient IDs and identifying free text. Earlier shared content may remain in the conversation." });
-        layout.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Text = string.Join(Environment.NewLine, documents.Select(d => "â€¢ " + d.Text + " (" + Kind(d) + ")")) });
+        layout.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Text = string.Join(Environment.NewLine, documents.Select(d => "• " + d.Text + " (" + Kind(d) + ")")) });
         var acknowledge = new CheckBox { Name = "sharingAcknowledgement", AutoSize = true, MaximumSize = new Size(525, 0), Text = "I have checked these documents contain no person identifiers. Remember this confirmation for these documents during this session." }; layout.Controls.Add(acknowledge);
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill }; var share = new Button { Name = "shareForQuestion", AutoSize = true, Text = "Confirm sharing", Enabled = false, DialogResult = DialogResult.Yes };
         var none = new Button { AutoSize = true, Text = "Use lessons only", DialogResult = DialogResult.No }; var cancel = new Button { AutoSize = true, Text = "Cancel", DialogResult = DialogResult.Cancel };
@@ -35,13 +35,17 @@ internal sealed partial class LearningService
         if (question != null) { await view.CallAsync("tutorError", new JsonObject { ["id"] = id, ["message"] = "Wait for the current question or stop it first." }); return; }
         using var pending = new CancellationTokenSource(); question = pending; requestId = id;
         view.BeginReply(id, body.S("lesson"));
+        // The page names the account it showed beside Send. The question goes to that one or stays here.
+        string recipient = body.S("recipient");
+        int revision = RecipientRevision;
+        bool sent = false;
         QuestionContext workspace = null;
         string userMessageId = body.S("userMessageID");
         try
         {
             Tutor.CheckPolicy();
             if (State?["quiz"].S("mode") == "test" && State["quiz"]?["completedAt"] == null) throw new InvalidOperationException("Finish or end the independent practice before asking the tutor.");
-            if (Tutor.Email == null) throw new InvalidOperationException("Choose Use my ChatGPT to connect your account, then send your question.");
+            if (!Tutor.Connected || recipient != Tutor.Account.Recipient) throw new AIRecipientChangedException();
             var lesson = Lesson(body.S("lesson")) ?? throw new InvalidDataException("Choose a current lesson.");
             bool guidanceOnly = Tutor.DataSharingDisabled;
             var messages = body.A("messages");
@@ -93,7 +97,7 @@ internal sealed partial class LearningService
                 {
                     if (question == pending && !view.IsDisposed) _ = view.CallAsync("toolActivity", new JsonObject { ["id"] = id, ["text"] = "The tutor is reading " + name.Replace('_', ' ') + "…" });
                     var result = await workspace.CallAsync(name, arguments); if (!view.IsDisposed) RememberRContext(id, userMessageId, workspace); return result;
-                }, pending.Token, guidanceOnly: guidanceOnly);
+                }, pending.Token, guidanceOnly: guidanceOnly, recipient: recipient, sent: () => sent = true);
             workspace.Check();
             if (view.IsDisposed) return;
             RememberRContext(id, userMessageId, workspace);
@@ -103,12 +107,22 @@ internal sealed partial class LearningService
             var courseSources = new JsonArray();
             if (!guidanceOnly || !lesson.B("providerCourse"))
                 courseSources.Add(new JsonObject { ["id"] = "library:" + lesson.S("id"), ["title"] = lesson.S("title") + " · " + lesson.S("contentVersion") });
-            await view.CallAsync("reply", new JsonObject { ["id"] = id, ["text"] = reply.Text, ["model"] = reply.Model, ["responseID"] = reply.ResponseID, ["promptVersion"] = "statsdirect-chatgpt-tutor-v4", ["workspaceSources"] = new JsonArray(approved.Select(d => (JsonNode)JsonValue.Create(d.Text)).ToArray()), ["courseSources"] = courseSources });
+            await view.CallAsync("reply", new JsonObject { ["id"] = id, ["text"] = reply.Text, ["model"] = reply.Model, ["responseID"] = reply.ResponseID, ["promptVersion"] = "statsdirect-chatgpt-tutor-v4", ["workspaceSources"] = new JsonArray(approved.Select(d => (JsonNode)JsonValue.Create(d.Text)).ToArray()), ["courseSources"] = courseSources, ["recipient"] = recipient });
         }
         catch (Exception ex)
         {
             if (question == pending) { question = null; requestId = null; }
-            if (!view.IsDisposed) await view.CallAsync("tutorError", new JsonObject { ["id"] = id, ["message"] = ex is OperationCanceledException ? "Reply stopped. No further document content will be shared. Your question is kept in the learning record." : ex.Message });
+            if (view.IsDisposed) return;
+            var error = new JsonObject { ["id"] = id, ["recipient"] = recipient, ["message"] = ex is OperationCanceledException ? "Reply stopped. No further document content will be shared. Your question is kept in the learning record." : ex.Message };
+            // A question whose account no longer counts stopped for that reason, whatever it was waiting for at the time.
+            if (ex is AIRecipientChangedException || revision != RecipientRevision)
+            {
+                error["reason"] = "recipientChanged";
+                error["message"] = RecipientChangedMessage(recipient, sent);
+                error["sent"] = sent;
+                if (!sent) rContexts.Remove(id);   // the page takes the question back, so there is nothing to replay
+            }
+            await view.CallAsync("tutorError", error);
         }
         finally { if (question == pending) { question = null; requestId = null; } if (question == null) RefreshWorkspace(); }
     }
