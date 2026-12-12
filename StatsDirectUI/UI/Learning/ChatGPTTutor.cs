@@ -537,11 +537,11 @@ internal sealed partial class ChatGPTTutor : IDisposable
             && (info as JsonObject)?[kind] is JsonObject attempts && attempts.I("httpStatusCode", 0) == 429)
             kind = "rateLimitExceeded";
         bool changing = reason is "account changed during workspace routing discovery" or "configuration changed during workspace routing discovery; retry account/read";
-        string value = error?.ToJsonString().ToLowerInvariant() ?? "";
+        // Only the component's own name for a failure chooses a sentence; words inside its message never do.
         string text = refused ? SignInRefusedMessage
             : kind == "usageLimitExceeded" ? AIAllowance.Exhausted
             : kind is "rateLimitExceeded" or "serverOverloaded" ? BusyMessage
-            : value.Contains("401") || value.Contains("login") || value.Contains("authentication") ? "Your ChatGPT sign-in needs refreshing. Open AI Options, sign out and sign in again."
+            : kind == "unauthorized" ? "Your ChatGPT sign-in needs refreshing. Open AI Options, sign out and sign in again."
             : "ChatGPT could not complete the reply. Check your connection and account access, then try again.";
         return new ProviderException(text, refused, changing, refused ? null : kind);
     }

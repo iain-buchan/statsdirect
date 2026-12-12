@@ -249,6 +249,8 @@ jobs:
             else
               echo "tests/$p: FAILED, $(( $(date +%s) - start )) s"
               echo "$out" | grep -E '^FAIL|rror|xception' | head -20
+              echo "--- the last 40 lines of tests/$p"
+              echo "$out" | tail -40
               failed+=("$p")
             fi
           done

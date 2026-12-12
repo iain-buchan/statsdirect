@@ -35,6 +35,8 @@ internal static partial class Program
             One(42.95, minutes);
             Check(allowance.Display == prefix + "42% used", "allowance duration and percentage " + prefix);
         }
+        Read(new { primary = new { usedPercent = 42.95, windowDurationMins = 0.5 } });
+        Check(allowance.Display == "42% used", "a period shorter than a minute is not named");
         One(-1, 300);
         Check(allowance.Display == "5-hour: 0% used", "usage has a lower bound");
         One(102, null);
@@ -371,6 +373,18 @@ internal static partial class Program
             await Send("MODEL_FAIL_OTHER_STATUS");
             Check(Status() == "ChatGPT could not complete the reply. Check your connection and account access, then try again.",
                 "retries that ended on another status are not called a busy service [" + Status() + "]");
+            static string Sentence(string error) => ChatGPTTutor.ProviderError(JsonNode.Parse(error)).Message;
+            Check(Sentence("{\"message\":\"refused\",\"codexErrorInfo\":\"unauthorized\"}")
+                == "Your ChatGPT sign-in needs refreshing. Open AI Options, sign out and sign in again.",
+                "the component's own word for an unaccepted sign-in asks for a new sign-in");
+            foreach (string words in new[] { "HTTP 401 Unauthorized", "login required", "authentication failed", "HTTP 403 Forbidden",
+                "no access to this workspace", "your plan does not include this", "see the explanation",
+                "workspace routing discovery unauthorized (401)" })
+                Check(Sentence(JsonSerializer.Serialize(new { message = words, codexErrorInfo = "other" }))
+                    == "ChatGPT could not complete the reply. Check your connection and account access, then try again."
+                    && Sentence(JsonSerializer.Serialize(new { message = words }))
+                    == "ChatGPT could not complete the reply. Check your connection and account access, then try again.",
+                    "words in a failure's message never choose its sentence [" + words + "]");
             Check(provider.Requests("account/rateLimits/read") == reads, "temporary limits never request a reset time");
             provider.Set("allowance", new { rateLimits = new { primary = new { usedPercent = 100, resetsAt = EarlierReset },
                 secondary = new { usedPercent = 100, resetsAt = LaterReset } } });

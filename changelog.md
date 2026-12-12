@@ -7,6 +7,9 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ### Changed
 - After the ChatGPT component is updated, StatsDirect removes the earlier versions from your computer. Each took several hundred megabytes.
 
+### Fixed
+- A ChatGPT service that could not be reached could ask you to sign in again. StatsDirect now asks only when ChatGPT says that your sign-in is not accepted.
+
 ##[v5.3.44] 2026-12-12
 
 ### Added

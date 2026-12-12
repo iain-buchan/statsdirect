@@ -150,7 +150,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
          error:{codexErrorInfo:failure,message:'429 quota usage limit PRIVATE_ACCOUNT_SHOULD_NOT_APPEAR'}}}});
        return;
      }
-     if(text.includes('FORCE_ERROR')){out({method:'turn/completed',params:{threadId:p.threadId,turn:{id,status:'failed',error:{message:'401 SECRET_SHOULD_NOT_BE_SHOWN'}}}});return;}
+     if(text.includes('FORCE_ERROR')){out({method:'turn/completed',params:{threadId:p.threadId,turn:{id,status:'failed',error:{message:'401 SECRET_SHOULD_NOT_BE_SHOWN',codexErrorInfo:'unauthorized'}}}});return;}
      let answer='Mock answer: paired observations need paired analysis.\n```r\nx <- c(1,2,3)\nmean(x)\n```';
      const question=lastQuestion;
      if(analysisTracePath && question==='yes please') {
