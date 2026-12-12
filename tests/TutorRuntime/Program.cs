@@ -36,6 +36,7 @@ internal static class Program
         string notices = Path.Combine(Repo, "StatsDirectUI/Assets/Licenses/OpenAI");
         var runtime = new TutorRuntimeInstallation(Path.Combine(root, "runtime"), notices);
         Check(!runtime.IsInstalled && !await runtime.IsValidAsync(default) && !Directory.Exists(Path.GetDirectoryName(runtime.DirectoryPath)), "checking availability performs no installation or directory creation");
+        await TestSupersededAsync(notices);
         foreach (string bad in new[] { "http://github.com/file", "https://github.com.evil.invalid/file", "https://github.com:444/file", "https://user@github.com/file" })
             Check(!TutorRuntimeInstallation.AllowedDownloadUri(new(bad)), "reject untrusted download URL " + bad);
         using (var redirect = new HttpClient(new Handler(_ => { var r = new HttpResponseMessage(HttpStatusCode.Redirect); r.Headers.Location = new Uri("https://example.invalid/evil"); return r; })))
@@ -92,6 +93,79 @@ internal static class Program
             await Task.Run(() => live.InstallAsync(client, new InlineProgress(p => { if (p.Received == 0) Console.WriteLine("LIVE " + p.Stage); }), timeout.Token));
             Check(live.IsInstalled && await live.IsValidAsync(default), "real GitHub redirect/download/install completes with pinned bytes and publisher");
         }
+    }
+    // Earlier components are removed once this version is in place. The current one is stood in for by files of the pinned sizes:
+    // that is all the cheap installed check reads, and the removal never opens the current folder.
+    private static async Task TestSupersededAsync(string notices)
+    {
+        string home = Path.Combine(root, "superseded"), link = Path.Combine(home, "0.160.0-aaaaaaaaaaaa");
+        // The link goes even when a check fails: with it inside, this run's folder could not be removed at the end.
+        try { await TestSupersededAsync(notices, home, link); }
+        finally { if (Directory.Exists(link)) Directory.Delete(link); }
+    }
+    private static async Task TestSupersededAsync(string notices, string home, string link)
+    {
+        var store = new TutorRuntimeInstallation(home, notices);
+        string Component(string name, bool marker = true)
+        {
+            string folder = Path.Combine(home, name); Directory.CreateDirectory(Path.Combine(folder, "bin"));
+            File.WriteAllText(Path.Combine(folder, "bin", "codex-app-server.exe"), "earlier"); File.WriteAllText(Path.Combine(folder, "codex-package.json"), "{}");
+            if (marker) File.WriteAllText(Path.Combine(folder, "STATSDIRECT-RUNTIME.sha256"), "earlier");
+            return folder;
+        }
+        bool Whole(string folder) => File.Exists(Path.Combine(folder, "bin", "codex-app-server.exe")) && File.Exists(Path.Combine(folder, "codex-package.json")) && File.Exists(Path.Combine(folder, "STATSDIRECT-RUNTIME.sha256"));
+        string first = Component("0.157.1-7ca926f4fc44"), second = Component("0.174.0-e0638acf2a85"), running = Component("0.175.0-1c0ee778f9f0");
+        string staging = Path.Combine(home, ".install-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(Path.Combine(staging, "unpacked")); File.WriteAllText(Path.Combine(staging, "runtime.tar.gz"), "part");
+        store.RemoveSuperseded();
+        Check(Whole(first) && Whole(second) && Whole(running) && Directory.Exists(staging), "earlier components stay while this version is not installed");
+
+        var pins = (System.Collections.IDictionary)typeof(TutorRuntimeInstallation).GetField("Files", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        foreach (System.Collections.DictionaryEntry pin in pins)
+        {
+            string path = Path.Combine(store.DirectoryPath, (string)pin.Key); Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using var file = File.Create(path); file.SetLength(((ValueTuple<long, string>)pin.Value!).Item1);
+        }
+        File.WriteAllText(Path.Combine(store.DirectoryPath, "STATSDIRECT-RUNTIME.sha256"), TutorRuntimeInstallation.Sha256);
+        Check(store.IsInstalled, "the stand-in for this version passes the installed check");
+
+        using (new FileStream(Path.Combine(home, "install.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            store.RemoveSuperseded();
+        Check(Whole(first) && Whole(second) && Whole(running) && Directory.Exists(staging), "nothing is removed while another StatsDirect holds the installation lock");
+
+        // What is not an earlier component stays: a folder with another kind of name, even with a marker in it, a folder with a
+        // component's name but no marker, and a link.
+        string notes = Path.Combine(home, "notes"); Directory.CreateDirectory(notes); File.WriteAllText(Path.Combine(notes, "keep.txt"), "keep");
+        File.WriteAllText(Path.Combine(notes, "STATSDIRECT-RUNTIME.sha256"), "not a component");
+        string unmarked = Component("0.150.0-0123456789ab", false), outside = Path.Combine(root, "superseded-outside");
+        Directory.CreateDirectory(outside); File.WriteAllText(Path.Combine(outside, "STATSDIRECT-RUNTIME.sha256"), "elsewhere");
+        using (var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/d /c mklink /J \"{link}\" \"{outside}\"") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!)
+            await mklink.WaitForExitAsync();
+        Check(File.Exists(Path.Combine(link, "STATSDIRECT-RUNTIME.sha256")), "a link named like a component is in place for the check");
+        string leftover = Path.Combine(home, ".remove-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(leftover); File.WriteAllText(Path.Combine(leftover, "half"), "half");
+        // A program started from an earlier component keeps that component whole.
+        string program = Path.Combine(running, "bin", "codex-app-server.exe"); File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), program, true);
+        using (var busy = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(program, "/d /k") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true })!)
+        {
+            try
+            {
+                store.RemoveSuperseded();
+                Check(!Directory.Exists(first) && !Directory.Exists(second), "earlier components are removed once this version is installed");
+                Check(Whole(running) && !busy.HasExited, "an earlier component with a program still running stays whole");
+            }
+            finally { busy.Kill(); await busy.WaitForExitAsync(); }
+        }
+        Check(!Directory.Exists(staging) && !Directory.Exists(leftover), "staging folders left by attempts that were cut short are removed");
+        Check(store.IsInstalled && File.Exists(Path.Combine(notes, "keep.txt")) && Directory.Exists(unmarked) && File.Exists(Path.Combine(home, "install.lock")), "this version, other folders and an unmarked folder are left alone");
+        Check(Directory.Exists(link) && File.Exists(Path.Combine(outside, "STATSDIRECT-RUNTIME.sha256")), "a link is neither removed nor followed");
+        // Windows lets go of an ended program's file a moment after the program has ended.
+        await Wait(() => { store.RemoveSuperseded(); return !Directory.Exists(running) && !Directory.EnumerateDirectories(home, ".remove-*").Any(); });
+        Check(File.Exists(Path.Combine(outside, "STATSDIRECT-RUNTIME.sha256")), "the component is removed at a later start, after its program has ended");
+        string later = Component("0.176.0-bbbbbbbbbbbb");
+        await store.RemoveSupersededAsync();
+        Check(!Directory.Exists(later), "the background removal runs when the component starts");
+        later = Component("0.176.0-bbbbbbbbbbbb");
+        await store.RemoveSupersededAsync();
+        Check(Whole(later), "and only once for each start of StatsDirect");
     }
     private static HttpClient CachedClient() => new(new Handler(_ => new(HttpStatusCode.OK) { Content = new StreamContent(File.OpenRead(Path.Combine(Repo, "DownloadedBinaries/TutorCache/codex-app-server-package-x86_64-pc-windows-msvc.tar.gz"))) }));
     private static async Task BadArchiveAsync(string name, TarEntryType type, bool duplicate = false)

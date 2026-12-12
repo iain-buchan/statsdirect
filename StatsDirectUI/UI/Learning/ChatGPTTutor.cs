@@ -252,6 +252,8 @@ internal sealed partial class ChatGPTTutor : IDisposable
     private async Task LaunchAsync()
     {
         if (Runtime != null && !await Task.Run(() => Runtime.IsValidAsync(CancellationToken.None))) throw new ComponentMissingException();
+        // This version is whole, so the versions before it are no longer needed.
+        _ = Runtime?.RemoveSupersededAsync();
         string workspaceId = CheckPolicyAndGetWorkspace();
         ObjectDisposedException.ThrowIf(disposed, this);
         if (!File.Exists(executable)) throw new ComponentMissingException();

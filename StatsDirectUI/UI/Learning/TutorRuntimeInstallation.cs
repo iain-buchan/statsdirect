@@ -9,6 +9,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -188,6 +189,51 @@ internal sealed class TutorRuntimeInstallation
             await entry.DataStream.CopyToAsync(output, token).ConfigureAwait(false);
         }
         if (seen.Count != Files.Count - 2) throw new IOException("The ChatGPT package is incomplete.");
+    }
+    // StatsDirect uses one version of the component. Each update used to leave the version before it behind, about 440 MB
+    // a time. Folders that StatsDirect installed here under another version are removed once this version is in place.
+    private static readonly Regex ComponentFolder = new(@"^\d+\.\d+\.\d+-[0-9a-f]{12}$", RegexOptions.CultureInvariant);
+    private int tidying;
+    /// <summary>Removes earlier components in the background, once for this object. It never waits and never fails.</summary>
+    internal Task RemoveSupersededAsync() => Interlocked.Exchange(ref tidying, 1) == 1 ? Task.CompletedTask : Task.Run(RemoveSuperseded);
+    internal void RemoveSuperseded()
+    {
+        try
+        {
+            if (!IsInstalled) return;
+            // Not waited for. While it is held here no StatsDirect is installing, so every staging folder is a leftover.
+            using var installLock = new FileStream(Path.Combine(root, "install.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            foreach (string found in Directory.GetDirectories(root))
+            {
+                string path = found, name = Path.GetFileName(found);
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
+                if (!name.StartsWith(".install-", StringComparison.Ordinal) && !name.StartsWith(".remove-", StringComparison.Ordinal))
+                {
+                    if (!ComponentFolder.IsMatch(name) || name == Path.GetFileName(DirectoryPath) || !File.Exists(Path.Combine(path, "STATSDIRECT-RUNTIME.sha256")) || InUse(path)) continue;
+                    // Renamed first, so that a removal that is cut short never leaves half a component under its own name.
+                    path = Path.Combine(root, ".remove-" + Guid.NewGuid().ToString("N"));
+                    try { Directory.Move(found, path); }
+                    catch (IOException) { continue; }
+                    catch (UnauthorizedAccessException) { continue; }
+                }
+                try { Directory.Delete(path, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+    // A component with a program still running stays whole. Windows would let its folder be renamed, but the program keeps
+    // its own file open, so that file cannot be opened here for writing with nothing shared.
+    private static bool InUse(string folder)
+    {
+        var all = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        foreach (string file in Directory.EnumerateFiles(folder, "*", all))
+        {
+            try { using var probe = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) { return true; }
+            catch (UnauthorizedAccessException) { return true; }
+        }
+        return false;
     }
     private void DeleteStage(string path)
     {
