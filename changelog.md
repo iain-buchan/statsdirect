@@ -5,7 +5,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ##[v5.3.45]
 
 ### Changed
-- After the ChatGPT component is updated, StatsDirect removes the earlier versions from your computer. Each took about 440 MB.
+- After the ChatGPT component is updated, StatsDirect removes the earlier versions from your computer. Each took several hundred megabytes.
 
 ##[v5.3.44] 2026-12-12
 
