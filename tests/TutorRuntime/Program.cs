@@ -148,6 +148,18 @@ internal static class Program
             await mklink.WaitForExitAsync();
         Check(File.Exists(Path.Combine(link, "STATSDIRECT-RUNTIME.sha256")), "a link named like a component is in place for the check");
         string leftover = Path.Combine(home, ".remove-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(leftover); File.WriteAllText(Path.Combine(leftover, "half"), "half");
+        // Only earlier versions go, and earlier by their numbers: 0.99.0 is before the pinned version although its text sorts
+        // after it, and 0.1000.0 is after it although its text sorts before. A later version, or this version from another
+        // package, is the download of another StatsDirect on this account.
+        var pinned = Version.Parse(TutorRuntimeInstallation.Version);
+        string earlierByNumber = Component("0.99.0-999999999999");
+        string[] notEarlier = { Component($"{pinned.Major}.{pinned.Minor}.{pinned.Build + 1}-abcdefabcdef"), Component($"{pinned.Major}.{pinned.Minor + 3}.0-abcdef012345"),
+            Component($"{pinned.Major}.1000.0-bbbbbbbbbbbb"), Component($"{pinned.Major + 1}.0.0-cccccccccccc"), Component(TutorRuntimeInstallation.Version + "-0123456789ab") };
+        // A folder that only begins like a staging folder is somebody else's.
+        string digits = Guid.NewGuid().ToString("N");
+        string[] alike = new[] { ".install-backup", ".remove-keep", ".install-", ".remove-" + digits[..31], ".install-" + digits + "0", ".remove-A" + digits[1..], ".install-" + digits + ".old", ".installed-" + digits, "kept.remove-" + digits }
+            .Select(name => Path.Combine(home, name)).ToArray();
+        foreach (string folder in alike) { Directory.CreateDirectory(folder); File.WriteAllText(Path.Combine(folder, "keep.txt"), "keep"); }
         // A program started from an earlier component keeps that component whole.
         string program = Path.Combine(running, "bin", "codex-app-server.exe"); File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), program, true);
         using (var busy = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(program, "/d /k") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true })!)
@@ -156,16 +168,19 @@ internal static class Program
             {
                 store.RemoveSuperseded();
                 Check(!Directory.Exists(first) && !Directory.Exists(second), "earlier components are removed once this version is installed");
+                Check(!Directory.Exists(earlierByNumber), "a version is earlier by its numbers, not by its text");
                 Check(Whole(running) && !busy.HasExited, "an earlier component with a program still running stays whole");
             }
             finally { busy.Kill(); await busy.WaitForExitAsync(); }
         }
         Check(!Directory.Exists(staging) && !Directory.Exists(leftover), "staging folders left by attempts that were cut short are removed");
+        foreach (string folder in notEarlier) Check(Whole(folder), "a later version, and this version from another package, stay whole [" + Path.GetFileName(folder) + "]");
+        foreach (string folder in alike) Check(File.Exists(Path.Combine(folder, "keep.txt")), "a folder that only begins like a staging folder is left alone [" + Path.GetFileName(folder) + "]");
         Check(store.IsInstalled && File.Exists(Path.Combine(notes, "keep.txt")) && Directory.Exists(unmarked) && File.Exists(Path.Combine(home, "install.lock")), "this version, other folders and an unmarked folder are left alone");
         Check(Directory.Exists(mismarked) && Directory.Exists(shortMarked) && Directory.Exists(notHash), "a folder whose marker names another package, or is not a package hash, is left alone");
         Check(Directory.Exists(link) && File.Exists(Path.Combine(outside, "STATSDIRECT-RUNTIME.sha256")), "a link is neither removed nor followed");
         // Windows lets go of an ended program's file a moment after the program has ended.
-        await Wait(() => { store.RemoveSuperseded(); return !Directory.Exists(running) && !Directory.EnumerateDirectories(home, ".remove-*").Any(); });
+        await Wait(() => { store.RemoveSuperseded(); return !Directory.Exists(running) && !Directory.EnumerateDirectories(home, ".remove-*").Except(alike).Any(); });
         Check(File.Exists(Path.Combine(outside, "STATSDIRECT-RUNTIME.sha256")), "the component is removed at a later start, after its program has ended");
         string later = Component("0.176.0-bbbbbbbbbbbb");
         await store.RemoveSupersededAsync();

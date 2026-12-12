@@ -248,7 +248,9 @@ jobs:
               echo "tests/$p: ok, $(( $(date +%s) - start )) s: $(echo "$out" | grep -E 'CHECKS|checks|PASS|FAIL' | tail -1)"
             else
               echo "tests/$p: FAILED, $(( $(date +%s) - start )) s"
-              echo "$out" | grep -E '^FAIL|rror|xception' | head -20
+              # The step runs with "exit on error" and "pipefail": a filter that finds nothing must not end it here,
+              # before the lines below and the remaining suites.
+              echo "$out" | grep -E '^FAIL|rror|xception' | head -20 || true
               echo "--- the last 40 lines of tests/$p"
               echo "$out" | tail -40
               failed+=("$p")

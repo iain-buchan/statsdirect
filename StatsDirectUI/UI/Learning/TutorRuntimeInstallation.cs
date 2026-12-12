@@ -194,6 +194,8 @@ internal sealed class TutorRuntimeInstallation
     // a time. Folders that StatsDirect installed here under another version are removed once this version is in place:
     // those named version-hash whose marker names the same package.
     private static readonly Regex ComponentFolder = new(@"^\d+\.\d+\.\d+-[0-9a-f]{12}$", RegexOptions.CultureInvariant);
+    // Only the names StatsDirect itself gives a staging folder: the prefix and a new identifier of 32 digits.
+    private static readonly Regex StagingFolder = new(@"\A\.(install|remove)-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
     private int tidying;
     /// <summary>Removes earlier components in the background, once for this object. It never waits and never fails.</summary>
     internal Task RemoveSupersededAsync() => Interlocked.Exchange(ref tidying, 1) == 1 ? Task.CompletedTask : Task.Run(RemoveSuperseded);
@@ -208,9 +210,9 @@ internal sealed class TutorRuntimeInstallation
             {
                 string path = found, name = Path.GetFileName(found);
                 if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
-                if (!name.StartsWith(".install-", StringComparison.Ordinal) && !name.StartsWith(".remove-", StringComparison.Ordinal))
+                if (!StagingFolder.IsMatch(name))
                 {
-                    if (!ComponentFolder.IsMatch(name) || name == Path.GetFileName(DirectoryPath) || !MarkedAs(path, name) || InUse(path)) continue;
+                    if (!ComponentFolder.IsMatch(name) || !Earlier(name) || !MarkedAs(path, name) || InUse(path)) continue;
                     // Renamed first, so that a removal that is cut short never leaves half a component under its own name.
                     path = Path.Combine(root, ".remove-" + Guid.NewGuid().ToString("N"));
                     try { Directory.Move(found, path); }
@@ -223,6 +225,10 @@ internal sealed class TutorRuntimeInstallation
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
+    // Earlier by its numbers, so that 0.99.0 comes before 0.177.1. A later version, or this version from another package,
+    // is the download of another StatsDirect on this account and stays.
+    private static bool Earlier(string name) =>
+        System.Version.TryParse(name[..name.LastIndexOf('-')], out var found) && found < System.Version.Parse(Version);
     // StatsDirect's marker holds the package's hash, and the folder's name ends with the start of that hash.
     private static bool MarkedAs(string folder, string name)
     {

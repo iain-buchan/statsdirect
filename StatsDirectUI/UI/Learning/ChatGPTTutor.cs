@@ -523,11 +523,21 @@ internal sealed partial class ChatGPTTutor : IDisposable
     }
     private sealed class ComponentMissingException() : IOException("The ChatGPT component needs setting up. Choose AI Options… to set it up.");
     internal const string SignInRefusedMessage = "ChatGPT no longer accepts the saved sign-in. Sign in again to continue.";
+    // The component's five sentences for a sign-in that it can no longer renew (read from 0.177.1). It gives such a failure
+    // no name of its own, and every one of them asks for a new sign-in. Another reason for a failed renewal is not a refusal.
+    private static readonly string[] SignInEnded =
+    {
+        "Your access token could not be refreshed because your refresh token has expired.",
+        "Your access token could not be refreshed because your refresh token was already used.",
+        "Your access token could not be refreshed because your refresh token was revoked.",
+        "Your access token could not be refreshed because you have since logged out or signed in to another account.",
+        "Your access token could not be refreshed. Please log out and sign in again.",
+    };
     internal static Exception ProviderError(JsonNode error)
     {
         string reason = error.S("message");
         var data = (error as JsonObject)?["data"];
-        bool refused = reason.StartsWith("Your access token could not be refreshed", StringComparison.Ordinal) || data.S("action") == "relogin";
+        bool refused = SignInEnded.Any(sentence => reason.StartsWith(sentence, StringComparison.Ordinal)) || data.S("action") == "relogin";
         var info = (error as JsonObject)?["codexErrorInfo"] ?? (data as JsonObject)?["codexErrorInfo"];
         string kind = info is JsonValue code && code.TryGetValue<string>(out var tag) ? tag
             : info is JsonObject tagged ? tagged.FirstOrDefault().Key : null;
@@ -537,7 +547,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
             && (info as JsonObject)?[kind] is JsonObject attempts && attempts.I("httpStatusCode", 0) == 429)
             kind = "rateLimitExceeded";
         bool changing = reason is "account changed during workspace routing discovery" or "configuration changed during workspace routing discovery; retry account/read";
-        // Only the component's own name for a failure chooses a sentence; words inside its message never do.
+        // After a refused sign-in, only the component's own name for a failure chooses a sentence; words inside its message never do.
         string text = refused ? SignInRefusedMessage
             : kind == "usageLimitExceeded" ? AIAllowance.Exhausted
             : kind is "rateLimitExceeded" or "serverOverloaded" ? BusyMessage

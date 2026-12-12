@@ -385,6 +385,16 @@ internal static partial class Program
                     && Sentence(JsonSerializer.Serialize(new { message = words }))
                     == "ChatGPT could not complete the reply. Check your connection and account access, then try again.",
                     "words in a failure's message never choose its sentence [" + words + "]");
+            foreach (string ended in new[] { "because your refresh token has expired. Please log out and sign in again.",
+                "because your refresh token was already used. Please log out and sign in again.", "because your refresh token was revoked. Please log out and sign in again.",
+                "because you have since logged out or signed in to another account. Please sign in again.", ". Please log out and sign in again." })
+                Check(Sentence(JsonSerializer.Serialize(new { message = "Your access token could not be refreshed" + (ended[0] == '.' ? "" : " ") + ended })) == ChatGPTTutor.SignInRefusedMessage,
+                    "each of the component's sentences for a sign-in it cannot renew asks for a new sign-in [" + ended + "]");
+            Check(Sentence("{\"message\":\"kept private\",\"data\":{\"action\":\"relogin\"}}") == ChatGPTTutor.SignInRefusedMessage, "and so does its instruction to sign in again");
+            foreach (string passing in new[] { "Your access token could not be refreshed because the service is temporarily unavailable.",
+                "Your access token could not be refreshed", "Your access token could not be refreshed. Try again later.", "The access token could not be refreshed because your refresh token has expired." })
+                Check(Sentence(JsonSerializer.Serialize(new { message = passing })) == "ChatGPT could not complete the reply. Check your connection and account access, then try again.",
+                    "a renewal that failed for another reason is not a refused sign-in [" + passing + "]");
             Check(provider.Requests("account/rateLimits/read") == reads, "temporary limits never request a reset time");
             provider.Set("allowance", new { rateLimits = new { primary = new { usedPercent = 100, resetsAt = EarlierReset },
                 secondary = new { usedPercent = 100, resetsAt = LaterReset } } });
