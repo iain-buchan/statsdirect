@@ -1,9 +1,10 @@
 ﻿using System;
 using System.Windows.Forms;
+using StatsDirect.UI.ToolWindows;
 
 namespace StatsDirect.UI
 {
-    public partial class frmUpdateCheck : Form
+    public partial class frmUpdateCheck : Form, IKeepsToolsInPlace
     {
         private bool IsBackgroundChecker { get; set; }
 

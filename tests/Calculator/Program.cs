@@ -1,6 +1,7 @@
 using System.Reflection;
 using StatsDirect.Calculator;
 using StatsDirect.UI.HtmlHelp;
+using StatsDirect.UI.ToolWindows;
 
 internal static partial class Program
 {
@@ -33,6 +34,26 @@ internal static partial class Program
         Application.Run(host);
         if (unhandled > 0) { Console.WriteLine($"FAIL {unhandled} unhandled exception(s) on the UI thread"); return 1; }
         return exit;
+    }
+    sealed class AboutThisProgram : Form, IKeepsToolsInPlace;
+    /// <summary>A dialog about the program itself needs no tool beside it, so Help and Calculator stay docked.</summary>
+    static async Task CheckToolsStayInPlace(Form host, ToolPaneSession session, HelpService help)
+    {
+        int moves = 0;
+        session.View.ParentChanged += (_, _) => moves++;
+        help.View.ParentChanged += (_, _) => moves++;
+        using var about = new AboutThisProgram { StartPosition = FormStartPosition.Manual, Location = new Point(-16000, -16000), ShowInTaskbar = false };
+        bool stayed = false;
+        about.Shown += async (_, _) =>
+        {
+            await Task.Delay(150);
+            stayed = moves == 0 && session.IsDocked && help.IsDocked && !session.IsTemporary && !help.IsTemporary;
+            about.Close();
+        };
+        about.ShowDialog(host);
+        Check(stayed, "Help and Calculator stay docked while a dialog about the program itself is open");
+        await Task.Delay(150);
+        Check(moves == 0 && session.IsDocked && help.IsDocked, "and nothing moves when it closes");
     }
     static async Task Run(Form host)
     {
@@ -159,6 +180,7 @@ internal static partial class Program
         if (modalError != null) throw modalError;
         await Task.Delay(150);
         Check(session.IsDocked && help.IsDocked && view.Result.Text == "42" && view.Saved.Items.Count == 1, "dialog closure redocks both tools with calculator state intact");
+        await CheckToolsStayInPlace(host, session, help);
         string copied = null;
         using var clipboardView = new CalculatorView(() => { }, text => copied = text);
         clipboardView.Expression.Text = "\"two words\"";

@@ -1,12 +1,13 @@
 ﻿using System;
 using System.Windows.Forms;
+using StatsDirect.UI.ToolWindows;
 using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Globalization;
 
 namespace StatsDirect.UI
 {
-    public partial class frmAbout : Form
+    public partial class frmAbout : Form, IKeepsToolsInPlace
     {
         private OperatingSystem osInfo;
         private bool m95;

@@ -20023,7 +20023,8 @@ Please report this to https://github.com/markedjs/marked.`;
       return body;
     }
     const rendered = [];
-    let welcomeElement = null;
+    const placeOf = (element) => rendered.findIndex((row) => row.element === element);
+    let welcomeElement = null, earlierElement = null;
     let worksheetActionElement = null, worksheetActionKey = "";
     let partialElement = null, partialText = "", renders = 0, applied = 0, context = 0, requests = 0, copying = null, collapseRCode = false, runInCurrentR = false, allRCodeActions = false;
     let followedTop = null;
@@ -20047,7 +20048,7 @@ Please report this to https://github.com/markedjs/marked.`;
           code,
           context,
           request,
-          messageIndex: [...container.children].indexOf(element),
+          messageIndex: placeOf(element),
           blockIndex,
           before: rButtons.slice(0, Math.max(blockIndex, 0)).map(shownCode)
         });
@@ -20062,7 +20063,7 @@ Please report this to https://github.com/markedjs/marked.`;
           what: all,
           context,
           request,
-          messageIndex: [...container.children].indexOf(element),
+          messageIndex: placeOf(element),
           codes: codeButtons(element, rBlockActions).map(shownCode)
         });
       });
@@ -20119,6 +20120,22 @@ Please report this to https://github.com/markedjs/marked.`;
       const d = scroller();
       return d.scrollTop + d.clientHeight >= d.scrollHeight - 4;
     };
+    function updateEarlier(earlier) {
+      const count = Number.isInteger(earlier?.count) && earlier.count <= rendered.length ? earlier.count : 0;
+      if (count < 1) {
+        earlierElement?.remove();
+        earlierElement = null;
+        return;
+      }
+      if (!earlierElement) {
+        earlierElement = document.createElement("p");
+        earlierElement.className = "earlier-messages";
+      }
+      const text3 = String(earlier.text ?? "");
+      if (earlierElement.textContent !== text3) earlierElement.textContent = text3;
+      const next = rendered[count]?.element ?? partialElement ?? worksheetActionElement;
+      if (!earlierElement.isConnected || earlierElement.nextElementSibling !== next) container.insertBefore(earlierElement, next);
+    }
     function updateWorksheetAction(action) {
       const available = typeof action?.token === "string" && ["empty", "compare", "choose", "paired-interval", "independent-interval", "clarify", "confirm"].includes(action.kind);
       const key = available ? JSON.stringify(action) : "";
@@ -20319,6 +20336,7 @@ Please report this to https://github.com/markedjs/marked.`;
         welcomeElement = null;
         worksheetActionElement = null;
         worksheetActionKey = "";
+        earlierElement = null;
       }
       const partial = String(m.partial ?? "");
       if (!messages.length && !partial && m.welcome) {
@@ -20397,6 +20415,7 @@ Please report this to https://github.com/markedjs/marked.`;
         button.disabled = row.incomplete && (button.dataset.code === "run" || button.dataset.code === "run-all");
       });
       updateWorksheetAction(m.worksheetAction);
+      updateEarlier(m.earlier);
       restoreSelection(selection);
       scroll.scrollTop = follow ? scroll.scrollHeight : top;
       followedTop = follow ? scroll.scrollTop : null;

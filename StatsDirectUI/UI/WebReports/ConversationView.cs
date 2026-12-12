@@ -239,9 +239,10 @@ internal sealed class ConversationView : UserControl
         }));
     }
 
-    /// <summary>The whole conversation, its streamed reply and any current worksheet action.</summary>
+    /// <summary>The whole conversation, its streamed reply and any current worksheet action. The page draws the earlier text as a line
+    /// after that many messages, where another account took over.</summary>
     internal void Update(JsonArray messages, string partial, bool reset, bool collapseRCode = false, string welcome = "",
-        JsonObject worksheetAction = null, bool runInCurrentR = false, bool allRCodeActions = false)
+        JsonObject worksheetAction = null, bool runInCurrentR = false, bool allRCodeActions = false, int earlierMessages = 0, string earlierText = "")
     {
         var list = new JsonArray();
         foreach (var message in messages)
@@ -261,6 +262,7 @@ internal sealed class ConversationView : UserControl
         if (reset || last?["runInCurrentR"]?.GetValue<bool>() != runInCurrentR) context++;
         var m = new JsonObject { ["action"] = "update", ["sequence"] = ++sequence, ["context"] = context, ["reset"] = reset, ["collapseRCode"] = collapseRCode, ["runInCurrentR"] = runInCurrentR, ["allRCodeActions"] = allRCodeActions, ["welcome"] = welcome, ["partial"] = partial ?? "", ["messages"] = list };
         if (worksheetAction != null) m["worksheetAction"] = worksheetAction.DeepClone();
+        if (earlierMessages > 0) m["earlier"] = new JsonObject { ["count"] = earlierMessages, ["text"] = earlierText };
         last = m;
         if (!failed && ready.Task.IsCompletedSuccessfully) Post(m);
     }

@@ -6,7 +6,8 @@
 //   every tracked file under Learning/ in the submodule has the recorded hash, and nothing there
 //   is modified or untracked;
 //   host-contract.json, the manifest and the host's constant in LearningView.cs agree;
-//   the package's dependencies are present at the same versions in Learning/package.json.
+//   the package's dependencies are present at the same versions in Learning/package.json;
+//   the installed index.html is the package's, and the installed learn.css is the package's with any Windows rules after it.
 import {readFile, writeFile, stat} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
@@ -83,6 +84,12 @@ export async function verifyUpstream({allowUntagged = false} = {}) {
   const hostVersions = {...(hostPackage.dependencies ?? {}), ...(hostPackage.devDependencies ?? {})};
   for (const [name, version] of Object.entries(upstreamPackage.dependencies ?? {}))
     if (hostVersions[name] !== version) fail('Learning/package.json must carry ' + name + '@' + version + ' as the package does (found ' + hostVersions[name] + ')');
+  // The script looks for the elements and styles of its own page, so the three come from one commit.
+  const text = async file => (await readFile(path.join(repoRoot, file), 'utf8')).replace(/\r\n/g, '\n');
+  for (const name of ['index.html', 'learn.css']) {
+    const installed = await text('StatsDirectUI/Assets/Learn/' + name), shared = await text(packagePath + '/' + name);
+    if (name === 'learn.css' ? !installed.startsWith(shared) : installed !== shared) fail('StatsDirectUI/Assets/Learn/' + name + ' is not the pinned package\'s; copy it' + (name === 'learn.css' ? ' and keep the Windows rules at its end' : ''));
+  }
   return actual;
 }
 

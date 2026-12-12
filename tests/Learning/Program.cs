@@ -46,6 +46,7 @@ internal static partial class Program
                     await TestFilteredReplay(main);
                     await TestSavedRunRereads(main);
                 }
+                else if (mode == "ai-connection") await RunAIConnectionFixture(main);
                 else if (mode == "worksheet-ai") await RunWorksheetAssistantFixture(main);
                 else if (mode == "worksheet-ai-analysis") await RunWorksheetAnalysisFixture(main);
                 else if (mode == "script-ai-r-session") await RunScriptAIConversationFixture(main);
@@ -138,6 +139,7 @@ internal static partial class Program
         await TestCourses(service,view);
         await TestTutor(tutor);
         await TestTutorWorkspacePolicy(node);
+        await TestAIConnection();
         await TestLearningSelection(service,view);
         await TestConsent(main,service,view,grid);
         await TestParity(main,service,grid);

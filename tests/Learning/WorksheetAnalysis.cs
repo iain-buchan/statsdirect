@@ -1773,9 +1773,13 @@ internal static partial class Program
         int turnsBeforeTypedNo = WorksheetTurns(trace), beforeTypedNo = messages.Count;
         // While ChatGPT is connecting, a typed Yes waits in the question box with its card; a typed No is still answered, as the
         // No button is (StatsDirect for Mac's review, 6 December 2026).
-        var configuringTutor = typeof(LearningService).GetField("configuringTutor", Members)!;
-        configuringTutor.SetValue(service, true);
+        var account = service.Tutor.Account;
+        var checking = typeof(ChatGPTTutor).GetField("checking", Members)!;
+        var shownAccount = typeof(ChatGPTTutor).GetProperty(nameof(ChatGPTTutor.Account), Members)!;
+        shownAccount.SetValue(service.Tutor, null);
+        checking.SetValue(service.Tutor, new TaskCompletionSource().Task);
         pane.UpdateConnection();
+        Check(service.Tutor.State == AIConnectionState.Restoring, "ChatGPT is connecting again");
         pane.Composer.Text = "Yes";
         await pane.SendAsync();
         await Task.Delay(300);
@@ -1785,7 +1789,8 @@ internal static partial class Program
         pane.Composer.Text = "  NO\t";
         await pane.SendAsync();
         await Task.Delay(300);
-        configuringTutor.SetValue(service, false);
+        checking.SetValue(service.Tutor, null);
+        shownAccount.SetValue(service.Tutor, account);
         pane.UpdateConnection();
         Check(messages.Count == beforeTypedNo + 2 && messages[^2].S("role") == "user" && messages[^2].S("text") == "No, do not read the report."
             && messages.Last().S("text") == ReportNotReadReply && WorksheetTurns(trace) == turnsBeforeTypedNo
