@@ -116,10 +116,12 @@ internal sealed class ToolPaneSession : IDisposable
     private void UpdatePresentation()
     {
         if (changing || !visible || host.IsDisposed) return;
+        Form owner = FindOwner(host);
+        // A tool that is showing stays where it is. One asked for while such a dialog is open still opens beside it.
+        if (owner is IKeepsToolsInPlace && (window != null || dock.Panel.Visible)) return;
         changing = true;
         try
         {
-            Form owner = FindOwner(host);
             bool modal = owner != host || !IsInteractive(host);
             temporary = modal;
             if (modal || preferFloating)
@@ -150,7 +152,7 @@ internal sealed class ToolPaneSession : IDisposable
         ParkView();
         CloseFrame();
         dock.SetVisible(false);
-        window = new ToolWindow(title, minimumWindowSize);
+        window = new ToolWindow(title, minimumWindowSize) { Icon = host.Icon };
         window.Controls.Add(view);
         window.CloseRequested += Hide;
         UpdateTitle();

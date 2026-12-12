@@ -6,5 +6,6 @@
   <ItemGroup>
     <Compile Include="../../StatsDirectUI/UI/Learning/TutorRuntimeInstallation.cs" Link="TutorRuntimeInstallation.cs" />
     <Compile Include="../../StatsDirectUI/UI/Learning/frmInstallTutor.cs" Link="frmInstallTutor.cs" />
+    <Compile Include="../../StatsDirectUI/UI/ToolWindows/IKeepsToolsInPlace.cs" Link="IKeepsToolsInPlace.cs" />
   </ItemGroup>
 </Project>

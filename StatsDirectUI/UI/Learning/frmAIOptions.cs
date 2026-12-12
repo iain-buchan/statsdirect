@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Windows.Forms.Automation;
+using StatsDirect.UI.ToolWindows;
 
 namespace StatsDirect.UI.Learning;
 
@@ -11,7 +12,7 @@ namespace StatsDirect.UI.Learning;
 /// AI Options: which provider answers, who is signed in, any restriction the organisation has set, and the ways to connect,
 /// switch account or sign out. Lesson preferences and permission to share documents are elsewhere.
 /// </summary>
-internal sealed class frmAIOptions : Form
+internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
 {
     // The same sentences as on the Mac, so both apps describe the account in one way.
     internal const string AccountUse = "Sign in with your own account in your browser. No API key is needed. StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons, practice, local analysis, R and help are available without signing in.";

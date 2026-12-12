@@ -4,10 +4,11 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using StatsDirect.UI.ToolWindows;
 
 namespace StatsDirect.UI.Learning;
 
-internal sealed class frmInstallTutor : Form
+internal sealed class frmInstallTutor : Form, IKeepsToolsInPlace
 {
     private readonly Label status = new() { AutoSize = true, MaximumSize = new Size(490, 0), Margin = new Padding(0, 14, 0, 12) };
     private readonly ProgressBar progress = new() { Width = 490, Height = 20 };

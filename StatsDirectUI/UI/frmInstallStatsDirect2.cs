@@ -1,10 +1,11 @@
 ﻿using System;
 using System.Diagnostics;
 using System.Windows.Forms;
+using StatsDirect.UI.ToolWindows;
 
 namespace StatsDirect.UI
 {
-    public partial class frmInstallStatsDirect2 : Form
+    public partial class frmInstallStatsDirect2 : Form, IKeepsToolsInPlace
     {
         private bool userThinksStatsDirect2IsInstalled;
 

@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using StatsDirect.UI.ToolWindows;
 
 namespace StatsDirect.UI.Learning;
 
@@ -14,9 +15,10 @@ internal sealed partial class LearningService
 {
     internal enum SharingDecision { Share, LessonsOnly, Cancel }
     internal Func<StatsDirectForm[], SharingDecision> ConfirmSharing { get; set; }
+    private sealed class SharingQuestion : Form, IKeepsToolsInPlace;
     internal static SharingDecision AskSharing(IWin32Window owner, StatsDirectForm[] documents)
     {
-        using var form = new Form { Text = "Share document context for this session?", Font = new Font("Arial", 10), ClientSize = new Size(570, 380), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false };
+        using var form = new SharingQuestion { Text = "Share document context for this session?", Font = new Font("Arial", 10), ClientSize = new Size(570, 380), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), RowCount = 4, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(525, 0), Text = "OpenAI will receive these document names and headings and may read their values or text for this question. The learning assistant can run supported StatsDirect analyses on approved worksheet ranges and add results to your report. Remove names, dates of birth, patient IDs and identifying free text. Earlier shared content may remain in the conversation." });

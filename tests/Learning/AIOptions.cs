@@ -1,3 +1,4 @@
+using StatsDirect.Calculator;
 using StatsDirect.UI;
 using StatsDirect.UI.Learning;
 using StatsDirect.UI.ToolWindows;
@@ -17,19 +18,22 @@ internal static partial class Program
         await TestAIConnection();
         await TestAIOptions(main);
         await TestConnectionAcrossPanes(main);
+        await TestPanesStayInPlace(main);
         await TestAccountSwitch(main);
         await TestExampleAccountSwitch(main);
         await TestSignOutDuringReply(main);
     }
 
     /// <summary>Waits for AI Options, which is modal, and works in it. Call it before the action that opens the window, and await it after.</summary>
-    private static async Task InAIOptions(Func<frmAIOptions, Task> use = null, int ms = 15000, string because = null)
+    private static Task InAIOptions(Func<frmAIOptions, Task> use = null, int ms = 15000, string because = null) => InDialog(use, ms, because);
+    /// <summary>The same for a dialog of any kind.</summary>
+    private static async Task InDialog<T>(Func<T, Task> use = null, int ms = 15000, string because = null) where T : Form
     {
         var until = DateTime.UtcNow.AddMilliseconds(ms);
-        frmAIOptions form;
-        while ((form = Application.OpenForms.OfType<frmAIOptions>().FirstOrDefault(open => open.Visible)) == null)
+        T form;
+        while ((form = Application.OpenForms.OfType<T>().FirstOrDefault(open => open.Visible)) == null)
         {
-            if (DateTime.UtcNow > until) throw new Exception("AI Options did not open" + (because == null ? "." : ": " + because));
+            if (DateTime.UtcNow > until) throw new Exception(typeof(T).Name + " did not open" + (because == null ? "." : ": " + because));
             await Task.Delay(30);
         }
         try { if (use != null) await use(form); }
@@ -223,6 +227,101 @@ internal static partial class Program
                 SendDialogMessage(message.HWnd, message.Msg, message.WParam, message.LParam);
         }
         finally { SetKeyboardState(original); }
+    }
+
+    /// <summary>
+    /// AI Options and About are about StatsDirect itself, so AI Assist and Calculator stay where they are while one is open.
+    /// Beside any other dialog they move out, so that they can be used with it.
+    /// </summary>
+    private static async Task TestPanesStayInPlace(frmMain main)
+    {
+        var provider = new MockProvider("panes-in-place") { Saved = Ada };
+        using var tutor = provider.Start();
+        using var service = UseService(main, "Panes In Place Learning", tutor, new List<Uri>());
+        var grid = (frmSpreadsheetGear)main.CreateGrid("Panes in place");
+        var calculator = (CalculatorService)Field(SdApplication.SoleInstance, "calculator");
+        try
+        {
+            service.ShowWorksheetAI(grid);
+            SdApplication.SoleInstance.ShowCalculator();
+            var pane = (ScriptAIPane)Field(service, "ai");
+            var more = (ToolStripMenuItem)Field(pane, "connection");
+            var assist = (ToolPaneSession)Field(pane, "session");
+            ToolPaneSession[] tools = [assist, calculator.Session];
+            await Wait(() => tutor.Connected && tools.All(tool => tool.IsDocked), "AI Assist and Calculator are docked");
+            int moves = 0;
+            foreach (var tool in tools) tool.View.ParentChanged += (_, _) => moves++;
+            var help = ((MenuStrip)Field(main, "mnuMain")).Items.OfType<ToolStripMenuItem>().Single(item => item.Text.Replace("&", "") == "Help").DropDownItems;
+
+            // A pane moves when StatsDirect is next idle. The delays leave time for that while the dialog is open and after it closes.
+            async Task StaysInPlace<T>(Action open, string name) where T : Form
+            {
+                await Task.Delay(50);
+                moves = 0;
+                var dialog = InDialog<T>(async form =>
+                {
+                    await Task.Delay(200);
+                    Check(form.Modal && moves == 0 && tools.All(tool => tool.IsDocked && !tool.IsTemporary), "AI Assist and Calculator stay docked while " + name + " is open");
+                });
+                open();
+                await dialog;
+                await Task.Delay(200);
+                Check(moves == 0 && tools.All(tool => tool.IsDocked), "and nothing moves when " + name + " closes");
+            }
+            await StaysInPlace<frmAIOptions>(() => more.PerformClick(), "AI Options, from More in the pane,");
+            await StaysInPlace<frmAIOptions>(() => help["aiOptionsMenuItem"]!.PerformClick(), "AI Options, from the Help menu,");
+            await StaysInPlace<frmAbout>(() => help["aboutsStatsDirectToolStripMenuItem"]!.PerformClick(), "About");
+
+            // Beside an ordinary dialog both move out. AI Options can be opened from the pane there too.
+            var paste = InDialog<frmPasteSpecial>(async form =>
+            {
+                await Wait(() => tools.All(tool => tool.IsTemporary && tool.Window?.Owner == form), "AI Assist and Calculator move out beside an ordinary dialog");
+                var beside = assist.Window;
+                Check(ReferenceEquals(beside.Icon, main.Icon), "a pane in its own window shows the StatsDirect icon");
+                moves = 0;
+                var inner = InAIOptions(_ => Task.Delay(200));
+                more.PerformClick();
+                await inner;
+                await Task.Delay(200);
+                Check(moves == 0 && ReferenceEquals(assist.Window, beside) && beside.Owner == form && IsWindowEnabled(beside.Handle), "AI Options opened from there leaves them beside that dialog");
+            });
+            using (var form = new frmPasteSpecial()) form.ShowDialog(main);
+            await paste;
+            await Wait(() => tools.All(tool => tool.IsDocked && !tool.IsTemporary), "and both dock again when the ordinary dialog closes");
+
+            await assist.ToggleModeAsync();
+            var own = assist.Window;
+            Check(own is { Visible: true } && own.Owner == main, "the user pops out AI Assist");
+            await Task.Delay(50);
+            moves = 0;
+            var options = InAIOptions(async form =>
+            {
+                await Task.Delay(200);
+                Check(moves == 0 && ReferenceEquals(assist.Window, own) && own.Owner == main && InFrontOf(form, own), "AI Options opens in front of a popped-out AI Assist, which stays as it was");
+            });
+            more.PerformClick();
+            await options;
+            await Task.Delay(200);
+            Check(moves == 0 && ReferenceEquals(assist.Window, own) && IsWindowEnabled(own.Handle), "and can be used again when AI Options closes");
+            await assist.ToggleModeAsync();
+            Check(assist.IsDocked, "Dock puts it back");
+        }
+        finally
+        {
+            calculator.Session?.Hide();
+            typeof(frmMain).GetField("learning", Members)!.SetValue(main, null);
+            CloseTestDocument(grid);
+        }
+    }
+
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint relation);
+    /// <summary>Whether one window is above another on the screen.</summary>
+    private static bool InFrontOf(Form front, Form behind)
+    {
+        for (var window = GetWindow(behind.Handle, 3 /* GW_HWNDPREV */); window != IntPtr.Zero; window = GetWindow(window, 3))
+            if (window == front.Handle) return true;
+        return false;
     }
 
     private static async Task TestConnectionAcrossPanes(frmMain main)
