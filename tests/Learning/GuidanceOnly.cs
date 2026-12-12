@@ -113,6 +113,26 @@ internal static partial class Program
             Check(description.Contains("Shift+Enter") && description.Contains(AIConnectionText.RestrictedSharing)
                 && !description.Contains("recent messages"), "the question box describes the keyboard and restricted sharing even when its sharing note is hidden");
 
+            async Task CheckPolicyLabel(string expected)
+            {
+                // Also constrain the text on wide CI desktops. Restore the original width before the next test.
+                var label = await JS(view, """
+                    (()=>{
+                      const note=document.getElementById('workspaceLabel'),previous=note.style.maxWidth;
+                      const fits=()=>note.clientWidth>0&&note.clientHeight>0&&note.scrollWidth<=note.clientWidth+1
+                        &&note.scrollHeight<=note.clientHeight+1&&getComputedStyle(note).visibility==='visible';
+                      const full=fits();
+                      try {
+                        note.style.maxWidth='190px';
+                        return {text:note.textContent,full,narrow:fits()};
+                      } finally {note.style.maxWidth=previous;}
+                    })()
+                    """);
+                Check(label.S("text") == expected && label.B("full") && label.B("narrow"),
+                    "Tutor context shows the complete policy message at normal and narrow widths: " + expected);
+            }
+            await CheckPolicyLabel(ChatGPTTutor.DataSharingPolicyMessage);
+
             void CheckGuidance(JsonNode received, string question, string paneName)
             {
                 var request = received["request"];
@@ -174,6 +194,8 @@ internal static partial class Program
             Check(service.Tutor.Disabled && service.Settings().S("state") == "disabled" && service.Settings()["recipient"] == null && service.Settings()["account"] == null &&
                 (await JS(view, "document.getElementById('send').disabled && document.querySelector('[data-action=r]')?.disabled === false")).GetValue<bool>(),
                 "level 3 disables online Learning while keeping the bundled R example available");
+            service.RefreshWorkspace();
+            await CheckPolicyLabel(ChatGPTTutor.PolicyMessage);
 
             const string blockedRequest = "restricted-bridge-probe";
             await service.HandleAsync(view, new JsonObject { ["action"] = "ask", ["id"] = blockedRequest, ["lesson"] = "precision" });

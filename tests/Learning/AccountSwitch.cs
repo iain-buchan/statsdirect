@@ -5,6 +5,50 @@ using System.Text.Json.Nodes;
 
 internal static partial class Program
 {
+    private static async Task TestExampleAccountSwitch(frmMain main)
+    {
+        var provider = new MockProvider("example-switch") { Saved = Ada };
+        using var tutor = provider.Start();
+        using var service = UseService(main, "Example switch Learning", tutor, new List<Uri>());
+        var blank = (frmSpreadsheetGear)main.CreateGrid("Other workbook");
+        frmSpreadsheetGear example = null;
+        try
+        {
+            await service.CheckConnectionAsync();
+            main.OpenExampleWorkbook();
+            await Wait(() => main.ActiveMdiChild is frmSpreadsheetGear { IsDistributedExample: true },
+                "the distributed Example workbook opens for the account switch");
+            example = (frmSpreadsheetGear)main.ActiveMdiChild;
+            var pane = await OpenWorksheetAssistant(main, service, example);
+            await Wait(() => pane.ShareWorkbook.Checked && pane.Acknowledge.Checked
+                && pane.SharingOptions.Text == "Sharing the public Example workbook", "the Example starts shared");
+            var before = await WorksheetReply(pane, "WORKSHEET_AI_EXAMPLE_BEFORE_SWITCH");
+            Check(tutor.Account?.Email == Ada.Email && before.B("read") && !service.Sharing.Accepts([example.Id()]),
+                "Ada reads the unchanged Example under automatic sharing alone");
+
+            provider.Saved = Ben;
+            provider.Notify();
+            await Wait(() => tutor.Account?.Email == Ben.Email, "the provider confirms the switch to Ben");
+            bool Off() => !pane.ShareWorkbook.Checked && !pane.Acknowledge.Checked
+                && pane.SharingOptions.Text.StartsWith("Workbook not shared", StringComparison.Ordinal)
+                && !service.Sharing.Accepts([example.Id()]);
+            Check(Off(), "switching to Ben ends the Example's automatic sharing");
+
+            // Rebinding to an unchanged Example must not offer the original grant a second time.
+            await OpenWorksheetAssistant(main, service, blank);
+            pane = await OpenWorksheetAssistant(main, service, example);
+            var after = await WorksheetReply(pane, "WORKSHEET_AI_EXAMPLE_AFTER_SWITCH");
+            Check(example.IsDistributedExample && Off() && !after.B("read") && after.A("ids").Count == 0,
+                "returning to the Example and sending as Ben neither restarts sharing nor allows a read");
+        }
+        finally
+        {
+            if (example != null) CloseTestDocument(example);
+            CloseTestDocument(blank);
+            typeof(frmMain).GetField("learning", Members)!.SetValue(main, null);
+        }
+    }
+
     /// <summary>
     /// Another account takes over: before Send without a word from the provider, during a reply, in the same person's other
     /// workspace and after a restart. Everything said, shared and allowed as Ada carries ADA_ONLY, in documents that are not in

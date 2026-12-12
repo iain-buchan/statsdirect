@@ -16,10 +16,14 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - A question written for one account is not sent to another. It goes back to its box and StatsDirect says why.
 - Signing out takes away any question card or permission that was waiting.
 - The choices to share a document name ChatGPT.
+- Learning fits a narrow window beside a docked assistant.
+- When your organisation restricts data sharing, AI Options and Learning explain what is sent.
+- The Help pages for Learning, Script AI and Worksheet AI describe AI Options, switching accounts and what is shared.
 
 ### Fixed
 - Asking to sign in more than once opens one ChatGPT sign-in page.
 - In Learning, the list of documents to share starts each line with a bullet instead of stray characters.
+- Closing StatsDirect while an R script window is closing no longer causes an error.
 
 ##[v5.3.43] 2026-12-11
 
