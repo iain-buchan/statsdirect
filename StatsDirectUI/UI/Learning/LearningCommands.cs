@@ -35,7 +35,12 @@ public partial class frmMain
         // An unsaved working copy uses the normal Save As flow, preserving the installed example.
         CreateGrid(DistributedExample.BundledPath, true, DistributedExample.DisplayName);
     }
-    internal void AddLearningDocument(LearningView child) => SetUpForm(child);
+    internal void AddLearningDocument(LearningView child)
+    {
+        SetUpForm(child);
+        // As for reports: Windows Forms asks for this icon once more while the last document closes.
+        child.Icon = Icon;
+    }
     internal bool OpenLearningAnalysis(string operationName, StatsDirectForm source = null)
     {
         if (InOperation || LearningCalculationRunning) throw new InvalidOperationException("Finish or cancel the current analysis before opening another.");

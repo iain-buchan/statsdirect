@@ -49,6 +49,40 @@ internal static partial class Program
         }
     }
 
+    /// <summary>Signing out during a Learning reply stops it and gives the question back. Nobody is connected then, so the page must not say that someone signed in again.</summary>
+    private static async Task TestSignOutDuringReply(frmMain main)
+    {
+        var provider = new MockProvider("sign-out-reply") { Saved = Ada };
+        using var tutor = provider.Start();
+        using var service = UseService(main, "Sign-out Learning", tutor, new List<Uri>());
+        try
+        {
+            await service.CheckConnectionAsync();
+            service.Show(false);
+            var view = service.View;
+            await view.Ready.Task.WaitAsync(TimeSpan.FromSeconds(40));
+            await JS(view, "document.querySelector('[data-lesson=precision]').click()");
+            const string asked = "WORKSHEET_AI_FOCUS_GATED_SIGN_OUT";
+            await JS(view, "question.value=" + JsonSerializer.Serialize(asked) + ";send.click()");
+            await Wait(() => provider.Questions == 1, "a Learning reply is under way as Ada");
+            await tutor.SignOutAsync();
+            await Wait(() => tutor.State == AIConnectionState.SignedOut && Field(service, "requestId") == null, "Ada signs out during the reply");
+            await Task.Delay(200);
+            string notice = (await JS(view, "document.getElementById('notice')?.textContent??''")).GetValue<string>();
+            Check((await JS(view, "question.value")).GetValue<string>() == asked
+                && notice == "ChatGPT is no longer connected, so the reply was stopped. Your question is back in the question box.",
+                "the Learning page takes the question back and says that ChatGPT is no longer connected [" + notice + "]");
+
+            // Learning has no icon of its own. Windows Forms asks for one while the last document closes.
+            int errors = unhandled;
+            Check(main.MdiChildren.Length == 1, "Learning is the only open document");
+            view.Close();
+            await Task.Delay(100);
+            Check(unhandled == errors && main.MdiChildren.Length == 0, "closing Learning as the last document shows no error");
+        }
+        finally { typeof(frmMain).GetField("learning", Members)!.SetValue(main, null); }
+    }
+
     /// <summary>
     /// Another account takes over: before Send without a word from the provider, during a reply, in the same person's other
     /// workspace and after a restart. Everything said, shared and allowed as Ada carries ADA_ONLY, in documents that are not in

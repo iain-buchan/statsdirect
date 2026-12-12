@@ -24,6 +24,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Asking to sign in more than once opens one ChatGPT sign-in page.
 - In Learning, the list of documents to share starts each line with a bullet instead of stray characters.
 - Closing StatsDirect while an R script window is closing no longer causes an error.
+- Closing Learning when no other document is open no longer ends StatsDirect with an error.
 
 ##[v5.3.43] 2026-12-11
 
