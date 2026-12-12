@@ -78,6 +78,10 @@ internal static partial class Program
                 await Shows("Not connected", "", "Sign in to ChatGPT…", "", "it opens with no document and offers one sign-in");
                 Check(form.AcceptButton == primary && form.CancelButton == close && Text("aiGuidance").Contains("No API key is needed."),
                     "Enter chooses the sign-in, Escape closes the window and no API key is asked for");
+                Check(Text("aiGuidance").Contains("recent messages from the same conversation")
+                    && Text("aiGuidance").Contains("automatically shares the unchanged public Example workbook, but asks before it first reads a report")
+                    && !Text("aiGuidance").Contains(AIConnectionText.RestrictedSharing),
+                    "AI Options explains both the public Example exception and separate consent for reports");
                 Capture("ai-options-signed-out");
 
                 // Two clicks, and two callers at once: one sign-in and one page.
@@ -130,6 +134,9 @@ internal static partial class Program
                 level = AISecurityLevel.DataSharingRestricted;
                 form.UpdateConnection();
                 Check(Text("aiRestriction") == ChatGPTTutor.DataSharingPolicyMessage && primary.Visible && secondary.Visible, "a data-sharing restriction is shown and the account can still be managed");
+                Check(Text("aiGuidance").Contains(AIConnectionText.RestrictedSharing) && !Text("aiGuidance").Contains("recent messages")
+                    && !Text("aiGuidance").Contains("automatically shares"), "restricted sharing replaces the ordinary description in AI Options");
+                Capture("ai-options-sharing-restricted");
                 level = AISecurityLevel.AIRestricted;
                 form.UpdateConnection();
                 Check(Tidy() && Text("aiConnection") == "" && Text("aiRestriction") == ChatGPTTutor.PolicyMessage && !primary.Visible && !secondary.Visible && close.Visible && Text("aiGuidance") == "" && Text("aiAccount") == "Not connected",
@@ -139,6 +146,26 @@ internal static partial class Program
             help["aiOptionsMenuItem"]!.PerformClick();
             await options;
             Check(provider.Questions == 0 && main.MdiChildren.Length == 0, "nothing was sent and no document was opened");
+
+            level = AISecurityLevel.Unrestricted;
+            var workbook = (frmSpreadsheetGear)main.CreateGrid("Keep this workbook open");
+            try
+            {
+                foreach (var key in new[] { Keys.W, Keys.F4 })
+                {
+                    workbook.Activate();
+                    var shortcut = InAIOptions(async form =>
+                    {
+                        Check(form.Modal && main.ActiveMdiChild == workbook, "AI Options is modal over the active workbook");
+                        TestCloseShortcut(Part<Button>(form, "aiClose"), key);
+                        await Task.Yield();
+                    });
+                    help["aiOptionsMenuItem"]!.PerformClick();
+                    await shortcut;
+                    Check(!workbook.IsDisposed && main.MdiChildren.Contains(workbook), "Ctrl+" + key + " in AI Options leaves the workbook open");
+                }
+            }
+            finally { if (!workbook.IsDisposed) CloseTestDocument(workbook); }
         }
         finally { typeof(frmMain).GetField("learning", Members)!.SetValue(main, null); }
     }
@@ -170,6 +197,30 @@ internal static partial class Program
         keys[(int)Keys.Tab] = 0x80; SetKeyboardState(keys);
         try { control.Focus(); }
         finally { keys[(int)Keys.Tab] = tab; SetKeyboardState(keys); }
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendDialogMessage(IntPtr window, int message, IntPtr key, IntPtr flags);
+
+    // Process the shortcut synchronously on this UI thread. Posting the key and waiting for the
+    // next message can reset the synthetic Ctrl state before WinForms gets the shortcut.
+    private static void TestCloseShortcut(Button close, Keys key)
+    {
+        close.Focus();
+        var original = new byte[256];
+        if (!GetKeyboardState(original)) throw new InvalidOperationException("Cannot read the test thread's keyboard state.");
+        var keys = (byte[])original.Clone();
+        keys[(int)Keys.ControlKey] = 0x80;
+        try
+        {
+            var message = System.Windows.Forms.Message.Create(close.Handle, 0x0100 /* WM_KEYDOWN */, (IntPtr)key, (IntPtr)1);
+            if (!SetKeyboardState(keys) || Control.ModifierKeys != Keys.Control)
+                throw new InvalidOperationException("Cannot set Ctrl on the AI Options thread.");
+            if (!Application.FilterMessage(ref message)
+                && close.PreProcessControlMessage(ref message) != PreProcessControlState.MessageProcessed)
+                SendDialogMessage(message.HWnd, message.Msg, message.WParam, message.LParam);
+        }
+        finally { SetKeyboardState(original); }
     }
 
     private static async Task TestConnectionAcrossPanes(frmMain main)
@@ -332,6 +383,26 @@ internal static partial class Program
             using (var image = File.Create(Path.Combine(artifacts, "ai-learning-connected.png")))
                 await learning.Browser.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, image);
             var usual = main.Size;
+            main.Size = main.MinimumSize;
+            await Task.Delay(300);
+            foreach (string button in new[] { "settings", "send" })
+            {
+                learning.Browser.Focus();
+                var geometry = await JS(learning, $$"""
+                    (()=>{
+                      const button=document.getElementById('{{button}}'),tip=document.getElementById(button.getAttribute('aria-describedby'));
+                      button.focus({focusVisible:true});
+                      button.scrollIntoView({block:'center',inline:'nearest'});
+                      const text=document.createRange(); text.selectNodeContents(tip);
+                      const root=document.documentElement;
+                      const fits=r=>r.width>0&&r.height>0&&r.left>=-1&&r.right<=root.clientWidth+1&&r.top>=-1&&r.bottom<=root.clientHeight+1;
+                      return {width:root.clientWidth,scrollWidth:root.scrollWidth,tip:tip.clientWidth,
+                        inside:fits(button.getBoundingClientRect())&&fits(tip.getBoundingClientRect())&&fits(text.getBoundingClientRect())
+                          &&root.scrollWidth<=root.clientWidth+1&&tip.scrollWidth<=tip.clientWidth+1};
+                    })()
+                    """);
+                Check(geometry.B("inside"), "at minimum width beside the dock, " + button + " and its whole note fit " + geometry.ToJsonString());
+            }
             foreach (var (name, size) in new[] { ("narrow", usual), ("wide", new Size(1250 * main.DeviceDpi / 96, 820 * main.DeviceDpi / 96)) })
             {
                 main.Size = size;

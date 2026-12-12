@@ -128,6 +128,7 @@ internal static class AIConnectionText
 {
     internal const string ProviderId = "chatgpt", Provider = "ChatGPT", ProviderLine = "ChatGPT, from OpenAI";
     internal const string Options = "AI Options…";
+    internal const string RestrictedSharing = "Send shares your current question with the AI provider. StatsDirect may include its built-in lesson and Help text. Earlier messages, learning options, imported course material and open documents are not sent.";
     internal const string NoDetails = "Account details unavailable.";
     internal const string Offline = "StatsDirect could not reach ChatGPT to check your sign-in. Your draft is kept. Choose Retry.";
     internal const string ConnectFirst = "Connect to ChatGPT first. Then choose your answer again.";

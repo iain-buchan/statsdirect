@@ -75,7 +75,7 @@ internal sealed partial class LearningService
     {
         var state = Tutor.State;
         var account = state == AIConnectionState.Connected ? Tutor.Account : null;
-        return new()
+        var settings = new JsonObject
         {
             ["state"] = AIConnectionText.ContractName(state),
             ["provider"] = new JsonObject { ["id"] = AIConnectionText.ProviderId, ["name"] = AIConnectionText.Provider },
@@ -83,6 +83,9 @@ internal sealed partial class LearningService
             ["recipient"] = account?.Recipient,
             ["label"] = state is AIConnectionState.SignedOut or AIConnectionState.Offline ? Tutor.Status : AIConnectionText.Label(state)
         };
+        if (state == AIConnectionState.Connected && Tutor.DataSharingDisabled)
+            settings["sharingRestriction"] = AIConnectionText.RestrictedSharing;
+        return settings;
     }
 
     /// <summary>

@@ -106,6 +106,12 @@ internal static partial class Program
                 "machine policy refuses a stale Learning request to select an open workbook");
             Check((await JS(view, "document.body.hasAttribute('data-guidance-only') && (()=>{const picker=document.getElementById('workspaceChoice');return !picker || picker.disabled || picker.getClientRects().length===0;})() && !document.getElementById('send').disabled")).GetValue<bool>(),
                 "Learning hides or locks its context chooser while retaining the Send action");
+            var description = (await JS(view, """
+                document.getElementById('question').getAttribute('aria-describedby').split(/\s+/)
+                  .map(id=>document.getElementById(id).textContent).join(' ')
+                """)).GetValue<string>();
+            Check(description.Contains("Shift+Enter") && description.Contains(AIConnectionText.RestrictedSharing)
+                && !description.Contains("recent messages"), "the question box describes the keyboard and restricted sharing even when its sharing note is hidden");
 
             void CheckGuidance(JsonNode received, string question, string paneName)
             {

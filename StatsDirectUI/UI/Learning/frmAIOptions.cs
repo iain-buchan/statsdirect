@@ -14,9 +14,9 @@ namespace StatsDirect.UI.Learning;
 internal sealed class frmAIOptions : Form
 {
     // The same sentences as on the Mac, so both apps describe the account in one way.
-    internal const string AccountUse = "Sign in with your own account in your browser. No API key is needed. StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons and practice are available without signing in.";
-    internal const string SharingUse = "Send shares your question and recent conversation with OpenAI. Learning also includes relevant learning options and course excerpts. Documents are shared only when you select and confirm them, and StatsDirect asks again after a change of account. Keep person-identifiable data out of questions and shared documents.";
-    internal const string StaysHere = "Your conversations and learning record stay on this PC when you switch account or sign out. They are not sent to another account.";
+    internal const string AccountUse = "Sign in with your own account in your browser. No API key is needed. StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons, practice, local analysis, R and help are available without signing in.";
+    internal const string SharingUse = "Signing in shares none of your work. To see which provider and account will receive your question, hover over Send or move keyboard focus to it. Send shares your question and usually recent messages from the same conversation. Learning also includes relevant learning options and course excerpts. You choose and confirm which documents to share. Worksheet AI automatically shares the unchanged public Example workbook, but asks before it first reads a report. After you switch accounts, confirm sharing again. Leave out information that could identify anyone.";
+    internal const string StaysHere = "Your conversations and learning record stay on this computer when you switch account or sign out. They are not sent to another account.";
 
     private const int TextWidth = 500;
     private readonly LearningService service;
@@ -87,7 +87,8 @@ internal sealed class frmAIOptions : Form
         Say(connection, state == AIConnectionState.Disabled ? "" : AIConnectionText.ConnectionHelp(state, current)
             + (connected && signingIn ? " Finish signing in to the other account in your browser. Until then this account stays connected." : ""));
         if (!working || tutor.Detail != null) Say(message, connected || state is AIConnectionState.Restoring or AIConnectionState.Disabled ? "" : tutor.Detail ?? "");
-        guidance.Text = state == AIConnectionState.Disabled ? "" : AccountUse + "\n\n" + SharingUse + "\n\n" + StaysHere;
+        string sharing = tutor.DataSharingDisabled ? AIConnectionText.RestrictedSharing : SharingUse;
+        guidance.Text = state == AIConnectionState.Disabled ? "" : AccountUse + "\n\n" + sharing + "\n\n" + StaysHere;
         guidance.Visible = guidance.Text.Length != 0;
 
         (string first, primaryAction) = state switch

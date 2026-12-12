@@ -26136,7 +26136,7 @@ Teaching rationale: ${item.explanation}` : "";
   };
   var sendHelp = (settings2) => settings2.state === "connected" ? withAccount(`Send to ${providerName(settings2)}`, settings2) : words(help, settings2);
   var connectionHelp = (settings2) => settings2.state === "connected" ? withAccount(`Connected to ${providerName(settings2)}`, settings2) : words(help, settings2);
-  var sharingNote = (settings2) => settings2.state === "connected" ? `Sending shares learning context and up to 40 recent messages with ${providerName(settings2)}. Use Tutor context to choose which open StatsDirect documents to share. Earlier shared content can remain in the conversation. Do not include person identifiers.` : words(help, settings2);
+  var sharingNote = (settings2) => settings2.state === "connected" ? settings2.sharingRestriction?.trim() || `Sending shares learning context and up to 40 recent messages with ${providerName(settings2)}. Use Tutor context to choose which open StatsDirect documents to share. Earlier shared content can remain in the conversation. Do not include person identifiers.` : words(help, settings2);
   var bundled = (entry) => entry.role === "assistant" && entry.source === "Study guide";
   function currentFrom(entries2, recipient) {
     const account = recipient || entries2.findLast((entry) => !bundled(entry))?.recipient;
