@@ -110,6 +110,8 @@ internal sealed partial class LearningService
             if (!guidanceOnly || !lesson.B("providerCourse"))
                 courseSources.Add(new JsonObject { ["id"] = "library:" + lesson.S("id"), ["title"] = lesson.S("title") + " · " + lesson.S("contentVersion") });
             await view.CallAsync("reply", new JsonObject { ["id"] = id, ["text"] = reply.Text, ["model"] = reply.Model, ["responseID"] = reply.ResponseID, ["promptVersion"] = "statsdirect-chatgpt-tutor-v4", ["workspaceSources"] = new JsonArray(approved.Select(d => (JsonNode)JsonValue.Create(d.Text)).ToArray()), ["courseSources"] = courseSources, ["recipient"] = recipient });
+            if (!view.IsDisposed && Tutor.TakeAllowanceWarning(recipient) is string warning)
+                await view.CallAsync("notice", JsonValue.Create(warning));
         }
         catch (Exception ex)
         {

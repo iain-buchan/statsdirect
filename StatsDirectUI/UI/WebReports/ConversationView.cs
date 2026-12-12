@@ -248,6 +248,8 @@ internal sealed class ConversationView : UserControl
         foreach (var message in messages)
         {
             var item = new JsonObject { ["role"] = MessageText(message, "role"), ["text"] = MessageText(message, "text") };
+            if (item["role"].GetValue<string>() == "assistant" && MessageText(message, "model") is { Length: > 0 } model)
+                item["model"] = model;
             if (item["role"].GetValue<string>() == "assistant" && message is JsonObject row && row["worksheetReads"] is JsonArray reads)
             {
                 item["worksheetReads"] = reads.DeepClone();

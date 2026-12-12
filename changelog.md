@@ -7,6 +7,8 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ### Added
 - Help > AI Options… shows your AI provider and the account you are signed in with. You can sign in, switch account and sign out there.
 - Rest the pointer on Send, or move to it with the keyboard, to see which ChatGPT account your question goes to. Learning and every AI pane show it.
+- In AI Options, follow ChatGPT's default or choose a model for your next questions. Each reply names the model that answered.
+- AI Options shows how much of your allowance you have used and any reset times ChatGPT reports. At 90% you get a reminder that a smaller model may use less.
 
 ### Changed
 - Use my ChatGPT is now Use my AI…, and opens AI Options.

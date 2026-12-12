@@ -63,9 +63,13 @@ function startLogin(id) {
 }
 if(accounts) {
   appendFileSync(join(accounts,'launches.jsonl'),JSON.stringify({pid:process.pid})+'\n');
-  let told=control().notify??0;
+  let told=control().notify??0, allowanceSent=control().allowanceUpdate?.serial;
   setInterval(()=>{
-    const {notify=0,stop}=control();
+    const {notify=0,stop,allowanceUpdate}=control();
+    if(allowanceUpdate && allowanceUpdate.serial!==allowanceSent){
+      allowanceSent=allowanceUpdate.serial;
+      out({method:'account/rateLimits/updated',params:{rateLimits:allowanceUpdate.limits}});
+    }
     if(notify>told){told=notify;out({method:'account/updated',params:{}});}
     if(stop===process.pid)process.exit(3);
   },25).unref();
@@ -113,12 +117,39 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
    result({});
    if(accounts)out({method:'account/updated',params:{authMode:null}});
    break;
- case 'thread/start':{const id='thread-'+(++sequence);threadTools.set(id,p.dynamicTools??[]);result({thread:{id},model:'mock-no-network'});break;}
+ case 'model/list':{
+   const page=accounts?control().models?.[p.cursor??'first']:null;
+   if(!page||page==='fail')out({id:q.id,error:{code:-32603,message:'MODEL_ACCOUNT_PRIVATE'}});
+   else setTimeout(()=>result(page),page.delay??0);
+   break;}
+ case 'account/rateLimits/read':{
+   const snapshot=accounts?control().allowance:null;
+   if(!snapshot||snapshot==='fail')out({id:q.id,error:{code:-32603,message:'ALLOWANCE_ACCOUNT_PRIVATE'}});
+   else setTimeout(()=>{
+     const {immediatelyAfter,delay,...full}=snapshot;
+     if(immediatelyAfter){
+       const changed={method:'account/rateLimits/updated',params:{rateLimits:immediatelyAfter}};
+       process.stdout.write(JSON.stringify({id:q.id,result:full})+'\n'+JSON.stringify(changed)+'\n');
+     } else result(full);
+   },snapshot.delay??0);
+   break;}
+ case 'thread/start':{
+   const id='thread-'+(++sequence);threadTools.set(id,p.dynamicTools??[]);
+   if(accounts&&control().missingAtStart){
+     out({id:q.id,error:{code:-32603,message:'MODEL_ACCOUNT_PRIVATE',data:{codexErrorInfo:'modelNotFound'}}});break;
+   }
+   result({thread:{id},model:(accounts?control().replyModel:null)??p.model??'mock-no-network'});break;}
  case 'turn/start':{
    const id='turn-'+(++sequence);result({turn:{id}});const text=p.input[0].text;
    const request=JSON.parse(text.slice(text.indexOf('\n')+1));
    const lastQuestion=request.conversation.at(-1).text.replace(/^\[Lesson context: [^\n]*\]\n/,'');
    const reply=async()=>{
+     const failure=accounts?control().turnFailure:null;
+     if(failure){
+       out({method:'turn/completed',params:{threadId:p.threadId,turn:{id,status:'failed',
+         error:{codexErrorInfo:failure,message:'429 quota usage limit PRIVATE_ACCOUNT_SHOULD_NOT_APPEAR'}}}});
+       return;
+     }
      if(text.includes('FORCE_ERROR')){out({method:'turn/completed',params:{threadId:p.threadId,turn:{id,status:'failed',error:{message:'401 SECRET_SHOULD_NOT_BE_SHOWN'}}}});return;}
      let answer='Mock answer: paired observations need paired analysis.\n```r\nx <- c(1,2,3)\nmean(x)\n```';
      const question=lastQuestion;
@@ -450,7 +481,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
      }
      waitForRelease();
    } else {
-     turns.set(id,setTimeout(reply,lastQuestion.includes('COPY_SELECTION_CHECK')?60000:lastQuestion.includes('SLOW_REPLY')?8000:50));
+     turns.set(id,setTimeout(reply,lastQuestion.includes('COPY_SELECTION_CHECK')?60000:lastQuestion.includes('SLOW_REPLY')?8000:lastQuestion==='MODEL_FAIL_serverOverloaded'?600:50));
    }
    break;}
  case 'turn/interrupt':clearTimeout(turns.get(p.turnId));result({});break;

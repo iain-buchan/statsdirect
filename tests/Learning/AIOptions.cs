@@ -17,6 +17,7 @@ internal static partial class Program
     {
         await TestAIConnection();
         await TestAIOptions(main);
+        await TestModelsAndAllowance(main);
         await TestConnectionAcrossPanes(main);
         await TestPanesStayInPlace(main);
         await TestAccountSwitch(main);
@@ -151,6 +152,10 @@ internal static partial class Program
             });
             help["aiOptionsMenuItem"]!.PerformClick();
             await options;
+            // The menu uses BeginInvoke and ShowDialog. Do not let the next shortcut find a form still closing,
+            // leaving a queued menu command to open AI Options on the following test's account.
+            await Wait(OptionsClosed, "the first AI Options dialog has closed");
+            static bool OptionsClosed() => !Application.OpenForms.OfType<frmAIOptions>().Any();
             Check(provider.Questions == 0 && main.MdiChildren.Length == 0, "nothing was sent and no document was opened");
 
             level = AISecurityLevel.Unrestricted;
@@ -168,6 +173,7 @@ internal static partial class Program
                     });
                     help["aiOptionsMenuItem"]!.PerformClick();
                     await shortcut;
+                    await Wait(OptionsClosed, "the shortcut closes its own AI Options dialog");
                     Check(!workbook.IsDisposed && main.MdiChildren.Contains(workbook), "Ctrl+" + key + " in AI Options leaves the workbook open");
                 }
             }

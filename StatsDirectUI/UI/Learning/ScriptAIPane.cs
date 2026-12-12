@@ -245,7 +245,9 @@ internal sealed partial class ScriptAIPane : IDisposable
             actions.RowStyles[1].Height = progressHeight;
             footer.RowStyles[2].Height = controlsHeight + progressHeight;
             worksheetSelection.Height = worksheetSelection.Font.Height + worksheetSelection.Padding.Vertical;
-            status.MaximumSize = new Size(fixedWidth, status.Font.Height * (view.ClientSize.Height < status.Font.Height * 30 ? 3 : 7) + 8);
+            // Make room for a wrapped allowance notice, keeping the composer and transcript usable in short panes.
+            int statusLines = Math.Clamp(view.ClientSize.Height / status.Font.Height - 14, 3, 7);
+            status.MaximumSize = new Size(fixedWidth, status.Font.Height * statusLines + 8);
             // AutoSize checkboxes can clip wrapped text at high DPI. Measure the full label
             // and keep a scrollable minimum height for the conversation in small panes.
             foreach (var box in new[] { ShareScript, ShareWorkbook, Acknowledge })
@@ -756,9 +758,11 @@ internal sealed partial class ScriptAIPane : IDisposable
         JsonObject asked = null;
         QuestionContext context = null;
         WorksheetAction reportCard = null;
-        JsonObject AssistantMessage(string message)
+        string answeringModel = null;
+        JsonObject AssistantMessage(string message, string model = null)
         {
             var item = new JsonObject { ["role"] = "assistant", ["text"] = message };
+            if (!string.IsNullOrEmpty(model)) item["model"] = model;
             if (worksheetMode && context != null) context.AttachWorksheetReads(item);
             else item["rData"] = context?.RData;
             return item;
@@ -1114,30 +1118,33 @@ internal sealed partial class ScriptAIPane : IDisposable
                 text => { if (!disposed && pending == request && chat == current) { partial = text; Render(); } },
                 CallTool, request.Token, report: reportMode, guidanceOnly: guidanceOnly, worksheet: worksheetMode,
                 worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null, questionNote: questionLines,
-                recipient: recipient, sent: () => sent = true);
+                recipient: recipient, sent: () => sent = true, modelReported: model => answeringModel = model);
             context.Check();
             // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
             if (reportCard != null) AskToReadReport();
             else
             {
-                string replyText = reply.Text;
+                string replyText = reply.Text, model = reply.Model;
                 // A fixed nominal answer leads to StatsDirect's own follow-up question when the assistant tried to repeat a
                 // card, as in StatsDirect for Mac. It is not repeated after the user has answered it in text.
                 if (!typed && declinedRedundantCard && stagedAnalysis == null && !context.HasWorksheetReads
                     && ConversationRScript.Blocks(replyText).Length == 0 && confirmedAnswers?.NextNominalQuestion is { } nextQuestion)
+                {
                     replyText = nextQuestion;
+                    model = null;
+                }
                 current.AwaitsMethodDetail = stagedAnalysis == null && confirmedAnswers != null && replyText.Contains('?');
                 if (describesStudy) current.AwaitsStudyDescription = false;
-                current.Messages.Add(AssistantMessage(replyText));
+                current.Messages.Add(AssistantMessage(replyText, model));
             }
             partial = "";
             if (chat == current && script == origin && IsOpen)
             {
                 if (reportCard == null) worksheetAction = WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
                 Render();
-                status.Text = worksheetMode
+                status.Text = service.Tutor.TakeAllowanceWarning(recipient) ?? (worksheetMode
                     ? ""
-                    : guidanceOnly ? "Reply received. Review suggested code before running." : "Reply received. Review suggested code before running. Earlier shared content remains in this conversation.";
+                    : guidanceOnly ? "Reply received. Review suggested code before running." : "Reply received. Review suggested code before running. Earlier shared content remains in this conversation.");
             }
         }
         catch (Exception ex)
@@ -1171,18 +1178,21 @@ internal sealed partial class ScriptAIPane : IDisposable
                 {
                     // An incomplete reply: its completed code can still be copied, or opened for review, but is not run
                     // from the conversation. StatsDirect for Mac does the same.
-                    var incomplete = AssistantMessage(partial + "\n[Reply stopped before completion.]");
+                    var incomplete = AssistantMessage(partial + "\n[Reply stopped before completion.]", answeringModel);
                     incomplete["incomplete"] = true;
                     Keep(incomplete);
                 }
                 else if (context?.HasWorksheetReads == true)
                     Keep(AssistantMessage(stopped || accountChanged ? "[Reply stopped before any text.]" : "[No reply was received.]"));
                 partial = "";
-                if (Composer.Text.Length == 0) Composer.Text = question;
+                bool restored = Composer.Text.Length == 0 && question.Length > 0;
+                if (restored) Composer.Text = question;
                 Render();
                 if (accountChanged) ShowConnectionStatus(service.RecipientChangedMessage(recipient, sent));
                 else if (!stopped || status.Text != ExampleChangedNotice)
-                    status.Text = stopped ? "Reply stopped. Your question is kept here." : ex.Message;
+                    status.Text = stopped ? "Reply stopped. Your question is kept here."
+                        : restored && ex is ChatGPTTutor.ModelFailure { MentionRestoredQuestion: true }
+                            ? ex.Message + " " + AIConnectionText.QuestionBack : ex.Message;
             }
         }
         finally

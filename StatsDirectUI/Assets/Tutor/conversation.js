@@ -20352,7 +20352,7 @@ Please report this to https://github.com/markedjs/marked.`;
         welcomeElement = null;
       }
       let same = 0;
-      while (same < rendered.length && same < messages.length && rendered[same].role === messages[same].role && rendered[same].text === messages[same].text) same++;
+      while (same < rendered.length && same < messages.length && rendered[same].role === messages[same].role && rendered[same].text === messages[same].text && rendered[same].model === messages[same].model) same++;
       for (let j2 = rendered.length - 1; j2 >= same; j2--) {
         rendered[j2].element.remove();
         rendered.pop();
@@ -20371,6 +20371,7 @@ Please report this to https://github.com/markedjs/marked.`;
           container.insertBefore(element, partialElement ?? worksheetActionElement);
         }
         if (role === "assistant") {
+          element.querySelector(".who").textContent = "StatsDirect AI" + (messages[j2].model ? " \xB7 " + messages[j2].model : "");
           const disclosure = element.querySelector(".r-code-disclosure");
           if (disclosure && messages[j2].worksheetRowNotice) {
             const notice = document.createElement("div");
@@ -20396,7 +20397,7 @@ Please report this to https://github.com/markedjs/marked.`;
             element.append(record);
           }
         }
-        rendered.push({ role, text: text3, element, incomplete: role === "assistant" && messages[j2].incomplete === true });
+        rendered.push({ role, text: text3, model: messages[j2].model, element, incomplete: role === "assistant" && messages[j2].incomplete === true });
       }
       if (partial !== partialText) {
         if (!partial) {

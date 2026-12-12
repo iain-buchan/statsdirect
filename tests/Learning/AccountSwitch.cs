@@ -145,9 +145,13 @@ internal static partial class Program
                 string Status() => ((Label)Field(pane, "status")).Text;
                 pane.ShareScript.Checked = true; pane.ShareWorkbook.Checked = false; pane.Acknowledge.Checked = true;
                 await Reply(pane, probe + "ADA_ONLY script question");
+                await pane.Transcript.SettledAsync();
+                Check((await pane.Transcript.TextAsync()).Contains("StatsDirect AI · mock-no-network"), "Script AI shows the model that answered");
                 service.ShowReportAI(report);
                 pane.ShareScript.Checked = true; pane.Acknowledge.Checked = true;
                 await Reply(pane, probe + "ADA_ONLY report question");
+                await pane.Transcript.SettledAsync();
+                Check((await pane.Transcript.TextAsync()).Contains("StatsDirect AI · mock-no-network"), "Report AI shows the model that answered");
                 pane = await OpenWorksheetAssistant(main, service, grid);
                 pane.ShareWorkbook.Checked = true; pane.Acknowledge.Checked = true;
                 await Reply(pane, probe + "ADA_ONLY worksheet question");
