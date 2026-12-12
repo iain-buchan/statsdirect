@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.44]
+##[v5.3.44] 2026-12-12
 
 ### Added
 - Help > AI Options… shows your AI provider and the account you are signed in with. You can sign in, switch account and sign out there.
