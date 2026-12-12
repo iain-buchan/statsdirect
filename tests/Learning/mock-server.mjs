@@ -1,14 +1,15 @@
 import readline from 'node:readline';
-import {appendFileSync,existsSync,readFileSync} from 'node:fs';
+import {appendFileSync,existsSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 let loggedIn=false,sequence=0;const turns=new Map(),threadTools=new Map(),responses=new Map();
 const workspaceProbePath=process.argv[2]==='--workspace-policy-probe'?process.argv[3]:null;
-const analysisTracePath=process.argv[2]==='--worksheet-analysis-probe'?process.argv[3]:null;
+// With --accounts the saved sign-in outlives a run of this mock, as the component's own does (MockProvider in AIConnection.cs):
+// saved.json is the sign-in, control.json says how the provider answers, launches.jsonl counts the runs and wire.jsonl keeps
+// every line that StatsDirect sent.
+const accounts=process.argv[2]==='--accounts'?process.argv[3]:null;
+const analysisTracePath=accounts?join(accounts,'wire.jsonl'):process.argv[2]==='--worksheet-analysis-probe'?process.argv[3]:null;
 const probe=record=>{if(workspaceProbePath)appendFileSync(workspaceProbePath,JSON.stringify({pid:process.pid,...record})+'\n');};
 const mockArguments=process.argv.slice(4);
-const accountGatePrefix='--account-gate=';
-const accountGate=mockArguments.find(value=>value.startsWith(accountGatePrefix))?.slice(accountGatePrefix.length);
-let accountReads=0;
 const workspacePinArgument=mockArguments.find(value=>value.startsWith('forced_chatgpt_workspace_id='));
 const workspacePin=workspacePinArgument?JSON.parse(workspacePinArgument.split('=',2)[1]):null;
 const wrongWorkspaceUrl=mockArguments.includes('--wrong-workspace-url');
@@ -18,6 +19,57 @@ const otherWorkspace='33333333-3333-4333-8333-333333333333';
 if(wrongCachedWorkspace||missingCachedWorkspace)loggedIn=true;
 if(workspaceProbePath)probe({event:'launch',arguments:mockArguments,config:readFileSync(join(process.env.CODEX_HOME,'config.toml'),'utf8')});
 const out=v=>process.stdout.write(JSON.stringify(v)+'\n');
+// The test replaces these files whole. A read that meets a replacement under way is tried again.
+function readAccounts(name) {
+  for(let attempt=0;;attempt++) {
+    try { return JSON.parse(readFileSync(join(accounts,name),'utf8')); }
+    catch(error) {
+      if(error.code==='ENOENT')return null;
+      if(attempt===200)throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,5);
+    }
+  }
+}
+const control=()=>readAccounts('control.json')??{};
+let changed=false,blank=false,login=null;
+function readSavedAccount(id) {
+  const {read}=control();
+  const refuse=error=>out({id,error});
+  // Every refusal carries words that StatsDirect must never show or keep.
+  if(read==='hold'){setTimeout(()=>readSavedAccount(id),25);return;}
+  if(read==='exit')process.exit(3);
+  if(read==='unreachable')return refuse({code:-32603,message:'error sending request for url (https://chatgpt.com/PRIVATE_ADDRESS@example.invalid)'});
+  if(read==='expired')return refuse({code:-32603,message:'Your access token could not be refreshed because your refresh token has expired. PRIVATE_ADDRESS@example.invalid'});
+  if(read==='relogin')return refuse({code:-32600,message:'PRIVATE_ADDRESS@example.invalid',data:{action:'relogin'}});
+  if(read==='changing'&&!changed){changed=true;return refuse({code:-32603,message:'account changed during workspace routing discovery'});}
+  if(read==='blank'&&!existsSync(join(accounts,'blank'))){writeFileSync(join(accounts,'blank'),'');blank=true;}
+  const saved=blank?null:readAccounts('saved.json');
+  out({id,result:saved?{account:{type:'chatgpt',email:saved.email,planType:saved.plan??'test',workspaceName:saved.workspaceName},userId:saved.userId,
+    workspaceRouting:saved.workspaceId?{chatgptAccountId:saved.workspaceId}:undefined}:{account:null}});
+}
+function startLogin(id) {
+  const loginId='login-'+(++sequence),url=new URL('https://auth.openai.com/mock-test?attempt='+loginId);
+  if(workspacePin)url.searchParams.set('allowed_workspace_id',workspacePin);
+  out({id,result:{loginId,authUrl:url.href}});
+  // The browser finishes when control.json names the account that signed in there. Without an account it did not work.
+  login=setInterval(()=>{
+    const finished=control().login;
+    if(!finished)return;
+    clearInterval(login);
+    if(finished.email!==undefined||finished.userId)writeFileSync(join(accounts,'saved.json'),JSON.stringify(finished));
+    out({method:'account/login/completed',params:{loginId,success:Boolean(finished.userId||finished.email)}});
+    if(finished.userId||finished.email)out({method:'account/updated',params:{authMode:'chatgpt'}});
+  },25);
+}
+if(accounts) {
+  appendFileSync(join(accounts,'launches.jsonl'),JSON.stringify({pid:process.pid})+'\n');
+  let told=control().notify??0;
+  setInterval(()=>{
+    const {notify=0,stop}=control();
+    if(notify>told){told=notify;out({method:'account/updated',params:{}});}
+    if(stop===process.pid)process.exit(3);
+  },25).unref();
+}
 async function readFullHelpForProbe(call) {
   const topic='references/reference_list.htm';
   const firstReply=await call('statsdirect_read_help_topic',{topic});
@@ -43,25 +95,24 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
  switch(q.method){
  case 'initialize':result({});break;
  case 'account/read': {
-   const readAccount=()=>result({account:loggedIn?{type:'chatgpt',email:'mock@example.invalid',planType:'test'}:null,
-     workspaceRouting:loggedIn&&workspacePin&&!missingCachedWorkspace?{chatgptAccountId:wrongCachedWorkspace?otherWorkspace:workspacePin}:undefined});
-   if (!accountGate) { readAccount(); break; }
-   const read=++accountReads;
-   const gate=setInterval(()=>{
-     if(!existsSync(accountGate+'-'+read))return;
-     clearInterval(gate);
-     if(read===1)out({id:q.id,error:{message:'Mock account check failed'}});
-     else { loggedIn=true; readAccount(); }
-   },25);
+   if(accounts){readSavedAccount(q.id);break;}
+   result(loggedIn?{account:{type:'chatgpt',email:'mock@example.invalid',planType:'test'},userId:'mock-user',
+     workspaceRouting:missingCachedWorkspace?undefined:{chatgptAccountId:wrongCachedWorkspace?otherWorkspace:workspacePin??'mock-workspace'}}:{account:null});
    break;
  }
  case 'account/login/start':{
+   if(accounts){startLogin(q.id);break;}
    const url=new URL('https://auth.openai.com/mock-test');
    if(workspacePin)url.searchParams.set('allowed_workspace_id',wrongWorkspaceUrl?otherWorkspace:workspacePin);
    loggedIn=!wrongWorkspaceUrl;result({loginId:'mock-login',authUrl:url.href});
    setTimeout(()=>out({method:'account/login/completed',params:{loginId:'mock-login',success:loggedIn}}),20);break;}
- case 'account/login/cancel':result({});break;
- case 'account/logout':loggedIn=false;result({});break;
+ case 'account/login/cancel':clearInterval(login);result({});break;
+ case 'account/logout':
+   loggedIn=false;
+   if(accounts)rmSync(join(accounts,'saved.json'),{force:true});
+   result({});
+   if(accounts)out({method:'account/updated',params:{authMode:null}});
+   break;
  case 'thread/start':{const id='thread-'+(++sequence);threadTools.set(id,p.dynamicTools??[]);result({thread:{id},model:'mock-no-network'});break;}
  case 'turn/start':{
    const id='turn-'+(++sequence);result({turn:{id}});const text=p.input[0].text;

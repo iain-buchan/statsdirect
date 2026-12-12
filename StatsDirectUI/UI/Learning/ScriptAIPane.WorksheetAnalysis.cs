@@ -465,7 +465,7 @@ internal sealed partial class ScriptAIPane
         // its sharing confirmed. It never takes the place of another card or interrupts a reply.
         bool offer = shown && pending == null && worksheetAction == null && opened.Proposal.HasReportResults
             && opened.Main.ExistingReportDestination is frmReportWebView
-            && !service.Tutor.Disabled && service.Tutor.Email != null && !service.Tutor.DataSharingDisabled
+            && service.Tutor.State == AIConnectionState.Connected && !service.Tutor.DataSharingDisabled
             && SharedDocuments is var shared && shared.Contains(opened.Grid) && HasSharingApproval(shared);
         if (!noticeIsLast && !offer) return;
         if (noticeIsLast) opened.Notice["text"] = opened.Proposal.CompletedNotice(offer);
@@ -787,15 +787,15 @@ internal sealed partial class ScriptAIPane
                         // is retired and is not shown again in this method selection. The question box keeps its draft and
                         // takes the focus. Nothing is sent until the user sends their description, which then goes with the
                         // Help's Statistical Method Selection page. With no account connected the question says that a
-                        // connection is needed to send the reply, and the usual connection dialog opens as well.
+                        // connection is needed to send the reply, and AI Options opens as well.
                         chat.MethodAnswers = answers;
                         chat.AwaitsMethodDetail = false;
                         chat.AwaitsStudyDescription = true;
-                        AddLocalExchange(answer.Answer, service.Tutor.Email == null ? DescribeStudyQuestion + ConnectToSendReply : DescribeStudyQuestion);
+                        AddLocalExchange(answer.Answer, service.Tutor.Connected ? DescribeStudyQuestion : DescribeStudyQuestion + ConnectToSendReply);
                         ClearWorksheetAnalysis();
                         Render();
                         Composer.Focus();
-                        _ = ConnectIfSignedOutAsync();
+                        _ = service.ConnectAsync(view);
                         return;
                     }
                     // "I'm not sure" on the scale card takes the relevant page of the Help's Statistical Method Selection with

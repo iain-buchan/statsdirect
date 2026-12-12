@@ -4,10 +4,11 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using StatsDirect.UI.ToolWindows;
 
 namespace StatsDirect.UI
 {
-    internal sealed class frmDownloadUpdate : Form
+    internal sealed class frmDownloadUpdate : Form, IKeepsToolsInPlace
     {
         private readonly Label status;
         private readonly ProgressBar progress;

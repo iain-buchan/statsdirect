@@ -10,7 +10,7 @@ internal static partial class Program
         await Wait(() => ReferenceEquals(main.ActiveMdiChild, workbook) && ReferenceEquals(Field(pane, "script"), workbook),
             "the open worksheet assistant follows " + workbook.Text);
         Check(pane.IsOpen && pane.WorksheetMode && pane.ShareWorkbook.Checked == shared
-            && pane.ShareWorkbook.Text == $"Share open workbook data ({workbook.Text})"
+            && pane.ShareWorkbook.Text == $"Share open workbook data ({workbook.Text}) with ChatGPT"
             && ((ToolStripLabel)Field(pane, "title")).Text == "Worksheet AI — " + workbook.Text.Limit(24),
             "the assistant title, sharing choice and workbook name agree");
     }

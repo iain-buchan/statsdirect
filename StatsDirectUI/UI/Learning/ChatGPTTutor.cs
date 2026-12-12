@@ -136,12 +136,34 @@ internal sealed class ChatGPTTutor : IDisposable
     }
     internal record Reply(string Text, string Model, string ResponseID);
     internal event Action Changed;
-    internal string Status { get; private set; } = "Not connected";
-    internal string Email { get; private set; }
-    internal string Plan { get; private set; }
+    /// <summary>The account the provider last confirmed, or null. A lost connection clears it at once, so no control shows a stale name.</summary>
+    internal AIAccount Account { get; private set; }
+    internal bool Connected => Account != null;
+    internal string Email => Account?.Email;
+    /// <summary>What the state alone does not say, such as why a sign-in did not finish. Null when there is nothing to add.</summary>
+    internal string Detail { get; private set; }
+    internal string Status => Detail ?? AIConnectionText.Label(State);
     internal Uri LoginUrl { get; private set; }
-    internal bool CheckingAccount => accountChecks != 0;
-    private int accountChecks;
+    /// <summary>Whether the saved sign-in has been looked at since StatsDirect started.</summary>
+    internal bool Checked { get; private set; }
+    internal AIConnectionState State => Disabled ? AIConnectionState.Disabled
+        : Account != null ? AIConnectionState.Connected
+        : LoginUrl != null ? AIConnectionState.SigningIn
+        : checking != null ? AIConnectionState.Restoring
+        : ComponentMissing ? HasSavedSignIn ? AIConnectionState.Setup : AIConnectionState.SignedOut
+        : offline ? AIConnectionState.Offline
+        : AIConnectionState.SignedOut;
+    /// <summary>The component has to be installed, updated or repaired before anything can be checked. Looking never downloads.</summary>
+    internal bool ComponentMissing => componentMissing ??= Runtime is { IsInstalled: false };
+    // Before the first record, a computer that already used ChatGPT has the component's own saved sign-in. Only its presence is looked at.
+    private bool HasSavedSignIn => store.SignInChecked(AIConnectionText.ProviderId) ?? File.Exists(Path.Combine(storage, "secrets", "codex_auth.age"));
+    private Task checking;
+    private bool readAgain, offline, signInRefused, signingOut;
+    private bool? componentMissing;
+    // For an account that the provider does not fully identify: its key, and everything that was said about it. Neither is saved.
+    private string unknownRecipient, unknownReport;
+    private DateTime reconnected = DateTime.MinValue;
+    private readonly AIConnectionStore store;
     private string loginId;
     private readonly string executable, storage, resources;
     private readonly string[] prefixArguments;
@@ -157,7 +179,8 @@ internal sealed class ChatGPTTutor : IDisposable
     private readonly SynchronizationContext ui = SynchronizationContext.Current ?? new SynchronizationContext();
     private sealed class ReplySession
     {
-        internal string Thread, Turn, Model;
+        internal string Thread, Turn, Model, Recipient;
+        internal bool RecipientLost, Interrupted;
         internal bool GuidanceOnly;
         internal CancellationToken Token;
         internal TaskCompletionSource<Reply> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -170,8 +193,11 @@ internal sealed class ChatGPTTutor : IDisposable
     }
     private sealed record WorksheetDelivery(ReplySession Session, JsonNode Response);
     internal ChatGPTTutor(string executable, string storage, string resources, params string[] prefixArguments)
+        : this(executable, storage, resources, storage, prefixArguments) { }
+    private ChatGPTTutor(string executable, string storage, string resources, string records, string[] prefixArguments)
     {
         this.executable = executable; this.storage = storage; this.resources = resources; this.prefixArguments = prefixArguments;
+        store = new AIConnectionStore(records);
         // Older diagnostics included raw response text. Do not retain those files
         // after upgrading; the new format contains only bounded protocol metadata.
         try
@@ -191,20 +217,27 @@ internal sealed class ChatGPTTutor : IDisposable
     internal static ChatGPTTutor OnDemand(string storage, TutorRuntimeInstallation runtime = null)
     {
         runtime ??= new TutorRuntimeInstallation(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatsDirect", "TutorRuntime"), Path.Combine(Configuration.SDConfiguration.InstallationDirectory, "Licenses", "OpenAI"));
-        return new(runtime.Executable, Path.Combine(storage, "ChatGPT Tutor"), Path.Combine(Configuration.SDConfiguration.InstallationDirectory, "Tutor")) { Runtime = runtime };
+        // StatsDirect's own records stay beside the component's private home, not in it.
+        return new(runtime.Executable, Path.Combine(storage, "ChatGPT Tutor"), Path.Combine(Configuration.SDConfiguration.InstallationDirectory, "Tutor"), storage, []) { Runtime = runtime };
     }
     private async Task EnsureStartedAsync()
     {
         CheckPolicy(); ObjectDisposedException.ThrowIf(disposed, this);
-        try { await (startup ??= LaunchAsync()); }
-        catch { startup = null; throw; }
+        var starting = startup ??= LaunchAsync();
+        try { await starting; }
+        catch
+        {
+            // A component that did not start properly is ended. Two of them would use up each other's saved sign-in.
+            if (startup == starting) StopComponent(new IOException(AIConnectionText.Offline));
+            throw;
+        }
     }
     private async Task LaunchAsync()
     {
-        if (Runtime != null && !await Task.Run(() => Runtime.IsValidAsync(CancellationToken.None))) throw new IOException("Choose Use my ChatGPT to download or repair the ChatGPT component.");
+        if (Runtime != null && !await Task.Run(() => Runtime.IsValidAsync(CancellationToken.None))) throw new ComponentMissingException();
         string workspaceId = CheckPolicyAndGetWorkspace();
         ObjectDisposedException.ThrowIf(disposed, this);
-        if (!File.Exists(executable)) throw new IOException("Choose Use my ChatGPT to download the ChatGPT component.");
+        if (!File.Exists(executable)) throw new ComponentMissingException();
         string workspace = Path.Combine(storage, "Workspace"); Directory.CreateDirectory(workspace);
         File.Copy(Path.Combine(resources, "config.toml"), Path.Combine(storage, "config.toml"), true);
         // The component speaks JSON-RPC over its standard streams in UTF-8, whatever the console code page: read as the console's
@@ -235,9 +268,11 @@ internal sealed class ChatGPTTutor : IDisposable
             if (process != child) return;
             string code; try { code = " with code " + child.ExitCode; } catch (InvalidOperationException) { code = ""; }
             WriteDisconnectNote("the component exited" + code, child, null);
-            Disconnect("ChatGPT disconnected: the component exited" + code + ". Press Send to reconnect, or Use my ChatGPT.");
+            LoseConnection("ChatGPT disconnected: the component exited" + code + ".");
         }, null);
         child.Start();
+        unknownRecipient = null;
+        store.Note("the component started");
         runtimeWorkspaceId = workspaceId;
         workspacePolicyCaptured = true;
         _ = ReadAsync(child);
@@ -247,14 +282,17 @@ internal sealed class ChatGPTTutor : IDisposable
     }
     private static async Task DrainErrorsAsync(Process child)
     { try { char[] buffer = new char[4096]; while (await child.StandardError.ReadAsync(buffer) > 0) { } } catch (ObjectDisposedException) { } catch (IOException) { } }
-    private async Task WriteAsync(JsonNode message, bool mayShareData = false, WorksheetDelivery worksheet = null)
+    private async Task WriteAsync(JsonNode message, bool mayShareData = false, WorksheetDelivery worksheet = null, string recipient = null, Action writing = null)
     {
+        // The provider has said that the account may have changed. What the user shared waits until it is confirmed again.
+        if (recipient != null) await AccountSettledAsync();
         await writer.WaitAsync();
         TaskCompletionSource settled = null;
         try
         {
             if (worksheet != null && (reply != worksheet.Session || worksheet.Session.Token.IsCancellationRequested)) return;
             CheckPolicy(mayShareData);
+            CheckRecipient(recipient);
             if (process == null || process.HasExited) throw new IOException("ChatGPT is disconnected. Reconnect and try again.");
             if (worksheet != null)
             {
@@ -262,19 +300,29 @@ internal sealed class ChatGPTTutor : IDisposable
                 worksheet.Session.WorksheetWrite = settled.Task;
             }
             var input = process.StandardInput;
+            writing?.Invoke();
             await input.WriteLineAsync(message.ToJsonString());
             await input.FlushAsync();
             worksheet?.Session.WorksheetReadSent(worksheet.Response);
         }
         finally { settled?.TrySetResult(); writer.Release(); }
     }
-    private async Task<JsonNode> RequestAsync(string method, JsonObject arguments = null, int timeout = 30, bool mayShareData = false)
+    private void CheckRecipient(string recipient)
+    {
+        if (recipient != null && recipient != Account?.Recipient) throw new AIRecipientChangedException();
+    }
+    private async Task AccountSettledAsync()
+    {
+        while (checking is { } running)
+            try { await running; } catch (Exception) { /* The state says what happened. */ }
+    }
+    private async Task<JsonNode> RequestAsync(string method, JsonObject arguments = null, int timeout = 30, bool mayShareData = false, string recipient = null, Action writing = null)
     {
         int id = ++sequence;
         var result = new TaskCompletionSource<JsonNode>(TaskCreationOptions.RunContinuationsAsynchronously); requests[id] = result;
         try
         {
-            await WriteAsync(new JsonObject { ["id"] = id, ["method"] = method, ["params"] = arguments ?? new JsonObject() }, mayShareData);
+            await WriteAsync(new JsonObject { ["id"] = id, ["method"] = method, ["params"] = arguments ?? new JsonObject() }, mayShareData, recipient: recipient, writing: writing);
             return await result.Task.WaitAsync(TimeSpan.FromSeconds(timeout));
         }
         catch (TimeoutException) { throw new IOException("ChatGPT took too long to respond. Please try again."); }
@@ -287,6 +335,7 @@ internal sealed class ChatGPTTutor : IDisposable
         {
             while (process == child && (line = await child.StandardOutput.ReadLineAsync()) != null)
             {
+                if (process != child) return;   // it was on its way when the component was stopped
                 CheckPolicy();
                 if (line.Length > 8_000_000) throw new IOException("The ChatGPT response was too large.");
                 var message = JsonNode.Parse(line);
@@ -316,7 +365,7 @@ internal sealed class ChatGPTTutor : IDisposable
             string reason = ex is System.Text.Json.JsonException ? "the component returned an unreadable response."
                 : ex is IOException ? "the component's response could not be read."
                 : "the component's response could not be processed.";
-            Disconnect("ChatGPT disconnected: " + reason + " Press Send to reconnect, or Use my ChatGPT.");
+            LoseConnection("ChatGPT disconnected: " + reason);
         }
     }
     // Never record raw JSON, exception messages, account details or reply/tool text.
@@ -343,10 +392,24 @@ internal sealed class ChatGPTTutor : IDisposable
     private async Task NotificationAsync(string method, JsonNode parameters)
     {
         if (method == "account/login/completed" && loginId != null && parameters.S("loginId") == loginId)
-        { loginId = null; LoginUrl = null; if (parameters.B("success")) _ = RefreshQuietlyAsync(); else { Status = runtimeWorkspaceId == null ? "Sign-in was not completed. Please try again." : WorkspaceSignInMessage; Changed?.Invoke(); } return; }
-        if (method == "account/updated") { _ = RefreshQuietlyAsync(); return; }
+        {
+            loginId = null; LoginUrl = null;
+            store.Note(parameters.B("success") ? "sign-in finished" : "sign-in not completed");
+            if (!parameters.B("success"))
+            {
+                Detail = runtimeWorkspaceId == null ? "Sign-in was not completed. Please try again." : WorkspaceSignInMessage;
+                Changed?.Invoke();
+                return;
+            }
+            // The component already uses the new sign-in, whoever it belongs to. The account shown until now no longer counts.
+            EndReplyForRecipient();
+            Account = null; Detail = null; signInRefused = false; unknownRecipient = null;
+            AccountEvent();
+            return;
+        }
+        if (method == "account/updated") { AccountEvent(); return; }
         var current = reply;
-        if (current == null || parameters.S("threadId") != current.Thread || current.Token.IsCancellationRequested) return;
+        if (current == null || current.RecipientLost || parameters.S("threadId") != current.Thread || current.Token.IsCancellationRequested) return;
         if (parameters["turnId"] != null && current.Turn != null && parameters.S("turnId") != current.Turn) return;
         string id = null, text = null;
         if (method == "item/agentMessage/delta") { id = parameters.S("itemId"); text = current.Texts.GetValueOrDefault(id, "") + parameters.S("delta"); }
@@ -362,7 +425,12 @@ internal sealed class ChatGPTTutor : IDisposable
             if (current.Turn != null && turn.S("id") != current.Turn) return;
             text = JoinReplyTexts(current.Texts.Values, streaming: false);
             if (turn.S("status") == "completed" && text.Length > 0) current.Completion.TrySetResult(new(text, current.Model, turn.S("id")));
-            else current.Completion.TrySetException(ProviderError(turn["error"]));
+            else
+            {
+                var error = ProviderError(turn["error"]);
+                current.Completion.TrySetException(error);
+                if (error is ProviderException { SignInRefused: true }) { signInRefused = true; AccountEvent(); }
+            }
         }
         await Task.CompletedTask;
     }
@@ -390,7 +458,7 @@ internal sealed class ChatGPTTutor : IDisposable
         try
         {
             string name = args.S("tool"), call = args.S("callId");
-            if (current == null || current.Token.IsCancellationRequested || args.S("threadId") != current.Thread || current.Turn != null && args.S("turnId") != current.Turn || args["namespace"] != null || !current.Tools.Contains(name) || call.Length == 0 || current.Calls.Count >= 16 || !current.Calls.Add(call) || args["arguments"] is not JsonObject arguments)
+            if (current == null || current.RecipientLost || current.Token.IsCancellationRequested || args.S("threadId") != current.Thread || current.Turn != null && args.S("turnId") != current.Turn || args["namespace"] != null || !current.Tools.Contains(name) || call.Length == 0 || current.Calls.Count >= 16 || !current.Calls.Add(call) || args["arguments"] is not JsonObject arguments)
                 throw new InvalidOperationException("This request is not available for this question.");
             current.Turn ??= args.S("turnId");
             var value = await current.Call(name, arguments);
@@ -411,51 +479,156 @@ internal sealed class ChatGPTTutor : IDisposable
         }
         if (current != null && reply != current) return;
         try { await WriteAsync(new JsonObject { ["id"] = message["id"].DeepClone(), ["result"] = result },
-            mayShareData: current is { GuidanceOnly: false }, worksheet: worksheet); }
+            mayShareData: current is { GuidanceOnly: false }, worksheet: worksheet, recipient: current?.Recipient); }
         catch (InvalidOperationException ex) { current?.Completion.TrySetException(ex); }
         catch (Exception) { }
     }
     private static JsonObject ToolResult(bool success, string text) => new() { ["success"] = success, ["contentItems"] = new JsonArray(new JsonObject { ["type"] = "inputText", ["text"] = text }) };
+    /// <summary>An error reply from the component. Its own words can carry account details, so they are never shown or recorded.</summary>
+    private sealed class ProviderException(string message, bool signInRefused, bool accountChanging) : IOException(message)
+    {
+        /// <summary>The provider no longer accepts the saved sign-in: it expired, was revoked or has been used up.</summary>
+        internal bool SignInRefused => signInRefused;
+        /// <summary>The account or its settings changed while they were being read, as they do straight after a sign-in. Reading again answers.</summary>
+        internal bool AccountChanging => accountChanging;
+    }
+    private sealed class ComponentMissingException() : IOException("The ChatGPT component needs setting up. Choose AI Options… to set it up.");
+    internal const string SignInRefusedMessage = "ChatGPT no longer accepts the saved sign-in. Sign in again to continue.";
     internal static Exception ProviderError(JsonNode error)
     {
+        string reason = error.S("message");
+        bool refused = reason.StartsWith("Your access token could not be refreshed", StringComparison.Ordinal) || error?["data"].S("action") == "relogin";
+        bool changing = reason is "account changed during workspace routing discovery" or "configuration changed during workspace routing discovery; retry account/read";
         string value = error?.ToJsonString().ToLowerInvariant() ?? "";
-        string text = value.Contains("usage") || value.Contains("limit") || value.Contains("429") || value.Contains("quota") ? "Your ChatGPT usage allowance is currently exhausted. Check your account and try again after it resets."
-            : value.Contains("401") || value.Contains("login") || value.Contains("authentication") ? "Your ChatGPT sign-in needs refreshing. Open Tutor connection and sign in again."
+        string text = refused ? SignInRefusedMessage
+            : value.Contains("usage") || value.Contains("limit") || value.Contains("429") || value.Contains("quota") ? "Your ChatGPT usage allowance is currently exhausted. Check your account and try again after it resets."
+            : value.Contains("401") || value.Contains("login") || value.Contains("authentication") ? "Your ChatGPT sign-in needs refreshing. Open AI Options, sign out and sign in again."
             : "ChatGPT could not complete the reply. Check your connection and account access, then try again.";
-        return new IOException(text);
+        return new ProviderException(text, refused, changing);
     }
-    internal async Task RefreshAccountAsync()
+    /// <summary>
+    /// Confirms the saved sign-in with the provider. Everyone who asks while a check is running shares it. It never opens a
+    /// browser, starts a download or sends a question. It throws when the account could not be confirmed, once the state says so.
+    /// </summary>
+    internal Task RefreshAccountAsync()
     {
-        CheckPolicy();
-        // Merely opening lessons or the AI pane must not initiate a download.
-        if (Runtime != null && !Runtime.IsInstalled) { Status = "Choose Use my ChatGPT to set up the connection"; Changed?.Invoke(); return; }
-        bool startingConnection = ++accountChecks == 1 && Email == null;
+        if (checking != null) return checking;
+        var check = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        checking = check.Task;
+        _ = CheckAsync();
+        return check.Task;
+
+        async Task CheckAsync()
+        {
+            Exception failure;
+            if (Account == null) { Detail = null; Changed?.Invoke(); }
+            do
+            {
+                readAgain = false; failure = null;
+                try { await ReadAccountAsync(); }
+                catch (Exception ex) { failure = ex; }
+            }
+            while (readAgain && !disposed);
+            checking = null; Checked = true;
+            store.Note("sign-in check: " + State switch
+            {
+                AIConnectionState.Connected => "connected", AIConnectionState.Offline => "not reached", AIConnectionState.Disabled => "restricted by policy",
+                _ => ComponentMissing ? "component missing" : "no account"
+            });
+            if (reply != null && reply.Recipient != Account?.Recipient) EndReplyForRecipient();
+            Changed?.Invoke();
+            if (failure == null) check.SetResult(); else check.SetException(failure);
+        }
+    }
+    private async Task ReadAccountAsync()
+    {
+        JsonNode result;
         try
         {
-            if (startingConnection) Changed?.Invoke();
-            await EnsureStartedAsync();
-            var result = await RequestAsync("account/read", new JsonObject { ["refreshToken"] = false });
             CheckPolicy();
-            var account = result["account"];
-            string email = account.S("type") == "chatgpt" ? account.S("email") : null;
-            if (email != null && runtimeWorkspaceId != null &&
-                !string.Equals(result["workspaceRouting"].S("chatgptAccountId"), runtimeWorkspaceId, StringComparison.OrdinalIgnoreCase))
+            componentMissing = null;
+            // Merely opening lessons or an AI pane must not start a download.
+            if (ComponentMissing) { SignedOut(null); return; }
+            if (signInRefused)
             {
-                Email = Plan = null;
-                Status = WorkspaceSignInMessage;
-                throw new InvalidOperationException(WorkspaceSignInMessage);
+                // After the provider has refused its sign-in, the component goes on naming the account from memory. It is asked
+                // afresh, unless the next sign-in is already under way in it.
+                if (loginId != null) { SignedOut(SignInRefusedMessage); return; }
+                signInRefused = false; StopComponent(new IOException(AIConnectionText.Offline));
             }
-            Email = email; Plan = account.S("planType");
-            Status = Email != null ? "Connected to ChatGPT" : loginId != null ? "Finish sign-in in your browser" : runtimeWorkspaceId == null ? "Not connected" : WorkspaceSignInMessage;
+            result = await AccountAsync();
+            // The component can fail to open its saved sign-in and then says that there is none. After a confirmed sign-in and
+            // no sign-out it is started afresh and asked once more, before anyone is asked to sign in again.
+            if (result["account"] is not JsonObject && HasSavedSignIn && loginId == null)
+            {
+                store.Note("no account although one was saved: asking again");
+                StopComponent(new IOException(AIConnectionText.Offline));
+                result = await AccountAsync();
+            }
+            CheckPolicy();
         }
-        finally
+        catch (ProviderException ex) when (ex.SignInRefused) { store.Note("the saved sign-in was refused"); SignedOut(SignInRefusedMessage); return; }
+        catch (ComponentMissingException) { Account = null; offline = false; componentMissing = true; Detail = null; return; }
+        catch (InvalidOperationException ex) { Account = null; offline = false; Detail = ex.Message; throw; }   // the organisation's policy
+        catch (Exception) when (!disposed)
         {
-            accountChecks--;
-            Changed?.Invoke();
+            // Nobody has signed out. The account could not be confirmed, so it is not used until it is.
+            Account = null; offline = true;
+            throw new IOException(AIConnectionText.Offline);
+        }
+        offline = false;
+        if (result["account"].S("type") != "chatgpt") { SignedOut(loginId != null || runtimeWorkspaceId == null ? null : WorkspaceSignInMessage); return; }
+        string user = result.S("userId"), workspace = result["workspaceRouting"].S("chatgptAccountId");
+        if (runtimeWorkspaceId != null && !string.Equals(workspace, runtimeWorkspaceId, StringComparison.OrdinalIgnoreCase))
+        {
+            SignedOut(WorkspaceSignInMessage);
+            throw new InvalidOperationException(WorkspaceSignInMessage);
+        }
+        var account = result["account"];
+        if (user.Length > 0 && workspace.Length > 0) unknownRecipient = null;
+        else
+        {
+            // Without both ids the same address can be another person or workspace. The key lasts only while the provider says
+            // exactly the same: any difference, also an id that appears or goes, is taken for another account.
+            string report = new JsonArray(user, workspace, account.S("email"), account.S("planType"), account.S("workspaceName")).ToJsonString();
+            if (unknownRecipient == null || unknownReport != report) (unknownRecipient, unknownReport) = (AIConnectionStore.UnknownRecipientKey(), report);
+        }
+        Account = new AIAccount(AIAccount.Line(account.S("email")), AIAccount.Line(account.S("workspaceName")),
+            unknownRecipient ?? store.RecipientKey(AIConnectionText.ProviderId, user, workspace));
+        Detail = null;
+        store.Record(AIConnectionText.ProviderId, signInChecked: true);
+
+        void SignedOut(string detail)
+        {
+            Account = null; offline = false; Detail = detail; unknownRecipient = null;
+            // A missing component says nothing about the sign-in, so it leaves the record as it is.
+            if (!ComponentMissing) store.Record(AIConnectionText.ProviderId, signInChecked: false);
+        }
+        async Task<JsonNode> AccountAsync()
+        {
+            await EnsureStartedAsync();
+            try { return await AskAsync(); }
+            catch (ProviderException ex) when (ex.AccountChanging) { return await AskAsync(); }
+            Task<JsonNode> AskAsync() => RequestAsync("account/read", new JsonObject { ["refreshToken"] = false });
         }
     }
-    private async Task RefreshQuietlyAsync() { try { await RefreshAccountAsync(); } catch (Exception ex) { Status = ex.Message; Changed?.Invoke(); } }
+    private async Task RefreshQuietlyAsync() { try { await RefreshAccountAsync(); } catch (Exception) { /* State and Detail say what happened. */ } }
+    /// <summary>The provider says that something about the account changed: read it, and once more if it was being read already.</summary>
+    private void AccountEvent()
+    {
+        if (signingOut) return;   // this is the change it announces
+        readAgain = true; _ = RefreshQuietlyAsync();
+    }
+    /// <summary>A reply belongs to the account it was asked as. When that account no longer counts, the reply ends and late tool calls are refused.</summary>
+    private void EndReplyForRecipient()
+    {
+        if (reply is not { RecipientLost: false } current) return;
+        current.RecipientLost = true;
+        Interrupt(current);
+        current.Completion.TrySetException(new AIRecipientChangedException());
+    }
     internal static bool IsLoginUrl(string text) => Uri.TryCreate(text, UriKind.Absolute, out var url) && url.Scheme == "https" && url.UserInfo.Length == 0 && url.IsDefaultPort && new[] { "auth.openai.com", "auth0.openai.com", "chatgpt.com" }.Contains(url.Host);
+    /// <summary>Starts one sign-in and returns its page. An account that is already connected stays until the new sign-in is finished.</summary>
     internal async Task<Uri> SignInAsync()
     {
         await EnsureStartedAsync(); if (LoginUrl != null) return LoginUrl;
@@ -468,31 +641,50 @@ internal sealed class ChatGPTTutor : IDisposable
             !(HttpUtility.ParseQueryString(url.Query).GetValues("allowed_workspace_id") is [var workspaceId] &&
                 string.Equals(workspaceId, runtimeWorkspaceId, StringComparison.OrdinalIgnoreCase)))
         {
-            Disconnect(WorkspaceSignInMessage);
+            Disconnect(WorkspaceSignInMessage, offline: false);
             throw new InvalidOperationException(WorkspaceSignInMessage);
         }
-        LoginUrl = url; Status = "Finish sign-in in your browser"; Changed?.Invoke();
+        LoginUrl = url; Detail = null; store.Note("sign-in started"); Changed?.Invoke();
         _ = ExpireLoginAsync(loginId); return LoginUrl;
     }
-    private async Task ExpireLoginAsync(string id) { await Task.Delay(TimeSpan.FromMinutes(10)); if (!disposed && loginId == id) await CancelSignInAsync(); }
-    internal async Task CancelSignInAsync()
-    { var id = loginId; loginId = null; LoginUrl = null; if (id != null) { try { await RequestAsync("account/login/cancel", new JsonObject { ["loginId"] = id }); } catch (Exception) { } } Status = Email == null ? "Not connected" : "Connected to ChatGPT"; Changed?.Invoke(); }
-    internal async Task SignOutAsync() { await EnsureStartedAsync(); await CancelSignInAsync(); await RequestAsync("account/logout"); Disconnect("Signed out of ChatGPT"); }
+    private async Task ExpireLoginAsync(string id)
+    { await Task.Delay(TimeSpan.FromMinutes(10)); if (!disposed && loginId == id) await CancelSignInAsync("The sign-in was not finished in time. Please try again."); }
+    internal async Task CancelSignInAsync(string reason = null)
+    { var id = loginId; loginId = null; LoginUrl = null; if (id != null) { try { await RequestAsync("account/login/cancel", new JsonObject { ["loginId"] = id }); } catch (Exception) { } } Detail = reason; Changed?.Invoke(); }
+    internal async Task SignOutAsync()
+    {
+        await EnsureStartedAsync(); await CancelSignInAsync(); await AccountSettledAsync();
+        // From here on nothing more goes out as this account, whether or not the component manages to forget it.
+        Account = null; offline = false; signingOut = true; unknownRecipient = null;
+        EndReplyForRecipient(); Changed?.Invoke();
+        try { await RequestAsync("account/logout"); }
+        catch (Exception) { _ = RefreshQuietlyAsync(); throw; }
+        finally { signingOut = false; }
+        store.Record(AIConnectionText.ProviderId, signInChecked: false); store.Note("signed out");
+        Disconnect("Signed out of ChatGPT", offline: false);
+    }
     internal const string LocalReportPermissionAcknowledgement = "localReportPermissionAcknowledgement";
+    /// <summary>Marks a message of an AI pane that another account's conversation holds. It stays on this computer.</summary>
+    internal const string EarlierAccount = "earlierAccount";
 
-    internal async Task<Reply> ConverseAsync(string context, JsonArray messages, JsonArray tools, bool script, Action<string> progress, Func<string, JsonObject, Task<JsonNode>> call, CancellationToken token, bool report = false, bool guidanceOnly = false, bool worksheet = false, Action<JsonNode> worksheetReadSent = null, string questionNote = null)
+    internal async Task<Reply> ConverseAsync(string context, JsonArray messages, JsonArray tools, bool script, Action<string> progress, Func<string, JsonObject, Task<JsonNode>> call, CancellationToken token, bool report = false, bool guidanceOnly = false, bool worksheet = false, Action<JsonNode> worksheetReadSent = null, string questionNote = null, string recipient = null, Action sent = null)
     {
         CheckPolicy(mayShareData: !guidanceOnly);
         if (preparing || reply != null) throw new InvalidOperationException("Wait for the current reply or stop it first.");
         preparing = true;
         string threadId = null;
+        ReplySession active = null;
         try
         {
-            await RefreshAccountAsync(); token.ThrowIfCancellationRequested();
-            if (Email == null) throw new InvalidOperationException("Choose Use my ChatGPT to connect your account first.");
+            try { await RefreshAccountAsync(); }
+            catch (IOException) { /* The account could not be confirmed, so there is nobody to send to. */ }
+            // The question goes to the account that Send named, or not at all.
+            if (Account == null) throw new AIRecipientChangedException();
+            recipient ??= Account.Recipient;
+            CheckRecipient(recipient); token.ThrowIfCancellationRequested();
             var selected = new List<JsonNode>(); int remaining = 60_000;
             // Earlier replies can quote previously shared data. Do not resend those conversations.
-            foreach (var row in messages.Where(row => !row.B(LocalReportPermissionAcknowledgement)).TakeLast(guidanceOnly ? 1 : 40).Reverse())
+            foreach (var row in messages.Where(row => !row.B(LocalReportPermissionAcknowledgement) && !row.B(EarlierAccount)).TakeLast(guidanceOnly ? 1 : 40).Reverse())
             {
                 if (row.S("role") is not ("user" or "assistant") || remaining <= 0 || row.S("text").Length == 0) continue;
                 string text = row.S("text").Limit(Math.Min(8000, remaining)); remaining -= text.Length;
@@ -520,14 +712,20 @@ internal sealed class ChatGPTTutor : IDisposable
                 if (worksheet)
                     instructions += "\nThe worksheet analysis tools can offer a study-design choice or propose a method for the user to confirm locally. They do not share workbook data or results.";
             }
-            var response = await RequestAsync("thread/start", new JsonObject { ["cwd"] = Path.Combine(storage, "Workspace"), ["approvalPolicy"] = "never", ["sandbox"] = "read-only", ["ephemeral"] = true, ["environments"] = new JsonArray(), ["baseInstructions"] = instructions, ["serviceName"] = worksheet ? "statsdirect-worksheet-assistant" : report ? "statsdirect-report-assistant" : script ? "statsdirect-script-assistant" : "statsdirect-learning", ["dynamicTools"] = tools.DeepClone() }, mayShareData: !guidanceOnly);
+            var response = await RequestAsync("thread/start", new JsonObject { ["cwd"] = Path.Combine(storage, "Workspace"), ["approvalPolicy"] = "never", ["sandbox"] = "read-only", ["ephemeral"] = true, ["environments"] = new JsonArray(), ["baseInstructions"] = instructions, ["serviceName"] = worksheet ? "statsdirect-worksheet-assistant" : report ? "statsdirect-report-assistant" : script ? "statsdirect-script-assistant" : "statsdirect-learning", ["dynamicTools"] = tools.DeepClone() }, mayShareData: !guidanceOnly, recipient: recipient);
             threadId = response["thread"].S("id"); token.ThrowIfCancellationRequested();
             if (threadId.Length == 0) throw new IOException("ChatGPT could not start this conversation.");
-            var active = new ReplySession { Thread = threadId, Model = response.S("model", "ChatGPT"), Token = token, Tools = tools.Select(t => t.S("name")).ToHashSet(), Call = call, Progress = progress, GuidanceOnly = guidanceOnly, WorksheetReadSent = worksheetReadSent };
+            active = new ReplySession { Thread = threadId, Recipient = recipient, Model = response.S("model", "ChatGPT"), Token = token, Tools = tools.Select(t => t.S("name")).ToHashSet(), Call = call, Progress = progress, GuidanceOnly = guidanceOnly, WorksheetReadSent = worksheetReadSent };
             reply = active;
-            var turn = await RequestAsync("turn/start", new JsonObject { ["threadId"] = threadId, ["input"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = prompt }), ["environments"] = new JsonArray(), ["sandboxPolicy"] = new JsonObject { ["type"] = "readOnly", ["networkAccess"] = false } }, mayShareData: !guidanceOnly);
+            var turn = await RequestAsync("turn/start", new JsonObject { ["threadId"] = threadId, ["input"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = prompt }), ["environments"] = new JsonArray(), ["sandboxPolicy"] = new JsonObject { ["type"] = "readOnly", ["networkAccess"] = false } }, mayShareData: !guidanceOnly, recipient: recipient, writing: sent);
             active.Turn ??= turn["turn"].S("id");
             return await active.Completion.Task.WaitAsync(TimeSpan.FromMinutes(3), token);
+        }
+        catch (Exception) when (active?.RecipientLost == true)
+        {
+            // Whoever asked can then say which account is connected now.
+            await AccountSettledAsync();
+            throw new AIRecipientChangedException();
         }
         finally
         {
@@ -537,21 +735,44 @@ internal sealed class ChatGPTTutor : IDisposable
             if (current?.WorksheetWrite is { IsCompleted: false } sending)
             {
                 try { await sending.WaitAsync(TimeSpan.FromSeconds(5)); }
-                catch (TimeoutException) { Disconnect("ChatGPT disconnected while receiving worksheet data. Press Send to reconnect."); }
+                catch (TimeoutException) { LoseConnection("ChatGPT disconnected while receiving worksheet data."); }
             }
             preparing = false;
-            if (current?.Turn != null) _ = QuietRequestAsync("turn/interrupt", new JsonObject { ["threadId"] = current.Thread, ["turnId"] = current.Turn });
+            if (current != null) Interrupt(current);
             if (threadId != null) _ = QuietRequestAsync("thread/unsubscribe", new JsonObject { ["threadId"] = threadId });
         }
     }
-    private async Task QuietRequestAsync(string method, JsonObject args) { try { await RequestAsync(method, args); } catch (Exception) { } }
-    private void Disconnect(string message)
+    private void Interrupt(ReplySession session)
     {
-        var child = process; process = null; startup = null;
-        if (child != null) { try { if (!child.HasExited) child.Kill(true); } catch (InvalidOperationException) { } child.Dispose(); }
-        foreach (var pending in requests.Values) pending.TrySetException(new IOException(message)); requests.Clear();
-        reply?.Completion.TrySetException(new IOException(message));
-        Email = Plan = null; LoginUrl = null; loginId = null; Status = message; Changed?.Invoke();
+        if (session.Turn == null || session.Interrupted) return;
+        session.Interrupted = true;
+        _ = QuietRequestAsync("turn/interrupt", new JsonObject { ["threadId"] = session.Thread, ["turnId"] = session.Turn });
     }
-    public void Dispose() { disposed = true; Disconnect("Not connected"); }
+    private async Task QuietRequestAsync(string method, JsonObject args) { try { await RequestAsync(method, args); } catch (Exception) { } }
+    /// <summary>The connection ended by itself. A confirmed account is checked again once, without a browser, a download or a question.</summary>
+    private void LoseConnection(string detail)
+    {
+        bool connected = Account != null;
+        store.Note("the connection was lost");
+        Disconnect(detail, offline: true);
+        // A component that keeps stopping waits for Retry.
+        if (!connected || disposed || DateTime.UtcNow - reconnected < TimeSpan.FromMinutes(1)) return;
+        reconnected = DateTime.UtcNow;
+        _ = RefreshQuietlyAsync();
+    }
+    private void Disconnect(string message, bool offline)
+    {
+        this.offline = offline;
+        Account = null; signInRefused = false; Detail = message;
+        StopComponent(new IOException(message));
+        Changed?.Invoke();
+    }
+    private void StopComponent(Exception reason)
+    {
+        var child = process; process = null; startup = null; loginId = null; LoginUrl = null;
+        if (child != null) { try { if (!child.HasExited) child.Kill(true); } catch (InvalidOperationException) { } child.Dispose(); }
+        foreach (var pending in requests.Values) pending.TrySetException(reason); requests.Clear();
+        reply?.Completion.TrySetException(reason);
+    }
+    public void Dispose() { disposed = true; Disconnect(null, offline: false); }
 }

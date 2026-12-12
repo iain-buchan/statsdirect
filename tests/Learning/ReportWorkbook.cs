@@ -32,8 +32,8 @@ internal static partial class Program
             static string[] Ids(JsonNode overview) => overview.A("documents").Select(doc => doc.S("documentId")).OrderBy(id => id).ToArray();
             JsonObject Read(string id) => new() { ["documentId"] = id, ["firstRow"] = 2, ["lastRow"] = 3, ["columns"] = new JsonArray(0) };
             var paneView = (Control)Field(pane, "view");
-            Check(pane.ShareWorkbook.Text == "Share open workbook data" && !Descendants(paneView).OfType<ComboBox>().Any(),
-                "AI has one Share open workbook data choice and no workbook selector");
+            Check(pane.ShareWorkbook.Text == "Share open workbook data with ChatGPT" && pane.ShareScript.Text == "Share this report and its displayed results with ChatGPT" && !Descendants(paneView).OfType<ComboBox>().Any(),
+                "AI has one Share open workbook data choice and no workbook selector, and each choice names who receives it");
             Check(aId != bId && main.MdiChildren.Count(c => c.Text == a.Text) == 2, "same-title workbooks retain different document identities");
             var unshared = new QuestionContext(pane.SharedWorkbooks, true, CancellationToken.None, service.Sharing);
             Check(pane.SharedWorkbooks.Length == 0 && Ids(unshared.Overview()).Length == 0 && unshared.Tools.All(tool => tool.S("name") != "statsdirect_read_data"),

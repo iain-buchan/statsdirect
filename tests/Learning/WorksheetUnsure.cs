@@ -17,8 +17,8 @@ internal static partial class Program
     /// and nothing is sent until the user sends their description. A request by the assistant for the same list is refused,
     /// and the description of the same patients before and after moves on to the paired size and distribution card. The
     /// answers last no longer than the method selection. With no account connected the question says that a connection is
-    /// needed and the usual connection dialog opens as well; another answer that the assistant must take further keeps its
-    /// card and says what is needed.
+    /// needed and AI Options opens as well; another answer that the assistant must take further keeps its card and says what
+    /// is needed.
     /// </summary>
     private static async Task CheckWorksheetUnsureInvestigation(ScriptAIPane pane, string trace, Action<string> chooseRange, string[] goals)
     {
@@ -112,16 +112,21 @@ internal static partial class Program
         // With no ChatGPT account connected.
         await GoalCard();
         Check(true, "Help me choose a method shows the list again when the user asks for it");
-        pane.Composer.Text = draft;
         await tutor.SignOutAsync();
-        await Wait(() => tutor.Email == null && pane.Send.Text == "Use my ChatGPT", "the mock account is signed out and Send offers Use my ChatGPT");
-        await WaitForWorksheetAction(pane, "clarify", goals);
+        await Wait(() => tutor.Email == null && pane.Send.Text == "Use my AI…", "the mock account is signed out and Send offers Use my AI");
+        Check(await WorksheetActionSnapshot(pane) == null, "signing out takes away the card that was waiting");
+        await GoalCard();
+        pane.Composer.Text = draft;
         turns = WorksheetTurns(trace);
         int logins = Requests("account/login/start");
-        var dialog = CancelMessageBox("Use my ChatGPT");
+        async Task ClosedAIOptions(Task closing, string label)
+        {
+            await closing;
+            await Wait(() => Field(service, "options") == null && tutor.State == AIConnectionState.SignedOut, label + ", and closing it leaves the connection as it was");
+        }
+        var dialog = InAIOptions();
         await ClickWorksheetAction(pane, "unsure");
-        Check(await dialog, "with no account connected, I'm not sure also opens the usual connection dialog");
-        await Wait(() => !service.ConnectingTutor, "the cancelled connection dialog leaves the connection as it was");
+        await ClosedAIOptions(dialog, "with no account connected, I'm not sure also opens AI Options");
         Check(Messages().Count >= 2 && Messages()[^2].S("text") == UnsureInvestigation
             && Messages()[^1].S("text") == ScriptAIPane.DescribeStudyQuestion + " Connect to ChatGPT to send your reply."
             && await WorksheetActionSnapshot(pane) == null && pane.Composer.Text == draft
@@ -133,18 +138,16 @@ internal static partial class Program
         await GoalCard();
         pane.Composer.Text = draft;
         int before = Messages().Count;
-        dialog = CancelMessageBox("Use my ChatGPT");
+        dialog = InAIOptions();
         await ClickWorksheetAction(pane, "association");
-        Check(await dialog, "signed out, an answer for the assistant opens the connection dialog");
-        await Wait(() => !service.ConnectingTutor, "the cancelled connection dialog leaves the connection as it was");
+        await ClosedAIOptions(dialog, "signed out, an answer for the assistant opens AI Options");
         await WaitForWorksheetAction(pane, "clarify", goals);
         Check(Messages().Count == before + 2 && Messages()[^2].S("text") == association && Messages()[^1].S("text") == ScriptAIPane.ConnectFirstReply
             && pane.Composer.Text == draft && WorksheetTurns(trace) == turns,
             "its card stays, the conversation says to connect and choose the answer again, the draft is kept and nothing is sent");
-        dialog = CancelMessageBox("Use my ChatGPT");
+        dialog = InAIOptions();
         await ClickWorksheetAction(pane, "association");
-        Check(await dialog, "choosing the answer again while signed out opens the connection dialog again");
-        await Wait(() => !service.ConnectingTutor, "the cancelled connection dialog leaves the connection as it was");
+        await ClosedAIOptions(dialog, "choosing the answer again while signed out opens AI Options again");
         Check(Messages().Count == before + 2 && WorksheetTurns(trace) == turns, "and does not repeat the reply");
 
         await tutor.SignInAsync();
@@ -168,7 +171,6 @@ internal static partial class Program
     /// Waits for a message box of this program with the given title and answers it. Call it on the window thread
     /// before the action that opens the box: the wait goes on inside the box's own message loop. False when none appeared.
     /// </summary>
-    private static Task<bool> CancelMessageBox(string title, int ms = 15000) => AnswerMessageBox(title, 2 /* IDCANCEL */, ms);
     private static async Task<bool> AnswerMessageBox(string title, int answer, int ms = 15000)
     {
         uint thread = GetCurrentThreadId();

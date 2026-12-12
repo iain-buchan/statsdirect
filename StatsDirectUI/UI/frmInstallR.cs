@@ -1,4 +1,5 @@
 using StatsDirect.R;
+using StatsDirect.UI.ToolWindows;
 using System;
 using System.Diagnostics;
 using System.Drawing;
@@ -9,7 +10,7 @@ using System.Windows.Forms;
 
 namespace StatsDirect.UI;
 
-public partial class frmInstallR : Form
+public partial class frmInstallR : Form, IKeepsToolsInPlace
 {
     private readonly Label status = new() { AutoSize = true, MaximumSize = new Size(520, 0), Margin = new Padding(0, 12, 0, 10) };
     private readonly ProgressBar progress = new() { Width = 510, Height = 18, Visible = false };

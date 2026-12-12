@@ -69,7 +69,9 @@ import {pairedDifferencePlot} from './paired-difference-plot.mjs';
 
   // The page's state: the messages rendered, in order, and the streamed reply.
   const rendered = [];
-  let welcomeElement = null;
+  // A message's place in the conversation as the program has it. The line where the account changed is not a message.
+  const placeOf = element => rendered.findIndex(row => row.element === element);
+  let welcomeElement = null, earlierElement = null;
   let worksheetActionElement = null, worksheetActionKey = '';
   let partialElement = null, partialText = '', renders = 0, applied = 0, context = 0, requests = 0, copying = null, collapseRCode = false, runInCurrentR = false, allRCodeActions = false;
   let followedTop = null;
@@ -86,7 +88,7 @@ import {pairedDifferencePlot} from './paired-difference-plot.mjs';
       // (learning-v1.1.13, HOST-CONTRACT.md, Code blocks).
       const rButtons = codeButtons(element, rBlockActions), blockIndex = rButtons.indexOf(button);
       post({ action: 'code', what: button.dataset.code, code, context, request,
-        messageIndex: [...container.children].indexOf(element), blockIndex,
+        messageIndex: placeOf(element), blockIndex,
         before: rButtons.slice(0, Math.max(blockIndex, 0)).map(shownCode) });
     });
     // Copy all R code, Run all blocks and Open all in R send the code this page shows in every R block of the reply, in order.
@@ -96,7 +98,7 @@ import {pairedDifferencePlot} from './paired-difference-plot.mjs';
       if (!all) return;
       const request = ++requests;
       if (all === 'copyAll') copying = { request, button };
-      post({ action: 'code', what: all, context, request, messageIndex: [...container.children].indexOf(element),
+      post({ action: 'code', what: all, context, request, messageIndex: placeOf(element),
         codes: codeButtons(element, rBlockActions).map(shownCode) });
     });
     element.querySelectorAll('a').forEach(a => { if (!/^https?:\/\//i.test(a.getAttribute('href') || '')) a.removeAttribute('href'); });
@@ -148,6 +150,21 @@ import {pairedDifferencePlot} from './paired-difference-plot.mjs';
   }
   const scroller = () => document.scrollingElement || document.documentElement;
   const atEnd = () => { const d = scroller(); return d.scrollTop + d.clientHeight >= d.scrollHeight - 4; };
+
+  // Where another account took over: the messages above the line stay on this computer. The program words it from the account
+  // connected now. It is not saved with the conversation.
+  function updateEarlier(earlier) {
+    const count = Number.isInteger(earlier?.count) && earlier.count <= rendered.length ? earlier.count : 0;
+    if (count < 1) { earlierElement?.remove(); earlierElement = null; return; }
+    if (!earlierElement) {
+      earlierElement = document.createElement('p');
+      earlierElement.className = 'earlier-messages';
+    }
+    const text = String(earlier.text ?? '');
+    if (earlierElement.textContent !== text) earlierElement.textContent = text;
+    const next = rendered[count]?.element ?? partialElement ?? worksheetActionElement;
+    if (!earlierElement.isConnected || earlierElement.nextElementSibling !== next) container.insertBefore(earlierElement, next);
+  }
 
   function updateWorksheetAction(action) {
     const available = typeof action?.token === 'string' && ['empty', 'compare', 'choose', 'paired-interval', 'independent-interval', 'clarify', 'confirm'].includes(action.kind);
@@ -360,7 +377,7 @@ import {pairedDifferencePlot} from './paired-difference-plot.mjs';
     const follow = reset || submitted || (!selection && (atEnd() || stayedAtLastPosition));
     if (reset) {
       container.replaceChildren(); rendered.length = 0; partialElement = null; partialText = ''; welcomeElement = null;
-      worksheetActionElement = null; worksheetActionKey = '';
+      worksheetActionElement = null; worksheetActionKey = ''; earlierElement = null;
     }
     const partial = String(m.partial ?? '');
     if (!messages.length && !partial && m.welcome) {
@@ -429,6 +446,7 @@ import {pairedDifferencePlot} from './paired-difference-plot.mjs';
       button.disabled = row.incomplete && (button.dataset.code === 'run' || button.dataset.code === 'run-all');
     });
     updateWorksheetAction(m.worksheetAction);
+    updateEarlier(m.earlier);
     restoreSelection(selection);
     scroll.scrollTop = follow ? scroll.scrollHeight : top;
     followedTop = follow ? scroll.scrollTop : null;

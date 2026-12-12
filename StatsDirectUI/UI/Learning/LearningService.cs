@@ -16,12 +16,11 @@ internal sealed partial class LearningService : IDisposable
     private readonly frmMain main;
     internal string Storage { get; }
     internal ChatGPTTutor Tutor { get; }
-    internal bool ConnectingTutor => configuringTutor || (Tutor.Email == null && Tutor.CheckingAccount);
     internal LearningView View { get; private set; }
     internal JsonObject State { get; private set; }
     private JsonObject pack;
     private readonly JsonArray lessons;
-    private bool canSave, disposed, configuringTutor;
+    private bool canSave, disposed;
     private CancellationTokenSource question;
     private string requestId;
     private ScriptAIPane ai;
@@ -73,17 +72,6 @@ internal sealed partial class LearningService : IDisposable
             : "Selected context: " + Documents.FirstOrDefault(d => d.Id() == View.SourceId)?.Text;
         _ = View.CallAsync("workspace", new JsonObject { ["choice"] = View.SourceId, ["choices"] = choices, ["label"] = label, ["guidanceOnly"] = sharingRestricted });
     }
-    private void UpdateConnection()
-    {
-        if (disposed) return;
-        if (View?.IsDisposed == false) _ = View.CallAsync("settings", Settings());
-        ai?.UpdateConnection();
-    }
-    internal JsonObject Settings()
-    {
-        bool disabled = Tutor.Disabled;
-        return new() { ["configured"] = !disabled && Tutor.Email != null, ["disabled"] = disabled, ["service"] = "ChatGPT", ["label"] = disabled ? ChatGPTTutor.RestrictedLabel : Tutor.Status, ["signingIn"] = !disabled && Tutor.LoginUrl != null };
-    }
     internal async Task HandleAsync(LearningView view, JsonObject body)
     {
         if (view != View || view.IsDisposed || view.NeedsRecovery || disposed) return;
@@ -121,7 +109,7 @@ internal sealed partial class LearningService : IDisposable
                     if (view.NeedsRecovery || view.IsDisposed) return;
                     view.Loaded(); RefreshWorkspace();
                     if (view.OptionsOnReady) { view.OptionsOnReady = false; await view.CallAsync("showOptions"); }
-                    if (!Tutor.Disabled) _ = RefreshAccountAsync();
+                    _ = CheckConnectionAsync();
                 }
                 catch (Exception ex)
                 {
@@ -133,7 +121,11 @@ internal sealed partial class LearningService : IDisposable
                 SaveState(body["state"]);
                 view.AcknowledgeReply(State);
                 await view.CallAsync("saved", body["revision"]?.DeepClone()); break;
-            case "settings": await ConfigureTutorAsync(view); break;
+            case "aiOptions":
+                // Retry checks the saved sign-in again before it opens a window. Neither sends the draft.
+                if (body.B("retry")) await ConnectAsync(view);
+                else { await Task.Yield(); if (!view.IsDisposed) ShowAIOptions(view); }   // a window cannot open inside the page's message
+                break;
             case "workspace":
                 if (question != null) break;
                 string choice = body.S("choice", view.SourceId);
@@ -228,57 +220,6 @@ internal sealed partial class LearningService : IDisposable
         StatsDirectForm source = null;
         if (lesson.A("columns").Count > 0) { var grid = (frmSpreadsheetGear)main.CreateGrid("Example · " + lesson.S("title")); grid.LoadLearningExample(lesson.A("columns")); source = grid; }
         main.OpenLearningAnalysis(lesson.S("operation"), source);
-    }
-    private async Task RefreshAccountAsync()
-    {
-        if (ConnectingTutor) return;
-        try { await Tutor.RefreshAccountAsync(); }
-        catch (Exception ex) { if (View?.IsDisposed == false) await View.CallAsync("notice", JsonValue.Create(ex.Message)); }
-    }
-    internal async Task ConfigureTutorAsync(IWin32Window owner)
-    {
-        if (ConnectingTutor || disposed) return;
-        configuringTutor = true;
-        try
-        {
-            UpdateConnection();
-            await ConfigureTutorCoreAsync(owner);
-        }
-        finally
-        {
-            configuringTutor = false;
-            UpdateConnection();
-        }
-    }
-    private async Task ConfigureTutorCoreAsync(IWin32Window owner)
-    {
-        Tutor.CheckPolicy();
-        if (Tutor.Runtime != null && !await Task.Run(() => Tutor.Runtime.IsValidAsync(CancellationToken.None)))
-        {
-            if (disposed || owner is Control { IsDisposed: true }) return;
-            Tutor.CheckPolicy();
-            using var setup = new frmInstallTutor(Tutor.Runtime);
-            if (setup.ShowDialog(owner) != DialogResult.OK) return;
-        }
-        if (disposed) return;
-        Tutor.CheckPolicy();
-        await Tutor.RefreshAccountAsync();
-        string sharingNotice = Tutor.DataSharingDisabled ? ChatGPTTutor.DataSharingPolicyMessage
-            : "Send shares your question and recent conversation with OpenAI. Learning also includes relevant learning options and course excerpts. Share documents only by selecting their context and confirming. StatsDirect remembers confirmation for the listed documents during this session. Keep person-identifiable data out of questions, documents and course packs.";
-        // The same sentences as the Mac sign-in dialog (Sources/LearnHost.swift), so both apps describe the account in one way.
-        const string accountUse = "StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons and practice are available without signing in.";
-        if (Tutor.Email != null)
-        {
-            if (MessageBox.Show(owner, "Connected as " + Tutor.Email + ".\n\n" + accountUse + "\n\n" + sharingNotice + (Tutor.DataSharingDisabled ? "" : " The Learning tutor can request StatsDirect calculations. Report and Script assistance can read selected context.") + "\n\nYour learning record stays on this PC when you sign out.\n\nSign out of StatsDirect's ChatGPT connection?", "Connected to ChatGPT", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes) await Tutor.SignOutAsync();
-        }
-        else if (Tutor.LoginUrl != null)
-        {
-            var result = MessageBox.Show(owner, "Complete sign-in in your browser, then return to StatsDirect. Your draft question is kept here. The connection will update automatically.\n\nYes: reopen the sign-in page. No: cancel sign-in.", "Finish signing in to ChatGPT", MessageBoxButtons.YesNoCancel);
-            if (result == DialogResult.Yes) Process.Start(new ProcessStartInfo(Tutor.LoginUrl.AbsoluteUri) { UseShellExecute = true });
-            if (result == DialogResult.No) await Tutor.CancelSignInAsync();
-        }
-        else if (MessageBox.Show(owner, "Sign in with your ChatGPT account in your browser. No API key is needed.\n\n" + accountUse + "\n\n" + sharingNotice + "\n\nOpen the sign-in page?", "Use my ChatGPT", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
-            Process.Start(new ProcessStartInfo((await Tutor.SignInAsync()).AbsoluteUri) { UseShellExecute = true });
     }
     internal void CancelQuestion() { question?.Cancel(); }
     public void Dispose() { disposed = true; question?.Cancel(); ai?.Dispose(); Tutor.Changed -= UpdateConnection; Tutor.Dispose(); }

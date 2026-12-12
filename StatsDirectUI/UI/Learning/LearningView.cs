@@ -21,7 +21,7 @@ internal sealed class LearningView : StatsDirectForm
     internal TaskCompletionSource Ready { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal string Generation { get; private set; } = Guid.NewGuid().ToString("N");
     /// <summary>The Learning host contract this host implements (Learning/Shared/Learning/HOST-CONTRACT.md); the build and the ready handler refuse a page that declares another.</summary>
-    internal const int HostContract = 1;
+    internal const int HostContract = 2;
     internal bool NeedsRecovery { get; private set; }
     internal bool Restoring { get; private set; }
     internal JsonObject ReplyEvent { get; private set; }

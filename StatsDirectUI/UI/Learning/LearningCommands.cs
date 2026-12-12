@@ -14,7 +14,8 @@ public partial class frmMain
     {
         helpToolStripMenuItem.DropDownItems.Insert(0, new ToolStripMenuItem("&Learning", null, (_, _) => BeginInvoke(new Action(() => Learning.Show(false)))) { Name = "learningMenuItem" });
         helpToolStripMenuItem.DropDownItems.Insert(1, new ToolStripMenuItem("Learning &Options…", null, (_, _) => BeginInvoke(new Action(() => Learning.Show(true)))) { Name = "learningOptionsMenuItem" });
-        helpToolStripMenuItem.DropDownItems.Insert(2, new ToolStripSeparator());
+        helpToolStripMenuItem.DropDownItems.Insert(2, new ToolStripMenuItem("A&I Options…", null, (_, _) => BeginInvoke(new Action(() => Learning.ShowAIOptions(this)))) { Name = "aiOptionsMenuItem" });
+        helpToolStripMenuItem.DropDownItems.Insert(3, new ToolStripSeparator());
         int updatesIndex = helpToolStripMenuItem.DropDownItems.IndexOf(aboutsStatsDirectToolStripMenuItem);
         helpToolStripMenuItem.DropDownItems.Insert(updatesIndex++, new ToolStripMenuItem("&Example workbook", null, (_, _) => BeginInvoke(new Action(OpenExampleWorkbook))) { Name = "exampleWorkbookMenuItem" });
         helpToolStripMenuItem.DropDownItems.Insert(updatesIndex++, new ToolStripSeparator());
@@ -34,7 +35,12 @@ public partial class frmMain
         // An unsaved working copy uses the normal Save As flow, preserving the installed example.
         CreateGrid(DistributedExample.BundledPath, true, DistributedExample.DisplayName);
     }
-    internal void AddLearningDocument(LearningView child) => SetUpForm(child);
+    internal void AddLearningDocument(LearningView child)
+    {
+        SetUpForm(child);
+        // As for reports: Windows Forms asks for this icon once more while the last document closes.
+        child.Icon = Icon;
+    }
     internal bool OpenLearningAnalysis(string operationName, StatsDirectForm source = null)
     {
         if (InOperation || LearningCalculationRunning) throw new InvalidOperationException("Finish or cancel the current analysis before opening another.");

@@ -16,10 +16,10 @@ namespace StatsDirect.UI.Learning;
 internal sealed partial class ScriptAIPane : IDisposable
 {
     private const string WorksheetOpeningQuestion = "Do you want me to help you analyse your data?";
-    private const string ShareWorkbookLabel = "Share open workbook data";
+    private const string ShareWorkbookLabel = "Share open workbook data", WithProvider = " with " + AIConnectionText.Provider;
     /// <summary>What a clicked card answer is told in the conversation when the assistant must take it further and no ChatGPT
     /// account is connected. The card stays for the answer to be chosen again. StatsDirect for Mac says the same.</summary>
-    internal const string ConnectFirstReply = "Choose Use my ChatGPT to connect your account first. Then choose your answer again.";
+    internal const string ConnectFirstReply = AIConnectionText.ConnectFirst;
     /// <summary>StatsDirect's own question after I'm not sure on the investigation card. It is asked on this computer and
     /// nothing is sent until the user sends their description. StatsDirect for Mac asks the same.</summary>
     internal const string DescribeStudyQuestion = "What did you measure, and what would you like to find out? For example, you could say, ‘I measured blood pressure before and after treatment and want to know whether it changed.’";
@@ -35,11 +35,12 @@ internal sealed partial class ScriptAIPane : IDisposable
     internal readonly ConversationView Transcript;   // the conversation as a page: Markdown rendered, code blocks with their buttons
     internal readonly TextBox Composer = new() { Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, WordWrap = true, MaxLength = 4000, AccessibleName = "Question for the script assistant" };
     internal readonly CheckBox ShareScript = new() { AutoSize = true, Text = "Share this script and its R output" };
-    internal readonly CheckBox ShareWorkbook = new() { AutoSize = true, Text = ShareWorkbookLabel };
+    internal readonly CheckBox ShareWorkbook = new() { AutoSize = true, Text = ShareWorkbookLabel + WithProvider };
     internal readonly CheckBox Acknowledge = new() { AutoSize = true };
-    internal readonly Button Send = new() { AutoSize = true, Text = "Send" };
-    private readonly Button stop = new() { AutoSize = true, Text = "Stop", Visible = false, Enabled = false };
-    private readonly ToolStripMenuItem connection = new("ChatGPT connection…");
+    internal readonly Button Send = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Text = "Send" };
+    private readonly Button stop = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Text = "Stop", Visible = false, Enabled = false };
+    private readonly ToolStripMenuItem connection = new(AIConnectionText.Options) { Name = "aiOptions" };
+    private readonly ToolTip detail = new();
     private readonly ToolStripMenuItem browseMethods = new("Browse methods") { Available = false };
     private readonly Label replyActivity = new()
     {
@@ -61,7 +62,8 @@ internal sealed partial class ScriptAIPane : IDisposable
     private frmSpreadsheetGear nextWorksheet;
     private bool refreshing, disposed, sharingExpanded;
     private HashSet<string> openWorkbookIds;
-    private string partial = "";
+    private string partial = "", connectionStatus = "";
+    private (AIConnectionState, string) connectionShown;
     internal bool IsOpen => session.IsVisible;
     private sealed class Conversation
     {
@@ -79,6 +81,13 @@ internal sealed partial class ScriptAIPane : IDisposable
         internal string ScopeQuestion = "";
         private bool shareWorkbook;
         internal bool ShareWorkbook { get => shareWorkbook; set { shareWorkbook = value; if (!value) ReportsAllowed.Clear(); } }
+        /// <summary>Another account has taken over. What was said and answered so far stays on this computer, and the next question starts afresh.</summary>
+        internal void StartAfresh()
+        {
+            foreach (var message in Messages.OfType<JsonObject>()) message[ChatGPTTutor.EarlierAccount] = true;
+            MethodAnswers = new(); AwaitsMethodDetail = AwaitsStudyDescription = WorksheetHistoryShared = false;
+            ScopeQuestion = ""; ReportLastRead = null;
+        }
     }
     internal frmSpreadsheetGear[] SharedWorkbooks => ShareWorkbook.Checked && !service.Tutor.DataSharingDisabled
         ? service.Documents.OfType<frmSpreadsheetGear>().Where(g => (!WorksheetMode || g == script) && !g.IsDisposed && !g.Disposing && g.MdiParent != null).ToArray()
@@ -156,7 +165,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             minimumDockLength: 330, minimumWindowSize: new Size(DpiPixels(330), DpiPixels(310)));
         pop.Click += async (_, _) => await session.ToggleModeAsync(); close.Click += (_, _) => Hide();
         browseMethods.Click += (_, _) => BrowseWorksheetMethods();
-        connection.Click += async (_, _) => { try { await service.ConfigureTutorAsync(view); } catch (Exception ex) { status.Text = ex.Message; } };
+        connection.Click += (_, _) => service.ShowAIOptions(view);
         ShareScript.CheckedChanged += (_, _) => ScopeChanged(); ShareWorkbook.CheckedChanged += (_, _) => ScopeChanged();
         Acknowledge.CheckedChanged += (_, _) => {
             if (refreshing || service.Tutor.DataSharingDisabled) return;
@@ -199,7 +208,6 @@ internal sealed partial class ScriptAIPane : IDisposable
         };
         Send.Click += async (_, _) => await SendAsync(); stop.Click += (_, _) => Stop();
         Composer.KeyDown += (_, e) => { if (ComposerKey(e.KeyData)) { e.SuppressKeyPress = true; e.Handled = true; } };
-        var detail = new ToolTip();
         const string replyKeys = "Enter sends. Shift+Enter adds a line.";
         detail.SetToolTip(questionCaption, replyKeys);
         Composer.AccessibleDescription = replyKeys;
@@ -218,6 +226,13 @@ internal sealed partial class ScriptAIPane : IDisposable
             warning.MaximumSize = new Size(width, 0);
             int fixedWidth = Math.Max(120, view.ClientSize.Width - footer.Padding.Horizontal - 12);
             var command = pending == null ? Send : stop;
+            // As wide as its words, up to three fifths of the pane, where longer words take a second line and the sharing state
+            // keeps its place. It is worked out each time, because popping out scales whatever size it finds.
+            foreach (var button in new[] { Send, stop })
+            {
+                button.MinimumSize = new Size(button.Font.Height * 4, 0);
+                button.MaximumSize = new Size(Math.Max(button.MinimumSize.Width, fixedWidth * 3 / 5), 0);
+            }
             var commandSize = command.GetPreferredSize(Size.Empty);
             int sharingWidth = Math.Max(1, fixedWidth - commandSize.Width - command.Margin.Horizontal - SharingOptions.Margin.Horizontal);
             int sharingHeight = TextRenderer.MeasureText(SharingOptions.Text, SharingOptions.Font,
@@ -230,7 +245,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             actions.RowStyles[1].Height = progressHeight;
             footer.RowStyles[2].Height = controlsHeight + progressHeight;
             worksheetSelection.Height = worksheetSelection.Font.Height + worksheetSelection.Padding.Vertical;
-            status.MaximumSize = new Size(fixedWidth, status.Font.Height * 3 + 8);
+            status.MaximumSize = new Size(fixedWidth, status.Font.Height * (view.ClientSize.Height < status.Font.Height * 30 ? 3 : 7) + 8);
             // AutoSize checkboxes can clip wrapped text at high DPI. Measure the full label
             // and keep a scrollable minimum height for the conversation in small panes.
             foreach (var box in new[] { ShareScript, ShareWorkbook, Acknowledge })
@@ -282,7 +297,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         nextWorksheet = null;
         if (script != document)
         {
-            SaveDraft(); Stop(); ClearWorksheetAnalysis(); status.Text = "";
+            SaveDraft(); Stop(); ClearWorksheetAnalysis(); status.Text = ""; connectionShown = default;
             UnbindDocument();
             script = document; script.FormClosed += ScriptClosed;
             if (script is frmSpreadsheetGear grid)
@@ -308,7 +323,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         focusedResultId = resultId;
         UpdateScopeTitle();
         ShareScript.Visible = !WorksheetMode;
-        ShareScript.Text = ReportMode ? "Share this report and its displayed results" : "Share this script and its output";
+        ShareScript.Text = (ReportMode ? "Share this report and its displayed results" : "Share this script and its output") + WithProvider;
         // The worksheet pane shares one named workbook, so its notice and confirmation speak of that workbook alone.
         warning.Text = WorksheetMode
             ? "Remove names, IDs and anything else that could identify someone before sharing."
@@ -328,7 +343,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         {
             session.Show(true);
             _ = Transcript.ReopenAsync();
-            _ = RefreshAccountAsync();
+            _ = service.CheckConnectionAsync();
         }
     }
     private void UpdateScopeTitle()
@@ -338,7 +353,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (!WorksheetMode)
         {
             title.ToolTipText = title.Text;
-            ShareWorkbook.Text = ShareWorkbookLabel;
+            ShareWorkbook.Text = ShareWorkbookLabel + WithProvider;
             return;
         }
         string name = WorksheetName;
@@ -347,7 +362,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             .Any(grid => grid != script && !grid.IsDisposed && !grid.Disposing && grid.MdiParent != null
                 && string.Equals(grid.Text.Trim(), name, StringComparison.OrdinalIgnoreCase));
         title.ToolTipText = duplicate ? script.Path : name;
-        ShareWorkbook.Text = ShareWorkbookLabel + " (" + (duplicate ? script.Path : name) + ")";
+        ShareWorkbook.Text = ShareWorkbookLabel + " (" + (duplicate ? script.Path : name) + ")" + WithProvider;
     }
 
     private void WorksheetTitleChanged(object sender, EventArgs e)
@@ -358,12 +373,6 @@ internal sealed partial class ScriptAIPane : IDisposable
     }
     private void ScriptLanguageChanged(object sender, EventArgs e) => Render();
 
-    private async Task RefreshAccountAsync()
-    {
-        if (service.Tutor.Disabled || service.ConnectingTutor) return;
-        try { await service.Tutor.RefreshAccountAsync(); }
-        catch (Exception ex) { if (!disposed) status.Text = ex.Message; }
-    }
     internal void RefreshWorkbooks()
     {
         if (disposed || chat == null) return;
@@ -393,6 +402,22 @@ internal sealed partial class ScriptAIPane : IDisposable
         SyncAcceptance();
         sharingExpanded = !WorksheetMode;
         UpdateControls();
+    }
+
+    /// <summary>
+    /// The account that the questions went to has signed out, or another has taken its place. Nothing that was allowed, staged
+    /// or under way for it counts any more, in any document's conversation.
+    /// </summary>
+    internal void RecipientChanged(bool anotherAccount)
+    {
+        if (disposed) return;
+        if (anotherAccount)
+        {
+            ForgetOpenedAnalysis();
+            foreach (var conversation in conversations.Values) conversation.StartAfresh();
+        }
+        SessionSharingChanged();
+        Render();
     }
 
     private const string ExampleSharedNotice = "Sharing the public Example workbook";
@@ -496,9 +521,25 @@ internal sealed partial class ScriptAIPane : IDisposable
     internal void UpdateConnection()
     {
         if (disposed) return;
+        // The status line says why there is no connection, until there is one again. It leaves other messages alone.
+        var tutor = service.Tutor;
+        var now = (tutor.State, tutor.Detail);
+        if (now != connectionShown)
+        {
+            connectionShown = now;
+            string text = now.State switch
+            {
+                AIConnectionState.Offline => AIConnectionText.Offline,
+                AIConnectionState.SignedOut => now.Detail ?? "",
+                _ => ""
+            };
+            if (text.Length != 0 || status.Text == connectionStatus) ShowConnectionStatus(text);
+        }
         SyncAcceptance();
         UpdateControls();
+        if (chat?.Messages.Any(message => message.B(ChatGPTTutor.EarlierAccount)) == true) Render();
     }
+    private void ShowConnectionStatus(string text) => status.Text = connectionStatus = text;
     private void UpdateControls()
     {
         var securityLevel = service.Tutor.SecurityLevel;
@@ -506,17 +547,23 @@ internal sealed partial class ScriptAIPane : IDisposable
         var documents = SharedDocuments;
         bool share = !sharingRestricted && documents.Length > 0;
         bool approved = share && HasSharingApproval(documents), needsApproval = share && !approved;
-        bool connecting = !disabled && service.ConnectingTutor;
-        Send.Enabled = !busy && !disabled && !connecting && !needsApproval;
-        Send.Text = connecting ? "Connecting…" : !disabled && service.Tutor.Email == null
-            ? service.Tutor.LoginUrl != null ? "Finish ChatGPT sign-in…" : "Use my ChatGPT"
-            : "Send";
+        var state = service.Tutor.State;
+        // Before there is a connection the same button makes one, whether or not sharing is confirmed. It sends only as Send.
+        bool sendEnabled = !busy && state switch
+        {
+            AIConnectionState.Connected => !needsApproval,
+            AIConnectionState.Restoring or AIConnectionState.Disabled => false,
+            _ => true
+        };
+        if (!sendEnabled && Send.Focused) Composer.Focus();
+        Send.Enabled = sendEnabled;
+        Send.Text = AIConnectionText.SendButton(state);
+        string sendHelp = AIConnectionText.SendHelp(state, service.Tutor.Account);
+        if (Send.AccessibleDescription != sendHelp) { Send.AccessibleDescription = sendHelp; detail.SetToolTip(Send, sendHelp); }
         Send.Visible = !busy;
         stop.Enabled = busy;
         stop.Visible = replyActivity.Visible = busy;
-        connection.Text = disabled ? ChatGPTTutor.RestrictedLabel : connecting ? "Connecting to ChatGPT…"
-            : service.Tutor.Email != null ? "ChatGPT connection…" : service.Tutor.LoginUrl != null ? "Finish ChatGPT sign-in…" : "Use my ChatGPT";
-        connection.Enabled = !busy && !disabled && !connecting;
+        connection.ToolTipText = connection.AccessibleDescription = AIConnectionText.ConnectionHelp(state, service.Tutor.Account);
         browseMethods.Enabled = !busy && !disabled;
         ShareWorkbook.Enabled = !busy && !sharingRestricted;
         Acknowledge.Enabled = !busy && share;
@@ -544,13 +591,15 @@ internal sealed partial class ScriptAIPane : IDisposable
     private void Render()
     {
         if (chat == null || disposed) return;
+        int earlier = chat.Messages.Count(message => message.B(ChatGPTTutor.EarlierAccount));
         // Every assistant shows a reply's explanation first and its R code in one closed Suggested R code section after it,
         // with all the R actions inside: there is no row of R buttons under the conversation. The script and report
         // assistants offer Copy all R code for several blocks; the worksheet assistant has Copy and Open in R on each block.
         Transcript.Update(chat.Messages, partial, renderedChat != chat, collapseRCode: true, allRCodeActions: !WorksheetMode,
             welcome: WorksheetMode && !service.Tutor.Disabled
                 ? (workbookHasData ? WorksheetOpeningQuestion : "This workbook is empty.") : "",
-            worksheetAction: VisibleWorksheetAction?.Display(), runInCurrentR: RunInCurrentR);
+            worksheetAction: VisibleWorksheetAction?.Display(), runInCurrentR: RunInCurrentR,
+            earlierMessages: earlier, earlierText: AIConnectionText.EarlierMessages(service.Tutor.Account));
         renderedChat = chat;
     }
     /// <summary>Enter in the question box sends, as the ChatGPT prompt does; Shift+Enter adds a line, as in the calculator.  True when the key was taken as Send.</summary>
@@ -614,7 +663,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         string methodInvestigation = null, MethodAnswers methodAnswers = null, ReportPermission reportPermission = null)
     {
         if (pending != null || chat == null || script?.IsDisposed != false) return;
-        if (service.ConnectingTutor)
+        if (service.Tutor.State == AIConnectionState.Restoring)
         {
             // While ChatGPT is connecting, a typed No still answers the report card as its No button does, sending nothing.
             // Anything else waits in the question box, a typed Yes with its card (StatsDirect for Mac does the same).
@@ -637,34 +686,32 @@ internal sealed partial class ScriptAIPane : IDisposable
             return false;
         }
         if (!CanStartReportRead()) return;
-        if (service.Tutor.Email == null)
+        if (!service.Tutor.Connected)
         {
-            // a dropped connection comes back by itself while the sign-in is held; the set-up and sign-in only when it is not
-            try { await service.Tutor.RefreshAccountAsync(); } catch (Exception ex) { status.Text = ex.Message; }
-            if (disposed || origin != script || current != chat || pending != null || !IsOpen) return;
-            UpdateConnection();
-            if (!CanStartReportRead()) return;
-            if (service.Tutor.Email == null)
+            // Connecting and sending are two steps. Nothing goes out because a connection came back: the question waits in
+            // its box, with the account beside Send, for the user to send it.
+            if (isClarificationReply && choiceAnswer != null && reportPermission == null)
             {
-                if (isClarificationReply && choiceAnswer != null && reportPermission == null)
+                // An answer chosen on a question card that the assistant must take further. The card stays, so that the
+                // answer can be chosen again once ChatGPT is connected and then goes with its Help page and the answers
+                // already given. The question box is left as it is. The conversation says what is needed, once.
+                // StatsDirect for Mac does the same.
+                if (current.Messages.Count < 2 || current.Messages[^2].S("text") != choiceAnswer
+                    || current.Messages[^1].S("text") != ConnectFirstReply)
                 {
-                    // An answer chosen on a question card that the assistant must take further. The card stays, so that the
-                    // answer can be chosen again once ChatGPT is connected and then goes with its Help page and the answers
-                    // already given. The question box is left as it is. The conversation says what is needed, once.
-                    // StatsDirect for Mac does the same.
-                    if (current.Messages.Count < 2 || current.Messages[^2].S("text") != choiceAnswer
-                        || current.Messages[^1].S("text") != ConnectFirstReply)
-                    {
-                        AddLocalExchange(choiceAnswer, ConnectFirstReply);
-                        Render();
-                    }
+                    AddLocalExchange(choiceAnswer, ConnectFirstReply);
+                    Render();
                 }
-                // Keep a report permission card available after sign-in. Its Yes is not a draft question.
-                else if (reportPermission == null && choiceAnswer != null && Composer.Text.Length == 0) Composer.Text = choiceAnswer;
-                try { await service.ConfigureTutorAsync(view); } catch (Exception ex) { status.Text = ex.Message; }
-                return;
             }
+            // Keep a report permission card available after sign-in. Its Yes is not a draft question.
+            else if (reportPermission == null && choiceAnswer != null && Composer.Text.Length == 0) Composer.Text = choiceAnswer;
+            await service.ConnectAsync(view);
+            return;
         }
+        // The account that Send named. The question goes to that one or stays here.
+        string recipient = service.Tutor.Account.Recipient;
+        int recipientRevision = service.RecipientRevision;
+        bool sent = false;
         if (isClarificationReply && service.Tutor.DataSharingDisabled) { UpdateControls(); return; }
         if (WorksheetMode && RefreshWorksheetContents()) Render();
         string question = reportPermission?.Question?.S("text") ?? choiceAnswer ?? Composer.Text.Trim();
@@ -706,6 +753,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         bool describesStudy = typed && current.AwaitsStudyDescription && confirmedAnswers?.IsUnsure("goal") == true;
         if (describesStudy && helpTopics == null) helpTopics = ["methods/method_selection.htm"];
         bool declinedRedundantCard = false;
+        JsonObject asked = null;
         QuestionContext context = null;
         WorksheetAction reportCard = null;
         JsonObject AssistantMessage(string message)
@@ -791,9 +839,10 @@ internal sealed partial class ScriptAIPane : IDisposable
                 // same list is not shown again.
                 if (confirmedAnswers?.UnsureDetails() is { Length: > 0 } unsureDetails)
                     initial["unsureStudyDetails"] = new JsonArray(unsureDetails.Select(detail => (JsonNode)detail).ToArray());
-                if (workbookHasData && !current.Messages.Any(message => message.S("role") == "assistant"))
+                if (workbookHasData && !current.Messages.Any(message => message.S("role") == "assistant" && !message.B(ChatGPTTutor.EarlierAccount)))
                 {
-                    initial["openingQuestion"] = WorksheetOpeningQuestion;
+                    // StatsDirect's opening question stands at the start of a conversation, not where another account takes it up.
+                    if (current.Messages.Count == 0) initial["openingQuestion"] = WorksheetOpeningQuestion;
                     initial["methodSelection"] = WorksheetAIHelp.MethodSelectionGuide();
                 }
                 // "I'm not sure" on a StatsDirect card: the relevant page of the bundled Statistical Method Selection Help goes
@@ -854,7 +903,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             var userMessage = new JsonObject { ["role"] = "user", ["text"] = choiceAnswer ?? question, ["rSource"] = context.RSource };
             if (reportPermission?.Question != null)
                 userMessage[ChatGPTTutor.LocalReportPermissionAcknowledgement] = true;
-            current.Messages.Add(userMessage);
+            current.Messages.Add(userMessage); asked = userMessage;
             if (choiceAnswer == null) { Composer.Clear(); current.Draft = ""; }
             partial = ""; Render();
             status.Text = WorksheetMode ? "" : guidanceOnly ? "Sending your question…" : approved.Length == 0
@@ -1055,7 +1104,8 @@ internal sealed partial class ScriptAIPane : IDisposable
             // answer it with the approved report. Project only role and text, leaving local code and receipts alone.
             if (reportPermission?.Question is { } original)
                 outgoing = new JsonArray(current.Messages
-                    .Where(message => !ReferenceEquals(message, original) && !message.B(ChatGPTTutor.LocalReportPermissionAcknowledgement))
+                    .Where(message => !ReferenceEquals(message, original) && !message.B(ChatGPTTutor.LocalReportPermissionAcknowledgement)
+                        && !message.B(ChatGPTTutor.EarlierAccount))
                     .Append(original)
                     .Select(message => (JsonNode)new JsonObject { ["role"] = message.S("role"), ["text"] = message.S("text") })
                     .ToArray());
@@ -1063,7 +1113,8 @@ internal sealed partial class ScriptAIPane : IDisposable
             var reply = await service.Tutor.ConverseAsync(reference, outgoing, tools, true,
                 text => { if (!disposed && pending == request && chat == current) { partial = text; Render(); } },
                 CallTool, request.Token, report: reportMode, guidanceOnly: guidanceOnly, worksheet: worksheetMode,
-                worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null, questionNote: questionLines);
+                worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null, questionNote: questionLines,
+                recipient: recipient, sent: () => sent = true);
             context.Check();
             // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
             if (reportCard != null) AskToReadReport();
@@ -1091,10 +1142,24 @@ internal sealed partial class ScriptAIPane : IDisposable
         }
         catch (Exception ex)
         {
+            // A question whose account no longer counts stopped for that reason, whatever it was waiting for at the time.
+            bool accountChanged = ex is AIRecipientChangedException || recipientRevision != service.RecipientRevision;
+            if (accountChanged && !sent && asked != null)
+            {
+                // Nothing went out, so the question leaves the conversation and waits in its question box.
+                current.Messages.Remove(asked);
+                if (chat != current && current.Draft.Length == 0) current.Draft = question;
+            }
+            // What a question leaves behind belongs to the account it was asked as.
+            void Keep(JsonObject message)
+            {
+                if (service.Superseded(recipient)) message[ChatGPTTutor.EarlierAccount] = true;
+                current.Messages.Add(message);
+            }
             if (chat == current && pending == request)
             {
                 bool stopped = ex is OperationCanceledException;
-                if (stopped && reportCard != null)
+                if (stopped && reportCard != null && !accountChanged)
                 {
                     // StatsDirect stopped the turn itself, to ask whether the report may be read.
                     AskToReadReport();
@@ -1108,14 +1173,15 @@ internal sealed partial class ScriptAIPane : IDisposable
                     // from the conversation. StatsDirect for Mac does the same.
                     var incomplete = AssistantMessage(partial + "\n[Reply stopped before completion.]");
                     incomplete["incomplete"] = true;
-                    current.Messages.Add(incomplete);
+                    Keep(incomplete);
                 }
                 else if (context?.HasWorksheetReads == true)
-                    current.Messages.Add(AssistantMessage(stopped ? "[Reply stopped before any text.]" : "[No reply was received.]"));
+                    Keep(AssistantMessage(stopped || accountChanged ? "[Reply stopped before any text.]" : "[No reply was received.]"));
                 partial = "";
                 if (Composer.Text.Length == 0) Composer.Text = question;
                 Render();
-                if (!stopped || status.Text != ExampleChangedNotice)
+                if (accountChanged) ShowConnectionStatus(service.RecipientChangedMessage(recipient, sent));
+                else if (!stopped || status.Text != ExampleChangedNotice)
                     status.Text = stopped ? "Reply stopped. Your question is kept here." : ex.Message;
             }
         }
@@ -1140,19 +1206,6 @@ internal sealed partial class ScriptAIPane : IDisposable
         new() { ["methodId"] = new JsonObject { ["type"] = "string", ["maxLength"] = 600 } }, "methodId");
 
     internal void Stop() { pending?.Cancel(); }
-    /// <summary>With no ChatGPT account connected, opens the usual connection dialog, as Send does. A dropped connection
-    /// comes back by itself first. Nothing is sent.</summary>
-    private async Task ConnectIfSignedOutAsync()
-    {
-        if (service.Tutor.Email != null || service.ConnectingTutor || service.Tutor.Disabled) return;
-        var origin = script;
-        var current = chat;
-        try { await service.Tutor.RefreshAccountAsync(); } catch (Exception ex) { if (!disposed) status.Text = ex.Message; }
-        if (disposed || origin != script || current != chat || pending != null || !IsOpen) return;
-        UpdateConnection();
-        if (service.Tutor.Email != null) return;
-        try { await service.ConfigureTutorAsync(view); } catch (Exception ex) { if (!disposed) status.Text = ex.Message; }
-    }
     private async Task OpenCodeAsync(int messageIndex, int blockIndex, bool run)
     {
         try

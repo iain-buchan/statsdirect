@@ -10,6 +10,7 @@
     <Compile Include="../../StatsDirectUI/UI/UpdateInstallerCheck.cs" Link="Production/UpdateInstallerCheck.cs" />
     <Compile Include="../../StatsDirectUI/UI/UpdateOffer.cs" Link="Production/UpdateOffer.cs" />
     <Compile Include="../../StatsDirectUI/UI/frmDownloadUpdate.cs" Link="Production/frmDownloadUpdate.cs" />
+    <Compile Include="../../StatsDirectUI/UI/ToolWindows/IKeepsToolsInPlace.cs" Link="Production/IKeepsToolsInPlace.cs" />
     <Compile Include="../../StatsDirectUI/Utilities/DiagnosticLog.cs" Link="Production/DiagnosticLog.cs" />
   </ItemGroup>
 </Project>

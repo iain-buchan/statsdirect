@@ -177,16 +177,37 @@ skipped when the package path is absent. Set `STATSDIRECT_AUTHORED_TEST_EVIDENCE
 to retain the isolated build log and browser screenshots; generated test builds
 are deleted. These checks never replace the checkout's application assets.
 
+## The AI connection
+
+`UI/Learning/LearningConnection.cs` is the one place that checks, starts and ends the
+connection, for Learning and every AI pane. `frmAIOptions.cs` (Help > AI Options…, and
+**Use my AI…** beside a question box) shows the provider, the account, any restriction and
+the ways to connect. `AIConnection.cs` holds the seven states, their words and what is kept.
+
+The component keeps its own sign-in. StatsDirect checks it first and opens the browser
+only when the user asks to sign in. An account is confirmed again before each question.
+Questions, replies, sharing and permissions belong to a recipient key: one person in one
+workspace, made from the provider's ids with a secret that stays on the computer. With
+either id missing, the key lasts only while the provider says exactly the same about the
+account, and never beyond the session. When the key changes, the reply stops, sharing and
+permissions are withdrawn, and earlier messages are no longer sent. `HOST-CONTRACT.md` in
+the shared package states the rules and the words for both platforms.
+
+Three small files under `Learning` in the user's data folder: `ai-connection.json` (the provider,
+and whether a sign-in was last confirmed), `ai-recipient.key` (the secret) and
+`ai-connection-history.txt` (the last 60 events, with times and fixed words). None names an
+account, a question or a document. `STATSDIRECT_LEARNING_ONLY=ai-connection` runs the checks.
+
 ## First-use ChatGPT setup
 
 Normal builds and installers do not bundle the 462 MB runtime and do not require
-a preparatory download. On the first explicit **Use my ChatGPT** action, a setup
-dialog automatically downloads the reviewed official OpenAI app-server 0.177.1
+a preparatory download. On the first **Sign in to ChatGPT…** or **Set up ChatGPT…** in
+AI Options, a setup dialog automatically downloads the reviewed official OpenAI app-server 0.177.1
 Windows x64 archive (162,936,333 bytes), shows download and verification progress,
 and installs without administrator rights. Success closes setup before continuing
 the existing account/sign-in flow. Cancel preserves the question and offers Retry;
 closing the dialog waits for cleanup. Network/verification failures offer Retry or
-Not now. Opening local lessons, Learning Options or the AI pane alone never downloads.
+Not now. Opening local lessons, Learning Options, AI Options or the AI pane alone never downloads.
 
 `UI/Learning/TutorRuntimeInstallation.cs` pins the archive SHA-256 and every
 extracted file, restricts HTTPS redirects, bounds archive size and entries, rejects

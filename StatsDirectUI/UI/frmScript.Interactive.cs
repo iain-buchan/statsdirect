@@ -465,7 +465,12 @@ public partial class frmScript
         PendingInteractiveClose = null;
         // The close is certain now, no other window can veto it: R ends its session and removes its temporary folder before the window goes.
         // (When the main window closes, the window's disposal asks the worker to stop in the same way.)
-        if (accepted && !IsDisposed) { await InteractiveConsole.ShutdownAsync(); if (!IsDisposed) BeginInvoke(new Action(Close)); }
+        if (accepted && !IsDisposed)
+        {
+            await InteractiveConsole.ShutdownAsync();
+            // The MDI parent may have torn down this window while R was stopping.
+            if (IsHandleCreated && !Disposing && !IsDisposed) BeginInvoke(new Action(Close));
+        }
     }
 
     private async Task<bool> ConfirmInteractiveCloseAsync()
