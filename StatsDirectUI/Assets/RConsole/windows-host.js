@@ -136,34 +136,46 @@
     addOutput.title = 'Add this run’s text and charts to the last selected report';
     addOutput.hidden = true;
     addOutput.disabled = true;
+    let addingOutput = false;
+    function setAddingOutput(busy) {
+      addingOutput = busy;
+      addOutput.setAttribute('aria-busy', String(busy));
+      if (busy) runPicker.disabled = addOutput.disabled = true;
+    }
     addOutput.addEventListener('click', () => {
+      if (addOutput.disabled || !runPicker.value) return;
       const {sessionId, generation} = window.StatsDirectRConsole.reportState();
-      if (runPicker.value) post({action: 'addOutputToReport', sessionId, generation, commandId: Number(runPicker.value)});
+      post({action: 'addOutputToReport', sessionId, generation, commandId: Number(runPicker.value)});
+      // An entry can already be visible in the report while the host is still awaiting its reply.
+      setAddingOutput(true);
     });
     toolbar.querySelector('.toolbar-space').before(runPicker, addOutput);
-    let canAddOutput = false, reportButtonPending = false, newestRun = '', offeredRuns = null;
+    let canAddOutput = false, reportRefreshScheduled = false, newestRun = '', offeredRuns = null;
     const reportRuns = new Map();
-    const reportOutputEvents = new Set(['session', 'state', 'commandAccepted', 'commandFinished', 'inputRequested', 'output', 'plot', 'exited']);
+    const reportOutputEvents = new Set(['session', 'reportAddFinished', 'state', 'commandAccepted', 'commandFinished', 'inputRequested', 'output', 'plot', 'exited']);
     window.chrome?.webview?.addEventListener('message', ({data}) => {
       const events = Array.isArray(data) ? data : [data];
       for (const event of events) {
         if (event?.type === 'session') {
           canAddOutput = event.addOutputToReport === true;
+          setAddingOutput(event.addingOutput === true);
           addOutput.hidden = !canAddOutput;
           reportRuns.clear();
           for (const run of event.reportRuns || []) reportRuns.set(run.commandId, run);
           newestRun = ''; offeredRuns = null;
+        } else if (event?.type === 'reportAddFinished') {
+          setAddingOutput(false);
         } else if (event?.reportRun) {
           reportRuns.set(event.reportRun.commandId, event.reportRun);
           if (reportRuns.size > 500) reportRuns.delete(reportRuns.keys().next().value);
         }
       }
       if (!canAddOutput) { runPicker.hidden = true; return; }
-      if (reportButtonPending || !events.some(event => reportOutputEvents.has(event?.type))) return;
+      if (reportRefreshScheduled || !events.some(event => reportOutputEvents.has(event?.type))) return;
       // Refresh once per frame, and rebuild the picker only when the available runs change.
-      reportButtonPending = true;
+      reportRefreshScheduled = true;
       requestAnimationFrame(() => {
-        reportButtonPending = false;
+        reportRefreshScheduled = false;
         if (!canAddOutput) return;
         const {state, commandIds} = window.StatsDirectRConsole.reportState();
         const runs = commandIds.map(id => reportRuns.get(id)).filter(Boolean).sort((a, b) => b.number - a.number);
@@ -182,7 +194,7 @@
           offeredRuns = key; newestRun = latest;
         }
         runPicker.hidden = runs.length < 2;
-        runPicker.disabled = addOutput.disabled = !['ready', 'stopped'].includes(state) || !runs.length;
+        runPicker.disabled = addOutput.disabled = addingOutput || !['ready', 'stopped'].includes(state) || !runs.length;
       });
     });
     document.addEventListener('focusin', event => {

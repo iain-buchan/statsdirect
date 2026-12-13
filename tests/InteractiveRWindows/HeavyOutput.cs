@@ -138,24 +138,46 @@ internal static partial class Program
             mode + " keeps the preceding output tail after another prompt command");
 
         await host.TwoFrames().WaitAsync(TimeSpan.FromSeconds(12));
+        // The editor can paint an entry before Windows receives its acknowledgement.
+        // Hold just that real reply so we can test the intervening toolbar state without relying on timing.
+        await reportBrowser.CoreWebView2.ExecuteScriptAsync("""
+            (() => {
+              const run = WindowsReport.run;
+              WindowsReport.run = request => {
+                if (request.method !== 'append') return run(request);
+                WindowsReport.run = run;
+                const bridge = chrome.webview, post = bridge.postMessage;
+                bridge.postMessage = message => {
+                  if (message.action !== 'reply' || message.id !== request.id) return post.call(bridge, message);
+                  bridge.postMessage = post;
+                  window.releaseAppend = () => { delete window.releaseAppend; bridge.postMessage(message); return true; };
+                };
+                return run(request);
+              };
+            })()
+            """).WaitAsync(TimeSpan.FromSeconds(8));
+
         var added = await BrowserProbe("""
             (() => {
               const button = document.getElementById('add-output-to-report');
               if (!button || button.hidden || button.disabled) return false;
               button.click();
-              return true;
+              return button.disabled && document.getElementById('report-run').disabled;
             })()
             """);
-        Check(added.ValueKind == JsonValueKind.True, mode + " can add the latest run to a report");
-        var reportEntries = await ReportRuns(1);
-        Check(reportEntries.GetArrayLength() == 1 &&
-            Text(reportEntries[0], "output") == followUpOutput.TrimEnd() &&
-            reportEntries[0].GetProperty("charts").GetInt32() == 1 &&
-            Text(reportEntries[0], "heading").Contains("Heavy R output · Run 2", StringComparison.Ordinal) &&
-            !Text(reportEntries[0], "heading").Contains("unavailable in the console", StringComparison.Ordinal),
+        Check(added.ValueKind == JsonValueKind.True, mode + " disables the report controls as soon as the latest run is sent");
+        await CheckReportRun(1, 2, followUpOutput, 1, false,
             mode + " defaults to the latest run, with its source and without earlier or omitted output");
 
         host.Document.Activate();
+        Call(host.Session, "PublishState"); // R is ready, but the report is still accepting the first run.
+        await host.TwoFrames();
+        Check((await BrowserProbe("""
+            document.getElementById('report-run').disabled && document.getElementById('add-output-to-report').disabled
+            """)).GetBoolean(), mode + " cannot offer a second add while the first entry is visible but unacknowledged");
+        Check(await reportBrowser.CoreWebView2.ExecuteScriptAsync("window.releaseAppend()").WaitAsync(TimeSpan.FromSeconds(8)) == "true",
+            mode + " releases the editor's actual acknowledgement");
+        await WaitForReportControls();
         added = await BrowserProbe("""
             (() => {
               const runs = document.getElementById('report-run');
@@ -170,15 +192,44 @@ internal static partial class Program
             })()
             """);
         Check(added.GetBoolean(), mode + " offers both runs and allows the earlier one to be selected");
-        reportEntries = await ReportRuns(2);
-        Check(reportEntries.GetArrayLength() == 2 &&
-            Text(reportEntries[1], "output") == retainedAfterFollowUp.TrimEnd() &&
-            reportEntries[1].GetProperty("charts").GetInt32() == 0 &&
-            Text(reportEntries[1], "heading").Contains("Heavy R output · Run 1", StringComparison.Ordinal) &&
-            Text(reportEntries[1], "heading").Contains("unavailable in the console", StringComparison.Ordinal),
+        await CheckReportRun(2, 1, retainedAfterFollowUp, 0, true,
             mode + " adds only the earlier run’s retained tail and explains the omission");
 
-        async Task<JsonElement> ReportRuns(int count)
+        // A refused append must also unlock the controls, without duplicating either result.
+        host.Document.Activate();
+        await WaitForReportControls();
+        await reportBrowser.CoreWebView2.ExecuteScriptAsync("""
+            (() => {
+              const run = WindowsReport.run;
+              WindowsReport.run = request => {
+                if (request.method !== 'append') return run(request);
+                WindowsReport.run = run;
+                chrome.webview.postMessage({action: 'reply', id: request.id, error: 'TEST_REPORT_REFUSED'});
+              };
+            })()
+            """).WaitAsync(TimeSpan.FromSeconds(8));
+        await BrowserProbe("document.getElementById('add-output-to-report').click()");
+        await Wait(() => ((IEnumerable<JsonElement>)Get(host.View, "History")!).Any(e =>
+            Kind(e) == "notice" && Text(e, "text") == "TEST_REPORT_REFUSED"), mode + " did not report the refused append");
+        host.Document.Activate();
+        await WaitForReportControls();
+        Check(await reportBrowser.CoreWebView2.ExecuteScriptAsync("document.querySelectorAll('#results .report-entry').length")
+            .WaitAsync(TimeSpan.FromSeconds(8)) == "2", mode + " restores the report controls after an error without adding another entry");
+
+        async Task WaitForReportControls()
+        {
+            var watch = Stopwatch.StartNew();
+            while (!(await BrowserProbe("""
+                !document.getElementById('report-run').disabled && !document.getElementById('add-output-to-report').disabled
+                """)).GetBoolean())
+            {
+                if (watch.Elapsed > TimeSpan.FromSeconds(8))
+                    throw new TimeoutException($"{mode} report controls stayed disabled. R state: {host.State}");
+                await Task.Delay(30);
+            }
+        }
+
+        async Task CheckReportRun(int count, int run, string output, int charts, bool omitted, string description)
         {
             var reportWait = Stopwatch.StartNew();
             while (true)
@@ -191,9 +242,26 @@ internal static partial class Program
                     }))
                     """).WaitAsync(TimeSpan.FromSeconds(8));
                 using var parsed = JsonDocument.Parse(json);
-                if (parsed.RootElement.GetArrayLength() >= count || reportWait.Elapsed > TimeSpan.FromSeconds(20))
-                    return parsed.RootElement.Clone();
-                await Task.Delay(100);
+                var entries = parsed.RootElement;
+                if (entries.GetArrayLength() < count && reportWait.Elapsed < TimeSpan.FromSeconds(20))
+                {
+                    await Task.Delay(100);
+                    continue;
+                }
+                bool correct = entries.GetArrayLength() == count &&
+                    Text(entries[count - 1], "output") == output.TrimEnd() &&
+                    entries[count - 1].GetProperty("charts").GetInt32() == charts &&
+                    Text(entries[count - 1], "heading").Contains($"Heavy R output · Run {run}", StringComparison.Ordinal) &&
+                    Text(entries[count - 1], "heading").Contains("unavailable in the console", StringComparison.Ordinal) == omitted;
+                if (!correct)
+                {
+                    var summary = entries.EnumerateArray().Select(entry =>
+                        $"{Text(entry, "heading")} ({Text(entry, "output").Length} characters, {entry.GetProperty("charts")} charts)");
+                    description += $". Expected {count} entries, last Run {run}, {output.TrimEnd().Length} characters, {charts} charts, " +
+                        $"omitted={omitted}. Found {entries.GetArrayLength()} after {reportWait.Elapsed.TotalSeconds:F2} s: {string.Join(" | ", summary)}";
+                }
+                Check(correct, description);
+                return;
             }
         }
 

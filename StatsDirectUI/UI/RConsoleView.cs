@@ -50,6 +50,7 @@ internal sealed partial class RConsoleView : UserControl
     private long generation, offlineSeq, historySize, commandHistorySize;
     private bool browserFailed, recovering;
     private bool startingPage, pageReady, closing;
+    private bool addingOutputToReport;
     private bool sessionEventDrainPending, transcriptOmitted;
     internal IRSession? Session { get; private set; }
     internal Task Ready => ready.Task;
@@ -288,7 +289,17 @@ internal sealed partial class RConsoleView : UserControl
                     && reportGeneration.ValueKind == JsonValueKind.Number && reportGeneration.TryGetInt64(out long requestedGeneration)
                     && requestedGeneration == generation && item.TryGetProperty("commandId", out var command)
                     && command.ValueKind == JsonValueKind.Number && command.TryGetUInt32(out uint commandId))
-                    await append(commandId);
+                {
+                    if (addingOutputToReport) return;
+                    addingOutputToReport = true;
+                    try { await append(commandId); }
+                    finally
+                    {
+                        addingOutputToReport = false;
+                        if (pageReady && !closing)
+                            Browser.CoreWebView2.PostWebMessageAsJson("""{"type":"reportAddFinished"}""");
+                    }
+                }
                 else if (action is "save" or "find" or "replace" or "print" or "help") CommandRequested?.Invoke(action);
                 else if (action == "editorState")
                 {
@@ -625,6 +636,8 @@ internal sealed partial class RConsoleView : UserControl
         if (transcriptOmitted) envelope["outputOmitted"] = JsonSerializer.SerializeToElement(true);
         if (AddOutputToReportRequested != null)
         {
+            // A reloaded console must keep the controls disabled until the same append finishes.
+            envelope["addingOutput"] = JsonSerializer.SerializeToElement(addingOutputToReport);
             envelope["reportRuns"] = JsonSerializer.SerializeToElement(reportRuns.Values.Where(run => run.Status != null).Select(run => run.Choice));
             envelope["omittedReportRuns"] = JsonSerializer.SerializeToElement(reportRuns.Values.Where(run => run.ReplayOmitted).Select(run => run.CommandId));
         }
