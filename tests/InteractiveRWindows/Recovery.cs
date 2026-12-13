@@ -84,7 +84,7 @@ internal static partial class Program
             "the original pending request accepts one Unicode answer after Clear output and recovery");
 
         await InvokeAsync(host.View, "ClearOutputAsync");
-        if (Environment.GetEnvironmentVariable("STATSDIRECT_PROMPT_DIAG") == "timed")
+        if (Environment.GetEnvironmentVariable("STATSDIRECT_PROMPT_DIAG") is "timed" or "old")
         {
             // Controlled replay: deliver the real ready refresh, then the real command batch, in order.
             string inject = await host.Browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("""
