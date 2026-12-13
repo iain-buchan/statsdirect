@@ -148,6 +148,11 @@ internal sealed partial class ChatGPTTutor : IDisposable
                 options?.Reads.Dispose();
                 options = value == null ? null : new AccountOptions(value.Recipient);
                 if (Choice != null) Choice = new(Choice.Id, Choice.Name);
+                if (options != null && store.ReadEffort(AIConnectionText.ProviderId) is { } saved)
+                {
+                    if (saved.Recipient == options.Recipient) options.Preference = saved;
+                    else store.SaveOptions(AIConnectionText.ProviderId, Choice, null);
+                }
                 ModelNotice = null;
             }
             account = value;
@@ -748,14 +753,16 @@ internal sealed partial class ChatGPTTutor : IDisposable
             recipient ??= Account.Recipient;
             CheckRecipient(recipient); token.ThrowIfCancellationRequested();
             currentOptions = options;
-            if (Choice != null)
+            if (Choice != null || currentOptions.Preference != null)
             {
-                // A saved id is checked once on this connection, including when AI Options has not been opened.
+                // Check a saved pin or effort once per connection, even if AI Options has not been opened.
                 currentOptions.Loading ??= LoadModelsAsync(currentOptions);
                 await currentOptions.Loading.WaitAsync(token);
                 if (currentOptions != options || signingOut) throw new AIRecipientChangedException();
                 requested = Choice;
             }
+            // Snapshot the choice for this question, before waiting for thread/start.
+            string effort = SelectedEffort?.Id, effortModel = EffortModel?.Model;
             var selected = new List<JsonNode>(); int remaining = 60_000;
             // Earlier replies can quote previously shared data. Do not resend those conversations.
             foreach (var row in messages.Where(row => !row.B(LocalReportPermissionAcknowledgement) && !row.B(EarlierAccount)).TakeLast(guidanceOnly ? 1 : 40).Reverse())
@@ -794,7 +801,14 @@ internal sealed partial class ChatGPTTutor : IDisposable
             active = new ReplySession { Thread = threadId, Recipient = recipient, Model = AIAccount.Line(response.S("model")) ?? "", Token = token, Tools = tools.Select(t => t.S("name")).ToHashSet(), Call = call, Progress = progress, GuidanceOnly = guidanceOnly, WorksheetReadSent = worksheetReadSent };
             reply = active;
             modelReported?.Invoke(active.Model);
-            var turn = await RequestAsync("turn/start", new JsonObject { ["threadId"] = threadId, ["input"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = prompt }), ["environments"] = new JsonArray(), ["sandboxPolicy"] = new JsonObject { ["type"] = "readOnly", ["networkAccess"] = false } }, mayShareData: !guidanceOnly, recipient: recipient, writing: sent);
+            var parameters = new JsonObject
+            {
+                ["threadId"] = threadId, ["input"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = prompt }),
+                ["environments"] = new JsonArray(), ["sandboxPolicy"] = new JsonObject { ["type"] = "readOnly", ["networkAccess"] = false }
+            };
+            // Omission follows the component's recommendation. Never apply a pin to a substituted model.
+            if (effort != null && effortModel == response.S("model")) parameters["effort"] = effort;
+            var turn = await RequestAsync("turn/start", parameters, mayShareData: !guidanceOnly, recipient: recipient, writing: sent);
             active.Turn ??= turn["turn"].S("id");
             return await active.Completion.Task.WaitAsync(TimeSpan.FromMinutes(3), token);
         }

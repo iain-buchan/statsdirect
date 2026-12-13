@@ -64,15 +64,16 @@ internal sealed class AIAllowance
     private IEnumerable<Window> Reported => new[] { primary, secondary }.Where(w => w?.Used != null);
     internal string Display => string.Join(Environment.NewLine, Reported.OrderBy(w => w.Minutes ?? int.MaxValue).Select(w => w.Line));
 
-    internal void Read(JsonNode result, bool update)
+    internal bool Read(JsonNode result, bool update)
     {
-        if (result is not JsonObject envelope || envelope["rateLimits"] is not JsonObject limits) return;
+        if (result is not JsonObject envelope || envelope["rateLimits"] is not JsonObject limits) return false;
         string id = limits.S("limitId");
         // Other buckets (for instance code review) also arrive on the notification stream.
-        if (update && id.Length != 0 && id != limitId) return;
+        if (update && id.Length != 0 && id != limitId) return false;
         if (!update) limitId = id;
         primary = Window.Read(limits, "primary", update ? primary : null);
         secondary = Window.Read(limits, "secondary", update ? secondary : null);
+        return true;
     }
 
     internal const string Exhausted = "You have used up your ChatGPT allowance.";

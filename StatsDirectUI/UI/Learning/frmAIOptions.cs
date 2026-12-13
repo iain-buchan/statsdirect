@@ -27,13 +27,31 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
     private readonly Label connection = Paragraph("aiConnection"), message = Paragraph("aiMessage"), guidance = Paragraph("aiGuidance");
     private readonly Button primary = Action("aiPrimary"), secondary = Action("aiSecondary"), close = Action("aiClose");
     private readonly Label modelCaption = Caption("Model"), allowanceCaption = Caption("Allowance");
-    private readonly Label allowance = Value("aiAllowance"), modelNotice = Paragraph("aiModelNotice");
-    private readonly Button model = new()
+    private readonly Label modelStatus = Value("aiModelStatus"), allowance = Value("aiAllowance"), modelNotice = Paragraph("aiModelNotice");
+    private readonly Button model = Picker("aiModel"), effort = Picker("aiEffort", TextWidth - 145);
+    private readonly Button advanced = new()
     {
-        Name = "aiModel", TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, Width = TextWidth - 110, Height = 29,
+        Name = "aiAdvanced", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, AccessibleName = "Advanced",
+        Margin = Padding.Empty, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft
+    };
+    private readonly FlowLayoutPanel effortRow = new()
+    {
+        AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, WrapContents = false
+    };
+    private bool expanded;
+    private static Button Picker(string name, int width = TextWidth - 110) => new()
+    {
+        Name = name, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, Width = width, Height = 29,
         AutoEllipsis = true, AccessibleRole = AccessibleRole.ButtonDropDown, Padding = new Padding(5, 0, 22, 0), Margin = new Padding(0, 0, 0, 6)
     };
+    private const string LoadingModels = "Loading available models…", CheckingAllowance = "Checking allowance…";
+    private readonly ProgressBar progress = new()
+    {
+        Name = "aiProgress", Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 0, Visible = false,
+        Width = TextWidth, Height = 7, Margin = new Padding(0, 0, 0, 8), TabStop = false
+    };
     private readonly ContextMenuStrip modelList = new() { ShowImageMargin = false, ShowCheckMargin = true, ShowItemToolTips = true };
+    private readonly ContextMenuStrip effortList = new() { ShowImageMargin = false, ShowCheckMargin = true, ShowItemToolTips = true };
     private readonly ToolTip modelHelp = new();
     private string optionsRecipient;
     private bool shown;
@@ -57,35 +75,44 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         }
         int modelRow = facts.RowCount++, allowanceRow = facts.RowCount++;
         facts.Controls.Add(modelCaption, 0, modelRow);
-        facts.Controls.Add(model, 1, modelRow);
+        // Use a normal-contrast label while waiting. Reserve the picker's place so the rows below it stay put.
+        var modelSlot = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
+        modelStatus.MinimumSize = model.Size;
+        modelSlot.Controls.AddRange([modelStatus, model]);
+        facts.Controls.Add(modelSlot, 1, modelRow);
         facts.Controls.Add(allowanceCaption, 0, allowanceRow);
         facts.Controls.Add(allowance, 1, allowanceRow);
-        model.Click += (_, _) => ShowModels();
-        model.KeyDown += (_, e) =>
-        {
-            if (e.KeyCode is Keys.Down or Keys.F4) { e.SuppressKeyPress = true; ShowModels(); }
-        };
-        model.Paint += (_, e) =>
-        {
-            int size = model.Font.Height / 3, x = model.Width - 3 * size, y = (model.Height - size) / 2;
-            e.Graphics.FillPolygon(SystemBrushes.ControlText, new Point[] { new(x - size, y), new(x + size, y), new(x, y + size) });
-        };
+        BindPicker(model, ShowModels);
+        BindPicker(effort, ShowEfforts);
+        advanced.FlatAppearance.BorderSize = 0;
+        advanced.Click += (_, _) => { expanded = !expanded; ShowDetails(); };
+        facts.Controls.Add(advanced, 0, facts.RowCount++);
+        facts.SetColumnSpan(advanced, 2);
+        var effortCaption = Caption("Reasoning effort");
+        effortCaption.Margin = new Padding(0, 5, 16, 6);
+        effortRow.Controls.AddRange([effortCaption, effort]);
+        facts.Controls.Add(effortRow, 0, facts.RowCount++);
+        facts.SetColumnSpan(effortRow, 2);
         guidance.ForeColor = SystemColors.GrayText;
         var buttons = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 8, 0, 0), WrapContents = false };
         buttons.Controls.AddRange([primary, secondary, close]);
-        layout.Controls.AddRange([facts, modelNotice, connection, message, guidance, buttons]);
+        layout.Controls.AddRange([facts, progress, modelNotice, connection, message, guidance, buttons]);
         Controls.Add(layout);
-        connection.LiveSetting = message.LiveSetting = modelNotice.LiveSetting = AutomationLiveSetting.Polite;
+        account.LiveSetting = modelStatus.LiveSetting = allowance.LiveSetting = connection.LiveSetting = message.LiveSetting = modelNotice.LiveSetting = AutomationLiveSetting.Polite;
         primary.Click += async (_, _) => await RunAsync(primaryAction);
         secondary.Click += async (_, _) => await RunAsync(secondaryAction);
         close.Text = "Close"; close.DialogResult = DialogResult.Cancel; CancelButton = close;
-        Shown += async (_, _) =>
+        // Begin a connected account's refresh before the first visible frame, including a quick reopen.
+        Load += (_, _) =>
         {
             MaximumSize = Screen.FromControl(this).WorkingArea.Size;
             AutoScroll = true;
             shown = true;
             service.Tutor.OptionsChanged += ShowDetails;
             UpdateConnection();
+        };
+        Shown += async (_, _) =>
+        {
             // The saved sign-in is looked at first, so that nobody is asked to sign in who does not have to.
             if (!service.Tutor.Checked) await service.CheckConnectionAsync();
             if (IsDisposed) return;
@@ -101,31 +128,54 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
     private static Label Value(string name) => new() { Name = name, AutoSize = true, UseMnemonic = false, MaximumSize = new Size(TextWidth - 110, 0), Margin = new Padding(0, 0, 0, 6) };
     private static Label Paragraph(string name) => new() { Name = name, AutoSize = true, UseMnemonic = false, MaximumSize = new Size(TextWidth, 0), Margin = new Padding(0, 0, 0, 8) };
 
+    // The form can paint before Shown starts the saved sign-in check. Do not offer a second sign-in during that gap.
+    private AIConnectionState DisplayState
+    {
+        get
+        {
+            var tutor = service.Tutor;
+            var state = tutor.State;
+            return !tutor.Checked && state == AIConnectionState.SignedOut && !tutor.ComponentMissing
+                ? AIConnectionState.Restoring : state;
+        }
+    }
+
     /// <summary>Shows the connection as it is now. The service calls this after every change, from whichever window it came.</summary>
     internal void UpdateConnection()
     {
         if (IsDisposed || Disposing) return;
         var tutor = service.Tutor;
-        var state = tutor.State;
+        var state = DisplayState;
         var current = tutor.Account;
         bool connected = state == AIConnectionState.Connected, signingIn = tutor.LoginUrl != null;
 
-        account.Text = !connected ? "Not connected" : current.Email ?? AIConnectionText.NoDetails;
+        Say(account, state switch
+        {
+            AIConnectionState.Connected => current.Email ?? AIConnectionText.NoDetails,
+            AIConnectionState.Restoring or AIConnectionState.SigningIn => AIConnectionText.Label(state),
+            AIConnectionState.Offline => "Unable to connect",
+            AIConnectionState.SignedOut => "Not signed in",
+            AIConnectionState.Setup => "Setup needed",
+            _ => "Not connected"
+        });
         workspace.Text = connected ? current.Workspace ?? "" : "";
         workspace.Visible = workspaceCaption.Visible = workspace.Text.Length != 0;
         restriction.Text = state == AIConnectionState.Disabled ? ChatGPTTutor.PolicyMessage : tutor.DataSharingDisabled ? ChatGPTTutor.DataSharingPolicyMessage : "";
         restriction.Visible = restrictionCaption.Visible = restriction.Text.Length != 0;
-        ShowDetails();
         string recipient = connected ? current.Recipient : null;
         if (shown && optionsRecipient != recipient)
         {
+            expanded = false;
             optionsRecipient = recipient;
             if (connected) _ = service.Tutor.ReadOptionsAsync();
         }
+        ShowDetails();
         // A restriction is already in its own row.
         Say(connection, state == AIConnectionState.Disabled ? "" : AIConnectionText.ConnectionHelp(state, current)
             + (connected && signingIn ? " Finish signing in to the other account in your browser. Until then this account stays connected." : ""));
-        if (!working || tutor.Detail != null) Say(message, connected || state is AIConnectionState.Restoring or AIConnectionState.Disabled ? "" : tutor.Detail ?? "");
+        if (!working || tutor.Detail != null)
+            Say(message, connected || state is AIConnectionState.Restoring or AIConnectionState.Disabled || tutor.Detail == connection.Text
+                ? "" : tutor.Detail ?? "");
         string sharing = tutor.DataSharingDisabled ? AIConnectionText.RestrictedSharing : SharingUse;
         guidance.Text = state == AIConnectionState.Disabled ? "" : AccountUse + "\n\n" + sharing + "\n\n" + StaysHere;
         guidance.Visible = guidance.Text.Length != 0;
@@ -158,32 +208,57 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
             // A button that goes away or changes under the keyboard leaves the focus on Close, never on another action.
             if (focused && (!button.Visible || !button.Enabled)) close.Focus();
         }
-        static void Say(Label label, string text)
-        {
-            label.Visible = text.Length != 0;
-            if (label.Text == text) return;
-            label.Text = text;
-            if (label.IsHandleCreated && label.Visible) label.AccessibilityObject.RaiseLiveRegionChanged();
-        }
+    }
+
+    private static void Say(Label label, string text)
+    {
+        label.Visible = text.Length != 0;
+        if (label.Text == text) return;
+        label.Text = text;
+        if (label.IsHandleCreated && label.Visible) label.AccessibilityObject.RaiseLiveRegionChanged();
     }
 
     private void ShowDetails()
     {
         if (IsDisposed || Disposing) return;
         var tutor = service.Tutor;
-        bool connected = tutor.State == AIConnectionState.Connected;
-        if (modelList.Visible && (!connected || optionsRecipient != tutor.Account.Recipient)) modelList.Close();
-        var selected = connected ? tutor.Choice ?? tutor.Models[0] : null;
-        model.Visible = modelCaption.Visible = connected;
-        model.Enabled = connected && !tutor.LoadingModels;
+        var state = DisplayState;
+        bool connected = state == AIConnectionState.Connected;
+        bool modelsPending = connected && (!shown || tutor.LoadingModels);
+        bool allowancePending = connected && (!shown || tutor.LoadingAllowance);
+        if (modelList.Visible && (!connected || modelsPending || optionsRecipient != tutor.Account.Recipient)) modelList.Close();
+        var selected = connected && !modelsPending ? tutor.Choice ?? tutor.Models[0] : null;
+        modelCaption.Visible = connected;
+        model.Visible = model.Enabled = connected && !modelsPending;
+        Say(modelStatus, modelsPending ? LoadingModels : "");
         model.Text = selected?.Name ?? "";
         model.AccessibleName = "Model: " + model.Text;
         model.AccessibleDescription = selected?.Description;
         modelHelp.SetToolTip(model, selected?.Description);
-        allowance.Text = connected ? tutor.AllowanceText : "";
-        allowance.Visible = allowanceCaption.Visible = allowance.Text.Length > 0;
-        modelNotice.Text = connected ? tutor.ModelNotice ?? "" : "";
-        modelNotice.Visible = modelNotice.Text.Length > 0;
+        var level = connected && !modelsPending ? tutor.SelectedEffort : null;
+        if (level == null) expanded = false;
+        if (effortList.Visible && (!expanded || !ReferenceEquals(effortList.Tag, tutor.Efforts))) effortList.Close();
+        advanced.Visible = level != null;
+        advanced.Text = expanded ? "▾ &Advanced" : "▸ &Advanced";
+        advanced.AccessibleDescription = (expanded ? "Hide" : "Show") + " reasoning effort. " + level?.Name;
+        effortRow.Visible = expanded;
+        effort.Text = level?.Name ?? "";
+        effort.AccessibleName = "Reasoning effort: " + effort.Text;
+        effort.AccessibleDescription = level?.Description;
+        modelHelp.SetToolTip(effort, level?.Description);
+        Say(allowance, allowancePending ? CheckingAllowance : connected ? tutor.AllowanceText : "");
+        allowanceCaption.Visible = allowance.Text.Length > 0;
+        Say(modelNotice, connected && !modelsPending ? tutor.ModelNotice ?? "" : "");
+
+        // One native indicator for the outstanding work. Each row becomes usable as soon as its own read finishes.
+        string activity = state == AIConnectionState.Restoring ? AIConnectionText.Label(state)
+            : modelsPending ? LoadingModels : allowancePending ? CheckingAllowance : "";
+        if (progress.AccessibleName != activity)
+        {
+            progress.AccessibleName = activity;
+            progress.MarqueeAnimationSpeed = activity.Length == 0 ? 0 : 30;
+            progress.Visible = activity.Length != 0;
+        }
         // The rows can arrive after the dialog has been centred.
         if (Visible)
         {
@@ -192,26 +267,75 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         }
     }
 
+    private static void BindPicker(Button button, Action open)
+    {
+        button.Click += (_, _) => open();
+        button.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode is Keys.Down or Keys.F4) { e.SuppressKeyPress = true; open(); }
+        };
+        button.Paint += (_, e) =>
+        {
+            int size = button.Font.Height / 3, x = button.Width - 3 * size, y = (button.Height - size) / 2;
+            e.Graphics.FillPolygon(SystemBrushes.ControlText, new Point[] { new(x - size, y), new(x + size, y), new(x, y + size) });
+        };
+    }
+
     // A checked drop-down gives each choice a real accessible name, description and tooltip,
     // including the distinction between following the default and pinning today's default.
     private void ShowModels()
     {
         var tutor = service.Tutor;
-        if (tutor.State != AIConnectionState.Connected || modelList.Visible) return;
-        while (modelList.Items.Count > 0) modelList.Items[0].Dispose();
+        if (tutor.State != AIConnectionState.Connected || tutor.LoadingModels || modelList.Visible) return;
+        ClearItems(modelList);
         foreach (var choice in tutor.Models)
+            AddItem(modelList, choice.Name, choice.Description, choice.Id == tutor.Choice?.Id, () => tutor.ChooseModel(choice));
+        OpenPicker(modelList, model);
+    }
+
+    private void ShowEfforts()
+    {
+        var tutor = service.Tutor;
+        if (!expanded || tutor.SelectedEffort == null || effortList.Visible) return;
+        ClearItems(effortList);
+        effortList.Tag = tutor.Efforts;
+        foreach (var choice in tutor.Efforts)
+            AddItem(effortList, choice.Name, choice.Description, choice == tutor.SelectedEffort, () => tutor.ChooseEffort(choice));
+        OpenPicker(effortList, effort);
+    }
+
+    private static void ClearItems(ContextMenuStrip menu)
+    {
+        while (menu.Items.Count > 0) menu.Items[0].Dispose();
+    }
+
+    private static void AddItem(ContextMenuStrip menu, string name, string description, bool selected, Action choose)
+    {
+        var item = new ToolStripMenuItem(name.Replace("&", "&&"))
         {
-            var item = new ToolStripMenuItem(choice.Name.Replace("&", "&&"))
-            {
-                Checked = choice.Id == tutor.Choice?.Id, AccessibleName = choice.Name, AutoToolTip = false,
-                AccessibleDescription = choice.Description, ToolTipText = choice.Description
-            };
-            item.Click += (_, _) => tutor.ChooseModel(choice);
-            modelList.Items.Add(item);
+            Checked = selected, AccessibleName = name, AutoToolTip = false,
+            AccessibleDescription = description, ToolTipText = description
+        };
+        item.Click += (_, _) => choose();
+        menu.Items.Add(item);
+    }
+
+    private static void OpenPicker(ContextMenuStrip menu, Button button)
+    {
+        menu.MinimumSize = new Size(button.Width, 0);
+        menu.Show(button, new Point(0, button.Height));
+        // MinimumSize widens only the strip. Without this, a click in the blank right half misses every item.
+        menu.SuspendLayout();
+        foreach (ToolStripMenuItem item in menu.Items)
+        {
+            int width = menu.ClientSize.Width - item.Bounds.Left - 1;
+            if (item.Width >= width) continue;
+            var size = new Size(width, item.Height);
+            item.AutoSize = false;
+            item.Size = size;
         }
-        modelList.MinimumSize = new Size(model.Width, 0);
-        modelList.Show(model, new Point(0, model.Height));
-        modelList.Items.OfType<ToolStripMenuItem>().FirstOrDefault(item => item.Checked)?.Select();
+        menu.ResumeLayout();
+        menu.Items.OfType<ToolStripMenuItem>().FirstOrDefault(item => item.Checked)?.Select();
     }
 
     protected override void Dispose(bool disposing)
@@ -220,6 +344,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         {
             service.Tutor.OptionsChanged -= ShowDetails;
             modelList.Dispose();
+            effortList.Dispose();
             modelHelp.Dispose();
         }
         base.Dispose(disposing);
