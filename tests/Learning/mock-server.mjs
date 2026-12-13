@@ -118,20 +118,29 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
    if(accounts)out({method:'account/updated',params:{authMode:null}});
    break;
  case 'model/list':{
-   const page=accounts?control().models?.[p.cursor??'first']:null;
-   if(!page||page==='fail')out({id:q.id,error:{code:-32603,message:'MODEL_ACCOUNT_PRIVATE'}});
-   else setTimeout(()=>result(page),page.delay??0);
+   // Let a UI test release either reply first, without depending on a timed race.
+   function sendPage(){
+     const page=accounts?control().models?.[p.cursor??'first']:null;
+     if(page==='hold')return setTimeout(sendPage,25);
+     if(!page||page==='fail')out({id:q.id,error:{code:-32603,message:'MODEL_ACCOUNT_PRIVATE'}});
+     else setTimeout(()=>result(page),page.delay??0);
+   }
+   sendPage();
    break;}
  case 'account/rateLimits/read':{
-   const snapshot=accounts?control().allowance:null;
-   if(!snapshot||snapshot==='fail')out({id:q.id,error:{code:-32603,message:'ALLOWANCE_ACCOUNT_PRIVATE'}});
-   else setTimeout(()=>{
-     const {immediatelyAfter,delay,...full}=snapshot;
-     if(immediatelyAfter){
-       const changed={method:'account/rateLimits/updated',params:{rateLimits:immediatelyAfter}};
-       process.stdout.write(JSON.stringify({id:q.id,result:full})+'\n'+JSON.stringify(changed)+'\n');
-     } else result(full);
-   },snapshot.delay??0);
+   function sendAllowance(){
+     const snapshot=accounts?control().allowance:null;
+     if(snapshot==='hold')return setTimeout(sendAllowance,25);
+     if(!snapshot||snapshot==='fail')out({id:q.id,error:{code:-32603,message:'ALLOWANCE_ACCOUNT_PRIVATE'}});
+     else setTimeout(()=>{
+       const {immediatelyAfter,delay,...full}=snapshot;
+       if(immediatelyAfter){
+         const changed={method:'account/rateLimits/updated',params:{rateLimits:immediatelyAfter}};
+         process.stdout.write(JSON.stringify({id:q.id,result:full})+'\n'+JSON.stringify(changed)+'\n');
+       } else result(full);
+     },snapshot.delay??0);
+   }
+   sendAllowance();
    break;}
  case 'thread/start':{
    const id='thread-'+(++sequence);threadTools.set(id,p.dynamicTools??[]);

@@ -17,7 +17,9 @@ internal static partial class Program
     {
         await TestAIConnection();
         await TestAIOptions(main);
+        await TestAIOptionsLoading(main);
         await TestModelsAndAllowance(main);
+        await TestReasoningEffort(main);
         await TestConnectionAcrossPanes(main);
         await TestPanesStayInPlace(main);
         await TestAccountSwitch(main);
@@ -82,7 +84,7 @@ internal static partial class Program
                 void Capture(string name) { using var image = new Bitmap(form.Width, form.Height); form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size)); image.Save(Path.Combine(artifacts, name + ".png")); }
 
                 await Wait(() => tutor.Checked && primary.Enabled && form.ActiveControl == primary, "AI Options looks at the saved sign-in first, and then the keyboard is on the sign-in");
-                await Shows("Not connected", "", "Sign in to ChatGPT…", "", "it opens with no document and offers one sign-in");
+                await Shows("Not signed in", "", "Sign in to ChatGPT…", "", "it opens with no document and offers one sign-in");
                 Check(form.AcceptButton == primary && form.CancelButton == close && Text("aiGuidance").Contains("No API key is needed."),
                     "Enter chooses the sign-in, Escape closes the window and no API key is asked for");
                 Check(Text("aiGuidance").Contains("recent messages from the same conversation")
@@ -97,13 +99,13 @@ internal static partial class Program
                 await Wait(() => tutor.LoginUrl != null && primary.Enabled, "the sign-in page opens");
                 await second;
                 Check(pages.Count == 1 && provider.SignIns == 1, "two clicks and a second request open one sign-in page");
-                await Shows("Not connected", "", "Open sign-in page again", "Cancel sign-in", "while the browser is open it can be opened again or cancelled");
+                await Shows("Finish signing in to ChatGPT in your browser", "", "Open sign-in page again", "Cancel sign-in", "while the browser is open it can be opened again or cancelled");
                 primary.PerformClick();
                 await Wait(() => pages.Count == 2 && primary.Enabled, "the same page opens again when the user asks for it");
                 Check(pages[0] == pages[1] && provider.SignIns == 1, "without starting another sign-in");
                 secondary.PerformClick();
                 await Wait(() => tutor.LoginUrl == null && primary.Enabled, "Cancel ends the sign-in");
-                await Shows("Not connected", "", "Sign in to ChatGPT…", "", "and the first choice is back");
+                await Shows("Not signed in", "", "Sign in to ChatGPT…", "", "and the first choice is back");
                 primary.PerformClick();
                 await Wait(() => tutor.LoginUrl != null && primary.Enabled, "another sign-in starts");
                 provider.Set("login", Ada);
@@ -122,13 +124,14 @@ internal static partial class Program
                 await Shows("ben@example.invalid", "Example University", "Switch account…", "Sign out", "and is shown");
                 secondary.PerformClick();
                 await Wait(() => tutor.State == AIConnectionState.SignedOut && primary.Enabled, "signing out from AI Options");
-                await Shows("Not connected", "", "Sign in to ChatGPT…", "", "leaves nobody connected");
+                await Shows("Not signed in", "", "Sign in to ChatGPT…", "", "leaves nobody connected");
                 Check(Text("aiMessage") == "Signed out of ChatGPT" && provider.Requests("account/logout") == 1, "and says so");
 
                 provider.Saved = Ada with { Email = null, WorkspaceName = null };
                 provider.Set("read", "unreachable");
                 await service.CheckConnectionAsync();
-                await Shows("Not connected", "", "Retry", "Sign in again…", "when ChatGPT cannot be reached, Retry comes before another sign-in");
+                await Shows("Unable to connect", "", "Retry", "Sign in again…", "when ChatGPT cannot be reached, Retry comes before another sign-in");
+                Check(!Part<ProgressBar>(form, "aiProgress").Visible && Text("aiMessage") == "", "an unreachable account stops the indicator and explains Retry only once");
                 Capture("ai-options-offline");
                 primary.PerformClick();
                 await Wait(() => tutor.State == AIConnectionState.Offline && primary.Enabled, "Retry looks again");

@@ -34,7 +34,8 @@ internal sealed class AIRecipientChangedException() : InvalidOperationException(
 
 /// <summary>
 /// What StatsDirect remembers about the AI connection for this Windows user: the provider, whether a sign-in was confirmed,
-/// and the selected model's id and label. The separate key file holds the recipient secret. Neither holds account details.
+/// the selected model and any explicit effort for the current recipient. The secret stays in its separate key file.
+/// No email, workspace name, provider user id or workspace id is saved.
 /// </summary>
 internal sealed class AIConnectionStore(string folder)
 {
@@ -57,7 +58,8 @@ internal sealed class AIConnectionStore(string folder)
     internal void Record(string provider, bool signInChecked)
     {
         if (SignInChecked(provider) == signInChecked) return;
-        Write(provider, signInChecked, ReadModel(provider));
+        // Preserve the model pin across sign-out, but an effort belongs only to the verified recipient.
+        Write(provider, signInChecked, ReadModel(provider), null);
     }
 
     internal AIModelChoice ReadModel(string provider)
@@ -69,9 +71,17 @@ internal sealed class AIConnectionStore(string folder)
         return new(id, AIAccount.Line(record.S("modelDisplayName")) ?? id);
     }
 
-    internal void SaveModel(string provider, AIModelChoice model) => Write(provider, SignInChecked(provider) == true, model);
+    internal AIEffortPreference ReadEffort(string provider)
+    {
+        if (SignInChecked(provider) != true || record["reasoningEffort"] is not JsonObject saved) return null;
+        // Both model and level must still be present in the signed-in account's catalogue before use.
+        return new(saved.S("recipient"), saved.S("modelId"), saved.S("level"));
+    }
 
-    private void Write(string provider, bool signInChecked, AIModelChoice model)
+    internal void SaveOptions(string provider, AIModelChoice model, AIEffortPreference effort) =>
+        Write(provider, SignInChecked(provider) == true, model, effort);
+
+    private void Write(string provider, bool signInChecked, AIModelChoice model, AIEffortPreference effort)
     {
         record = new JsonObject { ["schemaVersion"] = 1, ["provider"] = provider, ["signInChecked"] = signInChecked };
         if (model != null)
@@ -79,6 +89,11 @@ internal sealed class AIConnectionStore(string folder)
             record["modelId"] = model.Id;
             record["modelDisplayName"] = model.Name;
         }
+        if (signInChecked && effort != null && !effort.Recipient.StartsWith("once-", StringComparison.Ordinal))
+            record["reasoningEffort"] = new JsonObject
+            {
+                ["recipient"] = effort.Recipient, ["modelId"] = effort.ModelId, ["level"] = effort.Level
+            };
         try { LearningJson.Save(RecordPath, record, 10_000); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }

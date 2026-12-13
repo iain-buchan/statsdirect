@@ -134,7 +134,7 @@ internal static partial class Program
                 {
                     var model = Part<Button>(form, "aiModel");
                     var allowance = Part<Label>(form, "aiAllowance");
-                    await Wait(() => model.Text == "ChatGPT's default (Standard)" && allowance.Visible, "the connected options receive the default model and allowance");
+                    await Wait(() => model.Text == "ChatGPT's default (Standard)" && allowance.Text.StartsWith("5-hour: 43%") && allowance.Visible, "the connected options receive the default model and allowance");
                     Check(allowance.Text == "5-hour: 43% used, resets on " + ResetAt(EarlierReset) + Environment.NewLine + "Weekly: 10% used",
                         "only the primary account allowance is shown in AI Options");
                     Check(form.Bounds.Height <= Screen.FromControl(form).WorkingArea.Height &&
@@ -200,7 +200,7 @@ internal static partial class Program
                 Check(provider.Requests("model/list") == lists + 4 && Thread().S("model") == "small", "a failed continuation preserves the saved id across accounts");
                 await Open(service, async form =>
                 {
-                    await Wait(() => !tutor.LoadingModels && provider.Requests("model/list") == lists + 6 && provider.Requests("account/rateLimits/read") == 3, "the list is requested again in Options");
+                    await Wait(() => !tutor.LoadingModels && !tutor.LoadingAllowance && provider.Requests("model/list") == lists + 6 && provider.Requests("account/rateLimits/read") == 3, "the list is requested again in Options");
                     var choices = Choices(form);
                     Check(choices.Select(x => x.Text).SequenceEqual(["ChatGPT's default", "Compact"]) && choices[1].Checked
                         && !Part<Label>(form, "aiAllowance").Visible, "failed list and allowance reads keep just the saved choice and unnamed default");
@@ -239,7 +239,7 @@ internal static partial class Program
                     "sign-out starts while both AI Options reads are in flight");
                 Part<Button>(form, "aiSecondary").PerformClick();
                 await Wait(() => !tutor.Connected && provider.Requests("account/logout") == 1, "Sign out remains available while the list is loading");
-                Check(!Part<Button>(form, "aiModel").Visible && !Part<Label>(form, "aiAllowance").Visible &&
+                Check(!Part<ProgressBar>(form, "aiProgress").Visible && !Part<Button>(form, "aiModel").Visible && !Part<Label>(form, "aiAllowance").Visible &&
                     provider.Requests("model/list") == 1 && tutor.AllowanceText == "", "sign-out hides both rows and never asks for the next page");
             });
             service.ShowAIOptions(main);
