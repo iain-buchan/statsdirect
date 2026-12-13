@@ -2,6 +2,14 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.3.46]
+
+### Added
+- AI Options: under Advanced, choose how much reasoning effort the model uses, or leave the model's recommended level.
+
+### Fixed
+- AI Options now says when it is connecting to ChatGPT, loading the models or checking your allowance.
+
 ##[v5.3.45] 2026-12-13
 
 ### Changed
