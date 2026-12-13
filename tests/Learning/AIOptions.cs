@@ -18,6 +18,7 @@ internal static partial class Program
         await TestAIConnection();
         await TestAIOptions(main);
         await TestAIOptionsLoading(main);
+        await TestReplyActivity(main);
         await TestModelsAndAllowance(main);
         await TestReasoningEffort(main);
         await TestConnectionAcrossPanes(main);

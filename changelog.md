@@ -2,6 +2,11 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[Unreleased]
+
+### Changed
+- A small spinner beside “Reply in progress…” shows when AI Assist, Script AI or Report AI is responding.
+
 ##[v5.3.47]
 
 ### Fixed
