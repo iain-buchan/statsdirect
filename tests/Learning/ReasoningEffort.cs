@@ -1,5 +1,6 @@
 using StatsDirect.UI;
 using StatsDirect.UI.Learning;
+using System.Text;
 using System.Text.Json.Nodes;
 
 internal static partial class Program
@@ -31,6 +32,19 @@ internal static partial class Program
             Effort(form).PerformClick();
             List(form).Items[index].PerformClick();
             List(form).Close();
+        }
+        // The tooltip windows of this thread that are on screen.
+        static int Tips()
+        {
+            int count = 0;
+            EnumThreadWindows(GetCurrentThreadId(), (window, _) =>
+            {
+                var kind = new StringBuilder(200);
+                GetClassName(window, kind, kind.Capacity);
+                if (IsWindowVisible(window) && kind.ToString().Contains("tooltips_class32")) count++;
+                return true;
+            }, IntPtr.Zero);
+            return count;
         }
         static void Capture(frmAIOptions form, string name)
         {
@@ -92,10 +106,20 @@ internal static partial class Program
                     }
                     Check(items.All(item => menu.GetItemAt(menu.ClientSize.Width - 8, item.Bounds.Top + item.Height / 2) == item),
                         "the full visible width of every effort option responds to a click");
+                    await Wait(() => (string)Field(form, "choiceShown") == "Use the level recommended by the model, even if it changes.",
+                        "the open effort menu describes its highlighted choice");
+                    items[4].Select();
+                    await Wait(() => (string)Field(form, "choiceShown") == "Help for xhigh", "and the next choice the keyboard or the mouse moves to");
+                    await Task.Delay(1500);
                     menu.Close();
+                    await Task.Delay(1500);
+                    Check(Tips() == 0 && (string)Field(form, "choiceShown") == "" && !menu.ShowItemToolTips,
+                        "no tooltip stays on screen once the effort menu has closed");
                     Check(provider.Questions == 0 && provider.SignIns == 0, "expanding Advanced sends no question and starts no sign-in");
                     await Ask(tutor, null, "the recommended level leaves the turn free of overrides");
                     Pick(form, 4);
+                    await Task.Delay(1500);
+                    Check(Tips() == 0, "a choice made before the menu's tooltip was due leaves no tooltip behind");
                     Check(Effort(form).Text == "Extra high" && tutor.Choice == null && provider.Questions == 1, "selecting effort neither pins the default model nor sends a question");
                     foreach (var pane in new[] { "learning", "script", "worksheet", "report" })
                         await Ask(tutor, "xhigh", pane + " sends the selected wire value only on the turn", pane);

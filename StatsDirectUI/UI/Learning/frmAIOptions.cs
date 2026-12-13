@@ -50,9 +50,14 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         Name = "aiProgress", Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 0, Visible = false,
         Width = TextWidth, Height = 7, Margin = new Padding(0, 0, 0, 8), TabStop = false
     };
-    private readonly ContextMenuStrip modelList = new() { ShowImageMargin = false, ShowCheckMargin = true, ShowItemToolTips = true };
-    private readonly ContextMenuStrip effortList = new() { ShowImageMargin = false, ShowCheckMargin = true, ShowItemToolTips = true };
-    private readonly ToolTip modelHelp = new();
+    // Windows Forms can leave a menu's own item tooltip on screen after the menu has closed, over the picker.
+    // choiceHelp describes the highlighted choice under the open menu instead, and goes when the menu closes.
+    private readonly ContextMenuStrip modelList = new() { ShowImageMargin = false, ShowCheckMargin = true, ShowItemToolTips = false };
+    private readonly ContextMenuStrip effortList = new() { ShowImageMargin = false, ShowCheckMargin = true, ShowItemToolTips = false };
+    private readonly ToolTip modelHelp = new(), choiceHelp = new();
+    private readonly System.Windows.Forms.Timer choiceWatch = new() { Interval = 100 };
+    private ContextMenuStrip openList;
+    private string choiceShown = "";
     private string optionsRecipient;
     private bool shown;
     private Func<Task> primaryAction, secondaryAction;
@@ -84,6 +89,18 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         facts.Controls.Add(allowance, 1, allowanceRow);
         BindPicker(model, ShowModels);
         BindPicker(effort, ShowEfforts);
+        choiceWatch.Tick += (_, _) => DescribeChoice();
+        foreach (var menu in new[] { modelList, effortList })
+        {
+            menu.Opened += (_, _) => { openList = menu; choiceWatch.Start(); };
+            menu.Closed += (_, _) =>
+            {
+                if (openList != menu) return;
+                openList = null;
+                choiceWatch.Stop();
+                DescribeChoice();
+            };
+        }
         advanced.FlatAppearance.BorderSize = 0;
         advanced.Click += (_, _) => { expanded = !expanded; ShowDetails(); };
         facts.Controls.Add(advanced, 0, facts.RowCount++);
@@ -304,6 +321,16 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         OpenPicker(effortList, effort);
     }
 
+    // The highlighted choice, whether the mouse or the keyboard moved to it.
+    private void DescribeChoice()
+    {
+        string text = openList?.Items.OfType<ToolStripMenuItem>().FirstOrDefault(item => item.Selected)?.AccessibleDescription ?? "";
+        if (text == choiceShown || IsDisposed) return;
+        choiceShown = text;
+        if (text.Length == 0) choiceHelp.Hide(this);
+        else choiceHelp.Show(text, this, openList.Left - Left, openList.Bottom + 2 - Top);
+    }
+
     private static void ClearItems(ContextMenuStrip menu)
     {
         while (menu.Items.Count > 0) menu.Items[0].Dispose();
@@ -345,7 +372,9 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
             service.Tutor.OptionsChanged -= ShowDetails;
             modelList.Dispose();
             effortList.Dispose();
+            choiceWatch.Dispose();
             modelHelp.Dispose();
+            choiceHelp.Dispose();
         }
         base.Dispose(disposing);
     }
