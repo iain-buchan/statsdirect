@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.46]
+##[v5.3.46] 2026-12-13
 
 ### Added
 - AI Options: under Advanced, choose how much reasoning effort the model uses, or leave the model's recommended level.
