@@ -78,6 +78,39 @@ jobs:
         env:
           SPREADSHEETGEAR_LICENSE_STRING: ${{ secrets.SPREADSHEETGEAR_LICENSE_STRING }}
         run: dotnet build StatsDirectUI/StatsDirectUI.csproj -c Release -p:AcceptEula=wix7
+      - name: Reproduce the R prompt timing with the real console
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/r-console-readline-recovery' && steps.profile.outputs.licensed == 'true'
+        shell: pwsh
+        timeout-minutes: 12
+        env:
+          STATSDIRECT_SKIP_CLIPBOARD: 1
+        run: |
+          $bin = "$env:GITHUB_WORKSPACE/StatsDirectUI/bin/Release/net10.0-windows10.0.17763.0"
+          dotnet build tests/InteractiveRWindows -c Release -p:StatsDirectBin=$bin
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $failed = 0
+          foreach ($mode in "timed", "ordinary") {
+            $root = Join-Path $env:RUNNER_TEMP "readline-$mode"
+            $env:STATSDIRECT_USER_DATA_ROOT = "$root/profile"
+            $env:WEBVIEW2_USER_DATA_FOLDER = "$root/browser"
+            $env:STATSDIRECT_INTERACTIVE_R_ARTIFACTS = "$root/checks"
+            $env:STATSDIRECT_PROMPT_DIAG = $mode
+            $log = Join-Path $env:RUNNER_TEMP "readline-$mode.log"
+            dotnet run --no-build --project tests/InteractiveRWindows -c Release > $log 2>&1
+            $rc = $LASTEXITCODE
+            Write-Host "$mode exited $rc"
+            Get-Content $log | Where-Object { $_ -match '^TRACE|^FAIL|^PASS [0-9]+ |at Program\.(CheckClearOutput|CheckRestartAndIsolation|ConsoleHost\.Stop)' } | Select-Object -Last 15
+            if ($rc) { $failed = 1 }
+          }
+          exit $failed
+      - name: Preserve only synthetic R prompt metadata
+        if: failure() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/r-console-readline-recovery'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: r-prompt-diagnosis
+          retention-days: 3
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/readline-*/checks/prompt-state.json
       - name: Build StatsDirect (licence-free headless checks)
         if: steps.profile.outputs.licensed == 'false'
         env:

@@ -84,7 +84,46 @@ internal static partial class Program
             "the original pending request accepts one Unicode answer after Clear output and recovery");
 
         await InvokeAsync(host.View, "ClearOutputAsync");
-        await Reload("ready");
+        if (Environment.GetEnvironmentVariable("STATSDIRECT_PROMPT_DIAG") == "timed")
+        {
+            // Controlled replay: deliver the real ready refresh, then the real command batch, in order.
+            string inject = await host.Browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("""
+                document.addEventListener('DOMContentLoaded', () => {
+                  const api = window.StatsDirectRConsole, receive = api.receive.bind(api);
+                  const raf = window.requestAnimationFrame.bind(window);
+                  const stop = document.getElementById('stop'), click = stop.click.bind(stop);
+                  const trace = window.probe = [];
+                  stop.click = () => {
+                    trace.push(['click',stop.disabled,api.snapshot().seq,api.snapshot().state]);
+                    click();
+                    trace.push(['after click',api.snapshot().state]);
+                  };
+                  let ready, pending = [], painting = false;
+                  api.receive = e => {
+                    trace.push(['in',e.type,e.seq,e.state,api.snapshot().state]);
+                    if (e.type==='session') return receive(e);
+                    if (!ready && e.type==='state' && e.state==='ready') { ready=e; return true; }
+                    if (!ready) return receive(e);
+                    pending.push(e);
+                    if (painting) return true;
+                    painting=true;
+                    receive(ready);
+                    raf(()=>{
+                      trace.push(['ready drawn',stop.disabled,api.snapshot().seq]);
+                      api.receive=receive;
+                      window.requestAnimationFrame = f => setTimeout(()=>raf(f),700);
+                      for (const item of pending) receive(item);
+                      window.requestAnimationFrame = raf;
+                      trace.push(['input delivered',stop.disabled,api.snapshot().seq,api.snapshot().state]);
+                    });
+                    return true;
+                  };
+                });
+                """);
+            await Reload("ready");
+            host.Browser.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(inject);
+        }
+        else await Reload("ready");
         var finalSnapshot = await host.Snapshot();
         Check(finalSnapshot.GetProperty("transcript").GetArrayLength() == 0
             && finalSnapshot.GetProperty("history").GetRawText() == history,

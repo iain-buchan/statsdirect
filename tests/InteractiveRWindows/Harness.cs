@@ -115,6 +115,35 @@ internal static partial class Program
             if (marker.Length > 0) await Wait(() => Output(mark).Contains(marker, StringComparison.Ordinal), "R did not print " + marker);
             return Since(mark);
         }
+        // Failure only. The view drains a queue, while the journal receives the session's events directly.
+        // Show whether we are waiting on the user command, its internal snapshot or a second input token.
+        string CompletionTrace(int mark)
+        {
+            try
+            {
+                var session = Session;
+                var active = Get(session, "active");
+                var parent = active == null ? null : Get(active, "Parent");
+                var queue = Get(View, "sessionEvents");
+                var events = Since(mark);
+                object? Field(object? target, string name) => target == null ? null : Get(target, name);
+                return JsonSerializer.Serialize(new
+                {
+                    firstSequence = events.Length == 0 ? -1 : Number(events[0], "seq"),
+                    sessionState = Get(session, "state"), generation = Get(session, "generation"), seq = Get(session, "seq"),
+                    command = Field(active, "Id"), stage = active == null ? "idle" : Field(active, "Internal") ?? "user",
+                    status = Field(active, "Status"), parent = Field(parent, "Id"), parentStatus = Field(parent, "Status"),
+                    pending = Get(session, "requestId"), nativeRequest = Get(session, "nativeRequestId"),
+                    queued = Field(queue, "Count"), drainPending = Get(View, "sessionEventDrainPending"),
+                    requests = events.Where(e => Kind(e) == "inputRequested").TakeLast(8)
+                        .Select(e => new { seq = Number(e, "seq"), token = Text(e, "requestId"), kind = Text(e, "kind") }),
+                    lastAnswerSeq = events.Where(e => Kind(e) == "inputEcho" && Text(e, "origin") == "input")
+                        .Select(e => (long?)Number(e, "seq")).LastOrDefault()
+                });
+            }
+            catch (Exception error) { return "Session trace unavailable (" + error.GetType().Name + ")."; }
+        }
+
         public async Task Finished(int mark, string status = "ok")
         {
             try
@@ -124,7 +153,8 @@ internal static partial class Program
             catch (TimeoutException ex)
             {
                 bool finishedEvent = Since(mark).Any(e => Kind(e) == "commandFinished");
-                throw new TimeoutException($"R command did not finish. Native state: {State}. Command-finished event received: {finishedEvent}. {Recent()}", ex);
+                string trace = CompletionTrace(mark);
+                throw new TimeoutException($"R command did not finish. Native state: {State}. Command-finished event received: {finishedEvent}. Expected: {status}. {trace}\n{Recent()}", ex);
             }
             var finished = Since(mark).Last(e => Kind(e) == "commandFinished");
             if (Text(finished, "status") != status) throw new InvalidOperationException("Expected command status " + status + ": " + Recent());
@@ -138,8 +168,29 @@ internal static partial class Program
         }
         public async Task Stop(int mark)
         {
-            await JS("document.getElementById('stop').click()");
-            await Finished(mark, "interrupted");
+            string click = await JS("""
+                (() => {
+                  const button = document.getElementById('stop');
+                  const before = window.StatsDirectRConsole.snapshot();
+                  const disabled = button.disabled;
+                  button.click();
+                  return {seq: before.seq, token: before.requestId, before: before.state, disabled,
+                    after: window.StatsDirectRConsole.snapshot().state, arrivals: window.probe};
+                })()
+                """);
+            if (click.Contains("OLD_GENERATION") || click.Contains("disabled\":true") || click.Contains("arrivals"))
+                Console.WriteLine("TRACE Stop " + click);
+            try { await Finished(mark, "interrupted"); }
+            catch (TimeoutException)
+            {
+                var metadata = new { click, trace=CompletionTrace(mark), recent=Events.TakeLast(12).Select(e => new {
+                    seq=Number(e,"seq"), eventType=Kind(e), command=Number(e,"commandId"), state=Text(e,"state"),
+                    request=Text(e,"requestId") }) };
+                string safe = JsonSerializer.Serialize(metadata);
+                Console.WriteLine("TRACE " + safe);
+                File.WriteAllText(Path.Combine(artifacts,"prompt-state.json"),safe);
+                throw;
+            }
         }
         public async Task Restart()
         {

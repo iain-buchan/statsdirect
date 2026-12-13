@@ -171,6 +171,18 @@ internal static partial class Program
         await CheckDisplayRecovery(host);
         await CheckDomAndWheel(host);
         await CheckClearOutput(host);
+        if (Environment.GetEnvironmentVariable("STATSDIRECT_PROMPT_DIAG") == "ordinary")
+        {
+            for (int index=1;index<=35;index++)
+            {
+                int mark = await host.Submit("oldAnswer <- readline('OLD_GENERATION> '); oldFollowOn <- TRUE");
+                await host.Prompt(mark, "OLD_GENERATION>");
+                await host.Snapshot();
+                await host.Stop(mark);
+                Console.WriteLine($"TRACE ordinary cycle {index} passed");
+                await CheckClearOutput(host);
+            }
+        }
         await CheckRestartAndIsolation(main, host);
         await CheckRscriptFallback(main);
         await CheckRscriptOutputBurst(main);
