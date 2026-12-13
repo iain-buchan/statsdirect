@@ -82,14 +82,22 @@ internal static partial class Program
             await Wait(() => State == "ready", "The integrated R session did not become ready.", 30000);
             await WaitBrowserReady();
         }
-        public async Task WaitBrowserReady()
+        // The view publishes native events on a timer. A ready browser can still be showing the
+        // preceding command, including the empty history of a newly started R session.
+        public async Task WaitBrowserReady(JsonElement? through = null)
         {
             var watch = Stopwatch.StartNew();
             while (true)
             {
-                var state = Text(await Snapshot(), "state");
-                if (state is "ready" or "input" or "continuation") return;
-                if (watch.ElapsedMilliseconds > 15000) throw new TimeoutException("Browser console did not accept input: " + state);
+                var snapshot = await Snapshot();
+                string state = Text(snapshot, "state");
+                bool current = through is not { } target || snapshot.ValueKind == JsonValueKind.Object &&
+                    Text(snapshot, "sessionId") == Text(target, "sessionId") &&
+                    Number(snapshot, "generation") == Number(target, "generation") &&
+                    Number(snapshot, "seq") >= Number(target, "seq");
+                if (current && state is "ready" or "input" or "continuation") return;
+                if (watch.ElapsedMilliseconds > 15000)
+                    throw new TimeoutException($"Browser console did not catch up. State: {state}, current: {current}.");
                 await Task.Delay(30);
             }
         }
@@ -165,34 +173,17 @@ internal static partial class Program
             }
             var finished = Since(mark).Last(e => Kind(e) == "commandFinished");
             if (Text(finished, "status") != status) throw new InvalidOperationException("Expected command status " + status + ": " + Recent(mark));
-            await WaitBrowserReady();
+            await WaitBrowserReady(finished);
         }
         public async Task<JsonElement> Prompt(int mark, string text, string state = "input")
         {
             await Wait(() => State == state && Since(mark).Any(e => Kind(e) == "inputRequested" && Text(e, "prompt").Contains(text, StringComparison.Ordinal)), "R did not ask " + text + ": " + Recent(mark));
-            await WaitBrowserReady();
-            return Since(mark).Last(e => Kind(e) == "inputRequested");
+            var requested = Since(mark).Last(e => Kind(e) == "inputRequested");
+            await WaitBrowserReady(requested);
+            return requested;
         }
         public async Task Stop(int mark)
         {
-            if (Environment.GetEnvironmentVariable("STATSDIRECT_PROMPT_DIAG") == "old" &&
-                await JS("!!window.probe") == "true")
-            {
-                // Observe the old single click first; verify the original timeout in exactly this controlled case.
-                await JS("document.getElementById('stop').click()");
-                Console.WriteLine("TRACE original Stop " + await JS("window.probe"));
-                try
-                {
-                    await Finished(mark, "interrupted");
-                    throw new InvalidOperationException("The delayed frame did not reproduce the missed click");
-                }
-                catch (TimeoutException) when (State == "input" && !Since(mark).Any(e => Kind(e) == "commandFinished"))
-                {
-                    Console.WriteLine("TRACE missed click " + CompletionTrace(mark, "interrupted"));
-                    Console.WriteLine("TRACE tail " + JsonSerializer.Serialize(Events.TakeLast(12).Select(e =>
-                        new { seq=Number(e,"seq"), eventType=Kind(e), command=Number(e,"commandId"), state=Text(e,"state") })));
-                }
-            }
             // The model accepts a prompt before the animation frame that enables Stop.
             // Test the live button and click it in the same browser turn. Never retry a click.
             var watch = Stopwatch.StartNew();
@@ -209,13 +200,10 @@ internal static partial class Program
                     })()
                     """).WaitAsync(TimeSpan.FromSeconds(5));
                 if (result == "\"sent\"") break;
-                if (watch.ElapsedMilliseconds < 20 || Environment.GetEnvironmentVariable("STATSDIRECT_PROMPT_DIAG") == "timed")
-                    Console.WriteLine($"TRACE poll {result} at {watch.ElapsedMilliseconds} ms");
                 if (result == "\"ignored\"" || watch.Elapsed > TimeSpan.FromSeconds(5))
                     throw new TimeoutException($"Stop did not send an interrupt. Button/model: {result}. {CompletionTrace(mark, "Stop")}");
                 await Task.Delay(20);
             }
-            if (await JS("!!window.probe") == "true") Console.WriteLine("TRACE after Stop " + await JS("window.probe"));
             await Finished(mark, "interrupted");
         }
         public async Task Restart()

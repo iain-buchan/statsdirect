@@ -155,8 +155,7 @@ internal static partial class Program
         Check((string)Get(host.Document, "LearningScript")! == "" && !(bool)Get(host.Document, "LearningRunning")! && (string)Get(host.Document, "LearningOutput")! == "",
             "a new R session has blank source and runs no user code automatically");
         Check(Get(host.View, "Session") == null, "opening a blank R session does not launch R before first use");
-        // This dispatch targets the primary session only. The normal suite still runs all startup tests.
-        if (Environment.GetEnvironmentVariable("STATSDIRECT_PROMPT_DIAG") == null) await CheckStartupHistory(main);
+        await CheckStartupHistory(main);
         host.Document.Activate();
         await CheckMoreMenu(main, host);
         await CheckMenusOverPage(main, host);
@@ -172,22 +171,6 @@ internal static partial class Program
         await CheckDisplayRecovery(host);
         await CheckDomAndWheel(host);
         await CheckClearOutput(host);
-        if (Environment.GetEnvironmentVariable("STATSDIRECT_PROMPT_DIAG") == "ordinary")
-        {
-            for (int index=1;index<=35;index++)
-            {
-                int mark = await host.Submit("oldAnswer <- readline('OLD_GENERATION> '); oldFollowOn <- TRUE");
-                await host.Prompt(mark, "OLD_GENERATION>");
-                await host.Snapshot();
-                await host.Stop(mark);
-                Console.WriteLine($"TRACE ordinary cycle {index} passed");
-                await InvokeAsync(host.View, "ClearOutputAsync");
-                await InvokeAsync(host.View, "RecoverDisplayAsync");
-                await host.WaitBrowserReady();
-                await host.TwoFrames();
-                await host.Snapshot();
-            }
-        }
         await CheckRestartAndIsolation(main, host);
         await CheckRscriptFallback(main);
         await CheckRscriptOutputBurst(main);
