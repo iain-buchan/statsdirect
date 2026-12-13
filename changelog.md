@@ -2,12 +2,12 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[Unreleased]
+##[v5.3.49]
 
 ### Fixed
 - In the R window, Add output to report could ignore a quick second click. The button now stays dimmed until the report is ready.
 
-##[v5.3.48]
+##[v5.3.48] 2026-12-13
 
 ### Changed
 - A small spinner beside “Reply in progress…” shows when AI Assist, Script AI or Report AI is responding.
