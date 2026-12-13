@@ -31,7 +31,8 @@ internal sealed class AIAllowance
             var minutes = Number("windowDurationMins", previous?.Minutes);
             var reset = Number("resetsAt", previous?.Reset);
             return new(used.HasValue ? Math.Clamp(used.Value, 0, 100) : null,
-                minutes is > 0 and <= int.MaxValue ? (int)minutes : null,
+                // The provider sends whole minutes. A fraction of one names no period.
+                minutes is >= 1 and <= int.MaxValue ? (int)minutes : null,
                 reset is > 0 and <= 253402300799L ? (long)reset : null);
         }
 

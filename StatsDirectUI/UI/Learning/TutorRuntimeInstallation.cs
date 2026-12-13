@@ -9,6 +9,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -188,6 +189,71 @@ internal sealed class TutorRuntimeInstallation
             await entry.DataStream.CopyToAsync(output, token).ConfigureAwait(false);
         }
         if (seen.Count != Files.Count - 2) throw new IOException("The ChatGPT package is incomplete.");
+    }
+    // StatsDirect uses one version of the component. Each update used to leave the version before it behind, about 440 MB
+    // a time. Folders that StatsDirect installed here under another version are removed once this version is in place:
+    // those named version-hash whose marker names the same package.
+    private static readonly Regex ComponentFolder = new(@"^\d+\.\d+\.\d+-[0-9a-f]{12}$", RegexOptions.CultureInvariant);
+    // Only the names StatsDirect itself gives a staging folder: the prefix and a new identifier of 32 digits.
+    private static readonly Regex StagingFolder = new(@"\A\.(install|remove)-[0-9a-f]{32}\z", RegexOptions.CultureInvariant);
+    private int tidying;
+    /// <summary>Removes earlier components in the background, once for this object. It never waits and never fails.</summary>
+    internal Task RemoveSupersededAsync() => Interlocked.Exchange(ref tidying, 1) == 1 ? Task.CompletedTask : Task.Run(RemoveSuperseded);
+    internal void RemoveSuperseded()
+    {
+        try
+        {
+            if (!IsInstalled) return;
+            // Not waited for. While it is held here no StatsDirect is installing, so every staging folder is a leftover.
+            using var installLock = new FileStream(Path.Combine(root, "install.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            foreach (string found in Directory.GetDirectories(root))
+            {
+                string path = found, name = Path.GetFileName(found);
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
+                if (!StagingFolder.IsMatch(name))
+                {
+                    if (!ComponentFolder.IsMatch(name) || !Earlier(name) || !MarkedAs(path, name) || InUse(path)) continue;
+                    // Renamed first, so that a removal that is cut short never leaves half a component under its own name.
+                    path = Path.Combine(root, ".remove-" + Guid.NewGuid().ToString("N"));
+                    try { Directory.Move(found, path); }
+                    catch (IOException) { continue; }
+                    catch (UnauthorizedAccessException) { continue; }
+                }
+                try { Directory.Delete(path, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+    // Earlier by its numbers, so that 0.99.0 comes before 0.177.1. A later version, or this version from another package,
+    // is the download of another StatsDirect on this account and stays.
+    private static bool Earlier(string name) =>
+        System.Version.TryParse(name[..name.LastIndexOf('-')], out var found) && found < System.Version.Parse(Version);
+    // StatsDirect's marker holds the package's hash, and the folder's name ends with the start of that hash.
+    private static bool MarkedAs(string folder, string name)
+    {
+        try
+        {
+            var marker = new FileInfo(Path.Combine(folder, "STATSDIRECT-RUNTIME.sha256"));
+            if (!marker.Exists || marker.Length != 64 || (marker.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            string hash = File.ReadAllText(marker.FullName);
+            return Regex.IsMatch(hash, @"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant) && hash.StartsWith(name[(name.LastIndexOf('-') + 1)..], StringComparison.Ordinal);
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+    // A component with a program still running stays whole. Windows would let its folder be renamed, but the program keeps
+    // its own file open, so that file cannot be opened here for writing with nothing shared.
+    private static bool InUse(string folder)
+    {
+        var all = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        foreach (string file in Directory.EnumerateFiles(folder, "*", all))
+        {
+            try { using var probe = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) { return true; }
+            catch (UnauthorizedAccessException) { return true; }
+        }
+        return false;
     }
     private void DeleteStage(string path)
     {

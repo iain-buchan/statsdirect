@@ -9,6 +9,10 @@ internal static partial class Program
     static readonly List<object> evidence = new();
     static readonly List<ConsoleHost> hosts = new();
     static readonly HashSet<int> workerIds = new();
+    // A handle of our own on each worker, taken while it runs. Windows gives an ended program's number to the next
+    // program that starts, so looking a worker up by number at the end can find a stranger: one that never ends, or
+    // one that this account may not open.
+    static readonly Dictionary<int, Process> workers = new();
     static readonly string artifacts = Path.GetFullPath(Environment.GetEnvironmentVariable("STATSDIRECT_INTERACTIVE_R_ARTIFACTS") ?? Path.Combine(Path.GetTempPath(), "StatsDirect-integrated-R-" + Guid.NewGuid().ToString("N")));
     static void Check(bool passed, string description)
     {
@@ -69,9 +73,9 @@ internal static partial class Program
         Application.Run(main);
         foreach (int worker in workerIds)
         {
-            bool alive;
-            try { using var process = Process.GetProcessById(worker); alive = !process.WaitForExit(5000); }
-            catch (ArgumentException) { alive = false; }
+            // A worker without a handle had ended before it was noted.
+            bool alive = workers.TryGetValue(worker, out var process) && !process.WaitForExit(5000);
+            process?.Dispose();
             evidence.Add(new { description = "window disposal terminates owned native R worker " + worker, passed = !alive });
             if (alive) { result = 1; Console.WriteLine("FAIL owned R worker remains alive: " + worker); }
         }
@@ -120,7 +124,15 @@ internal static partial class Program
     }
     static void RememberWorker(ConsoleHost host)
     {
-        if (Get(host.Session, "process") is Process worker) workerIds.Add(worker.Id);
+        if (Get(host.Session, "process") is not Process worker || !workerIds.Add(worker.Id)) return;
+        // The session's own handle keeps the number from being given away until the session lets go of it.
+        try
+        {
+            var own = Process.GetProcessById(worker.Id);
+            _ = own.SafeHandle;
+            workers[worker.Id] = own;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { }
     }
     static async Task SaveEvidence(ConsoleHost host)
     {
