@@ -14,7 +14,7 @@ public partial class frmScript
     internal string WorksheetImportFolder { private get; set; }
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal bool OfferROutputToReport { private get; set; }
-    private bool mirroringRSource, savingInteractive, allowInteractiveClose, addingROutputToReport;
+    private bool mirroringRSource, savingInteractive, allowInteractiveClose;
     private ContextMenuStrip rMoreMenu;
     internal Task<bool> PendingInteractiveClose { get; private set; }
     private bool IsInteractiveR => cboLanguage.SelectedIndex == 1 && InteractiveConsole != null;
@@ -137,17 +137,12 @@ public partial class frmScript
 
     private async Task AddROutputToReportAsync(uint commandId)
     {
-        if (addingROutputToReport || MdiParent is not frmMain main) return;
-        addingROutputToReport = true;
-        try
-        {
-            string output = await InteractiveConsole.ReportOutputAsync(commandId, Text);
-            if (IsDisposed || Disposing || MdiParent != main) return;
-            var report = main.SelectedReportWindow as frmReportWebView
-                ?? throw new InvalidOperationException("Open a report to receive the R output.");
-            await report.AppendROutputAsync(output);
-        }
-        finally { addingROutputToReport = false; }
+        if (MdiParent is not frmMain main) return;
+        string output = await InteractiveConsole.ReportOutputAsync(commandId, Text);
+        if (IsDisposed || Disposing || MdiParent != main) return;
+        var report = main.SelectedReportWindow as frmReportWebView
+            ?? throw new InvalidOperationException("Open a report to receive the R output.");
+        await report.AppendROutputAsync(output);
     }
 
     internal async Task<bool> SaveInteractiveAsync(bool choose)

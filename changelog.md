@@ -2,6 +2,11 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[Unreleased]
+
+### Fixed
+- In the R window, Add output to report could ignore a quick second click. The button now stays dimmed until the report is ready.
+
 ##[v5.3.48]
 
 ### Changed
