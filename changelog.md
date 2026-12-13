@@ -2,12 +2,12 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[Unreleased]
+##[v5.3.48]
 
 ### Changed
 - A small spinner beside “Reply in progress…” shows when AI Assist, Script AI or Report AI is responding.
 
-##[v5.3.47]
+##[v5.3.47] 2026-12-13
 
 ### Fixed
 - AI Options: a choice's description no longer stays over the model or reasoning effort box after its menu closes.
