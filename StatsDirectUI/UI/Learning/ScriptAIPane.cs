@@ -42,10 +42,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     private readonly ToolStripMenuItem connection = new(AIConnectionText.Options) { Name = "aiOptions" };
     private readonly ToolTip detail = new();
     private readonly ToolStripMenuItem browseMethods = new("Browse methods") { Available = false };
-    private readonly Label replyActivity = new()
-    {
-        Name = "aiReplyActivity", AutoSize = true, Text = "Reply in progress…", Visible = false, Margin = new Padding(6, 7, 3, 3)
-    };
+    private readonly AIReplyActivity replyActivity = new();
     internal readonly LinkLabel SharingOptions = new() { Dock = DockStyle.Fill, Text = "Sharing for this session ▾", Margin = new Padding(6, 7, 3, 3) };
     private readonly Label status = new() { Name = "aiStatus", AutoSize = true, AutoEllipsis = true, Visible = false, Dock = DockStyle.Fill, AccessibleName = "AI status" };
     private readonly Label warning = new() { AutoSize = true };
@@ -212,6 +209,9 @@ internal sealed partial class ScriptAIPane : IDisposable
         detail.SetToolTip(questionCaption, replyKeys);
         Composer.AccessibleDescription = replyKeys;
         worksheetSelection.TextChanged += (_, _) => { if (!disposed) detail.SetToolTip(worksheetSelection, worksheetSelection.Text); };
+        // A hidden parent does not always raise VisibleChanged on its descendants.
+        session.DockHost.Panel.VisibleChanged += (_, _) => replyActivity.RefreshHost();
+        view.ParentChanged += (_, _) => replyActivity.RefreshHost();
         view.Disposed += (_, _) => detail.Dispose();
         status.TextChanged += (_, _) =>
         {

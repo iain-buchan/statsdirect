@@ -484,6 +484,8 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
    };
    if(analysisTracePath && lastQuestion.startsWith('WORKSHEET_AI_FOCUS_GATED_')) {
      const release=analysisTracePath+'.'+lastQuestion;
+     if(lastQuestion==='WORKSHEET_AI_FOCUS_GATED_ACTIVITY_script')
+       out({method:'item/agentMessage/delta',params:{threadId:p.threadId,turnId:id,itemId:'reply',delta:'Part of the reply'}});
      function waitForRelease() {
        if(existsSync(release)) void reply();
        else turns.set(id,setTimeout(waitForRelease,30));
