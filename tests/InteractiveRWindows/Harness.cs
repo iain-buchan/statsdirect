@@ -82,14 +82,22 @@ internal static partial class Program
             await Wait(() => State == "ready", "The integrated R session did not become ready.", 30000);
             await WaitBrowserReady();
         }
-        public async Task WaitBrowserReady()
+        // The view publishes native events on a timer. A ready browser can still be showing the
+        // preceding command, including the empty history of a newly started R session.
+        public async Task WaitBrowserReady(JsonElement? through = null)
         {
             var watch = Stopwatch.StartNew();
             while (true)
             {
-                var state = Text(await Snapshot(), "state");
-                if (state is "ready" or "input" or "continuation") return;
-                if (watch.ElapsedMilliseconds > 15000) throw new TimeoutException("Browser console did not accept input: " + state);
+                var snapshot = await Snapshot();
+                string state = Text(snapshot, "state");
+                bool current = through is not { } target || snapshot.ValueKind == JsonValueKind.Object &&
+                    Text(snapshot, "sessionId") == Text(target, "sessionId") &&
+                    Number(snapshot, "generation") == Number(target, "generation") &&
+                    Number(snapshot, "seq") >= Number(target, "seq");
+                if (current && state is "ready" or "input" or "continuation") return;
+                if (watch.ElapsedMilliseconds > 15000)
+                    throw new TimeoutException($"Browser console did not catch up. State: {state}, current: {current}.");
                 await Task.Delay(30);
             }
         }
@@ -115,6 +123,42 @@ internal static partial class Program
             if (marker.Length > 0) await Wait(() => Output(mark).Contains(marker, StringComparison.Ordinal), "R did not print " + marker);
             return Since(mark);
         }
+        // Failure only. The view drains a queue, while the journal receives the session's events directly.
+        // Show whether we are waiting on the user command, its internal snapshot or a second input token.
+        string CompletionTrace(int mark, string expected)
+        {
+            try
+            {
+                var session = Session;
+                var active = Get(session, "active");
+                var parent = active == null ? null : Get(active, "Parent");
+                var queue = Get(View, "sessionEvents");
+                var events = Since(mark);
+                object? Field(object? target, string name) => target == null ? null : Get(target, name);
+                // The failure artifact deliberately excludes R source, prompts, answers, paths and previews.
+                string trace = JsonSerializer.Serialize(new
+                {
+                    expected, viewState = State,
+                    submitted = events.Where(e => Kind(e) == "commandAccepted").Select(e => (long?)Number(e, "commandId")).FirstOrDefault(),
+                    firstSequence = events.Length == 0 ? -1 : Number(events[0], "seq"),
+                    sessionState = Get(session, "state"), generation = Get(session, "generation"), seq = Get(session, "seq"),
+                    command = Field(active, "Id"), stage = active == null ? "idle" : Field(active, "Internal") ?? "user",
+                    status = Field(active, "Status"), parent = Field(parent, "Id"), parentStatus = Field(parent, "Status"),
+                    pending = Get(session, "requestId"), nativeRequest = Get(session, "nativeRequestId"),
+                    queued = Field(queue, "Count"), drainPending = Get(View, "sessionEventDrainPending"),
+                    requests = events.Where(e => Kind(e) == "inputRequested").TakeLast(8)
+                        .Select(e => new { seq = Number(e, "seq"), token = Text(e, "requestId"), kind = Text(e, "kind") }),
+                    lastAnswerSeq = events.Where(e => Kind(e) == "inputEcho" && Text(e, "origin") == "input")
+                        .Select(e => (long?)Number(e, "seq")).LastOrDefault()
+                });
+                try { File.WriteAllText(Path.Combine(artifacts, "command-timeout.json"), trace); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                { Console.WriteLine("Could not save the command trace: " + ex.GetType().Name); }
+                return trace;
+            }
+            catch (Exception error) { return "Session trace unavailable (" + error.GetType().Name + ")."; }
+        }
+
         public async Task Finished(int mark, string status = "ok")
         {
             try
@@ -124,21 +168,42 @@ internal static partial class Program
             catch (TimeoutException ex)
             {
                 bool finishedEvent = Since(mark).Any(e => Kind(e) == "commandFinished");
-                throw new TimeoutException($"R command did not finish. Native state: {State}. Command-finished event received: {finishedEvent}. {Recent()}", ex);
+                string trace = CompletionTrace(mark, status);
+                throw new TimeoutException($"R command did not finish. Native state: {State}. Command-finished event received: {finishedEvent}. Expected: {status}. {trace}\n{Recent(mark)}", ex);
             }
             var finished = Since(mark).Last(e => Kind(e) == "commandFinished");
-            if (Text(finished, "status") != status) throw new InvalidOperationException("Expected command status " + status + ": " + Recent());
-            await WaitBrowserReady();
+            if (Text(finished, "status") != status) throw new InvalidOperationException("Expected command status " + status + ": " + Recent(mark));
+            await WaitBrowserReady(finished);
         }
         public async Task<JsonElement> Prompt(int mark, string text, string state = "input")
         {
-            await Wait(() => State == state && Since(mark).Any(e => Kind(e) == "inputRequested" && Text(e, "prompt").Contains(text, StringComparison.Ordinal)), "R did not ask " + text + ": " + Recent());
-            await WaitBrowserReady();
-            return Since(mark).Last(e => Kind(e) == "inputRequested");
+            await Wait(() => State == state && Since(mark).Any(e => Kind(e) == "inputRequested" && Text(e, "prompt").Contains(text, StringComparison.Ordinal)), "R did not ask " + text + ": " + Recent(mark));
+            var requested = Since(mark).Last(e => Kind(e) == "inputRequested");
+            await WaitBrowserReady(requested);
+            return requested;
         }
         public async Task Stop(int mark)
         {
-            await JS("document.getElementById('stop').click()");
+            // The model accepts a prompt before the animation frame that enables Stop.
+            // Test the live button and click it in the same browser turn. Never retry a click.
+            var watch = Stopwatch.StartNew();
+            while (true)
+            {
+                string result = await JS("""
+                    (() => {
+                      const stop = document.getElementById('stop'), api = window.StatsDirectRConsole;
+                      if (!stop || stop.disabled) return 'disabled';
+                      const state = api.snapshot().state;
+                      if (!['busy', 'input', 'continuation'].includes(state)) return state;
+                      stop.click();
+                      return api.snapshot().state === 'interrupting' ? 'sent' : 'ignored';
+                    })()
+                    """).WaitAsync(TimeSpan.FromSeconds(5));
+                if (result == "\"sent\"") break;
+                if (result == "\"ignored\"" || watch.Elapsed > TimeSpan.FromSeconds(5))
+                    throw new TimeoutException($"Stop did not send an interrupt. Button/model: {result}. {CompletionTrace(mark, "Stop")}");
+                await Task.Delay(20);
+            }
             await Finished(mark, "interrupted");
         }
         public async Task Restart()
@@ -155,7 +220,7 @@ internal static partial class Program
                 await Task.Delay(30);
             }
         }
-        public string Recent() => string.Join("\n", Events.TakeLast(12).Select(e => JsonSerializer.Serialize(e.EnumerateObject().Where(p => p.Name != "preview").ToDictionary(p => p.Name, p => p.Value))));
+        private string Recent(int mark) => string.Join("\n", Since(mark).TakeLast(12).Select(e => JsonSerializer.Serialize(e.EnumerateObject().Where(p => p.Name != "preview").ToDictionary(p => p.Name, p => p.Value))));
         public async Task TwoFrames()
         {
             await JS("window.__rWindowsFrames=false;requestAnimationFrame(()=>requestAnimationFrame(()=>window.__rWindowsFrames=true))");

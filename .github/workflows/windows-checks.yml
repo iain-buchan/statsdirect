@@ -238,6 +238,7 @@ jobs:
         shell: bash
         env:
           STATSDIRECT_SKIP_CLIPBOARD: 1
+          STATSDIRECT_INTERACTIVE_R_ARTIFACTS: ${{ runner.temp }}/interactive-r-checks
         run: |
           BIN="$GITHUB_WORKSPACE/StatsDirectUI/bin/Release/net10.0-windows10.0.17763.0"
           BIN_WIN=$(cygpath -w "$BIN")
@@ -257,3 +258,12 @@ jobs:
             fi
           done
           if [ ${#failed[@]} -ne 0 ]; then echo "Failed: ${failed[*]}"; exit 1; fi
+      - name: Keep R command state on a timeout
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: interactive-r-command-timeout
+          retention-days: 7
+          if-no-files-found: ignore
+          # Only the bounded state trace, never screenshots, scripts or the full event journal.
+          path: ${{ runner.temp }}/interactive-r-checks/command-timeout.json
