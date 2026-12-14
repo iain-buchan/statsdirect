@@ -2,7 +2,13 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.3.49]
+##[v5.3.50]
+
+### Changed
+- The Help page for Worksheet Learn and AI Assist no longer says “On Windows” of the plot and the record kept after Continue: StatsDirect for Mac has them too.
+- StatsDirect is built with the newest release of emf-converter (5.0.16).
+
+##[v5.3.49] 2026-12-13
 
 ### Fixed
 - In the R window, Add output to report could ignore a quick second click. The button now stays dimmed until the report is ready.
