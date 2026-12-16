@@ -33,14 +33,22 @@ internal sealed partial class LearningService
 
     internal string LearningRScript(string messageId, string lessonId, int blockIndex, string shown = null, IReadOnlyList<string> before = null)
     {
+        var lesson = State.A("conversation").Where(c => c.S("lessonId") == lessonId ||
+            c["lessonId"] == null && lessonId == "epidemiology").ToArray();
+        int end = Array.FindIndex(lesson, row => row.S("id") == messageId);
+        // Local review can open any older block. Only the immediately preceding turns for
+        // that recipient can supply source, data or code, including after a portfolio reload.
+        int start = end;
+        while (start > 0 && lesson[start - 1].S("recipient") == lesson[end].S("recipient")) start--;
         var messages = new JsonArray();
-        foreach (var row in State.A("conversation").Where(c => c.S("lessonId") == lessonId || c["lessonId"] == null && lessonId == "epidemiology"))
+        for (int i = Math.Max(0, start); i <= end; i++)
         {
+            var row = lesson[i];
             string id = row.S("id");
             var source = rContexts.FirstOrDefault(p => p.Value.S("userMessageID") == id).Value;
             messages.Add(new JsonObject { ["id"] = id, ["role"] = row.S("role"), ["text"] = row.S("text"), ["rSource"] = source.S("rSource"), ["rData"] = rContexts[id].S("rData") });
         }
-        int index = Enumerable.Range(0, messages.Count).FirstOrDefault(i => messages[i].S("id") == messageId, -1);
+        int index = messages.Count - 1;
         // The page sends the clicked block's text as it shows it and, from learning-v1.1.13, the code it shows in the message's R
         // blocks before it.  The program opens its own block by the rule it shares with the Script AI conversation: the block at
         // the position, only when it shows that text and the R blocks before it show that code, so that the script holds the code
@@ -68,7 +76,7 @@ internal sealed partial class LearningService
         var saved = (JsonObject)State.DeepClone();
         var entry = new JsonObject { ["id"] = id, ["at"] = DateTimeOffset.UtcNow.ToString("O"), ["role"] = "assistant",
             ["text"] = text + (complete ? "" : "\n\n[Reply stopped before completion.]"), ["source"] = "StatsDirect AI tutor", ["lessonId"] = pending.S("lessonId") };
-        foreach (string key in new[] { "model", "responseID", "promptVersion", "courseSources", "workspaceSources" })
+        foreach (string key in new[] { "model", "responseID", "promptVersion", "courseSources", "workspaceSources", "recipient" })
             if (value?[key] != null) entry[key] = value[key].DeepClone();
         saved.A("conversation").Add(entry);
         try { SaveState(saved); }

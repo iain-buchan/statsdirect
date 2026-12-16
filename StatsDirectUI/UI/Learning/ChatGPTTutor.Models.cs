@@ -73,7 +73,7 @@ internal sealed partial class ChatGPTTutor
     internal bool LoadingAllowance => options?.ReadingAllowance == true;
     internal string AllowanceText => options is { AllowanceAvailable: true } current ? current.Allowance.Display : "";
 
-    internal IReadOnlyList<AIModelChoice> Models => options?.Catalog ??
+    internal IReadOnlyList<AIModelChoice> Models => IsClaude ? claudeModels : options?.Catalog ??
         (Choice == null ? [AIModelChoice.FollowDefault()] : [AIModelChoice.FollowDefault(), Choice]);
 
     // Following the default model must never pin it. Resolve which row it represents only from a complete list.
@@ -93,7 +93,12 @@ internal sealed partial class ChatGPTTutor
 
     internal void ChooseModel(AIModelChoice item)
     {
-        if (State != AIConnectionState.Connected || !Models.Contains(item)) return;
+        if (IsCopilot || State != AIConnectionState.Connected || !Models.Contains(item)) return;
+        if (IsClaude)
+        {
+            if (claudeModels.Any(model => ReferenceEquals(model, item))) ChooseClaudeModel(item);
+            return;
+        }
         SetChoice(item.Id == null ? null : item);
         ModelNotice = null;
         OptionsChanged?.Invoke();

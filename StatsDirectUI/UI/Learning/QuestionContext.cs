@@ -28,6 +28,8 @@ internal sealed class QuestionContext
     private readonly bool scriptOnly;
     private readonly bool trackWorksheetReads;
     private readonly frmSpreadsheetGear automaticExample;
+    private readonly frmSpreadsheetGear snapshotSheet;
+    private readonly (string Sheet, string Range, bool SingleCell) snapshotSelection;
     private readonly List<JsonObject> worksheetReads = new();
     private readonly Dictionary<string, (frmSpreadsheetGear Grid, JsonObject Data)> datasets = new();
     private readonly Dictionary<string, (frmSpreadsheetGear Grid, JsonObject Data, JsonObject Evidence)> pendingWorksheetReads = new();
@@ -51,6 +53,11 @@ internal sealed class QuestionContext
         this.sharing = guidanceOnly ? null : sharing; sharingRevision = this.sharing?.Revision ?? 0;
         RSource = string.Join("\n\n", this.documents.OfType<frmScript>().Where(s => s.LearningLanguage == "R").Select(s => s.LearningScript));
         versions = this.documents.OfType<frmSpreadsheetGear>().ToDictionary(g => g.Id(), g => g.LearningVersion);
+        if (tutor?.UsesSnapshots == true && this.documents.OfType<frmSpreadsheetGear>().ToArray() is [var only])
+        {
+            snapshotSheet = only;
+            snapshotSelection = only.WorksheetSelectionInfo();
+        }
         foreach (var script in this.documents.OfType<frmScript>())
         {
             const int sourceLimit = 12000, outputLimit = 8000;
@@ -69,6 +76,23 @@ internal sealed class QuestionContext
 
     private static bool CutsLine(string text, int index) => index > 0 && index < text.Length
         && text[index - 1] is not ('\r' or '\n') && text[index] is not ('\r' or '\n');
+
+    // Never expand a cursor or a disjoint selection to an entire worksheet. No tool is exposed to remote text.
+    internal void CheckSnapshot()
+    {
+        Check();
+        if (snapshotSheet != null && snapshotSelection != snapshotSheet.WorksheetSelectionInfo())
+            throw new InvalidOperationException("The worksheet selection changed. Check the range and send your question again.");
+        if (snapshotSheet != null && !snapshotSelection.SingleCell && snapshotSelection.Range.Length != 0)
+            snapshotSheet.CheckSnapshotRange(tutor.ProviderName);
+    }
+
+    internal async Task<JsonNode> SnapshotSelectionAsync()
+    {
+        CheckSnapshot();
+        if (snapshotSheet == null || snapshotSelection.SingleCell || snapshotSelection.Range.Length == 0) return null;
+        return await CallAsync("statsdirect_read_data", new JsonObject { ["documentId"] = snapshotSheet.Id() });
+    }
 
     internal void Check()
     {
@@ -90,12 +114,39 @@ internal sealed class QuestionContext
     }
     internal JsonObject InitialContext(int limit = 28000)
     {
+        if (tutor?.UsesSnapshots == true) return SnapshotContext(limit);
         var result = Overview(); result["scripts"] = new JsonArray(scripts.Values.Select(s => s.Snapshot.DeepClone()).ToArray());
         if (reports.Count > 0) result["currentReport"] = reports.Values.First().DeepClone();
         if (result.ToJsonString().Length > limit)
         {
             result.Remove("scripts"); result.Remove("currentReport"); result["readDetailsWithTools"] = true;
         }
+        return result;
+    }
+
+    private JsonObject SnapshotContext(int limit)
+    {
+        Check();
+        var result = new JsonObject();
+        var items = new JsonArray();
+        foreach (var document in documents)
+        {
+            // No local tool lookup is possible. Keep document keys and the list of unrelated sheets local.
+            var item = Snapshot(document)?.DeepClone().AsObject()
+                ?? new JsonObject { ["title"] = document.Text, ["kind"] = LearningService.Kind(document) };
+            item.Remove("documentId");
+            if (item["focusedResult"] is JsonObject focused) focused.Remove("id");
+            foreach (var entry in item.A("results").OfType<JsonObject>()) entry.Remove("id");
+            if (document == snapshotSheet && !snapshotSelection.SingleCell)
+            {
+                item["sheet"] = snapshotSelection.Sheet;
+                item["selection"] = snapshotSelection.Range;
+            }
+            items.Add(item);
+        }
+        result["documents"] = items;
+        if (result.ToJsonString().Length > limit)
+            throw new InvalidOperationException($"The shared documents are too large for {tutor.ProviderName}. Choose fewer documents or share a shorter excerpt.");
         return result;
     }
     internal async Task CaptureReportsAsync(string resultId = null)

@@ -16,15 +16,16 @@ namespace StatsDirect.UI.Learning;
 internal sealed partial class ScriptAIPane : IDisposable
 {
     private const string WorksheetOpeningQuestion = "Do you want me to help you analyse your data?";
-    private const string ShareWorkbookLabel = "Share open workbook data", WithProvider = " with " + AIConnectionText.Provider;
-    /// <summary>What a clicked card answer is told in the conversation when the assistant must take it further and no ChatGPT
+    private const string ShareWorkbookLabel = "Share open workbook data";
+    private string WithProvider => " with " + service.Tutor.ProviderName;
+    /// <summary>What a clicked card answer is told in the conversation when the assistant must take it further and no
     /// account is connected. The card stays for the answer to be chosen again. StatsDirect for Mac says the same.</summary>
     internal const string ConnectFirstReply = AIConnectionText.ConnectFirst;
     /// <summary>StatsDirect's own question after I'm not sure on the investigation card. It is asked on this computer and
     /// nothing is sent until the user sends their description. StatsDirect for Mac asks the same.</summary>
     internal const string DescribeStudyQuestion = "What did you measure, and what would you like to find out? For example, you could say, ‘I measured blood pressure before and after treatment and want to know whether it changed.’";
-    /// <summary>Added to that question when no ChatGPT account is connected. StatsDirect for Mac adds the same.</summary>
-    internal const string ConnectToSendReply = " Connect to ChatGPT to send your reply.";
+    /// <summary>Added to that question when no account is connected. StatsDirect for Mac adds the same.</summary>
+    private string ConnectToSendReply => " Connect to " + service.Tutor.ProviderName + " to send your reply.";
     private readonly LearningService service;
     private readonly UserControl view = new() { Dock = DockStyle.Fill, Font = new Font("Arial", 10) };
     private readonly ToolPaneSession session;
@@ -35,7 +36,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     internal readonly ConversationView Transcript;   // the conversation as a page: Markdown rendered, code blocks with their buttons
     internal readonly TextBox Composer = new() { Multiline = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical, WordWrap = true, MaxLength = 4000, AccessibleName = "Question for the script assistant" };
     internal readonly CheckBox ShareScript = new() { AutoSize = true, Text = "Share this script and its R output" };
-    internal readonly CheckBox ShareWorkbook = new() { AutoSize = true, Text = ShareWorkbookLabel + WithProvider };
+    internal readonly CheckBox ShareWorkbook = new() { AutoSize = true, Text = ShareWorkbookLabel };
     internal readonly CheckBox Acknowledge = new() { AutoSize = true };
     internal readonly Button Send = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Text = "Send" };
     private readonly Button stop = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Text = "Stop", Visible = false, Enabled = false };
@@ -60,11 +61,51 @@ internal sealed partial class ScriptAIPane : IDisposable
     private bool refreshing, disposed, sharingExpanded;
     private HashSet<string> openWorkbookIds;
     private string partial = "", connectionStatus = "";
-    private (AIConnectionState, string) connectionShown;
+    private (AIConnectionState State, string Detail, AIProvider Provider) connectionShown;
     internal bool IsOpen => session.IsVisible;
     private sealed class Conversation
     {
-        internal JsonArray Messages = new(); internal string Draft = ""; internal bool ShareScript, WorksheetHistoryShared, ExampleShared, ExampleOffered;
+        internal JsonArray Messages = new(); internal string Draft = ""; internal bool ShareScript, ExampleShared, ExampleOffered;
+        // Earlier replies and follow-up questions can quote any previously shared document.
+        // A narrower grant starts a new outbound history. The transcript remains available locally.
+        private readonly HashSet<string> historyDocuments = new();
+        private int historyStart;
+        internal void RetireSharedHistory()
+        {
+            if (historyDocuments.Count == 0) return;
+            historyStart = Messages.Count;
+            historyDocuments.Clear();
+        }
+
+        internal void UseDocuments(StatsDirectForm[] documents)
+        {
+            // An unsent question returned to the composer on an account change
+            // is removed from Messages after the previous scope is retired.
+            historyStart = Math.Min(historyStart, Messages.Count);
+            var ids = documents.Select(d => d.Id()).ToHashSet();
+            if (!historyDocuments.IsSubsetOf(ids)) RetireSharedHistory();
+            historyDocuments.UnionWith(ids);
+        }
+
+        internal JsonArray ForProvider(JsonObject resumed)
+        {
+            // A pending question can join the request only through its own Yes. The local
+            // permission exchange itself never goes out, even on a later approved turn.
+            var rows = Messages.Skip(historyStart).Where(m => !ReferenceEquals(m, resumed)
+                && !m.B(ChatGPTTutor.EarlierAccount) && !m.B(ChatGPTTutor.LocalReportPermissionAcknowledgement));
+            if (resumed != null) rows = rows.Append(resumed);
+            return new JsonArray(rows.TakeLast(40).Select(m => (JsonNode)new JsonObject
+                { ["role"] = m.S("role"), ["text"] = m.S("text") }).ToArray());
+        }
+
+        internal void KeepInterrupted(JsonObject question, JsonObject response)
+        {
+            // Sharing can end while a reply is streaming. A partial answer arriving
+            // after withdrawal belongs on the same side of the boundary as its question.
+            bool retired = question != null && Messages.IndexOf(question) < historyStart;
+            Messages.Add(response);
+            if (retired) historyStart = Messages.Count;
+        }
         // The reports whose analysis results the user has said AI Assist may read, by document ID. A new conversation
         // starts without any, and turning the workbook's sharing off forgets them, so that StatsDirect asks again.
         internal readonly HashSet<string> ReportsAllowed = new();
@@ -77,12 +118,22 @@ internal sealed partial class ScriptAIPane : IDisposable
         // a report permission answers. An answer chosen on a card keeps them. StatsDirect for Mac does the same.
         internal string ScopeQuestion = "";
         private bool shareWorkbook;
-        internal bool ShareWorkbook { get => shareWorkbook; set { shareWorkbook = value; if (!value) ReportsAllowed.Clear(); } }
+        internal bool ShareWorkbook
+        {
+            get => shareWorkbook;
+            set
+            {
+                if (shareWorkbook && !value) RetireSharedHistory();
+                shareWorkbook = value;
+                if (!value) { ReportsAllowed.Clear(); ReportLastRead = null; }
+            }
+        }
         /// <summary>Another account has taken over. What was said and answered so far stays on this computer, and the next question starts afresh.</summary>
         internal void StartAfresh()
         {
             foreach (var message in Messages.OfType<JsonObject>()) message[ChatGPTTutor.EarlierAccount] = true;
-            MethodAnswers = new(); AwaitsMethodDetail = AwaitsStudyDescription = WorksheetHistoryShared = false;
+            MethodAnswers = new(); AwaitsMethodDetail = AwaitsStudyDescription = false;
+            RetireSharedHistory();
             ScopeQuestion = ""; ReportLastRead = null;
         }
     }
@@ -325,11 +376,6 @@ internal sealed partial class ScriptAIPane : IDisposable
         focusedResultId = resultId;
         UpdateScopeTitle();
         ShareScript.Visible = !WorksheetMode;
-        ShareScript.Text = (ReportMode ? "Share this report and its displayed results" : "Share this script and its output") + WithProvider;
-        // The worksheet pane shares one named workbook, so its notice and confirmation speak of that workbook alone.
-        warning.Text = WorksheetMode
-            ? "Remove names, IDs and anything else that could identify someone before sharing."
-            : "Workbook sharing includes every open workbook. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.";
         Acknowledge.Text = WorksheetMode
             ? "This workbook contains no information that identifies people."
             : "I have checked the documents selected above contain no person identifiers. Remember this confirmation for those documents during this session.";
@@ -350,6 +396,14 @@ internal sealed partial class ScriptAIPane : IDisposable
     }
     private void UpdateScopeTitle()
     {
+        // For providers without local tools, the selected range travels with Send. Show this before consent,
+        // and on reviewing an existing grant, including the unchanged public Example workbook.
+        string privacy = WorksheetMode
+            ? "Remove names, IDs and anything else that could identify someone before sharing."
+            : "Workbook sharing includes every open workbook. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.";
+        warning.Text = service.Tutor.UsesSnapshots
+            ? privacy + " " + AIConnectionText.SnapshotWorkbooks + (service.Tutor.IsCopilot ? " " + AIConnectionText.CopilotContext : "") : privacy;
+        ShareScript.Text = (ReportMode ? "Share this report and its displayed results" : "Share this script and its output") + WithProvider;
         title.Text = WorksheetMode ? "Worksheet AI — " + WorksheetName.Limit(24) : ReportMode ? "Report AI" : "Script AI";
         session.SetTitle(WorksheetMode ? "Worksheet AI — " + WorksheetName : title.Text);
         if (!WorksheetMode)
@@ -395,6 +449,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (ClearWorksheetAnalysis()) Render();
         foreach (var conversation in conversations.Values)
         {
+            conversation.RetireSharedHistory();
             conversation.ReportsAllowed.Clear();
             if (!conversation.ExampleShared) continue;
             conversation.ExampleShared = false;
@@ -516,7 +571,12 @@ internal sealed partial class ScriptAIPane : IDisposable
         }
         SyncAcceptance();
         sharingExpanded = WorksheetMode ? ShareWorkbook.Checked && !Acknowledge.Checked : !Acknowledge.Checked;
-        if (chat != null) { chat.ShareScript = ShareScript.Checked; chat.ShareWorkbook = ShareWorkbook.Checked; }
+        if (chat != null)
+        {
+            if (chat.ShareScript && !ShareScript.Checked) chat.RetireSharedHistory();
+            chat.ShareScript = ShareScript.Checked;
+            chat.ShareWorkbook = ShareWorkbook.Checked;
+        }
         UpdateControls();
         if (worksheetCheckboxFocused && !sharing.Visible) SharingOptions.Focus();
     }
@@ -525,13 +585,14 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (disposed) return;
         // The status line says why there is no connection, until there is one again. It leaves other messages alone.
         var tutor = service.Tutor;
-        var now = (tutor.State, tutor.Detail);
+        var now = (tutor.State, tutor.Detail, tutor.Provider);
         if (now != connectionShown)
         {
+            if (now.Provider != connectionShown.Provider && script != null) UpdateScopeTitle();
             connectionShown = now;
             string text = now.State switch
             {
-                AIConnectionState.Offline => AIConnectionText.Offline,
+                AIConnectionState.Offline => AIConnectionText.OfflineFor(now.Provider),
                 AIConnectionState.SignedOut => now.Detail ?? "",
                 _ => ""
             };
@@ -544,12 +605,15 @@ internal sealed partial class ScriptAIPane : IDisposable
     private void ShowConnectionStatus(string text) => status.Text = connectionStatus = text;
     private void UpdateControls()
     {
-        var securityLevel = service.Tutor.SecurityLevel;
+        var tutor = service.Tutor;
+        bool snapshots = tutor.UsesSnapshots;
+        var securityLevel = tutor.SecurityLevel;
         bool busy = pending != null, disabled = securityLevel == AISecurityLevel.AIRestricted, sharingRestricted = securityLevel != AISecurityLevel.Unrestricted;
         var documents = SharedDocuments;
         bool share = !sharingRestricted && documents.Length > 0;
         bool approved = share && HasSharingApproval(documents), needsApproval = share && !approved;
-        var state = service.Tutor.State;
+        var state = tutor.State;
+        string restriction = disabled ? tutor.ProviderRestriction ?? ChatGPTTutor.PolicyMessage : null;
         // Before there is a connection the same button makes one, whether or not sharing is confirmed. It sends only as Send.
         bool sendEnabled = !busy && state switch
         {
@@ -559,13 +623,13 @@ internal sealed partial class ScriptAIPane : IDisposable
         };
         if (!sendEnabled && Send.Focused) Composer.Focus();
         Send.Enabled = sendEnabled;
-        Send.Text = AIConnectionText.SendButton(state);
-        string sendHelp = AIConnectionText.SendHelp(state, service.Tutor.Account);
+        Send.Text = AIConnectionText.SendButton(state, tutor.Provider);
+        string sendHelp = restriction ?? AIConnectionText.SendHelp(state, tutor.Account, tutor.Provider);
         if (Send.AccessibleDescription != sendHelp) { Send.AccessibleDescription = sendHelp; detail.SetToolTip(Send, sendHelp); }
         Send.Visible = !busy;
         stop.Enabled = busy;
         stop.Visible = replyActivity.Visible = busy;
-        connection.ToolTipText = connection.AccessibleDescription = AIConnectionText.ConnectionHelp(state, service.Tutor.Account);
+        connection.ToolTipText = connection.AccessibleDescription = restriction ?? AIConnectionText.ConnectionHelp(state, tutor.Account, tutor.Provider);
         browseMethods.Enabled = !busy && !disabled;
         ShareWorkbook.Enabled = !busy && !sharingRestricted;
         Acknowledge.Enabled = !busy && share;
@@ -574,12 +638,18 @@ internal sealed partial class ScriptAIPane : IDisposable
         SharingOptions.Enabled = !busy && !sharingRestricted;
         bool showSharing = !sharingRestricted && (sharingExpanded || WorksheetMode && needsApproval);
         sharing.Visible = showSharing;
-        warning.Visible = !WorksheetMode || needsApproval;
+        warning.Visible = !WorksheetMode || needsApproval || snapshots;
+        string sharingHelp = snapshots && !sharingRestricted ? warning.Text : null;
+        if (SharingOptions.AccessibleDescription != sharingHelp)
+        {
+            SharingOptions.AccessibleDescription = sharingHelp;
+            detail.SetToolTip(SharingOptions, sharingHelp);
+        }
         Acknowledge.Visible = !WorksheetMode || share;
-        if (disabled) SharingOptions.Text = ChatGPTTutor.PolicyMessage;
+        if (disabled) SharingOptions.Text = restriction;
         else if (sharingRestricted && WorksheetMode)
-            SharingOptions.Text = "Workbook sharing disabled by your organisation. Send shares your question with OpenAI.";
-        else if (sharingRestricted) SharingOptions.Text = ChatGPTTutor.DataSharingPolicyMessage;
+            SharingOptions.Text = "Workbook sharing disabled by your organisation. Send shares your question with " + (snapshots ? tutor.ProviderName : "OpenAI") + ".";
+        else if (sharingRestricted) SharingOptions.Text = AIConnectionText.SharingPolicy(tutor.Provider);
         else if (WorksheetMode)
             SharingOptions.Text = approved && AutomaticallySharedExample != null ? ExampleSharedNotice
                 : needsApproval ? "Confirm workbook sharing"
@@ -601,7 +671,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             welcome: WorksheetMode && !service.Tutor.Disabled
                 ? (workbookHasData ? WorksheetOpeningQuestion : "This workbook is empty.") : "",
             worksheetAction: VisibleWorksheetAction?.Display(), runInCurrentR: RunInCurrentR,
-            earlierMessages: earlier, earlierText: AIConnectionText.EarlierMessages(service.Tutor.Account));
+            earlierMessages: earlier, earlierText: AIConnectionText.EarlierMessages(service.Tutor.Account, service.Tutor.Provider));
         renderedChat = chat;
     }
     /// <summary>Enter in the question box sends, as the ChatGPT prompt does; Shift+Enter adds a line, as in the calculator.  True when the key was taken as Send.</summary>
@@ -667,12 +737,12 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (pending != null || chat == null || script?.IsDisposed != false) return;
         if (service.Tutor.State == AIConnectionState.Restoring)
         {
-            // While ChatGPT is connecting, a typed No still answers the report card as its No button does, sending nothing.
+            // While the provider is connecting, a typed No still answers the report card as its No button does, sending nothing.
             // Anything else waits in the question box, a typed Yes with its card (StatsDirect for Mac does the same).
             if (choiceAnswer == null && WorksheetMode) TryAnswerTypedReportPermission(Composer.Text, noOnly: true);
             return;
         }
-        if (service.Tutor.Disabled) { status.Text = ChatGPTTutor.PolicyMessage; UpdateControls(); return; }
+        if (service.Tutor.Disabled) { status.Text = service.Tutor.ProviderRestriction ?? ChatGPTTutor.PolicyMessage; UpdateControls(); return; }
         if (choiceAnswer == null && WorksheetMode
             && (TryAnswerTypedReportPermission(Composer.Text) || TryAnswerTypedWorksheetClarification(Composer.Text.Trim()))) return;
         var origin = script;
@@ -695,13 +765,14 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (isClarificationReply && choiceAnswer != null && reportPermission == null)
             {
                 // An answer chosen on a question card that the assistant must take further. The card stays, so that the
-                // answer can be chosen again once ChatGPT is connected and then goes with its Help page and the answers
+                // answer can be chosen again once the provider is connected and then goes with its Help page and the answers
                 // already given. The question box is left as it is. The conversation says what is needed, once.
                 // StatsDirect for Mac does the same.
+                string reply = service.Tutor.UsesSnapshots ? $"Connect to {service.Tutor.ProviderName} first. Then choose your answer again." : ConnectFirstReply;
                 if (current.Messages.Count < 2 || current.Messages[^2].S("text") != choiceAnswer
-                    || current.Messages[^1].S("text") != ConnectFirstReply)
+                    || current.Messages[^1].S("text") != reply)
                 {
-                    AddLocalExchange(choiceAnswer, ConnectFirstReply);
+                    AddLocalExchange(choiceAnswer, reply);
                     Render();
                 }
             }
@@ -794,12 +865,18 @@ internal sealed partial class ScriptAIPane : IDisposable
             // The report in front is offered whenever the workbook is shared, by the user's own confirmation or by the
             // automatic sharing of the unchanged example workbook. Its results are read only after the user has answered
             // Yes to StatsDirect's own question about that report (Iain's ruling of 29 November 2026).
-            if (worksheetShared && origin.MdiParent?.ActiveMdiChild is frmReportWebView { IsDisposed: false, Disposing: false } arriving)
+            // Snapshot providers have no results tool. General guidance should not interrupt the conversation with
+            // an unrelated permission card. A previous Yes is valid only for that same report and conversation.
+            bool considerReport = worksheetShared && (!service.Tutor.UsesSnapshots || reportPermission != null ||
+                System.Text.RegularExpressions.Regex.IsMatch(question,
+                    @"\b(report|results?|interpret(?:ation)?|output|findings?|alternative|analysis|analyses|confidence interval|p[- ]?value)\b",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant));
+            if (considerReport && origin.MdiParent?.ActiveMdiChild is frmReportWebView { IsDisposed: false, Disposing: false } arriving)
             {
                 await ReportSettledAsync(arriving);
                 context.Check();
             }
-            var report = worksheetShared ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
+            var report = considerReport ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
             long reportRevision = report?.LearningReport.Revision ?? 0;
             void CheckReportPermission()
             {
@@ -815,7 +892,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             // user's Yes. A report or a script with its own AI Assist: from what is shared with the question. With a
             // workbook shared, the question also says that its data can be read in this turn.
             string questionLines = null;
-            if (worksheetShared)
+            if (considerReport)
             {
                 var allowed = report ?? origin.MdiParent?.MdiChildren.OfType<frmReportWebView>()
                     .FirstOrDefault(open => !open.IsDisposed && !open.Disposing && open.Id() == current.ReportLastRead);
@@ -905,6 +982,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                 current.ReportsAllowed.Add(reportPermission.Id);
             }
             var userMessage = new JsonObject { ["role"] = "user", ["text"] = choiceAnswer ?? question, ["rSource"] = context.RSource };
+            current.UseDocuments(approved);
             if (reportPermission?.Question != null)
                 userMessage[ChatGPTTutor.LocalReportPermissionAcknowledgement] = true;
             current.Messages.Add(userMessage); asked = userMessage;
@@ -1101,24 +1179,36 @@ internal sealed partial class ScriptAIPane : IDisposable
                 }
             }
 
-            // Turning off workbook sharing also excludes earlier replies quoting worksheet values or report results.
-            var outgoing = worksheetMode && !worksheetShared && current.WorksheetHistoryShared
-                ? new JsonArray(current.Messages[^1].DeepClone()) : current.Messages;
-            // The Yes belongs in the transcript. For the assistant, move the original user turn to the end and
-            // answer it with the approved report. Project only role and text, leaving local code and receipts alone.
-            if (reportPermission?.Question is { } original)
-                outgoing = new JsonArray(current.Messages
-                    .Where(message => !ReferenceEquals(message, original) && !message.B(ChatGPTTutor.LocalReportPermissionAcknowledgement)
-                        && !message.B(ChatGPTTutor.EarlierAccount))
-                    .Append(original)
-                    .Select(message => (JsonNode)new JsonObject { ["role"] = message.S("role"), ["text"] = message.S("text") })
-                    .ToArray());
-            current.WorksheetHistoryShared |= worksheetShared;
+            var outgoing = current.ForProvider(reportPermission?.Question);
+            // Snapshot providers cannot call local tools. Use the same permission card and read path,
+            // before sending the question, when a report is in front of a shared worksheet.
+            JsonNode reportSnapshot = null;
+            if (service.Tutor.UsesSnapshots && report != null)
+            {
+                reportSnapshot = await ReadWorksheetReportAsync(new JsonObject());
+                if (reportCard != null)
+                {
+                    userMessage[ChatGPTTutor.LocalReportPermissionAcknowledgement] = true;
+                    throw new OperationCanceledException();
+                }
+            }
+            void CheckSnapshotReport()
+            {
+                if (report != null && (report.IsDisposed || report.Disposing || report.MdiParent?.ActiveMdiChild != report
+                    || report.LearningReport.Revision != reportRevision || !current.ReportsAllowed.Contains(report.Id())))
+                    throw new InvalidOperationException(ReportPermissionChanged);
+            }
+            void Dispatched()
+            {
+                sent = true;
+                reportPermission?.Question?.Remove(ChatGPTTutor.LocalReportPermissionAcknowledgement);
+            }
             var reply = await service.Tutor.ConverseAsync(reference, outgoing, tools, true,
                 text => { if (!disposed && pending == request && chat == current) { partial = text; Render(); } },
                 CallTool, request.Token, report: reportMode, guidanceOnly: guidanceOnly, worksheet: worksheetMode,
                 worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null, questionNote: questionLines,
-                recipient: recipient, sent: () => sent = true, modelReported: model => answeringModel = model);
+                recipient: recipient, sent: Dispatched, modelReported: model => answeringModel = model,
+                approvedContext: context, approvedReport: reportSnapshot, checkReport: CheckSnapshotReport);
             context.Check();
             // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
             if (reportCard != null) AskToReadReport();
@@ -1161,7 +1251,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             void Keep(JsonObject message)
             {
                 if (service.Superseded(recipient)) message[ChatGPTTutor.EarlierAccount] = true;
-                current.Messages.Add(message);
+                current.KeepInterrupted(asked, message);
             }
             if (chat == current && pending == request)
             {

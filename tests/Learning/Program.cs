@@ -47,6 +47,8 @@ internal static partial class Program
                     await TestSavedRunRereads(main);
                 }
                 else if (mode == "ai-connection") await RunAIConnectionFixture(main);
+                else if (mode == "claude") { await TestClaudeTransport(); await TestClaude(main); }
+                else if (mode == "copilot") { await TestCopilotClient(); await TestCopilot(main); }
                 else if (mode == "worksheet-ai") await RunWorksheetAssistantFixture(main);
                 else if (mode == "worksheet-ai-analysis") await RunWorksheetAnalysisFixture(main);
                 else if (mode == "script-ai-r-session") await RunScriptAIConversationFixture(main);

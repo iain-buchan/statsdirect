@@ -458,6 +458,15 @@ internal static partial class Program
             await TestInterruptedWorksheetReceipts(grid, pane, trace);
             await TestRefusedWorksheetReceipt(view, pane, trace);
 
+            pane.Composer.Text = "WORKSHEET_AI_RECEIPT_STOP_AFTER_TEXT";
+            var streaming = pane.SendAsync();
+            await Wait(() => Equals(Field(pane, "partial"), "Partial reply after a worksheet read."),
+                "a shared answer is still streaming as the grant ends");
+            pane.SessionSharingChanged();
+            await streaming.WaitAsync(TimeSpan.FromSeconds(15));
+            var interrupted = ((JsonArray)Field(Field(pane, "chat"), "Messages")).Last();
+            Check(interrupted.B("incomplete") && interrupted.S("text").Contains("Partial reply after a worksheet read."),
+                "the partial answer remains visible after sharing ends");
             pane.ShareWorkbook.Checked = false;
             const string afterSharing = "WORKSHEET_AI_HISTORY_OFF";
             var noSharing = await WorksheetReply(pane, afterSharing);

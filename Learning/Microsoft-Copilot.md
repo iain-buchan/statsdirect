@@ -1,0 +1,42 @@
+# Microsoft Copilot in StatsDirect for Windows
+
+## For staff
+
+Open **Help > AI Options**, choose **Microsoft Copilot (work or school)**, then **Sign in to Microsoft Copilot**. Choose your work or school account in the Microsoft sign-in window. Check the account in AI Options or focus **Send** to see who will receive the question. Your organisation may have fixed the choice of provider.
+
+The same connection serves Worksheet AI Assist, Script AI, Report AI and the Learning tutor. Sign-in is separate from sharing. Switching provider keeps earlier messages local and clears sharing permissions. You can sign out of each provider in AI Options. Signing out of StatsDirect leaves your browser’s Microsoft session alone.
+
+When sharing is allowed, select one visible rectangle in one shared workbook before sending a data question. **Send** includes that selection and its row 1 text headings, up to 32 columns and 4,000 selected cells. A lone cursor sends no cell values. With several shared workbooks, the assistant gets workbook names and no cell values. Avoid hidden or filtered cells. Expand **Data used** in the worksheet conversation to see the cells included in a reply.
+
+The unchanged public Example workbook is shared automatically when policy allows. Worksheet AI asks before it first reads a report. Script and Report AI can include excerpts of documents you confirm. Check the selected cells and headings, remove identifying information and follow your organisation’s rules. Text you enter in your question goes to the selected provider.
+
+Copilot answers from the supplied context. The Windows client does not turn Copilot’s text into commands. Use the local method choices, **Analyse** and the existing R review controls for actions. ChatGPT model, effort and allowance controls apply only to ChatGPT.
+
+## For IT administrators
+
+Use a pilot group and synthetic data first. A Microsoft 365 sign-in alone does not establish Work IQ access or approval for clinical data. The unmanaged preview uses StatsDirect Ltd’s single-tenant development registration. An NHS organisation must provision its own application and deploy its own two public identifiers.
+
+1. [Enable Work IQ](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/enable-work-iq) in your organisation. Configure billing and eligibility for your intended users. Review spending limits and alerts.
+2. Register a [desktop application](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-configuration) in your Microsoft Entra directory for accounts in this organisation only. Under **Mobile and desktop applications**, add `http://localhost` as a redirect URI for browser sign-in. Use the public client flow with PKCE. No client secret belongs in StatsDirect or in policy.
+3. Request the delegated [WorkIQAgent.Ask permission](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/permissions). Review it before granting administrator consent. The scope includes read and write access to Microsoft 365 resources within the signed-in user’s and Work IQ agent’s permissions. Apply your organisation’s user assignment, access and data governance controls.
+4. Deploy the following **REG_SZ** values to the 64-bit machine key `HKLM\SOFTWARE\Policies\StatsDirect` using Group Policy or your device management system. Deploy the values together while StatsDirect is closed, then restart it.
+
+| Value name | Copilot-only configuration |
+| --- | --- |
+| `AIProvider` | `MicrosoftCopilot` |
+| `CopilotTenantId` | Your Entra Directory (tenant) ID in GUID form |
+| `CopilotClientId` | Your registered Application (client) ID in GUID form |
+
+Omit `AIProvider` to allow a choice with the organisation’s configured registration. Set it to `ChatGPT` to require ChatGPT. To remove the deployment, remove the three values together. The user’s previous choice may then apply. A locked Copilot provider needs both IDs. Invalid settings or a conflicting ChatGPT workspace requirement block online AI. There is no fallback to another provider after a connection failure.
+
+Keep [AI sharing restrictions](README.md#windows-administrator-ai-policy) independent. For a questions-only pilot set the **DWORD** `AISecurityLevel` to `2`. This keeps documents and earlier turns out of the request. Level `3` disables online AI. At level 2 a `ChatGPTWorkspaceId` requires ChatGPT, so resolve any conflicting workspace policy before deploying Copilot only. Microsoft 365 may still use workplace context available to the user. StatsDirect requests web search off for each Work IQ turn.
+
+## Check a pilot workstation
+
+1. Start StatsDirect with the policy applied. Check **AI Options** shows **Microsoft Copilot (work or school)**, a disabled provider list and the organisation restriction. Confirm that a saved ChatGPT session does not open.
+2. Sign in using an eligible work account and restart. Check the same Microsoft account is shown. Under level 2 check sharing is disabled. Confirm level 3 blocks sign-in and sending.
+3. Only where sharing is allowed, enter a heading and the fictional values 26, 53 and 68. Select the three values, confirm workbook sharing and ask for their mean. Check for 49 and the expected **Data used** receipt. Sign out and confirm the account no longer restores.
+
+StatsDirect protects the Microsoft token cache using Windows data protection for the current Windows user, scoped to the tenant and client. Each question starts a fresh [Work IQ conversation](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/rest/copilotconversation-chat) with locally permitted context. Ending a local session does not delete information already processed by a provider.
+
+Developers can run `tests/Learning` with `STATSDIRECT_LEARNING_ONLY=copilot`, `STATSDIRECT_TEST_NODE` set to the Node executable and isolated user and WebView2 profiles. This suite uses simulated accounts and HTTP responses. It requires no organisation sign-in and sends no live requests.

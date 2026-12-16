@@ -65,8 +65,8 @@ internal sealed partial class LearningService : IDisposable
         bool sharingRestricted = securityLevel != AISecurityLevel.Unrestricted;
         if (sharingRestricted) View.SourceId = "__none__";
         var choices = new JsonArray(Documents.Select(d => (JsonNode)new JsonObject { ["id"] = d.Id(), ["title"] = d.Text, ["kind"] = Kind(d) }).ToArray());
-        string label = securityLevel == AISecurityLevel.AIRestricted ? ChatGPTTutor.PolicyMessage
-            : sharingRestricted ? ChatGPTTutor.DataSharingPolicyMessage
+        string label = securityLevel == AISecurityLevel.AIRestricted ? Tutor.ProviderRestriction ?? ChatGPTTutor.PolicyMessage
+            : sharingRestricted ? AIConnectionText.SharingPolicy(Tutor.Provider)
             : View.SourceId == "__none__" ? "Lessons only · open documents are not shared"
             : View.SourceId == "" ? "All open documents · session acceptance required"
             : "Selected context: " + Documents.FirstOrDefault(d => d.Id() == View.SourceId)?.Text;
@@ -103,7 +103,7 @@ internal sealed partial class LearningService : IDisposable
                     await view.CallAsync("settings", Settings());
                     await view.CallAsync("coursePack", PackInfo());
                     if (view.Generation != readyGeneration || view.NeedsRecovery || view.IsDisposed) return;
-                    await view.CallAsync("diagnostics", new JsonObject { ["appVersion"] = Application.ProductVersion, ["engineVersion"] = Application.ProductVersion, ["tutorRuntime"] = TutorRuntimeInstallation.Version, ["promptVersion"] = "statsdirect-chatgpt-tutor-v4", ["libraryVersion"] = lessons.FirstOrDefault().S("contentVersion") });
+                    await view.CallAsync("diagnostics", Diagnostics());
                     if (view.NeedsRecovery || view.IsDisposed) return;
                     if (view.ReplyEvent != null) await view.CallAsync("resumeReply", view.ReplyEvent.DeepClone());
                     if (view.NeedsRecovery || view.IsDisposed) return;
@@ -129,6 +129,7 @@ internal sealed partial class LearningService : IDisposable
             case "workspace":
                 if (question != null) break;
                 string choice = body.S("choice", view.SourceId);
+                if (choice != view.SourceId && view.SourceId != "__none__") tutorScopes.Clear();
                 if (Tutor.DataSharingDisabled) view.SourceId = "__none__";
                 else if (choice is "" or "__none__" || Documents.Any(d => d.Id() == choice)) view.SourceId = choice;
                 RefreshWorkspace(); break;
@@ -154,7 +155,7 @@ internal sealed partial class LearningService : IDisposable
             case "exampleCourse": ImportPack(Path.Combine(SDConfiguration.InstallationDirectory, "Learn", "provider-course-example.json")); await view.CallAsync("coursePack", PackInfo()); break;
             case "importCoursePack":
                 if (question != null) throw new InvalidOperationException("Wait for the reply or stop it before changing course packs.");
-                using (var dialog = new OpenFileDialog { Title = Tutor.DataSharingDisabled ? "Import course materials for local use" : "Import course materials — relevant extracts accompany questions sent to OpenAI", Filter = "Course materials|*.json;*.pdf;*.txt;*.md", Multiselect = true })
+                using (var dialog = new OpenFileDialog { Title = Tutor.DataSharingDisabled ? "Import course materials for local use" : "Import course materials — relevant extracts accompany questions sent to your AI provider", Filter = "Course materials|*.json;*.pdf;*.txt;*.md", Multiselect = true })
                     if (dialog.ShowDialog(main) == DialogResult.OK) { ImportPack(dialog.FileNames); await view.CallAsync("coursePack", PackInfo()); await view.CallAsync("notice", JsonValue.Create(Tutor.DataSharingDisabled ? "Course pack imported for local use." : "Course pack imported locally. Excerpts accompany your next tutor question; nothing was sent during import.")); }
                 break;
             case "importProviderReview":

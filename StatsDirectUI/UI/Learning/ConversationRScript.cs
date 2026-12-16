@@ -54,7 +54,7 @@ internal static class ConversationRScript
             if ((long)result.Length + code.Length > 2_000_000) throw new InvalidOperationException("The conversation is too large to open as one R script. Start a new conversation with the relevant source script.");
             result.Append("\n# ").Append(label).Append('\n').Append(code).Append('\n');
         }
-        for (int i = currentReplyOnly ? messageIndex : 0; i <= messageIndex; i++)
+        for (int i = currentReplyOnly ? messageIndex : FirstInConversation(messages, messageIndex); i <= messageIndex; i++)
         {
             var message = messages[i];
             string source = message.S("rSource");
@@ -82,10 +82,19 @@ internal static class ConversationRScript
 
         // Restore only the app-generated worksheet bindings. The existing R session
         // already owns its variables and may have run a different version of the script.
-        for (int i = 0; i <= messageIndex; i++) Append(messages[i].S("rData"));
+        for (int i = FirstInConversation(messages, messageIndex); i <= messageIndex; i++) Append(messages[i].S("rData"));
         if (blockIndex >= 0) Append(blocks[blockIndex]);
         else foreach (string block in blocks) Append(block);
         return result.ToString();
+    }
+
+    private static int FirstInConversation(JsonArray messages, int messageIndex)
+    {
+        // Earlier accounts can be reviewed locally, but their source and snapshots do not form a prelude
+        // to another account's code. The earlier marker may span more than one previous recipient.
+        if (messages[messageIndex].B(ChatGPTTutor.EarlierAccount)) return messageIndex;
+        while (messageIndex > 0 && !messages[messageIndex - 1].B(ChatGPTTutor.EarlierAccount)) messageIndex--;
+        return messageIndex;
     }
 
     private static string[] SelectedBlocks(JsonArray messages, int messageIndex, int blockIndex)

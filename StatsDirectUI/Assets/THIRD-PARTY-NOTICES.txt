@@ -173,6 +173,12 @@ B. OPEN SOURCE COMPONENTS
 6. C#/WinRT (WinRT.Runtime.dll)
    https://github.com/microsoft/CsWinRT
 
+   Microsoft Authentication Library for .NET (Microsoft.Identity.Client)
+   https://github.com/AzureAD/microsoft-authentication-library-for-dotnet
+
+   Microsoft.IdentityModel.Abstractions
+   https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet
+
        MIT License
    
        Copyright (c) Microsoft Corporation.

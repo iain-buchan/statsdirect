@@ -23,6 +23,20 @@ internal partial class frmSpreadsheetGear
             selection.AreaCount == 1 && selection.RowCount == 1 && selection.ColumnCount == 1);
     });
 
+    internal void CheckSnapshotRange(string provider) => workbookView.WithLock(() =>
+    {
+        if (workbookView.ActiveWorksheet is not IWorksheet sheet || sheet.Visible != SheetVisibility.Visible
+            || workbookView.RangeSelection is not IRange range || range.AreaCount != 1 || range.ColumnCount > 32)
+            throw new ArgumentException($"Select a single visible rectangle of up to 32 columns to share with {provider}.");
+        int last = range.RowCount == sheet.Cells.RowCount
+            ? sheet.UsedRange.Row + sheet.UsedRange.RowCount - 1 : range.Row + range.RowCount - 1;
+        if ((long)(last - range.Row + 1) * range.ColumnCount > 4000)
+            throw new ArgumentException($"Select at most 4,000 cells to share with {provider}.");
+        if (!VisibleRows(sheet.Cells, range.Row, last) || !VisibleRows(sheet.Cells, 0, 0)
+            || Enumerable.Range(range.Column, range.ColumnCount).Any(col => sheet.Cells[0, col].EntireColumn.Hidden))
+            throw new ArgumentException("The selection or its headings include hidden cells. Select visible data before sending.");
+    });
+
     /// <summary>
     /// The selection that bounds a Worksheet AI question's reads (see SelectionBounds): one bounded multi-cell rectangle, or
     /// whole rows. Null for a lone cell, whole columns, several areas or no selection.
