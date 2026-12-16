@@ -24,7 +24,7 @@ You may want:
 * If you wish, install your IDE.
 * If you wish, install HeatWave.
 * Install the WebView2 Evergreen Runtime if it is not already present. No DevExpress subscription or package feed is needed.
-* No ChatGPT runtime or account is needed to build. StatsDirect downloads and verifies the pinned connection component when the user first signs in from **AI Options** (**Use my AI…** beside a question box, or Help > AI Options…); it is excluded from the installer. `Learning/prepare-runtime.ps1` is an optional developer fixture for runtime tests. See [Learning/README.md](Learning/README.md).
+* No AI account is needed to build. StatsDirect downloads and verifies the pinned ChatGPT component only for ChatGPT. Microsoft Copilot uses the Microsoft Authentication Library and the system browser. See [AI Options](Learning/README.md), [Microsoft Copilot deployment](Learning/Microsoft-Copilot.md) and [Claude setup](Learning/Claude.md). The `claude` and `copilot` checks in `tests/Learning` use synthetic accounts and no live provider. `Learning/prepare-runtime.ps1` is an optional developer fixture for ChatGPT runtime tests.
 * Follow the instructions on the SpreadsheetGear web site to obtain a license **string** from your license **key**.  Record that string.
 * Clone this repository. In these instructions, we use `<repository-root>` to refer to the top of the cloned repository.
   * Keep `<repository-root>` short, such as `C:\src\statsdirect`. Unless Windows long paths are enabled, the installer build fails with `WIX0103: Cannot find the file ...` once the path to a file in the build output passes 260 characters, which happens when the repository root is longer than about 125 characters (a clone inside a deep OneDrive or Temp folder, for example).

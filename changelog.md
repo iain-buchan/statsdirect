@@ -2,6 +2,12 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+## [Unreleased]
+
+### Added
+- Choose ChatGPT, Microsoft Copilot (work or school) or Claude (API key) in Help > AI Options. The Claude setup guide helps you create a key, check it and choose a model. Organisations can require a provider and control document sharing separately.
+- With Microsoft Copilot, share one visible selection and its column headings. Open Data used in the worksheet chat to check which cells went with a reply.
+
 ##[v5.3.50]
 
 ### Changed

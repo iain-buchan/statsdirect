@@ -70,12 +70,12 @@ internal static partial class Program
                 Button primary = Part<Button>(form, "aiPrimary"), secondary = Part<Button>(form, "aiSecondary"), close = Part<Button>(form, "aiClose");
                 string Text(string name) => Part<Label>(form, name) is { Visible: true } label ? label.Text : "";
                 // Nothing empty takes up room, and the buttons are alike.
-                bool Tidy() => new[] { "aiProvider", "aiAccount", "aiWorkspace", "aiRestriction", "aiConnection", "aiMessage", "aiGuidance" }.All(name => Part<Label>(form, name) is { Visible: false } or { Text.Length: > 0 })
+                bool Tidy() => new[] { "aiAccount", "aiWorkspace", "aiRestriction", "aiConnection", "aiMessage", "aiGuidance" }.All(name => Part<Label>(form, name) is { Visible: false } or { Text.Length: > 0 })
                     && new[] { primary, secondary, close }.Where(button => button.Visible).Select(button => button.Height).Distinct().Count() == 1;
                 // The window follows the connection: after a sign-in the account is read twice and shown once.
                 async Task Shows(string account, string workspace, string first, string second, string because)
                 {
-                    bool Right() => Tidy() && Text("aiProvider") == "ChatGPT, from OpenAI" && Text("aiAccount") == account && Text("aiWorkspace") == workspace
+                    bool Right() => Tidy() && Part<ComboBox>(form, "aiProvider").Text == "ChatGPT" && Text("aiAccount") == account && Text("aiWorkspace") == workspace
                         && (primary.Visible ? primary.Text.Replace("&", "") : "") == first && (secondary.Visible ? secondary.Text.Replace("&", "") : "") == second
                         && Text("aiConnection") == AIConnectionText.ConnectionHelp(tutor.State, tutor.Account)
                             + (tutor.Connected && tutor.LoginUrl != null ? " Finish signing in to the other account in your browser. Until then this account stays connected." : "");

@@ -184,19 +184,21 @@ connection, for Learning and every AI pane. `frmAIOptions.cs` (Help > AI Options
 **Use my AI…** beside a question box) shows the provider, the account, any restriction and
 the ways to connect. `AIConnection.cs` holds the seven states, their words and what is kept.
 
-The component keeps its own sign-in. StatsDirect checks it first and opens the browser
-only when the user asks to sign in. An account is confirmed again before each question.
-Questions, replies, sharing and permissions belong to a recipient key: one person in one
-workspace, made from the provider's ids with a secret that stays on the computer. With
-either id missing, the key lasts only while the provider says exactly the same about the
-account, and never beyond the session. When the key changes, the reply stops, sharing and
-permissions are withdrawn, and earlier messages are no longer sent. `HOST-CONTRACT.md` in
-the shared package states the rules and the words for both platforms.
+StatsDirect checks the selected connection first and opens a sign-in page only
+at the user's request. A local recipient identifier binds each conversation and
+its permissions to the provider and account. For ChatGPT and Copilot it is based
+on provider identifiers. For Claude it is specific to the verified workspace key.
+Changing recipient stops a pending reply and withdraws sharing. The transcript
+remains on the computer. New questions exclude the former recipient's messages.
 
-Three small files under `Learning` in the user's data folder: `ai-connection.json` (the provider,
-and whether a sign-in was last confirmed), `ai-recipient.key` (the secret) and
-`ai-connection-history.txt` (the last 60 events, with times and fixed words). None names an
-account, a question or a document. `STATSDIRECT_LEARNING_ONLY=ai-connection` runs the checks.
+Under `%LOCALAPPDATA%\StatsDirect\Learning`, `ai-provider.json` stores the user’s
+choice. `ai-connection.json` holds ChatGPT settings, `ai-recipient.key` is a
+local secret for recipient identifiers and `ai-connection-history.txt` records
+up to 60 connection events. Claude uses `claude-model.json` and a protected
+`claude-key.bin`. Copilot uses a protected cache in
+`Microsoft Copilot/secrets/copilot-*.bin`. Switching providers retains saved
+credentials. Use the provider's sign-out or key removal control to forget them.
+The native test modes are `ai-connection`, `copilot` and `claude`.
 
 ## First-use ChatGPT setup
 
@@ -246,7 +248,11 @@ does not overwrite the source. Assessment TXT/JSON/HTML/PDF/DOCX exports use the
 same portfolio schema. An email action creates an unsent `.eml` with TXT/JSON
 attachments for the user's mail client; StatsDirect does not send mail.
 
-The tutor uses the user's ChatGPT account and its Codex entitlement/allowance.
+AI Options selects a single connection for all four assistants. For [Claude](Claude.md),
+enter a workspace developer API key. For [Microsoft Copilot](Microsoft-Copilot.md),
+use a Microsoft 365 work or school account.
+
+With ChatGPT, the tutor uses the user's ChatGPT account and its Codex allowance.
 The runtime has a separate CODEX_HOME and working directory, with Windows
 credential storage. Personal Codex configuration, API keys, plugins, filesystem
 tools, shell commands, web search and arbitrary code execution are disabled.
@@ -254,13 +260,13 @@ tools, shell commands, web search and arbitrary code execution are disabled.
 ### Windows administrator AI policy
 
 Set the `AISecurityLevel` DWORD in `HKLM\Software\Policies\StatsDirect`
-(64-bit registry view) before starting StatsDirect. It applies to Learning,
-Script AI and Report AI.
+(64-bit registry view) before starting StatsDirect. It applies to worksheet
+AI Assist, Script AI, Report AI and the Learning tutor.
 
 | Value | Level | Behaviour |
 | --- | --- | --- |
 | `1` or absent | Unrestricted (default) | Online AI and the existing consent-based sharing controls are available. |
-| `2` | Data sharing restricted | The tutor accepts the current question, with a bundled lesson where applicable and access to bundled method help. Workbooks, R source and console output, reports, imported course materials, learning preferences and earlier conversation stay local. Text typed or pasted into the question goes to OpenAI. |
+| `2` | Data sharing restricted | The tutor accepts the current question, with bundled lessons and Help where applicable. Workbooks, R source and console output, reports, imported course materials, learning preferences and earlier conversation stay local. Text typed or pasted into the question goes to the selected provider. |
 | `3` | AI restricted | StatsDirect blocks its online AI connection, sign-in and requests. Local analysis, R, lessons, practice and help remain available. |
 
 For example, to set level 2 from an administrator terminal:
@@ -288,19 +294,31 @@ StatsDirect passes the restriction to its own ChatGPT process. That process
 rejects new sign-ins and previously saved credentials for other workspaces,
 including personal workspaces. The Trust controls membership and SSO in its
 approved workspace. Machine-wide Codex requirements also apply to this process.
-With the string absent, level 2 permits guidance using the normal ChatGPT sign-in.
+With the string absent, level 2 permits guidance using the selected provider.
 A malformed value blocks the connection. Changing the effective workspace while
 StatsDirect is open stops the existing connection from sending further requests
 until StatsDirect restarts.
 
+For [Microsoft Copilot deployment](Microsoft-Copilot.md), set `AIProvider` to
+`MicrosoftCopilot` with `CopilotTenantId` and `CopilotClientId` in the same key.
+These are machine-wide string policies. Provider selection and document sharing
+are independent. A Trust can require Copilot and still set level 2 or 3.
+Set `AIProvider` to `Claude` for a Claude-only installation or `ChatGPT` for
+ChatGPT alone. Omit the value to allow individual choice. Invalid settings
+and conflicts with a required ChatGPT workspace block the connection.
+Claude and Copilot receive a bounded snapshot on Send. They have no local tool
+access. The direct Learning calculation tools below apply to ChatGPT only.
+
 With standard sharing settings, every Send includes the question and bounded conversation history. Learning also
 includes current learning preferences and bounded, cited course/lesson extracts.
 Local identity and reviewer email are excluded from tutor context. Document
-sharing starts off. Learning requires a fresh confirmation for each question,
-records that confirmation before access, and ties worksheet access to revisions.
-Script AI requires a fresh acknowledgment for its selected script/output/workbook
-scope; collapsing the sharing panel does not grant another question access.
-Previously sent conversation content can remain in later questions.
+sharing needs confirmation for each document, except that Worksheet AI shares
+the unchanged public Example workbook automatically. Confirmations can be reused
+within the session for the same documents. Worksheet AI asks before reading a
+report for the first time in that conversation. With Copilot or Claude, one shared
+workbook supplies the visible selected range and row 1 headings with Send.
+Stopping sharing excludes earlier messages that could quote the withdrawn data
+from subsequent requests. Material already sent cannot be recalled.
 
 Worksheet reads are literal, not sampled: maximum 32 columns and 4,000 cells per
 read, with 1-based rows and 0-based columns. These are AI context limits, not

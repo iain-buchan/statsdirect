@@ -30,7 +30,7 @@ internal sealed record AIAccount(string Email, string Workspace, string Recipien
 }
 
 /// <summary>The account is no longer the one the question was asked as. Nothing more goes out for it.</summary>
-internal sealed class AIRecipientChangedException() : InvalidOperationException("The ChatGPT account changed.");
+internal sealed class AIRecipientChangedException() : InvalidOperationException("The AI account changed.");
 
 /// <summary>
 /// What StatsDirect remembers about the AI connection for this Windows user: the provider, whether a sign-in was confirmed,
@@ -162,55 +162,75 @@ internal sealed class AIConnectionStore(string folder)
 /// </summary>
 internal static class AIConnectionText
 {
-    internal const string ProviderId = "chatgpt", Provider = "ChatGPT", ProviderLine = "ChatGPT, from OpenAI";
+    internal const string ProviderId = "chatgpt", Provider = "ChatGPT", Copilot = "Microsoft Copilot";
+    internal static string ProviderName(AIProvider provider) => provider switch
+    {
+        AIProvider.MicrosoftCopilot => Copilot,
+        AIProvider.Claude => "Claude",
+        AIProvider.ChatGPT => Provider,
+        _ => throw new ArgumentOutOfRangeException(nameof(provider))
+    };
     internal const string Options = "AI Options…";
+    internal const string CopilotContext = "Copilot may also use Microsoft 365 content you can access.";
+    internal const string SnapshotWorkbooks = "Sharing includes workbook names. With one workbook, Send includes the selected range, sheet name and row 1 headings. Select one visible rectangle of 2 to 4,000 cells in up to 32 columns.";
+    internal static string SnapshotDocuments(AIProvider provider) => ProviderName(provider) + " receives the shared document names and may receive excerpts of shared scripts, output and reports.";
     internal const string RestrictedSharing = "Send shares your current question with the AI provider. StatsDirect may include its built-in lesson and Help text. Earlier messages, learning options, imported course material and open documents are not sent.";
     internal const string NoDetails = "Account details unavailable.";
     internal const string Offline = "StatsDirect could not reach ChatGPT to check your sign-in. Your draft is kept. Choose Retry.";
+    internal static string OfflineFor(AIProvider provider) => provider == AIProvider.Claude
+        ? "StatsDirect could not reach Claude to check your API key. Your draft is kept. Choose Retry."
+        : provider == AIProvider.MicrosoftCopilot ? "StatsDirect could not reach Microsoft Copilot to check your sign-in. Your draft is kept. Choose Retry." : Offline;
+    internal static string SharingPolicy(AIProvider provider) => provider != AIProvider.ChatGPT
+        ? $"Data sharing is disabled by your organisation. Send shares your question with {ProviderName(provider)}. Leave out confidential data."
+        : ChatGPTTutor.DataSharingPolicyMessage;
     internal const string ConnectFirst = "Connect to ChatGPT first. Then choose your answer again.";
 
     /// <summary>The state's name in the Learning page's settings.</summary>
     internal static string ContractName(AIConnectionState state) => char.ToLowerInvariant(state.ToString()[0]) + state.ToString()[1..];
 
-    internal static string Label(AIConnectionState state) => state switch
+    internal static string Label(AIConnectionState state, AIProvider provider = AIProvider.ChatGPT) => state switch
     {
-        AIConnectionState.Connected => "Connected to ChatGPT",
-        AIConnectionState.Restoring => "Connecting to ChatGPT…",
-        AIConnectionState.SigningIn => "Finish signing in to ChatGPT in your browser",
-        AIConnectionState.Setup => "ChatGPT needs setting up",
-        AIConnectionState.Offline => "ChatGPT could not be reached",
+        AIConnectionState.Connected => "Connected to " + ProviderName(provider),
+        AIConnectionState.Restoring => "Connecting to " + ProviderName(provider) + "…",
+        AIConnectionState.SigningIn => "Finish signing in to " + ProviderName(provider) + " in your browser",
+        AIConnectionState.Setup => provider != AIProvider.ChatGPT ? ProviderName(provider) + " is unavailable" : "ChatGPT needs setting up",
+        AIConnectionState.Offline => ProviderName(provider) + " could not be reached",
         AIConnectionState.Disabled => ChatGPTTutor.RestrictedLabel,
         _ => "Not connected"
     };
 
     /// <summary>The button beside the question box. It sends only when connected; otherwise it says what to do first.</summary>
-    internal static string SendButton(AIConnectionState state) => state switch
+    internal static string SendButton(AIConnectionState state, AIProvider provider = AIProvider.ChatGPT) => state switch
     {
         AIConnectionState.Connected => "Send",
-        AIConnectionState.Restoring => "Connecting to ChatGPT…",
-        AIConnectionState.SigningIn => "Finish ChatGPT sign-in…",
-        AIConnectionState.Setup => "Set up ChatGPT…",
+        AIConnectionState.Restoring => Label(state, provider),
+        AIConnectionState.SigningIn => "Finish " + ProviderName(provider) + " sign-in…",
+        AIConnectionState.Setup => provider != AIProvider.ChatGPT ? Options : "Set up ChatGPT…",
         AIConnectionState.Offline => "Retry",
         AIConnectionState.Disabled => ChatGPTTutor.RestrictedLabel,
         _ => "Use my AI…"
     };
 
-    internal static string SendHelp(AIConnectionState state, AIAccount account) => state == AIConnectionState.Connected
-        ? account?.Name is { } name ? "Send to ChatGPT as " + name + "." : "Send to ChatGPT. " + NoDetails
-        : Help(state);
+    internal static string SendHelp(AIConnectionState state, AIAccount account, AIProvider provider = AIProvider.ChatGPT) => state == AIConnectionState.Connected
+        ? "Send to " + ProviderName(provider) + AsAccount(account) : Help(state, provider);
 
-    internal static string ConnectionHelp(AIConnectionState state, AIAccount account) => state == AIConnectionState.Connected
-        ? account?.Name is { } name ? "Connected to ChatGPT as " + name + "." : "Connected to ChatGPT. " + NoDetails
-        : Help(state);
+    internal static string ConnectionHelp(AIConnectionState state, AIAccount account, AIProvider provider = AIProvider.ChatGPT) => state == AIConnectionState.Connected
+        ? Label(state, provider) + AsAccount(account) : Help(state, provider);
 
-    private static string Help(AIConnectionState state) => state switch
+    private static string AsAccount(AIAccount account) => account?.Name is { } name ? " as " + name + "." : ". " + NoDetails;
+
+    private static string Help(AIConnectionState state, AIProvider provider) => state switch
     {
-        AIConnectionState.Restoring => "Checking your saved ChatGPT sign-in. Your draft is kept.",
-        AIConnectionState.SigningIn => "Finish signing in to ChatGPT in your browser. Your draft is kept and is not sent.",
-        AIConnectionState.Setup => "StatsDirect needs to install the ChatGPT component before it can check your saved sign-in. Your draft is kept.",
-        AIConnectionState.Offline => Offline,
+        AIConnectionState.Restoring when provider == AIProvider.Claude => "Checking your saved Claude API key. Your draft is kept.",
+        AIConnectionState.Restoring => "Checking your saved " + ProviderName(provider) + " sign-in. Your draft is kept.",
+        AIConnectionState.SigningIn => Label(state, provider) + ". Your draft is kept and is not sent.",
+        AIConnectionState.Setup => provider != AIProvider.ChatGPT ? ProviderName(provider) + " is unavailable. Check AI Options. Your draft is kept."
+            : "StatsDirect needs to install the ChatGPT component before it can check your saved sign-in. Your draft is kept.",
+        AIConnectionState.Offline => OfflineFor(provider),
         AIConnectionState.Disabled => ChatGPTTutor.PolicyMessage,
-        _ => "Choose an AI provider and sign in. Your draft is kept."
+        _ when provider == AIProvider.Claude => "Set up your Claude API key in AI Options. Your draft is kept.",
+        _ => provider == AIProvider.MicrosoftCopilot ? "Sign in with your Microsoft 365 work or school account. Your draft is kept."
+            : "Choose an AI provider and sign in. Your draft is kept."
     };
 
     internal const string QuestionBack = "Your question is back in the question box.";
@@ -218,15 +238,19 @@ internal static class AIConnectionText
     private const string EarlierStay = " Earlier messages stay on this computer and are not sent. Check the account, then choose Send.";
 
     /// <summary>Why a question came back: the account is no longer the one it was asked as. Nothing is sent again by itself.</summary>
-    internal static string RecipientChanged(AIAccount account, bool sent)
+    internal static string RecipientChanged(AIAccount account, bool sent, AIProvider provider = AIProvider.ChatGPT)
     {
-        if (account == null) return "ChatGPT is no longer connected" + (sent ? ", so the reply was stopped. " + QuestionBack : ". " + QuestionNotSent);
-        if (account.Name is { } name) return "ChatGPT is now connected as " + name + (sent ? ", so the reply was stopped. " + QuestionBack : ". " + QuestionNotSent) + EarlierStay;
-        return "ChatGPT is now connected. " + NoDetails + " " + (sent ? "The reply was stopped and your question is back in the question box." : QuestionNotSent) + EarlierStay;
+        string nameOfProvider = ProviderName(provider);
+        if (account == null) return nameOfProvider + " is no longer connected" + (sent ? ", so the reply was stopped. " + QuestionBack : ". " + QuestionNotSent);
+        if (account.Name is { } name) return nameOfProvider + " is now connected as " + name + (sent ? ", so the reply was stopped. " + QuestionBack : ". " + QuestionNotSent) + EarlierStay;
+        return nameOfProvider + " is now connected. " + NoDetails + " " + (sent ? "The reply was stopped and your question is back in the question box." : QuestionNotSent) + EarlierStay;
     }
     internal const string SignedInAgain = "You signed in to ChatGPT again, so the reply was stopped. " + QuestionBack;
+    internal static string SignedInAgainFor(AIProvider provider) => provider == AIProvider.Claude
+        ? "Your Claude connection changed, so the reply was stopped. " + QuestionBack : provider == AIProvider.MicrosoftCopilot
+        ? "You signed in to Microsoft Copilot again, so the reply was stopped. " + QuestionBack : SignedInAgain;
 
     /// <summary>The line in a conversation where the account changed. It is drawn from the present account and never saved.</summary>
-    internal static string EarlierMessages(AIAccount account) =>
-        "Messages above stay on this computer. They are not sent to ChatGPT" + (account?.Name is { } name ? " as " + name : "") + ".";
+    internal static string EarlierMessages(AIAccount account, AIProvider provider = AIProvider.ChatGPT) =>
+        "Messages above stay on this computer. They are not sent to " + ProviderName(provider) + (account?.Name is { } name ? " as " + name : "") + ".";
 }

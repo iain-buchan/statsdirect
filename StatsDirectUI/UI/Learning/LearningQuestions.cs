@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -13,15 +14,50 @@ namespace StatsDirect.UI.Learning;
 
 internal sealed partial class LearningService
 {
+    // Learning keeps the transcript on disk, but document permissions are session-only.
+    // A reply can quote a document, so dropping that document retires the preceding
+    // history for this lesson. Keep subsequent lesson-only follow-ups together.
+    private sealed record TutorScope(HashSet<string> Documents, int Revision, string FirstMessage);
+    private readonly Dictionary<string, TutorScope> tutorScopes = new();
+
+    private JsonArray LessonHistory(JsonArray messages, string lessonId, string currentId, StatsDirectForm[] approved)
+    {
+        if (messages.Count == 0) return messages;
+        var ids = approved.Select(d => d.Id()).ToHashSet();
+        var lessonRows = State.A("conversation").Where(row => row.S("lessonId") == lessonId ||
+            (row.S("lessonId").Length == 0 && lessonId == "epidemiology")).ToArray();
+        if (lessonRows.Length == 0 || currentId.Length == 0 || lessonRows[^1].S("id") != currentId)
+            return new JsonArray(messages[^1].DeepClone());
+
+        tutorScopes.TryGetValue(lessonId, out var previous);
+        // A previous account's document use must not discard the current account's
+        // own lesson-only questions on restart. The page already limits the request
+        // to the current recipient's contiguous tail, including the bundled guide.
+        bool retired = previous == null
+            ? lessonRows.TakeLast(messages.Count).Any(row => row.A("workspaceSources").Count > 0)
+            : previous.Documents.Count != 0 &&
+                (previous.Revision != Sharing.Revision || !previous.Documents.IsSubsetOf(ids));
+        string first = retired ? currentId : previous?.FirstMessage;
+        tutorScopes[lessonId] = new(ids, Sharing.Revision, first);
+        if (first == null) return messages;
+        int index = Array.FindLastIndex(lessonRows, row => row.S("id") == first);
+        int keep = index < 0 ? 1 : lessonRows.Length - index;
+        return keep >= messages.Count ? messages : new JsonArray(messages.TakeLast(keep).Select(row => row.DeepClone()).ToArray());
+    }
+
     internal enum SharingDecision { Share, LessonsOnly, Cancel }
     internal Func<StatsDirectForm[], SharingDecision> ConfirmSharing { get; set; }
     private sealed class SharingQuestion : Form, IKeepsToolsInPlace;
-    internal static SharingDecision AskSharing(IWin32Window owner, StatsDirectForm[] documents)
+    internal static SharingDecision AskSharing(IWin32Window owner, StatsDirectForm[] documents, AIProvider provider = AIProvider.ChatGPT)
     {
         using var form = new SharingQuestion { Text = "Share document context for this session?", Font = new Font("Arial", 10), ClientSize = new Size(570, 380), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), RowCount = 4, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(525, 0), Text = "OpenAI will receive these document names and headings and may read their values or text for this question. The learning assistant can run supported StatsDirect analyses on approved worksheet ranges and add results to your report. Remove names, dates of birth, patient IDs and identifying free text. Earlier shared content may remain in the conversation." });
+        string disclosure = provider != AIProvider.ChatGPT
+            ? AIConnectionText.SnapshotDocuments(provider) + " " + AIConnectionText.SnapshotWorkbooks
+                + (provider == AIProvider.MicrosoftCopilot ? " " + AIConnectionText.CopilotContext : "")
+            : "OpenAI will receive these document names and headings and may read their values or text for this question. The learning assistant can run supported StatsDirect analyses on approved worksheet ranges and add results to your report.";
+        layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(525, 0), Text = disclosure + " Remove names, dates of birth, patient IDs and identifying free text. Earlier shared content may remain in the conversation." });
         layout.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Text = string.Join(Environment.NewLine, documents.Select(d => "• " + d.Text + " (" + Kind(d) + ")")) });
         var acknowledge = new CheckBox { Name = "sharingAcknowledgement", AutoSize = true, MaximumSize = new Size(525, 0), Text = "I have checked these documents contain no person identifiers. Remember this confirmation for these documents during this session." }; layout.Controls.Add(acknowledge);
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill }; var share = new Button { Name = "shareForQuestion", AutoSize = true, Text = "Confirm sharing", Enabled = false, DialogResult = DialogResult.Yes };
@@ -68,7 +104,7 @@ internal sealed partial class LearningService
             {
                 var documentIds = approved.Select(d => d.Id()).ToArray();
                 bool reused = Sharing.Accepts(documentIds);
-                var decision = reused ? SharingDecision.Share : ConfirmSharing?.Invoke(approved) ?? AskSharing(main, approved);
+                var decision = reused ? SharingDecision.Share : ConfirmSharing?.Invoke(approved) ?? AskSharing(main, approved, Tutor.Provider);
                 pending.Token.ThrowIfCancellationRequested();
                 Tutor.CheckPolicy(mayShareData: !guidanceOnly);
                 if (decision == SharingDecision.Cancel) throw new OperationCanceledException("Document sharing cancelled. No question or document context was sent.");
@@ -83,6 +119,8 @@ internal sealed partial class LearningService
                     Sharing.Approve(documentIds);
                 }
             }
+            if (guidanceOnly) tutorScopes.Clear();
+            else messages = LessonHistory(messages, body.S("lesson"), userMessageId, approved);
             workspace = new QuestionContext(approved, false, pending.Token, Sharing, Tutor, guidanceOnly);
             await workspace.CaptureReportsAsync();
             string context = TeachingContext(lesson, body, guidanceOnly);
@@ -99,7 +137,7 @@ internal sealed partial class LearningService
                 {
                     if (question == pending && !view.IsDisposed) _ = view.CallAsync("toolActivity", new JsonObject { ["id"] = id, ["text"] = "The tutor is reading " + name.Replace('_', ' ') + "…" });
                     var result = await workspace.CallAsync(name, arguments); if (!view.IsDisposed) RememberRContext(id, userMessageId, workspace); return result;
-                }, pending.Token, guidanceOnly: guidanceOnly, recipient: recipient, sent: () => sent = true);
+                }, pending.Token, guidanceOnly: guidanceOnly, recipient: recipient, sent: () => sent = true, approvedContext: workspace);
             workspace.Check();
             if (view.IsDisposed) return;
             RememberRContext(id, userMessageId, workspace);
@@ -109,7 +147,7 @@ internal sealed partial class LearningService
             var courseSources = new JsonArray();
             if (!guidanceOnly || !lesson.B("providerCourse"))
                 courseSources.Add(new JsonObject { ["id"] = "library:" + lesson.S("id"), ["title"] = lesson.S("title") + " · " + lesson.S("contentVersion") });
-            await view.CallAsync("reply", new JsonObject { ["id"] = id, ["text"] = reply.Text, ["model"] = reply.Model, ["responseID"] = reply.ResponseID, ["promptVersion"] = "statsdirect-chatgpt-tutor-v4", ["workspaceSources"] = new JsonArray(approved.Select(d => (JsonNode)JsonValue.Create(d.Text)).ToArray()), ["courseSources"] = courseSources, ["recipient"] = recipient });
+            await view.CallAsync("reply", new JsonObject { ["id"] = id, ["text"] = reply.Text, ["model"] = reply.Model, ["responseID"] = reply.ResponseID, ["promptVersion"] = Tutor.PromptVersion, ["workspaceSources"] = new JsonArray(approved.Select(d => (JsonNode)JsonValue.Create(d.Text)).ToArray()), ["courseSources"] = courseSources, ["recipient"] = recipient });
             if (!view.IsDisposed && Tutor.TakeAllowanceWarning(recipient) is string warning)
                 await view.CallAsync("notice", JsonValue.Create(warning));
         }

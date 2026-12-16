@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,10 +28,22 @@ internal sealed partial class LearningService
     {
         if (disposed) return;
         ReviewRecipient();
-        if (View?.IsDisposed == false) _ = View.CallAsync("settings", Settings());
+        if (View?.IsDisposed == false)
+        {
+            _ = View.CallAsync("settings", Settings());
+            _ = View.CallAsync("diagnostics", Diagnostics());
+        }
         ai?.UpdateConnection();
         options?.UpdateConnection();
     }
+
+    private JsonObject Diagnostics() => new()
+    {
+        ["appVersion"] = Application.ProductVersion, ["engineVersion"] = Application.ProductVersion,
+        ["tutorRuntime"] = Tutor.IsChatGPT ? TutorRuntimeInstallation.Version : Tutor.ProviderName,
+        ["promptVersion"] = Tutor.PromptVersion,
+        ["libraryVersion"] = lessons.FirstOrDefault().S("contentVersion")
+    };
 
     private void ReviewRecipient()
     {
@@ -59,6 +72,7 @@ internal sealed partial class LearningService
     private void WithdrawForRecipient(bool anotherAccount)
     {
         RecipientRevision++;
+        tutorScopes.Clear();
         Sharing.Revoke();
         CancelQuestion();
         if (View?.IsDisposed == false) View.SourceId = "__none__";
@@ -68,7 +82,13 @@ internal sealed partial class LearningService
 
     /// <summary>Why a question came back to its box, said of the account that is connected now.</summary>
     internal string RecipientChangedMessage(string recipient, bool sent) =>
-        sent && Tutor.Account?.Recipient == recipient ? AIConnectionText.SignedInAgain : AIConnectionText.RecipientChanged(Tutor.Account, sent);
+        sent && Tutor.Account?.Recipient == recipient ? AIConnectionText.SignedInAgainFor(Tutor.Provider) : AIConnectionText.RecipientChanged(Tutor.Account, sent, Tutor.Provider);
+
+    internal Task ChangeProviderAsync(AIProvider provider) => Tutor.ChangeProviderAsync(provider, () =>
+    {
+        Recipient = lastRecipient = null;
+        WithdrawForRecipient(anotherAccount: true);
+    });
 
     /// <summary>The connection as the Learning page shows it (HOST-CONTRACT.md). The recipient is there only while questions can be sent.</summary>
     internal JsonObject Settings()
@@ -78,10 +98,10 @@ internal sealed partial class LearningService
         var settings = new JsonObject
         {
             ["state"] = AIConnectionText.ContractName(state),
-            ["provider"] = new JsonObject { ["id"] = AIConnectionText.ProviderId, ["name"] = AIConnectionText.Provider },
+            ["provider"] = new JsonObject { ["id"] = Tutor.ProviderId, ["name"] = Tutor.ProviderName },
             ["account"] = account == null ? null : new JsonObject { ["display"] = account.Email, ["workspace"] = account.Workspace },
             ["recipient"] = account?.Recipient,
-            ["label"] = state is AIConnectionState.SignedOut or AIConnectionState.Offline ? Tutor.Status : AIConnectionText.Label(state)
+            ["label"] = state is AIConnectionState.SignedOut or AIConnectionState.Offline ? Tutor.Status : AIConnectionText.Label(state, Tutor.Provider)
         };
         if (state == AIConnectionState.Connected && Tutor.DataSharingDisabled)
             settings["sharingRestriction"] = AIConnectionText.RestrictedSharing;
@@ -130,10 +150,11 @@ internal sealed partial class LearningService
     internal async Task<bool> SetUpAsync(IWin32Window owner)
     {
         Tutor.CheckPolicy();
-        if (Tutor.Runtime != null && !await Task.Run(() => Tutor.Runtime.IsValidAsync(CancellationToken.None)))
+        if (Tutor.IsChatGPT && Tutor.Runtime != null && !await Task.Run(() => Tutor.Runtime.IsValidAsync(CancellationToken.None)))
         {
             if (disposed || owner is Control { IsDisposed: true }) return false;
             Tutor.CheckPolicy();
+            if (!Tutor.IsChatGPT) return false;
             using var setup = new frmInstallTutor(Tutor.Runtime);
             if (setup.ShowDialog(owner) != DialogResult.OK) return false;
         }
@@ -161,6 +182,6 @@ internal sealed partial class LearningService
             if (useSaved && Tutor.State != AIConnectionState.SignedOut) return;
         }
         if (Tutor.LoginUrl != null) return;   // its page is already open
-        OpenSignInPage(await Tutor.SignInAsync());
+        if (await Tutor.SignInAsync() is { } page) OpenSignInPage(page);
     }
 }

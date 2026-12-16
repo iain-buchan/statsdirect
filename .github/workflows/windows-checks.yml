@@ -128,6 +128,24 @@ jobs:
           WEBVIEW2_USER_DATA_FOLDER: ${{ runner.temp }}/statsdirect-ai-connection/webview
         shell: pwsh
         run: dotnet run --project tests/Learning -c Release -p:StatsDirectBin="$env:GITHUB_WORKSPACE/StatsDirectUI/bin/Release/net10.0-windows10.0.17763.0"
+      - name: Microsoft Copilot transport and provider policy (offline)
+        if: steps.profile.outputs.licensed == 'true'
+        env:
+          STATSDIRECT_LEARNING_ONLY: copilot
+          STATSDIRECT_SKIP_CLIPBOARD: 1
+          STATSDIRECT_USER_DATA_ROOT: ${{ runner.temp }}/statsdirect-copilot/user-data
+          WEBVIEW2_USER_DATA_FOLDER: ${{ runner.temp }}/statsdirect-copilot/webview
+        shell: pwsh
+        run: dotnet run --project tests/Learning -c Release -p:StatsDirectBin="$env:GITHUB_WORKSPACE/StatsDirectUI/bin/Release/net10.0-windows10.0.17763.0"
+      - name: Claude setup, key storage and sharing (offline)
+        if: steps.profile.outputs.licensed == 'true'
+        env:
+          STATSDIRECT_LEARNING_ONLY: claude
+          STATSDIRECT_SKIP_CLIPBOARD: 1
+          STATSDIRECT_USER_DATA_ROOT: ${{ runner.temp }}/statsdirect-claude/user-data
+          WEBVIEW2_USER_DATA_FOLDER: ${{ runner.temp }}/statsdirect-claude/webview
+        shell: pwsh
+        run: dotnet run --project tests/Learning -c Release -p:StatsDirectBin="$env:GITHUB_WORKSPACE/StatsDirectUI/bin/Release/net10.0-windows10.0.17763.0"
       - name: Native worksheet AI and consent regression (blocking)
         if: steps.profile.outputs.licensed == 'true'
         env:

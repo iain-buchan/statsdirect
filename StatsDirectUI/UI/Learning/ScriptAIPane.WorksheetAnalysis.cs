@@ -417,6 +417,8 @@ internal sealed partial class ScriptAIPane
         }
         ClearWorksheetAnalysis();
         AddLocalExchange(answer.Answer, ReportNotReadReply);
+        chat.Messages[^2][ChatGPTTutor.LocalReportPermissionAcknowledgement] = true;
+        chat.Messages[^1][ChatGPTTutor.LocalReportPermissionAcknowledgement] = true;
         status.Text = "";
         Render();
     }

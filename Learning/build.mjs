@@ -27,6 +27,23 @@ async function readInput(file){
 function captureRemainingInputs(b){
   b.onLoad({filter:/\.(?:mjs|cjs|js|json)$/},async({path:file})=>({contents:await readInput(file),loader:file.endsWith('.json')?'json':'js'}));
 }
+// Keep provider guidance consistent until the shared package includes all three connections.
+// Guard each substitution against upstream changes without editing the pinned submodule.
+const providerCopy=new Map([
+  ['course-ui.mjs',[['The tutor can send relevant extracts to OpenAI with your question.',
+                     'The tutor can send relevant extracts to your selected AI provider with your question.']]],
+  ['app.mjs',[
+    ['to sign in with ChatGPT, analyses, R sessions and email drafts.',
+     'to connect to your AI provider, run analyses and R sessions, and draft emails.'],
+    ['to sign in through your browser. No API key is needed.', 'to connect to your AI provider.']
+  ]],
+  ['connection.mjs',[
+    ["signedOut:()=>'Choose an AI provider and sign in. Your draft is kept.'",
+     "signedOut:p=>p==='Claude'?'Set up your Claude API key in AI Options. Your draft is kept.':p==='Microsoft Copilot'?'Sign in with your Microsoft 365 work or school account. Your draft is kept.':'Choose an AI provider and sign in. Your draft is kept.'"],
+    ['restoring:p=>`Checking your saved', "restoring:p=>p==='Claude'?'Checking your saved Claude API key. Your draft is kept.':`Checking your saved"],
+    ['offline:p=>`StatsDirect could not reach', "offline:p=>p==='Claude'?'StatsDirect could not reach Claude to check your API key. Your draft is kept. Choose Retry.':`StatsDirect could not reach"]
+  ]]
+]);
 const learning=await build({
   entryPoints:[local('./Shared/Learning/app.mjs')],bundle:true,format:'iife',target:'safari17',
   outfile:local('../StatsDirectUI/Assets/Learn/app.js'),write:false,metafile:true,absWorkingDir:learningRoot,
@@ -38,9 +55,20 @@ const learning=await build({
       b.onLoad({filter:/[\\/]AuthoredTutor[\\/]bank\.mjs$/},()=>({contents:authored.texts['bank.mjs'],loader:'js'}));
       b.onLoad({filter:/[\\/]AuthoredTutor[\\/]lessons\.json$/},()=>({contents:authored.texts['lessons.json'],loader:'json'}));
     }
+    b.onLoad({filter:/[\\/]Shared[\\/]Learning[\\/](?:app|course-ui|connection)\.mjs$/},async({path:file})=>{
+      const name=path.basename(file);
+      let source=(await readInput(file)).toString('utf8');
+      for(const [anchor,replacement] of providerCopy.get(name)){
+        if(source.split(anchor).length!==2)throw Error(name+' must contain "'+anchor+'" exactly once. Review the Windows AI provider wording.');
+        source=source.replace(anchor,replacement);
+      }
+      providerCopy.delete(name);
+      return {contents:source,loader:'js'};
+    });
     captureRemainingInputs(b);
   }}]
 });
+if(providerCopy.size)throw Error('Missing Learning input for Windows AI provider wording: '+[...providerCopy.keys()].join(', '));
 const conversation=await build({
   entryPoints:[local('./conversation.mjs')],bundle:true,format:'iife',target:'chrome120',
   outfile:local('../StatsDirectUI/Assets/Tutor/conversation.js'),write:false,metafile:true,absWorkingDir:learningRoot,
