@@ -46,6 +46,25 @@ internal static partial class Program
         bool NoCodeRow() => !Controls(paneView).OfType<Button>().Any(b => b.Text is "Run in this R session" or "Open R code" or "Copy R code")
             && !Controls(paneView).Any(c => c.Name == "replyRCodeActions");
         Check(NoCodeRow(), "Script AI has no permanent row of R code buttons under the conversation");
+        // The R page puts its own cursor somewhere when it loads or changes tab. The keyboard stays in the question box.
+        pane.Composer.Focus();
+        await Wait(() => pane.Composer.Focused, "the question box has the keyboard");
+        foreach (string mode in new[] { "script", "console" })
+        {
+            await console.SetModeAsync(mode);
+            await Task.Delay(300);
+            Check(pane.Composer.Focused, "the question box keeps the keyboard when the R page shows its " + mode + " tab");
+        }
+        var opening = service.OpenScript("x <- 1\n", "Opening while typing", false);
+        service.ShowScriptAI(opening);
+        pane.Composer.Focus();
+        bool typing = pane.Composer.Focused && !opening.InteractiveConsole.Ready.IsCompleted;
+        await opening.InteractiveConsole.Ready.WaitAsync(TimeSpan.FromSeconds(40));
+        await Task.Delay(500);
+        Check(typing && pane.Composer.Focused, "the question box keeps the keyboard while a new R page finishes loading");
+        CloseTestDocument(opening);
+        original.Activate();
+        service.ShowScriptAI(original);
         // The page's browser exists once the conversation has been shown, so it is fetched at each use.
         Microsoft.Web.WebView2.Core.CoreWebView2 Web() => pane.Transcript.Browser.CoreWebView2;
         // The last reply's Suggested R code section: whether it is open, the buttons above its blocks and on each block.
