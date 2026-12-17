@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Threading.Tasks;
@@ -16,7 +17,6 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
 {
     // The same sentences as on the Mac, so both apps describe the account in one way.
     internal const string AccountUse = "Sign in with your own account in your browser. No API key is needed. StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons, practice, local analysis, R and help are available without signing in.";
-    private const string CopilotPreview = "This preview uses the StatsDirect Ltd test directory. ";
     private const string ClaudeUse = "Claude uses a workspace API key. Anthropic bills API usage separately from Claude chat. Check credits and spending limits in Claude Console.";
     private const string DocumentSharing = "Send includes your question and recent chat. Learning can add course material. You choose which documents to share. Workbook sharing includes selected cells and headings. Leave out identifying information.";
     private const string DocumentPrivacy = "Worksheet AI shares the unchanged public Example workbook automatically and asks before reading a report. Switching account or provider clears sharing permissions and keeps previous messages local.";
@@ -26,6 +26,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
     private const int TextWidth = 500;
     private readonly LearningService service;
     private readonly TableLayoutPanel facts = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, Margin = new Padding(0, 0, 0, 8) };
+    private readonly List<AIProvider> offered = [AIProvider.ChatGPT];
     private readonly ComboBox provider = new()
     {
         Name = "aiProvider", AccessibleName = "AI provider", DropDownStyle = ComboBoxStyle.DropDownList,
@@ -81,11 +82,19 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         MinimizeBox = MaximizeBox = ShowInTaskbar = false;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
         var layout = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(18), FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        provider.Items.AddRange(["ChatGPT", "Microsoft Copilot (work or school)", "Claude (API key)"]);
+        if (service.Tutor.OffersCopilot) offered.Add(AIProvider.MicrosoftCopilot);
+        offered.Add(AIProvider.Claude);
+        foreach (var choice in offered)
+            provider.Items.Add(choice switch
+            {
+                AIProvider.MicrosoftCopilot => "Microsoft Copilot (work or school)",
+                AIProvider.Claude => "Claude (API key)",
+                _ => "ChatGPT"
+            });
         provider.SelectedIndexChanged += async (_, _) =>
         {
             if (provider.SelectedIndex < 0) return;
-            var selected = (AIProvider)provider.SelectedIndex;
+            var selected = offered[provider.SelectedIndex];
             if (selected == service.Tutor.Provider && !service.Tutor.NeedsProviderChoice) return;
             if (!provider.Enabled || service.Tutor.ProviderLocked) { UpdateConnection(); return; }
             await RunAsync(() => service.ChangeProviderAsync(selected));
@@ -188,7 +197,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         bool signingIn = copilot ? state == AIConnectionState.SigningIn : tutor.IsChatGPT && tutor.LoginUrl != null;
         bool disabled = state == AIConnectionState.Disabled, busy = working || cancelling;
         bool hasKey = claude && !disabled && tutor.HasClaudeKey;
-        provider.SelectedIndex = tutor.NeedsProviderChoice ? -1 : (int)tutor.Provider;
+        provider.SelectedIndex = tutor.NeedsProviderChoice ? -1 : offered.IndexOf(tutor.Provider);
         provider.Enabled = !tutor.ProviderLocked && !busy && !disabled && !signingIn && state != AIConnectionState.Restoring;
         provider.AccessibleDescription = tutor.ProviderRestriction ?? (disabled ? ChatGPTTutor.PolicyMessage
             : "Changing provider keeps earlier messages on this computer and clears document sharing.");
@@ -231,13 +240,13 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
                 ? "" : tutor.Detail ?? "");
         string signing = tutor.Provider switch
         {
-            AIProvider.MicrosoftCopilot => (tutor.IsCopilotPreview ? CopilotPreview : "") + AIConnectionText.CopilotContext,
+            AIProvider.MicrosoftCopilot => AIConnectionText.CopilotContext,
             AIProvider.Claude => ClaudeUse,
             _ => AccountUse
         };
         string sharing = tutor.DataSharingDisabled ? AIConnectionText.RestrictedSharing : tutor.IsChatGPT ? SharingUse : DocumentSharing;
         string privacy = !tutor.IsChatGPT && !tutor.DataSharingDisabled ? DocumentPrivacy : StaysHere;
-        guidance.Text = disabled ? "" : tutor.NeedsProviderChoice ? "The saved provider could not be read. Choose a provider above."
+        guidance.Text = disabled ? "" : tutor.NeedsProviderChoice ? tutor.ProviderChoiceReason + " Choose a provider above."
             : signing + "\n\n" + sharing + "\n\n" + privacy;
         guidance.Visible = guidance.Text.Length != 0;
 

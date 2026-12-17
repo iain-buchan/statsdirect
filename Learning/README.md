@@ -250,7 +250,8 @@ attachments for the user's mail client; StatsDirect does not send mail.
 
 AI Options selects a single connection for all four assistants. For [Claude](Claude.md),
 enter a workspace developer API key. For [Microsoft Copilot](Microsoft-Copilot.md),
-use a Microsoft 365 work or school account.
+use a Microsoft 365 work or school account. Copilot is listed only where an
+organisation has set it up.
 
 With ChatGPT, the tutor uses the user's ChatGPT account and its Codex allowance.
 The runtime has a separate CODEX_HOME and working directory, with Windows

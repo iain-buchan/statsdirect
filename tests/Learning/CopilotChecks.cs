@@ -11,7 +11,8 @@ internal static partial class Program
         internal readonly MockProvider ChatGPT = new(name);
         internal readonly List<string> Prompts = [];
         internal readonly List<Uri> Pages = [];
-        internal AIProviderPolicy Policy = new(null, null, null);
+        internal const string OrganisationTenant = "11111111-2222-4333-8444-555555555555", OrganisationClient = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+        internal AIProviderPolicy Policy = new(null, OrganisationTenant, OrganisationClient);
         internal AISecurityLevel Level = AISecurityLevel.Unrestricted;
         internal string Workspace;
         internal bool Saved;
@@ -164,9 +165,29 @@ internal static partial class Program
         fixture.Policy = new("ChatGPT", null, null);
         using (var tutor = fixture.Start())
             Check(tutor.ProviderLocked && !tutor.IsCopilot, "a ChatGPT lock takes precedence over the saved Copilot selection");
-        fixture.Policy = new(null, null, null);
+        fixture.Policy = new(null, CopilotFixture.OrganisationTenant, CopilotFixture.OrganisationClient);
         using (var tutor = fixture.Start())
             Check(!tutor.ProviderLocked && tutor.IsCopilot, "removing the lock restores the user's own provider choice");
+        fixture.Policy = new(null, null, null);
+        int launched = fixture.ChatGPT.Launches, silent = fixture.Silent;
+        using (var service = UseService(main, "Copilot no longer set up", fixture.Start(), fixture.Pages))
+        {
+            var tutor = service.Tutor;
+            var options = InAIOptions(async form =>
+            {
+                await Wait(() => Part<Label>(form, "aiGuidance").Text.Length != 0, "AI Options explains the missing provider");
+                var combo = Part<ComboBox>(form, "aiProvider");
+                Check(combo.Items.Count == 2 && combo.FindStringExact("Microsoft Copilot (work or school)") < 0 && combo.SelectedIndex < 0
+                    && Part<Label>(form, "aiGuidance").Text == AIProviderPolicy.CopilotNotSetUp + " Choose a provider above.",
+                    "without an organisation's set-up Copilot is not listed, and a saved Copilot choice asks for another provider");
+            });
+            service.ShowAIOptions(main);
+            await options;
+            await Reject(() => service.ChangeProviderAsync(AIProvider.MicrosoftCopilot), "Copilot cannot be chosen where no organisation has set it up");
+            Check(tutor.NeedsProviderChoice && !tutor.Connected && fixture.ChatGPT.Launches == launched && fixture.Silent == silent,
+                "a saved Copilot choice without a set-up contacts neither Microsoft nor ChatGPT");
+        }
+        fixture.Policy = new(null, CopilotFixture.OrganisationTenant, CopilotFixture.OrganisationClient);
         File.WriteAllText(Path.Combine(fixture.ChatGPT.Storage, "ai-provider.json"), "{");
         var prior = fixture.ChatGPT.Launches;
         using (var tutor = fixture.Start())
@@ -181,7 +202,7 @@ internal static partial class Program
 
     private static async Task TestCopilotPolicy(frmMain main)
     {
-        const string tenant = "11111111-2222-4333-8444-555555555555", client = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+        const string tenant = CopilotFixture.OrganisationTenant, client = CopilotFixture.OrganisationClient;
         var locked = new AIProviderPolicy("MicrosoftCopilot", tenant, client);
         var fixture = new CopilotFixture("copilot-locked") { Policy = locked };
         using (var service = UseService(main, "Managed Copilot Learning", fixture.Start(), fixture.Pages))
@@ -195,8 +216,8 @@ internal static partial class Program
                     && !string.IsNullOrWhiteSpace(tutor.ProviderRestriction) && Part<Label>(form, "aiRestriction").Visible,
                     "AI Options shows and locks the managed Copilot choice");
                 Check(!Part<Label>(form, "aiConnection").Text.Contains("Choose an AI provider")
-                    && !Part<Label>(form, "aiGuidance").Text.Contains("test directory"),
-                    "a locked provider asks for the organisation's sign-in and offers no test directory");
+                    && !Part<Label>(form, "aiGuidance").Text.Contains("StatsDirect Ltd"),
+                    "a locked provider asks for the organisation's sign-in");
             });
             service.ShowAIOptions(main);
             await options;

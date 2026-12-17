@@ -17,10 +17,8 @@ internal sealed record AIProviderPolicy(string Provider, string TenantId, string
         "CLAUDE" => AIProvider.Claude,
         _ => null
     };
-    // Unmanaged preview: a single-tenant app. These public identifiers do not give access to any account.
-    private const string PreviewTenant = "4d5f7035-0b78-4fdb-bb2c-8a910b300ffd";
-    private const string PreviewClient = "376eaaba-acfd-4e77-96ec-7daed7b236be";
     internal const string Invalid = "AI settings are incomplete or invalid. Ask IT to check AIProvider, CopilotTenantId and CopilotClientId.";
+    internal const string CopilotNotSetUp = "Microsoft Copilot is available only where your organisation has set it up.";
     internal const string Conflict = "The required ChatGPT workspace conflicts with the required AI provider. Ask IT to check the AI policy.";
     internal const string Changed = "Your organisation’s AI settings changed. Restart StatsDirect before connecting.";
 
@@ -37,7 +35,11 @@ internal sealed record AIProviderPolicy(string Provider, string TenantId, string
         return new(ReadString("AIProvider"), ReadString("CopilotTenantId"), ReadString("CopilotClientId"));
     }
 
-    internal sealed record Resolved(AIProvider? RequiredProvider, string TenantId, string ClientId, string Error = null, bool IsPreview = false);
+    internal sealed record Resolved(AIProvider? RequiredProvider, string TenantId, string ClientId, string Error = null)
+    {
+        /// <summary>An organisation named its own Entra app. StatsDirect has none of its own, so nobody could sign in without one.</summary>
+        internal bool CopilotSetUp => Error == null && TenantId != null;
+    }
 
     internal static Resolved Resolve(Func<AIProviderPolicy> read, bool restricted, Func<object> workspace)
     {
@@ -53,7 +55,7 @@ internal sealed record AIProviderPolicy(string Provider, string TenantId, string
                 force = AIProvider.ChatGPT;
             }
             if (raw.TenantId == null && raw.ClientId == null && force != AIProvider.MicrosoftCopilot)
-                return new(force, PreviewTenant, PreviewClient, IsPreview: true);
+                return new(force, null, null);
             if (!Guid.TryParseExact(raw.TenantId, "D", out var tenant) || tenant == Guid.Empty
                 || !Guid.TryParseExact(raw.ClientId, "D", out var client) || client == Guid.Empty)
                 return new(force, null, null, Invalid);
