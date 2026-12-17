@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-12-17T05:58:24.3980953+00:00",
-  "sourceSha256": "64bb5984583c9c18abdd385b8c462abc86b3a1bbd850ac2c2ec1da61a4c91ebd",
+  "publishedAtUtc": "2026-12-17T06:05:00.5985479+00:00",
+  "sourceSha256": "479dee56c984a40b58acb628a78d07dfc3d01eb8fec85d294d0e4b08b9403e28",
   "entryPage": "index.html",
   "topicCount": 405,
   "searchDocumentCount": 404,
@@ -2231,8 +2231,8 @@
     },
     {
       "path": "basics/learning.htm",
-      "bytes": 14459,
-      "sha256": "8030dedd4cf3d9e7e6b6b7452d7a59db36ff6419b7586020568aadd9c13f5381"
+      "bytes": 14471,
+      "sha256": "c19eb31e9b390cfc87bd7045392b872c38cb8b9e68a93c8c195394baf8fe2996"
     },
     {
       "path": "basics/licence.htm",
@@ -2312,7 +2312,7 @@
     {
       "path": "build-info.json",
       "bytes": 220,
-      "sha256": "dac6071afef34aaa9804fcf805f2f11f306a3762a5ae9c47e2798c90b356208e"
+      "sha256": "a93cb99d8934fd78e1cc42144ae718e237281f50e74dd9616c3728d0f570ed99"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -5507,7 +5507,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "bfad46137f7221cd104bc1b2823e79e2bca57558dd51c3ee85c937e3c72ee73b"
+      "sha256": "0489d984cf0ccab262da3e98c72b687e1ef51746640c41e520b12bc8ac03726b"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6425,5 +6425,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "84d2b6200f51c5e0d73dd9f3bc7cfe14396b6f2f8eb6048cb41f0cabb591ede3"
+  "publicationSnapshotSha256": "99be891b70afe850af273040874f281f77683e74755d44c22ca731af0cc41984"
 }
