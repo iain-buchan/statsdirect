@@ -204,7 +204,7 @@ internal static partial class Program
         const string otherFormat = "sk-ant-example-0123456789._-+/~==";
         Check(ClaudeClient.ValidateKey(otherFormat) == otherFormat, "the models endpoint verifies other bearer-safe Claude key formats");
         foreach (string invalid in new[] { null, "", "wrong-prefix-" + key, "sk-ant-api", key + " extra", key + "\r\nHeader", key + "α", key + new string('X', 512),
-            "sk-ant-admin01-" + key, "sk-ant-oat01-" + key, key + "...", key + "…", key + "•", key + "*", key + "=more" })
+            "sk-ant-admin01-" + key, "sk-ant-oat01-" + key, "sk-ant-api01-" + key, key + "...", key + "…", key + "•", key + "*", key + "=more" })
         {
             try { ClaudeClient.ValidateKey(invalid); throw new Exception("Expected invalid Claude key rejection."); }
             catch (InvalidOperationException error)

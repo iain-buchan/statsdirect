@@ -52,8 +52,9 @@ internal sealed class ClaudeClient : IDisposable
             break;
         }
         if (key.Length > 1 && key[0] == key[^1] && key[0] is '\'' or '"') key = key[1..^1].Trim();
-        if (key.StartsWith("sk-ant-admin", StringComparison.OrdinalIgnoreCase) || key.StartsWith("sk-ant-oat", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Use a workspace developer API key, not an admin key or sign-in token.");
+        if (key.StartsWith("sk-ant-admin", StringComparison.OrdinalIgnoreCase) || key.StartsWith("sk-ant-oat", StringComparison.OrdinalIgnoreCase)
+            || key.StartsWith("sk-ant-api01-", StringComparison.OrdinalIgnoreCase)) // A Compliance Access Key.
+            throw new InvalidOperationException("Use a workspace developer API key, not an admin, compliance or sign-in key.");
         if (key.Contains("...") || key.IndexOfAny(['…', '•', '*']) >= 0)
             throw new InvalidOperationException("That looks like a hidden or shortened key. Create a new key and copy it in full when it first appears.");
         // The service defines developer-key subtypes. Check for an Anthropic secret and a single
