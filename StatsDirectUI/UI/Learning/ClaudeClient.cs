@@ -21,6 +21,8 @@ internal sealed class ClaudeConnectionException(string message) : InvalidOperati
 /// <summary>First-party Claude API with a workspace developer key. Each request has its own credentials and context.</summary>
 internal sealed class ClaudeClient : IDisposable
 {
+    // The models think before they answer, and that thinking counts towards the same limit as the answer.
+    internal const int MaxTokens = 16_000;
     private const string Unusable = "Claude did not return a usable response.";
     private const string ModelUnavailable = "This Claude model is unavailable. Choose another model in AI Options.";
     private const string Balance = "Check the Claude API credit balance and spending limit in the Claude Console.";
@@ -33,7 +35,7 @@ internal sealed class ClaudeClient : IDisposable
         http = new HttpClient(handler ?? CreateHandler())
         {
             BaseAddress = new Uri("https://api.anthropic.com/v1/"),
-            Timeout = TimeSpan.FromMinutes(3),
+            Timeout = TimeSpan.FromMinutes(10),
             MaxResponseContentBufferSize = 2_097_152
         };
     }
@@ -121,7 +123,7 @@ internal sealed class ClaudeClient : IDisposable
         var body = JsonSerializer.Serialize(new
         {
             model,
-            max_tokens = 4096,
+            max_tokens = MaxTokens,
             system = instructions,
             messages = new[] { new { role = "user", content = payload } }
         });
@@ -153,15 +155,18 @@ internal sealed class ClaudeClient : IDisposable
         token.ThrowIfCancellationRequested();
         checkBeforeSend();
         token.ThrowIfCancellationRequested();
+        // A list of models is quick. Only an answer may need the client's longer limit.
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        if (body == null) limit.CancelAfter(TimeSpan.FromMinutes(1));
         HttpStatusCode status;
         byte[] bytes;
         try
         {
-            var pending = http.SendAsync(request, token);
+            var pending = http.SendAsync(request, limit.Token);
             sent?.Invoke();
             using var response = await pending;
             status = response.StatusCode;
-            bytes = await response.Content.ReadAsByteArrayAsync(token);
+            bytes = await response.Content.ReadAsByteArrayAsync(limit.Token);
         }
         catch (OperationCanceledException)
         {

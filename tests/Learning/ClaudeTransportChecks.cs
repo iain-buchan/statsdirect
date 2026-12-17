@@ -75,7 +75,7 @@ internal static partial class Program
                 string body = await request.Content.ReadAsStringAsync(token);
                 var data = JsonNode.Parse(body);
                 var messages = data.A("messages");
-                if (body.Contains(expectedKey) || data.AsObject().Count != 4 || data.S("model") != model || data.S("system") != system || data.I("max_tokens") != 4096
+                if (body.Contains(expectedKey) || data.AsObject().Count != 4 || data.S("model") != model || data.S("system") != system || data.I("max_tokens") != ClaudeClient.MaxTokens || ClaudeClient.MaxTokens < 16_000
                     || data["tools"] != null || messages.Count != 1 || messages[0].S("role") != "user" || messages[0].S("content") != question)
                     throw new Exception("Claude Messages sent unexpected fields or content.");
             }

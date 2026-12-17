@@ -2,11 +2,11 @@
 
 ## Connect for the first time
 
-1. Open **Help > AI Options**, choose **Claude (API key)** and select **Set up Claude…**.
+1. Open **Help > AI Options**, choose **Claude (API key)** and select **Set up Claude…**, then **Open Claude Console**.
 2. Check your Claude Console organisation’s balance, spending limits and automatic top-ups. API usage can cost extra. If your plan includes monthly API credits, see [Anthropic’s instructions for linking an organisation](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans).
-3. In [Claude Console](https://platform.claude.com/keys/api-keys), choose **Keys > Create key**. If asked where you’ll use it, choose **Somewhere else** or **Continue with an API key**. The local-machine option is for command-line sign-in. See [Anthropic’s key guide](https://platform.claude.com/docs/en/get-api-key).
+3. On the [API keys page of Claude Console](https://platform.claude.com/keys/api-keys), choose **Keys > Create key**. If asked where you’ll use it, choose **Somewhere else** or **Continue with an API key**. The local-machine option is for command-line sign-in. See [Anthropic’s key guide](https://platform.claude.com/docs/en/get-api-key).
 4. Create a developer key called StatsDirect, linked to you and scoped to one approved workspace. Ask your administrator if this option is unavailable. Never use an admin key or paste a key into a chat, workbook or support message.
-5. Copy the full key when it appears, paste it into the masked **Claude API key** field and select **Verify and save**. StatsDirect requests the available models directly from Anthropic. Verification sends no question or document and does not check your credit balance.
+5. Copy the full key when it appears, return to StatsDirect and select **Paste key and connect**. StatsDirect reads the clipboard only then, and uses nothing from it except a Claude key. You can also paste the key into the masked **Claude API key** field and select **Connect**. StatsDirect requests the available models directly from Anthropic. Verification sends no question or document and does not check your credit balance.
 6. Check **Key verified** and review the **Model** selection. StatsDirect prefers an active Sonnet model when available. Prices may vary by model. The model list does not establish a user's email address.
 
 ## Use or change the connection

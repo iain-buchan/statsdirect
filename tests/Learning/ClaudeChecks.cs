@@ -112,15 +112,39 @@ internal static partial class Program
                     var input = Part<TextBox>(dialog, "aiClaudeKey");
                     var verify = Part<Button>(dialog, "aiClaudeConnect");
                     var status = Part<Label>(dialog, "aiClaudeStatus");
-                    Check(input.UseSystemPasswordChar && input.TextLength == 0 && !verify.Enabled, "the API key field is empty and masked");
+                    var console = Part<Button>(dialog, "aiClaudeConsole");
+                    string copied = "";
+                    dialog.ReadClipboard = () => copied;
+                    Check(input.UseSystemPasswordChar && input.TextLength == 0 && Label(verify) == "Paste key and connect" && verify.Enabled,
+                        "the API key field is empty and masked, and one button pastes and connects");
                     Check(dialog.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Label>().Any(label =>
                         label.Text.Contains("Somewhere else") && label.Text.Contains("Continue with an API key")
-                        && label.Text.Contains("command-line")), "the guide handles the local-machine option in Claude Console");
-                    foreach (string link in new[] { "aiClaudeCredits", "aiClaudeConsole" })
-                        ((IButtonControl)Part<LinkLabel>(dialog, link)).PerformClick();
+                        && label.Text.StartsWith("1. ")), "the first step says what to choose when Claude Console asks where the key is used");
+                    void Capture(string name)
+                    {
+                        if (Environment.GetEnvironmentVariable("STATSDIRECT_LEARNING_ARTIFACTS") is not { Length: > 0 } folder) return;
+                        Directory.CreateDirectory(folder);
+                        using var image = new Bitmap(dialog.Width, dialog.Height);
+                        dialog.DrawToBitmap(image, new Rectangle(Point.Empty, dialog.Size));
+                        image.Save(Path.Combine(folder, name + ".png"));
+                    }
+                    Capture("claude-setup");
+                    ((IButtonControl)Part<LinkLabel>(dialog, "aiClaudeCredits")).PerformClick();
+                    console.PerformClick();
+                    Check(verify.Focused, "after the browser opens, the next step has the keyboard");
                     Check(fixture.Pages.Count == 2 && fixture.Pages[0].Host == "support.claude.com"
                         && fixture.Pages[1].AbsoluteUri == "https://platform.claude.com/keys/api-keys", "the guide opens only the official credits and API key pages");
+                    foreach (string other in new[] { "", "Patient notes copied earlier" })
+                    {
+                        copied = other;
+                        verify.PerformClick();
+                        Check(status.Text.StartsWith("No Claude API key has been copied.") && input.TextLength == 0 && verify.Enabled && fixture.Checks == 0,
+                            "with no key copied, nothing is sent and the button stays ready");
+                    }
+                    Capture("claude-setup-no-key");
+                    Check(dialog.ClientRectangle.Contains(dialog.RectangleToClient(verify.RectangleToScreen(verify.ClientRectangle))), "the message leaves Paste key and connect in view");
                     input.Text = "sk-ant-admin01-" + new string('A', 48);
+                    Check(Label(verify) == "Connect" && !status.Visible, "a key in the box is connected without reading the clipboard");
                     verify.PerformClick();
                     await Wait(() => !input.ReadOnly && input.TextLength == 0 && fixture.Checks == 0 && status.Text.Contains("developer"),
                         "an administrator key is rejected locally and removed from the box");
@@ -129,9 +153,10 @@ internal static partial class Program
                     await Wait(() => !input.ReadOnly && input.TextLength == 0 && !input.CanUndo && status.Text.Contains("did not accept"),
                         "a rejected key cannot be recovered through Undo and raw server text stays out of the dialog");
                     Check(!tutor.HasClaudeKey && !tutor.Connected && fixture.Prompts.Count == 0, "a refused key was never saved or used for a question");
-                    input.Text = " " + ClaudeFixture.Key + " ";
+                    Check(Label(verify) == "Paste key and connect" && verify.Enabled && verify.Focused && console.Enabled, "after a refused key both steps are ready again");
+                    copied = " " + ClaudeFixture.Key + "\r\n";
                     verify.PerformClick();
-                    await Wait(() => tutor.Connected, "verification connects Claude using just its model list");
+                    await Wait(() => tutor.Connected, "one click pastes the copied key, verifies it with just the model list and connects Claude");
                 });
                 var model = Part<Button>(form, "aiModel");
                 Check(tutor.HasClaudeKey && tutor.ProviderName == "Claude" && tutor.ProviderId == "claude"

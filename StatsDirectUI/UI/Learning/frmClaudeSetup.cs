@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -8,10 +9,15 @@ using StatsDirect.UI.ToolWindows;
 
 namespace StatsDirect.UI.Learning;
 
-/// <summary>Collects a new key without displaying a previously saved one. Verification asks for the model list only.</summary>
+/// <summary>
+/// Two steps: create and copy a key in the browser, then one button that pastes, checks and saves it. A previously saved key is
+/// never displayed. The clipboard is read only when that button is chosen, and verification asks for the model list only.
+/// </summary>
 internal sealed class frmClaudeSetup : Form, IKeepsToolsInPlace
 {
     private const int TextWidth = 490;
+    private const string PasteAndConnect = "&Paste key and connect", Connect = "&Connect";
+    private const string NoKeyCopied = "No Claude API key has been copied. Create a key in Claude Console, copy it, then choose Paste key and connect.";
     private const string KeysPage = "https://platform.claude.com/keys/api-keys";
     private const string CreditsPage = "https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans";
     private readonly LearningService service;
@@ -20,7 +26,8 @@ internal sealed class frmClaudeSetup : Form, IKeepsToolsInPlace
         Name = "aiClaudeKey", AccessibleName = "Claude API key", UseSystemPasswordChar = true,
         Width = TextWidth, Margin = new Padding(0, 0, 0, 10)
     };
-    private readonly Button connect = Action("aiClaudeConnect", "&Verify and save");
+    private readonly Button console = Action("aiClaudeConsole", "&Open Claude Console");
+    private readonly Button connect = Action("aiClaudeConnect", PasteAndConnect);
     private readonly Button cancel = Action("aiClaudeCancel", "Cancel");
     private readonly Label status = Paragraph("");
     private readonly ProgressBar progress = new()
@@ -30,6 +37,7 @@ internal sealed class frmClaudeSetup : Form, IKeepsToolsInPlace
         Width = TextWidth, Height = 7, Margin = new Padding(0, 0, 0, 8)
     };
     private CancellationTokenSource verification;
+    internal Func<string> ReadClipboard = () => Clipboard.ContainsText() ? Clipboard.GetText() : "";
 
     internal frmClaudeSetup(LearningService service)
     {
@@ -48,17 +56,16 @@ internal sealed class frmClaudeSetup : Form, IKeepsToolsInPlace
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(18),
             FlowDirection = FlowDirection.TopDown, WrapContents = false
         };
-        layout.Controls.Add(Paragraph("Anthropic bills API usage separately from Claude chat. Check the balance and spending limits of the organisation you intend to use in Claude Console."));
-        layout.Controls.Add(Paragraph("If your plan includes monthly API credits, open Billing on claude.ai and link the Console organisation that should receive them. Usage beyond those credits may incur charges."));
-        layout.Controls.Add(Link("aiClaudeCredits", "How to link monthly API credits", CreditsPage));
-        layout.Controls.Add(Paragraph("In Claude Console, choose Keys → Create key. If asked where you’ll use it, choose Somewhere else or Continue with an API key. The local-machine option is for command-line sign-in."));
-        layout.Controls.Add(Link("aiClaudeConsole", "Open API keys in Claude Console", KeysPage));
-        layout.Controls.Add(Paragraph("Create a developer key for one approved workspace. Never use an admin key. Paste the key only in the box below."));
+        layout.Controls.Add(Paragraph("StatsDirect connects to Claude with a key from your Claude Console account. Anthropic charges for this use separately from a Claude subscription."));
+        layout.Controls.Add(Link("aiClaudeCredits", "Use the monthly API credits in your Claude plan", CreditsPage));
+        layout.Controls.Add(Paragraph("1. Choose Create key in Claude Console, then copy the key. If asked where you’ll use it, choose Somewhere else or Continue with an API key."));
+        layout.Controls.Add(console);
+        layout.Controls.Add(Paragraph("2. Come back here and choose Paste key and connect. You can also paste the key into the box yourself."));
         var caption = Paragraph("Claude API &key");
         caption.UseMnemonic = true;
         layout.Controls.Add(caption);
         layout.Controls.Add(key);
-        var explanation = Paragraph("StatsDirect checks the key by asking Anthropic for available models. It sends no question or document and saves the key for this Windows account only after verification.");
+        var explanation = Paragraph("StatsDirect checks the key with Anthropic, then saves it encrypted for your Windows account. This sends no question or document.");
         key.AccessibleDescription = explanation.Text;
         layout.Controls.Add(explanation);
         status.Name = "aiClaudeStatus";
@@ -69,11 +76,18 @@ internal sealed class frmClaudeSetup : Form, IKeepsToolsInPlace
         layout.Controls.AddRange([progress, status, buttons]);
         Controls.Add(layout);
 
-        connect.Enabled = false;
+        console.AccessibleDescription = "Opens in your browser.";
+        console.Margin = new Padding(0, 0, 0, 14);
+        console.Click += (_, _) =>
+        {
+            OpenPage(KeysPage);
+            // The next step on returning from the browser.
+            connect.Focus();
+        };
         key.TextChanged += (_, _) =>
         {
-            connect.Enabled = verification == null && key.TextLength > 0;
-            if (connect.Enabled) status.Visible = false;
+            connect.Text = key.TextLength == 0 ? PasteAndConnect : Connect;
+            if (verification == null && key.TextLength > 0) status.Visible = false;
         };
         connect.Click += async (_, _) => await VerifyAsync();
         cancel.DialogResult = DialogResult.Cancel;
@@ -84,7 +98,7 @@ internal sealed class frmClaudeSetup : Form, IKeepsToolsInPlace
             MaximumSize = Screen.FromControl(this).WorkingArea.Size;
             AutoScroll = true;
         };
-        Shown += (_, _) => key.Focus();
+        Shown += (_, _) => console.Focus();
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         ResumeLayout(true);
@@ -108,12 +122,14 @@ internal sealed class frmClaudeSetup : Form, IKeepsToolsInPlace
             Name = name, Text = text, AutoSize = true, AccessibleDescription = "Opens in your browser.",
             Margin = new Padding(0, 0, 0, 14)
         };
-        link.LinkClicked += (_, _) =>
-        {
-            try { service.OpenSignInPage(new Uri(url)); }
-            catch (Exception) { ShowStatus("The browser could not open this page. Check your default browser and try again."); }
-        };
+        link.LinkClicked += (_, _) => OpenPage(url);
         return link;
+    }
+
+    private void OpenPage(string url)
+    {
+        try { service.OpenSignInPage(new Uri(url)); }
+        catch (Exception) { ShowStatus("The browser could not open this page. Check your default browser and try again."); }
     }
 
     private void ShowStatus(string text)
@@ -154,12 +170,20 @@ internal sealed class frmClaudeSetup : Form, IKeepsToolsInPlace
 
     private async Task VerifyAsync()
     {
-        if (verification != null || key.TextLength == 0) return;
+        if (verification != null) return;
+        string entered = key.Text.Trim();
+        if (entered.Length == 0)
+        {
+            try { entered = ReadClipboard()?.Trim() ?? ""; }
+            catch (ExternalException) { ShowStatus("Windows could not read what you copied. Paste the key into the box."); key.Focus(); return; }
+            // Anything else on the clipboard is left alone and is never shown or sent.
+            if (!entered.Contains("sk-ant-", StringComparison.Ordinal)) { ShowStatus(NoKeyCopied); return; }
+        }
         using var pending = new CancellationTokenSource();
         verification = pending;
         key.ReadOnly = true;
         key.Focus();
-        connect.Enabled = false;
+        connect.Enabled = console.Enabled = false;
         progress.Visible = true;
         progress.MarqueeAnimationSpeed = 30;
         ShowStatus("Verifying Claude API key…");
@@ -167,11 +191,12 @@ internal sealed class frmClaudeSetup : Form, IKeepsToolsInPlace
         string failure = null;
         try
         {
-            var request = service.Tutor.ConnectClaudeAsync(key.Text.Trim(), pending.Token);
+            var request = service.Tutor.ConnectClaudeAsync(entered, pending.Token);
             ClearKey();
             await request;
         }
         catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+        catch (ClaudeAuthenticationException) { failure = "Claude did not accept this key. Create a new key in Claude Console, copy it, then try again."; }
         catch (OperationCanceledException) { failure = "Verification timed out. Check your connection and try again."; }
         catch (Exception ex) { failure = ex.Message; }
         // Cancellation can complete synchronously inside OnFormClosing. Let that close attempt return first.
@@ -185,9 +210,10 @@ internal sealed class frmClaudeSetup : Form, IKeepsToolsInPlace
         else if (failure == null) DialogResult = DialogResult.OK;
         else
         {
-            ShowStatus(failure + " Paste the key again to enable Verify and save.");
+            ShowStatus(failure);
             key.ReadOnly = false;
-            key.Focus();
+            connect.Enabled = console.Enabled = true;
+            connect.Focus();
         }
     }
 }
