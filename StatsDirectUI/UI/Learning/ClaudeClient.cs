@@ -200,7 +200,7 @@ internal sealed class ClaudeClient : IDisposable
         if (status == HttpStatusCode.PaymentRequired || error?.type == "billing_error"
             || error?.details?.error_code == "enforced_spend_limit_reached")
             return new InvalidOperationException(Balance);
-        return new InvalidOperationException((int)status switch
+        string message = (int)status switch
         {
             400 => "Claude could not accept the request. Check the model and size of the question. " + Balance,
             403 => "This API key does not have permission to use Claude or the selected model. Check workspace access in the Claude Console.",
@@ -210,6 +210,8 @@ internal sealed class ClaudeClient : IDisposable
             504 => "Claude took too long to respond. Try again later.",
             529 => "Claude is busy. Try again later.",
             _ => "Claude could not complete the request. Try again later."
-        });
+        };
+        // A busy or failing service says nothing about the key: a saved key is offered Retry, not a change of key.
+        return (int)status is 429 or >= 500 ? new ClaudeConnectionException(message) : new InvalidOperationException(message);
     }
 }

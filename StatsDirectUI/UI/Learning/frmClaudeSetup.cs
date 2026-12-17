@@ -97,8 +97,8 @@ internal sealed class frmClaudeSetup : Form, IKeepsToolsInPlace
         {
             MaximumSize = Screen.FromControl(this).WorkingArea.Size;
             AutoScroll = true;
+            ActiveControl = console;
         };
-        Shown += (_, _) => console.Focus();
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         ResumeLayout(true);
