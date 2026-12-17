@@ -477,6 +477,13 @@ internal static partial class Program
             Check(conversation.Count == 1 && conversation[0].S("role") == "user" && conversation[0].S("text") == afterSharing
                 && noSharing.A("ids").Count == 0 && !noSharing.B("read") && !HasWorksheetWriteTool(noSharing),
                 "turning off sharing sends only the new question and excludes earlier replies and worksheet tools");
+            const string stillOff = "WORKSHEET_AI_SECOND_AFTER_WITHDRAWAL";
+            await WorksheetReply(pane, stillOff);
+            var followUp = WorksheetAnalysisDataTraffic(trace).Select(line => JsonNode.Parse(line))
+                .Last(request => request.S("method") == "turn/start")["params"].A("input")[0].S("text");
+            var afterWithdrawal = JsonNode.Parse(followUp[(followUp.IndexOf('\n') + 1)..]).A("conversation");
+            Check(afterWithdrawal.Count == 1 && afterWithdrawal[0].S("text") == stillOff && !followUp.Contains(afterSharing),
+                "sharing stays off for the second ChatGPT question without replaying the first follow-up");
             CheckWorksheetSharing(pane, service, grid, trace, reuse: true);
 
             setSecurity(AISecurityLevel.DataSharingRestricted);

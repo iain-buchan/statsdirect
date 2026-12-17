@@ -171,13 +171,21 @@ internal sealed class frmClaudeSetup : Form, IKeepsToolsInPlace
     private async Task VerifyAsync()
     {
         if (verification != null) return;
-        string entered = key.Text.Trim();
+        // Match the button label. Only "Paste key and connect" may read the clipboard.
+        string entered = key.Text;
         if (entered.Length == 0)
         {
             try { entered = ReadClipboard()?.Trim() ?? ""; }
             catch (ExternalException) { ShowStatus("Windows could not read what you copied. Paste the key into the box."); key.Focus(); return; }
             // Anything else on the clipboard is left alone and is never shown or sent.
             if (!entered.Contains("sk-ant-", StringComparison.Ordinal)) { ShowStatus(NoKeyCopied); return; }
+        }
+        else if (string.IsNullOrWhiteSpace(entered))
+        {
+            ClearKey();
+            ShowStatus("The box contained only spaces. Paste your Claude API key or choose Paste key and connect.");
+            key.Focus();
+            return;
         }
         using var pending = new CancellationTokenSource();
         verification = pending;

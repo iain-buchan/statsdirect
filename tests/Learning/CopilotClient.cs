@@ -20,6 +20,8 @@ internal static partial class Program
         const string synthetic = "SYNTHETIC_TOKEN_MARKER", prompt = "Fictional question α?";
         int logins = 0, created = 0, chats = 0, checks = 0, sent = 0;
         bool forbid = false, echo = false;
+        Exception networkFailure = null;
+        string unauthorizedAt = null;
         Func<Task> afterCreate = null;
         var context = SynchronizationContext.Current;
         var calls = new List<string>();
@@ -28,6 +30,7 @@ internal static partial class Program
         {
             token.ThrowIfCancellationRequested();
             logins++;
+            if (networkFailure != null) throw networkFailure;
             string marker = synthetic + account;
             if (interactive ? cache != null : Encoding.UTF8.GetString(cache) != marker)
                 throw new Exception("Incorrect cache contents for the requested login.");
@@ -50,6 +53,7 @@ internal static partial class Program
                 created++;
                 if (body != "{}") throw new Exception("Conversation creation must not send the question.");
                 if (afterCreate != null) await afterCreate();
+                if (unauthorizedAt == "create") return new(HttpStatusCode.Unauthorized) { Content = new StringContent(synthetic) };
                 return new(created == 1 ? HttpStatusCode.Created : HttpStatusCode.OK)
                 {
                     Content = new StringContent(JsonSerializer.Serialize(new { id = $"test-{created}", turnCount = 0 }))
@@ -66,6 +70,7 @@ internal static partial class Program
                 data.GetProperty("contextualResources").GetProperty("webContext").GetProperty("isWebEnabled").GetBoolean())
                 throw new Exception("Incorrect Work IQ chat request.");
             if (forbid) return new(HttpStatusCode.Forbidden) { Content = new StringContent(synthetic + prompt) };
+            if (unauthorizedAt == "chat") return new(HttpStatusCode.Unauthorized) { Content = new StringContent(synthetic + prompt) };
             return new(HttpStatusCode.OK)
             {
                 Content = new StringContent(JsonSerializer.Serialize(new
@@ -140,7 +145,8 @@ internal static partial class Program
         try { await connection.AskAsync(prompt, none, Verify, Dispatched); throw new Exception("Expected denied access."); }
         catch (InvalidOperationException ex)
         {
-            Check(sent == 4 && !ex.ToString().Contains(synthetic) && !ex.ToString().Contains(prompt),
+            Check(sent == 4 && connection.AccountId == first && ex.Message.Contains("Work IQ access")
+                && !ex.ToString().Contains(synthetic) && !ex.ToString().Contains(prompt),
                 "Work IQ denial keeps the receipt without leaking server diagnostics");
         }
         forbid = false;
@@ -188,5 +194,91 @@ internal static partial class Program
         }
         Check(connection.AccountId == null && !await connection.SignInAsync(false, false, none),
             "signing out removes the saved Microsoft selection");
+
+        afterCreate = null;
+        Check(await connection.SignInAsync(true, false, none), "Copilot reconnects for the recovery checks");
+        string original = connection.AccountId;
+        foreach (var failure in new Exception[] { new HttpRequestException(synthetic), new TimeoutException(synthetic) })
+        {
+            networkFailure = failure;
+            try { await connection.SignInAsync(false, false, none); throw new Exception("Expected offline sign-in."); }
+            catch (IOException ex)
+            {
+                Check(!ex.ToString().Contains(synthetic) && connection.AccountId == original,
+                    "a temporary account-check failure is retryable and omits the identity service diagnostics");
+            }
+            networkFailure = null;
+            Check(await connection.SignInAsync(false, false, none) && connection.AccountId == original,
+                "Retry confirms the original Copilot account without a new sign-in");
+        }
+
+        foreach (var stage in new[] { "create", "chat" })
+        {
+            unauthorizedAt = stage;
+            int beforeCreate = created, beforeChat = chats, beforeSend = sent;
+            try { await connection.AskAsync(prompt, none, Verify, Dispatched); throw new Exception("Expected refused grant."); }
+            catch (InvalidOperationException ex)
+            {
+                Check(ex.Message.Contains("Sign in") && !ex.ToString().Contains(synthetic) && !ex.ToString().Contains(prompt)
+                    && connection.AccountId == null && connection.DisplayName == null,
+                    "Work IQ 401 at " + stage + " retires the refused sign-in without exposing the response");
+            }
+            int dispatched = stage == "chat" ? 1 : 0;
+            Check(created == beforeCreate + 1 && chats == beforeChat + dispatched && sent == beforeSend + dispatched,
+                "401 at " + stage + " has no automatic resend and records only a dispatched question");
+            using var reopened = NewClient(tenant, client);
+            int beforeRestore = logins;
+            Check(!await reopened.SignInAsync(false, false, none) && logins == beforeRestore,
+                "restart cannot silently restore the grant refused at " + stage);
+            Check(await connection.SignInAsync(true, false, none) && connection.AccountId == original,
+                "an explicit sign-in works after a 401 at " + stage);
+        }
+
+        // A different window has changed accounts while the original create request was in flight.
+        unauthorizedAt = "create";
+        afterCreate = async () =>
+        {
+            account = "synthetic-c";
+            await previous.SignInAsync(true, false, none);
+        };
+        await Reject(() => connection.AskAsync(prompt, none, Verify, Dispatched), "the late 401 ends the old request");
+        Check(connection.AccountId == null && await connection.SignInAsync(false, false, none)
+            && connection.AccountId == previous.AccountId && connection.AccountId != original,
+            "a 401 cannot delete the sign-in saved by a different window");
+
+        // The same window can have refreshed the grant for the same account since this request left.
+        using var renewed = new CopilotClient(tenant, client, Path.Combine(folder, "renewed"), new CopilotHttp(Respond), Refresh);
+        Check(await renewed.SignInAsync(true, false, none), "a renewable grant is connected");
+        afterCreate = async () => { await renewed.SignInAsync(false, false, none); };
+        await Reject(() => renewed.AskAsync(prompt, none, Verify, Dispatched), "a 401 still fails the turn after renewal");
+        Check(renewed.AccountId != null && await renewed.SignInAsync(false, false, none),
+            "a 401 cannot invalidate a newer grant for the same account");
+
+        // Exercise the account states that drive Send and AI Options, using the real client and only local fakes.
+        afterCreate = null;
+        using var tutor = new ChatGPTTutor("", Path.Combine(folder, "recovery"), Path.Combine(AppContext.BaseDirectory, "Tutor"))
+        {
+            ReadProviderPolicy = () => new("MicrosoftCopilot", tenant, client),
+            ReadSecurityLevel = () => AISecurityLevel.Unrestricted,
+            ReadWorkspaceId = () => null,
+            CopilotFactory = (organisation, app, _) => NewClient(organisation, app)
+        };
+        await tutor.RefreshAccountAsync();
+        string recipient = tutor.Account.Recipient;
+        networkFailure = new HttpRequestException(synthetic);
+        await Reject(tutor.RefreshAccountAsync, "a silent Microsoft network failure is reported");
+        Check(tutor.State == AIConnectionState.Offline && !tutor.Connected
+            && AIConnectionText.SendButton(tutor.State, tutor.Provider) == "Retry" && !tutor.Detail.Contains(synthetic),
+            "a temporary network failure offers Retry without displaying account diagnostics");
+        networkFailure = null;
+        await tutor.RefreshAccountAsync();
+        Check(tutor.Connected && tutor.Account.Recipient == recipient, "Retry reconnects the same Microsoft account");
+        int beforeReauth = chats;
+        await Reject(() => AskAs(tutor, recipient, prompt), "Work IQ refuses the sign-in at conversation creation");
+        Check(tutor.State == AIConnectionState.SignedOut && !tutor.Connected && tutor.Detail.Contains("Sign in"),
+            "AI Options can ask the user to sign in after a Work IQ 401");
+        await tutor.SignInAsync();
+        Check(tutor.Connected && tutor.Account.Recipient == recipient && chats == beforeReauth,
+            "signing back in does not resend the refused turn");
     }
 }

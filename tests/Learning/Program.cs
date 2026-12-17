@@ -46,7 +46,14 @@ internal static partial class Program
                     await TestFilteredReplay(main);
                     await TestSavedRunRereads(main);
                 }
-                else if (mode == "ai-connection") await RunAIConnectionFixture(main);
+                else if (mode == "ai-connection")
+                {
+                    await RunAIConnectionFixture(main);
+                    await TestLearningDisclosureBoundaries(main);
+                    await TestManagedProviders(main);
+                }
+                else if (mode == "learning-boundaries") await TestLearningDisclosureBoundaries(main);
+                else if (mode == "managed-providers") await TestManagedProviders(main);
                 else if (mode == "claude") { await TestClaudeTransport(); await TestClaude(main); }
                 else if (mode == "copilot") { await TestCopilotClient(); await TestCopilot(main); }
                 else if (mode == "copilot-live") await RunLiveAI(main, AIProvider.MicrosoftCopilot);

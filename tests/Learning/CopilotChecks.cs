@@ -401,6 +401,24 @@ internal static partial class Program
             WithWorksheet(view, sheet => { sheet.Cells["A3"].EntireRow.Hidden = false; return true; });
             Select("A2:A3");
 
+            string recovered = await Ask("COPILOT_ONLY What is a percentile?");
+            Check(!recovered.Contains("Stale range") && !recovered.Contains("Hide during dispatch")
+                && recovered.Contains("COPILOT_ONLY Describe the selected values."),
+                "Copilot keeps delivered turns but excludes both withheld questions on a later send");
+
+            pane.ShareWorkbook.Checked = false;
+            await Ask("COPILOT_ONLY First unshared follow-up");
+            string followUp = await Ask("COPILOT_ONLY Second unshared follow-up");
+            Check(Payload(followUp).A("conversation").Count == 1 && !followUp.Contains("First unshared")
+                && !followUp.Contains("TRE_PRIVATE_") && !followUp.Contains("271828"),
+                "the second Copilot follow-up after withdrawal still sends only the current question");
+            pane.ShareWorkbook.Checked = true;
+            pane.Acknowledge.Checked = true;
+            await Ask("COPILOT_ONLY Sharing restored");
+            var again = await Ask("COPILOT_ONLY Shared follow-up");
+            Check(again.Contains("Sharing restored") && !again.Contains("Describe the selected values."),
+                "reconfirming permits new history without reviving the previously shared conversation");
+
             // Keep a real approval and a turn for this very account in place when the policy changes.
             fixture.Level = AISecurityLevel.DataSharingRestricted;
             pane.UpdateConnection();
