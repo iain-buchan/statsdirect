@@ -2,7 +2,7 @@
 
 ## For staff
 
-Open **Help > AI Options**, choose **Microsoft Copilot (work or school)**, then **Sign in to Microsoft Copilot**. Choose your work or school account in the Microsoft sign-in window. Check the account in AI Options or focus **Send** to see who will receive the question. Your organisation may have fixed the choice of provider.
+StatsDirect offers Microsoft Copilot only where your organisation’s IT department has set it up (see below). Then open **Help > AI Options**, choose **Microsoft Copilot (work or school)**, then **Sign in to Microsoft Copilot**. Choose your work or school account in the Microsoft sign-in window. Check the account in AI Options or focus **Send** to see who will receive the question. Your organisation may have fixed the choice of provider.
 
 The same connection serves Worksheet AI Assist, Script AI, Report AI and the Learning tutor. Sign-in is separate from sharing. Switching provider keeps earlier messages local and clears sharing permissions. You can sign out of each provider in AI Options. Signing out of StatsDirect leaves your browser’s Microsoft session alone.
 
@@ -14,7 +14,7 @@ Copilot answers from the supplied context. The Windows client does not turn Copi
 
 ## For IT administrators
 
-Use a pilot group and synthetic data first. A Microsoft 365 sign-in alone does not establish Work IQ access or approval for clinical data. The unmanaged preview uses StatsDirect Ltd’s single-tenant development registration. An NHS organisation must provision its own application and deploy its own two public identifiers.
+Use a pilot group and synthetic data first. A Microsoft 365 sign-in alone does not establish Work IQ access or approval for clinical data. StatsDirect supplies no registration of its own. Each organisation provisions its own application and deploys its own two public identifiers. Until it does, **AI Options** does not list Microsoft Copilot.
 
 1. [Enable Work IQ](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/enable-work-iq) in your organisation. Configure billing and eligibility for your intended users. Review spending limits and alerts.
 2. Register a [desktop application](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-configuration) in your Microsoft Entra directory for accounts in this organisation only. Under **Mobile and desktop applications**, add `http://localhost` as a redirect URI for browser sign-in. Use the public client flow with PKCE. No client secret belongs in StatsDirect or in policy.
@@ -27,7 +27,7 @@ Use a pilot group and synthetic data first. A Microsoft 365 sign-in alone does n
 | `CopilotTenantId` | Your Entra Directory (tenant) ID in GUID form |
 | `CopilotClientId` | Your registered Application (client) ID in GUID form |
 
-Omit `AIProvider` to allow a choice with the organisation’s configured registration. Set it to `ChatGPT` to require ChatGPT. To remove the deployment, remove the three values together. The user’s previous choice may then apply. A locked Copilot provider needs both IDs. Invalid settings or a conflicting ChatGPT workspace requirement block online AI. There is no fallback to another provider after a connection failure.
+Omit `AIProvider` to allow a choice with the organisation’s configured registration. Set it to `ChatGPT` to require ChatGPT. To remove the deployment, remove the three values together. **AI Options** then no longer lists Microsoft Copilot, and anyone who had chosen it is asked to choose another provider. A locked Copilot provider needs both IDs. Invalid settings or a conflicting ChatGPT workspace requirement block online AI. There is no fallback to another provider after a connection failure.
 
 Keep [AI sharing restrictions](README.md#windows-administrator-ai-policy) independent. For a questions-only pilot set the **DWORD** `AISecurityLevel` to `2`. This keeps documents and earlier turns out of the request. Level `3` disables online AI. At level 2 a `ChatGPTWorkspaceId` requires ChatGPT, so resolve any conflicting workspace policy before deploying Copilot only. Microsoft 365 may still use workplace context available to the user. StatsDirect requests web search off for each Work IQ turn.
 

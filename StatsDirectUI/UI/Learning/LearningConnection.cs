@@ -101,6 +101,7 @@ internal sealed partial class LearningService
             ["provider"] = new JsonObject { ["id"] = Tutor.ProviderId, ["name"] = Tutor.ProviderName },
             ["account"] = account == null ? null : new JsonObject { ["display"] = account.Email, ["workspace"] = account.Workspace },
             ["recipient"] = account?.Recipient,
+            ["providerManaged"] = Tutor.ProviderLocked,
             ["label"] = state is AIConnectionState.SignedOut or AIConnectionState.Offline ? Tutor.Status : AIConnectionText.Label(state, Tutor.Provider)
         };
         if (state == AIConnectionState.Connected && Tutor.DataSharingDisabled)

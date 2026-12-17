@@ -142,8 +142,8 @@ B. OPEN SOURCE COMPONENTS
 
 
 5. The .NET Compiler Platform ("Roslyn": Microsoft.CodeAnalysis) and other .NET
-   libraries (Microsoft.Extensions.ObjectPool, System.Data.OleDb,
-   System.ServiceModel)
+   libraries (Microsoft.Bcl.Cryptography, Microsoft.Extensions.ObjectPool,
+   System.Data.OleDb, System.ServiceModel)
    https://github.com/dotnet
 
    The MIT License (MIT)

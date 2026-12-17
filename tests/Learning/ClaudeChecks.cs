@@ -22,6 +22,7 @@ internal static partial class Program
         internal string Workspace;
         internal int Checks;
         internal bool FailCheck, BlockCheck, BlockAnswer, RejectReply;
+        internal HttpStatusCode? CheckStatus;
         internal Action OnCheck;
         internal Action OnReply;
         internal string ReplyText { get; set; } = "Synthetic Claude reply.";
@@ -47,6 +48,7 @@ internal static partial class Program
                 OnCheck?.Invoke();
                 if (BlockCheck) await Task.Delay(TimeSpan.FromSeconds(20), token);
                 if (FailCheck) throw new HttpRequestException("PRIVATE_NETWORK_DIAGNOSTIC");
+                if (CheckStatus is { } refused) return Response("INVALID_SECRET_MESSAGE", refused);
                 if (key != Key && key != Second) return Response("INVALID_SECRET_MESSAGE", HttpStatusCode.Unauthorized);
                 return Response("""
                     {"data":[{"id":"claude-haiku-x","type":"model","display_name":"Claude Haiku X","line":"haiku"},
@@ -112,15 +114,40 @@ internal static partial class Program
                     var input = Part<TextBox>(dialog, "aiClaudeKey");
                     var verify = Part<Button>(dialog, "aiClaudeConnect");
                     var status = Part<Label>(dialog, "aiClaudeStatus");
-                    Check(input.UseSystemPasswordChar && input.TextLength == 0 && !verify.Enabled, "the API key field is empty and masked");
+                    var console = Part<Button>(dialog, "aiClaudeConsole");
+                    string copied = "";
+                    dialog.ReadClipboard = () => copied;
+                    Check(dialog.ActiveControl == console, "the guide opens with the keyboard on its first step");
+                    Check(input.UseSystemPasswordChar && input.TextLength == 0 && Label(verify) == "Paste key and connect" && verify.Enabled,
+                        "the API key field is empty and masked, and one button pastes and connects");
                     Check(dialog.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Label>().Any(label =>
                         label.Text.Contains("Somewhere else") && label.Text.Contains("Continue with an API key")
-                        && label.Text.Contains("command-line")), "the guide handles the local-machine option in Claude Console");
-                    foreach (string link in new[] { "aiClaudeCredits", "aiClaudeConsole" })
-                        ((IButtonControl)Part<LinkLabel>(dialog, link)).PerformClick();
+                        && label.Text.StartsWith("1. ")), "the first step says what to choose when Claude Console asks where the key is used");
+                    void Capture(string name)
+                    {
+                        if (Environment.GetEnvironmentVariable("STATSDIRECT_LEARNING_ARTIFACTS") is not { Length: > 0 } folder) return;
+                        Directory.CreateDirectory(folder);
+                        using var image = new Bitmap(dialog.Width, dialog.Height);
+                        dialog.DrawToBitmap(image, new Rectangle(Point.Empty, dialog.Size));
+                        image.Save(Path.Combine(folder, name + ".png"));
+                    }
+                    Capture("claude-setup");
+                    ((IButtonControl)Part<LinkLabel>(dialog, "aiClaudeCredits")).PerformClick();
+                    console.PerformClick();
+                    Check(verify.Focused, "after the browser opens, the next step has the keyboard");
                     Check(fixture.Pages.Count == 2 && fixture.Pages[0].Host == "support.claude.com"
                         && fixture.Pages[1].AbsoluteUri == "https://platform.claude.com/keys/api-keys", "the guide opens only the official credits and API key pages");
+                    foreach (string other in new[] { "", "Patient notes copied earlier" })
+                    {
+                        copied = other;
+                        verify.PerformClick();
+                        Check(status.Text.StartsWith("No Claude API key has been copied.") && input.TextLength == 0 && verify.Enabled && fixture.Checks == 0,
+                            "with no key copied, nothing is sent and the button stays ready");
+                    }
+                    Capture("claude-setup-no-key");
+                    Check(dialog.ClientRectangle.Contains(dialog.RectangleToClient(verify.RectangleToScreen(verify.ClientRectangle))), "the message leaves Paste key and connect in view");
                     input.Text = "sk-ant-admin01-" + new string('A', 48);
+                    Check(Label(verify) == "Connect" && !status.Visible, "a key in the box is connected without reading the clipboard");
                     verify.PerformClick();
                     await Wait(() => !input.ReadOnly && input.TextLength == 0 && fixture.Checks == 0 && status.Text.Contains("developer"),
                         "an administrator key is rejected locally and removed from the box");
@@ -129,9 +156,11 @@ internal static partial class Program
                     await Wait(() => !input.ReadOnly && input.TextLength == 0 && !input.CanUndo && status.Text.Contains("did not accept"),
                         "a rejected key cannot be recovered through Undo and raw server text stays out of the dialog");
                     Check(!tutor.HasClaudeKey && !tutor.Connected && fixture.Prompts.Count == 0, "a refused key was never saved or used for a question");
-                    input.Text = " " + ClaudeFixture.Key + " ";
+                    Check(Label(verify) == "Paste key and connect" && verify.Enabled && verify.Focused && console.Enabled, "after a refused key both steps are ready again"
+                        + $" ({Label(verify)}; enabled {verify.Enabled}, {console.Enabled}; keyboard in {dialog.ActiveControl?.Name}, focused {verify.Focused}, window active {Form.ActiveForm == dialog})");
+                    copied = " " + ClaudeFixture.Key + "\r\n";
                     verify.PerformClick();
-                    await Wait(() => tutor.Connected, "verification connects Claude using just its model list");
+                    await Wait(() => tutor.Connected, "one click pastes the copied key, verifies it with just the model list and connects Claude");
                 });
                 var model = Part<Button>(form, "aiModel");
                 Check(tutor.HasClaudeKey && tutor.ProviderName == "Claude" && tutor.ProviderId == "claude"
@@ -198,6 +227,27 @@ internal static partial class Program
             await service.CheckConnectionAsync();
             Check(service.Tutor.State == AIConnectionState.Offline && service.Tutor.HasClaudeKey, "temporary offline state keeps a saved key available to retry");
             fixture.FailCheck = false;
+            foreach (var (status, retry) in new[] { (HttpStatusCode.TooManyRequests, true), (HttpStatusCode.InternalServerError, true),
+                ((HttpStatusCode)529, true), (HttpStatusCode.Unauthorized, false), (HttpStatusCode.Forbidden, false) })
+            {
+                fixture.CheckStatus = status;
+                await service.CheckConnectionAsync();
+                string account = null, first = null, message = null;
+                var options = InAIOptions(form =>
+                {
+                    account = Part<Control>(form, "aiAccount").Text;
+                    first = Part<Button>(form, "aiPrimary").Text;
+                    message = service.Tutor.Detail;
+                    return Task.CompletedTask;
+                });
+                service.ShowAIOptions(main);
+                await options;
+                Check(service.Tutor.HasClaudeKey && !message.Contains("INVALID_SECRET_MESSAGE") && (retry
+                        ? service.Tutor.State == AIConnectionState.Offline && account == "Unable to connect" && first == "&Retry"
+                        : service.Tutor.State != AIConnectionState.Offline && account == "Key not verified" && first == "&Change API key…"),
+                    $"a saved key answered with HTTP {(int)status} offers {(retry ? "Retry" : "a change of key")} in AI Options ({account}; {first})");
+            }
+            fixture.CheckStatus = null;
             await service.CheckConnectionAsync();
             var dialog = InAIOptions(form =>
             {
@@ -239,6 +289,8 @@ internal static partial class Program
             fixture.OnCheck = null;
             fixture.Level = AISecurityLevel.Unrestricted;
             await tutor.ConnectClaudeAsync(ClaudeFixture.Key, CancellationToken.None);
+            Check(AIConnectionText.SendHelp(AIConnectionState.SignedOut, null, AIProvider.ChatGPT, managed: true) == "Sign in to use AI. Your draft is kept."
+                && AIConnectionText.SendHelp(AIConnectionState.SignedOut, null).StartsWith("Choose an AI provider"), "a fixed provider is not described as a choice");
             fixture.Policy = new("ChatGPT", null, null);
             await Reject(() => AskAs(tutor, tutor.Account.Recipient, "NEVER_DELIVER"), "a provider restriction changed after setup blocks Send");
         }
@@ -488,7 +540,7 @@ internal static partial class Program
             await CheckDocumentHistory("Report", "PRIVATE_ANALYSIS_1183", "private_r_value");
 
             pane = await OpenWorksheetAssistant(main, service, grid);
-            Check(pane.Send.AccessibleDescription == "Send to Claude. Account details unavailable." && pane.ShareWorkbook.Text.Contains("Claude"),
+            Check(pane.Send.AccessibleDescription == "Send to Claude using the saved API key." && pane.ShareWorkbook.Text.Contains("Claude"),
                 "the worksheet names Claude without inventing an account");
             pane.ShareWorkbook.Checked = false;
             await Ask("FIRST_KEY general question", "Worksheet");

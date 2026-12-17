@@ -75,7 +75,7 @@ internal static partial class Program
                 string body = await request.Content.ReadAsStringAsync(token);
                 var data = JsonNode.Parse(body);
                 var messages = data.A("messages");
-                if (body.Contains(expectedKey) || data.AsObject().Count != 4 || data.S("model") != model || data.S("system") != system || data.I("max_tokens") != 4096
+                if (body.Contains(expectedKey) || data.AsObject().Count != 4 || data.S("model") != model || data.S("system") != system || data.I("max_tokens") != ClaudeClient.MaxTokens || ClaudeClient.MaxTokens < 16_000
                     || data["tools"] != null || messages.Count != 1 || messages[0].S("role") != "user" || messages[0].S("content") != question)
                     throw new Exception("Claude Messages sent unexpected fields or content.");
             }
@@ -204,7 +204,7 @@ internal static partial class Program
         const string otherFormat = "sk-ant-example-0123456789._-+/~==";
         Check(ClaudeClient.ValidateKey(otherFormat) == otherFormat, "the models endpoint verifies other bearer-safe Claude key formats");
         foreach (string invalid in new[] { null, "", "wrong-prefix-" + key, "sk-ant-api", key + " extra", key + "\r\nHeader", key + "α", key + new string('X', 512),
-            "sk-ant-admin01-" + key, "sk-ant-oat01-" + key, key + "...", key + "…", key + "•", key + "*", key + "=more" })
+            "sk-ant-admin01-" + key, "sk-ant-oat01-" + key, "sk-ant-api01-" + key, key + "...", key + "…", key + "•", key + "*", key + "=more" })
         {
             try { ClaudeClient.ValidateKey(invalid); throw new Exception("Expected invalid Claude key rejection."); }
             catch (InvalidOperationException error)

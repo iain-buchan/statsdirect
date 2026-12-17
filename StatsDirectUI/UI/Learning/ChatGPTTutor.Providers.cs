@@ -13,7 +13,7 @@ internal sealed partial class ChatGPTTutor
     private readonly string recordFolder;
     private string ProviderPath => Path.Combine(recordFolder, "ai-provider.json");
     private AIProvider? selectedProvider;
-    private bool unreadableChoice;
+    private bool unreadableChoice, withdrawnChoice;
     private ICopilotClient copilot;
     private CancellationTokenSource copilotLogin, snapshotReply;
     private (string Tenant, string Client)? registration;
@@ -29,11 +29,15 @@ internal sealed partial class ChatGPTTutor
         try
         {
             string saved = LearningJson.Read(ProviderPath, 1024).S("provider");
-            if (AIProviderPolicy.Parse(saved) is { } provider) return provider;
+            if (AIProviderPolicy.Parse(saved) is { } provider)
+            {
+                withdrawnChoice = provider == AIProvider.MicrosoftCopilot && Policy is { Error: null, CopilotSetUp: false };
+                if (!withdrawnChoice) return provider;
+            }
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return AIProvider.ChatGPT; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
-        // Never start a saved ChatGPT session as a fallback for a damaged preference.
+        // Never start a saved ChatGPT session as a fallback for a damaged preference, or for a Copilot no longer set up here.
         unreadableChoice = true;
         return AIProvider.ChatGPT;
     }
@@ -44,7 +48,9 @@ internal sealed partial class ChatGPTTutor
     internal bool IsChatGPT => Provider == AIProvider.ChatGPT;
     internal bool UsesSnapshots => IsCopilot || IsClaude;
     internal bool NeedsProviderChoice { get { _ = Provider; return unreadableChoice; } }
-    internal bool IsCopilotPreview => IsCopilot && Policy.IsPreview;
+    internal string ProviderChoiceReason => !NeedsProviderChoice ? null : withdrawnChoice ? AIProviderPolicy.CopilotNotSetUp : "The saved provider could not be read.";
+    /// <summary>Copilot is listed only where an organisation has set it up, or where it is the provider in use.</summary>
+    internal bool OffersCopilot => IsCopilot || Policy.CopilotSetUp;
     internal string ProviderName => AIConnectionText.ProviderName(Provider);
     internal string ProviderId => Provider.ToString().ToLowerInvariant();
     internal string PromptVersion => IsChatGPT ? "statsdirect-chatgpt-tutor-v4" : IsClaude ? "statsdirect-claude-v1" : "statsdirect-copilot-v1";
@@ -75,6 +81,7 @@ internal sealed partial class ChatGPTTutor
         if (!Enum.IsDefined(provider)) throw new ArgumentOutOfRangeException(nameof(provider));
         if (provider == Provider && !NeedsProviderChoice) return;
         if (ProviderLocked) throw new InvalidOperationException(ProviderRestriction ?? PolicyMessage);
+        if (provider == AIProvider.MicrosoftCopilot && !Policy.CopilotSetUp) throw new InvalidOperationException(Policy.Error ?? AIProviderPolicy.CopilotNotSetUp);
         if (checking != null || signingOut || copilotLogin != null || claudeVerification != null || loginId != null || startup is { IsCompleted: false })
             throw new InvalidOperationException("Wait for the connection check or cancel sign-in first.");
         LearningJson.Save(ProviderPath, new JsonObject { ["provider"] = provider.ToString() }, 1024);
@@ -92,7 +99,7 @@ internal sealed partial class ChatGPTTutor
         signInRefused = offline = Checked = false;
         componentMissing = null;
         Account = null;
-        unreadableChoice = false;
+        unreadableChoice = withdrawnChoice = false;
         selectedProvider = provider;
         Choice = IsChatGPT ? store.ReadModel(AIConnectionText.ProviderId) : null;
         withdraw();
@@ -109,6 +116,7 @@ internal sealed partial class ChatGPTTutor
             var policy = Policy;
             if (policy.Error != null || policy.RequiredProvider is not (null or AIProvider.MicrosoftCopilot))
                 throw new InvalidOperationException(policy.Error ?? AIProviderPolicy.Changed);
+            if (!policy.CopilotSetUp) throw new InvalidOperationException(AIProviderPolicy.CopilotNotSetUp);
             registration = (policy.TenantId, policy.ClientId);
             copilot = CopilotFactory(policy.TenantId, policy.ClientId, Path.Combine(recordFolder, "Microsoft Copilot"));
         }
