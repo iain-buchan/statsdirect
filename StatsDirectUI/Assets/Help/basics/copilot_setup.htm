@@ -14,9 +14,9 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
 <main><aside id="help-navigation"><nav class="tabs" aria-label="Help navigation"><button id="contents-tab" class="active" aria-pressed="true">Contents</button><button id="index-tab" aria-pressed="false">Index</button></nav><nav id="contents" aria-label="Contents"></nav><section id="keyword-index" aria-label="Keyword index" hidden><label for="index-filter">Type a keyword</label><input id="index-filter" aria-controls="index-entries" type="search" placeholder="Keyword or topic title" autocomplete="off"><p id="index-status" role="status" aria-live="polite"></p><ul id="index-entries" aria-label="Index entries"></ul></section></aside><section id="results" aria-live="polite" hidden><p>Enter words to search all help pages.</p></section><article id="topic" class="help-article" aria-label="Help topic"><div id="help-topic-body" class="help-math-ignore">
         <h1>
             Set up Microsoft Copilot for your organisation</h1>
-        <p>StatsDirect can use Microsoft Copilot with your work or school account once your organisation has set it up. Signing in to Microsoft 365 does not set it up.</p>
+        <p>StatsDirect can use Microsoft Copilot with your work or school account once your organisation has set it up. Signing in to Microsoft 365 does not set it up. On Mac, this needs a version of StatsDirect later than 1.1.31.</p>
         <h2>For staff</h2>
-        <p>Where Microsoft Copilot has not been set up, <b>Help</b> &gt; <b>AI Options…</b> shows <b>Email IT…</b>, <b>Copy request</b> and <b>IT setup guide</b> below the AI provider. <b>Email IT…</b> opens a draft in your own email app for you to address, check and send. <b>Copy request</b> copies the same words for a support ticket. StatsDirect sends nothing itself, and the request holds nothing about you or your work.</p>
+        <p>Where Microsoft Copilot has not been set up and your organisation leaves the choice of AI provider to you, <b>Help</b> &gt; <b>AI Options…</b> shows <b>Email IT…</b>, <b>Copy request</b> and <b>IT setup guide</b> below the AI provider. <b>Email IT…</b> opens a draft in your own email app for you to address, check and send. <b>Copy request</b> copies the same words for a support ticket. StatsDirect sends nothing itself, and the request holds nothing about you or your work.</p>
         <p>Never send keys, passwords, patient information or workbook data with the request. In an NHS trust, follow the trust’s usual approval and information governance process.</p>
         <p>You can go on using the other AI providers your organisation allows. See <a href="script_ai.htm">Script AI</a>.</p>
         <h2>For IT administrators</h2>
@@ -49,21 +49,22 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         </table>
         <p> </p>
         <p><b>Windows.</b> Deploy the settings for the whole computer as string values (REG_SZ) under the 64-bit key HKEY_LOCAL_MACHINE\SOFTWARE\Policies\StatsDirect. Keep any restrictions already there. AISecurityLevel is a separate DWORD: level 2 keeps documents and earlier messages out of every request, and level 3 turns online AI off. At level 2, ChatGPTWorkspaceId requires ChatGPT, so remove that conflict before deploying Copilot. <a href="script_ai.htm">Script AI</a> describes the levels.</p>
-        <p><b>Mac.</b> Deploy the settings as forced string preferences for com.statsdirect.viewer.prototype. A value set with the defaults command is an ordinary preference and is not enforced. The forced Boolean DisableOnlineTutor turns online AI off and takes precedence. AISecurityLevel and ChatGPTWorkspaceId apply to Windows only.</p>
+        <p><b>Mac.</b> Deploy the settings as forced string preferences for com.statsdirect.viewer.prototype. StatsDirect ignores these three settings if they are set with the defaults command, because that makes an ordinary preference. The forced Boolean DisableOnlineTutor turns online AI off and takes precedence. AISecurityLevel and ChatGPTWorkspaceId apply to Windows only.</p>
         <h2>What Copilot receives</h2>
         <p>Every question goes to Microsoft under the signed-in account, usually with recent messages from the same conversation. Where sharing is allowed and the user has confirmed it, a question about a workbook also carries:</p>
         <ul>
             <li>the values of the selected cells, from 2 to 4,000 cells in up to 32 columns</li>
-            <li>the column headings from row 1, or on Mac the column letters if the first row is not set to hold names</li>
+            <li>the column headings from row 1. On Mac, if <b>First row has column names</b> is not ticked, names such as Column A are sent instead</li>
             <li>the names of the workbook and the worksheet, and the range</li>
         </ul>
-        <p>No other cells are sent. A script or a report goes only with its own permission. Copilot cannot open files, run R or change a document in StatsDirect.</p>
+        <p>No other cells are sent. On Mac, if <b>First row has column names</b> is ticked, StatsDirect also refuses to send a column whose heading looks like an identifier, such as a name, date of birth or NHS number. It does not check the values, so remove identifying information first.</p>
+        <p>StatsDirect’s own instructions and relevant Help text go with every question. A script or a report goes only with its own permission. Copilot cannot open files, run R or change a document in StatsDirect.</p>
         <p>StatsDirect asks for web search to be off. <a href="https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/rest/copilotconversation-chat" target="_blank" rel="noopener noreferrer">Microsoft 365 workplace context</a> available to the user can still inform an answer.</p>
         <h2>Check the pilot</h2>
         <ol>
             <li>Open <b>Help</b> &gt; <b>AI Options…</b>, choose <b>Microsoft Copilot (work or school)</b> and sign in. Hover over <b>Send</b> to check the account. Restart StatsDirect and check that the sign-in is restored.</li>
             <li>If Copilot is the only provider allowed, check that a sign-in saved for another provider does not start.</li>
-            <li>Where sharing is allowed, enter 26, 53 and 68 in a column, select the three cells, confirm sharing and ask for their mean. The answer should be 49, and <b>Data used</b> should match the range. Check that a report needs its own permission.</li>
+            <li>Where sharing is allowed, open a new workbook, enter 26, 53 and 68 in a column, select the three cells, confirm sharing and ask for their mean. The answer should be 49, and <b>Data used</b> should match the range. Check that a report needs its own permission.</li>
             <li>With sharing off, check that no document data goes with a question.</li>
         </ol>
         <p>A successful pilot does not approve StatsDirect or Copilot for identifiable clinical data.</p>
@@ -77,7 +78,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
             </tr>
             <tr>
                 <td>AI Options still offers <b>Email IT…</b></td>
-                <td>Neither identifier has reached this computer.</td>
+                <td>Neither identifier has reached this computer or, on Mac, they were not deployed as forced preferences.</td>
             </tr>
             <tr>
                 <td>AI settings are incomplete or invalid</td>

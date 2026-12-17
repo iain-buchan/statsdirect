@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-12-17T19:42:42.9945496+00:00",
-  "sourceSha256": "ce7033100c1b60f7de9eda198454ad4318e0827903bd47bb3c894b8f3242be75",
+  "publishedAtUtc": "2026-12-17T19:57:16.7550937+00:00",
+  "sourceSha256": "c701ef2b7bebe2f3ab909804b878e8f635ed64d4409e096c85bda204e6d8f41a",
   "entryPage": "index.html",
   "topicCount": 406,
   "searchDocumentCount": 405,
@@ -2216,8 +2216,8 @@
     },
     {
       "path": "basics/copilot_setup.htm",
-      "bytes": 15790,
-      "sha256": "96b6991ab95dffcdd0f611ef23509844a04568abbb239df02bf557f58112c2b1"
+      "bytes": 16413,
+      "sha256": "30b4f32942d10ec1e2b9515c8c14ff45d258a8d149278402c8d57ae45a0b432c"
     },
     {
       "path": "basics/degrees_freedom.htm",
@@ -2241,8 +2241,8 @@
     },
     {
       "path": "basics/learning.htm",
-      "bytes": 14670,
-      "sha256": "eeba582e2464f283d0a7c8ba837c84af931da66bf89412d7ba30ee12cc931dcb"
+      "bytes": 14658,
+      "sha256": "284ed99da4cf39f5cd5a443d62c504a6abe366650edd3ef42a79cb5891e7ce10"
     },
     {
       "path": "basics/licence.htm",
@@ -2291,8 +2291,8 @@
     },
     {
       "path": "basics/script_ai.htm",
-      "bytes": 20094,
-      "sha256": "03e8f3c06690720c4b86386f12e73a4aa50c804a18efbdc4c30b2391b804cd67"
+      "bytes": 20276,
+      "sha256": "7298a752b5064024e2c3057c6aa43210e6026d955be32a4aef059b3f9c5a7856"
     },
     {
       "path": "basics/statistics.htm",
@@ -2316,13 +2316,13 @@
     },
     {
       "path": "basics/worksheet_ai.htm",
-      "bytes": 21733,
-      "sha256": "d1c0819f18feed1fc4e94302f235dd05424c63bb50089700e9ee1023097dae1a"
+      "bytes": 21722,
+      "sha256": "70215ebbeb2bead715d21a4deae65e75173b90a2f5e539c89a7508f524a989de"
     },
     {
       "path": "build-info.json",
       "bytes": 220,
-      "sha256": "65173e6024d2d62c310d8fd950a8f97511bc2f04261b17a6c00f0cc89c2e204f"
+      "sha256": "1c342d348341ba51972024eb1818ffd25a3391f66bc2f5bc2cd47c9afb413c9d"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -5517,7 +5517,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "be4e1a2fb1db479c3e828a49edc870224f4334d711a74b46cfac70b02a782edf"
+      "sha256": "b124858643a9f812c529a4677b6c0ee9f4e02c9019407338ce9b4e8499b4f086"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6096,8 +6096,8 @@
     },
     {
       "path": "search-index.js",
-      "bytes": 892656,
-      "sha256": "74c42250df650c63e6016106906f6dbf6be300329be2c9666134ab6e8b04152b"
+      "bytes": 892861,
+      "sha256": "4ad48277fa7d316570bf0efc4a73c3496bcc388f8ae99ffc10d3062add9af2ab"
     },
     {
       "path": "survival_analysis/abridged_life_table.htm",
@@ -6435,5 +6435,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "aa4bead00e9cb6ee357dc8e07c8e72eb11ec8a67adfb974fb19414b31841c60e"
+  "publicationSnapshotSha256": "d1e0cbdbb181d79d87ba33007e16ee0b013a2df465576a7ad5972eac94bdb3c3"
 }
