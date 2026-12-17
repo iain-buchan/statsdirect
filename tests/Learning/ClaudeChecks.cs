@@ -264,6 +264,8 @@ internal static partial class Program
             fixture.OnCheck = null;
             fixture.Level = AISecurityLevel.Unrestricted;
             await tutor.ConnectClaudeAsync(ClaudeFixture.Key, CancellationToken.None);
+            Check(AIConnectionText.SendHelp(AIConnectionState.SignedOut, null, AIProvider.ChatGPT, managed: true) == "Sign in to use AI. Your draft is kept."
+                && AIConnectionText.SendHelp(AIConnectionState.SignedOut, null).StartsWith("Choose an AI provider"), "a fixed provider is not described as a choice");
             fixture.Policy = new("ChatGPT", null, null);
             await Reject(() => AskAs(tutor, tutor.Account.Recipient, "NEVER_DELIVER"), "a provider restriction changed after setup blocks Send");
         }
@@ -513,7 +515,7 @@ internal static partial class Program
             await CheckDocumentHistory("Report", "PRIVATE_ANALYSIS_1183", "private_r_value");
 
             pane = await OpenWorksheetAssistant(main, service, grid);
-            Check(pane.Send.AccessibleDescription == "Send to Claude. Account details unavailable." && pane.ShareWorkbook.Text.Contains("Claude"),
+            Check(pane.Send.AccessibleDescription == "Send to Claude using the saved API key." && pane.ShareWorkbook.Text.Contains("Claude"),
                 "the worksheet names Claude without inventing an account");
             pane.ShareWorkbook.Checked = false;
             await Ask("FIRST_KEY general question", "Worksheet");

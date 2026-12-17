@@ -624,12 +624,12 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (!sendEnabled && Send.Focused) Composer.Focus();
         Send.Enabled = sendEnabled;
         Send.Text = AIConnectionText.SendButton(state, tutor.Provider);
-        string sendHelp = restriction ?? AIConnectionText.SendHelp(state, tutor.Account, tutor.Provider);
+        string sendHelp = restriction ?? AIConnectionText.SendHelp(state, tutor.Account, tutor.Provider, tutor.ProviderLocked);
         if (Send.AccessibleDescription != sendHelp) { Send.AccessibleDescription = sendHelp; detail.SetToolTip(Send, sendHelp); }
         Send.Visible = !busy;
         stop.Enabled = busy;
         stop.Visible = replyActivity.Visible = busy;
-        connection.ToolTipText = connection.AccessibleDescription = restriction ?? AIConnectionText.ConnectionHelp(state, tutor.Account, tutor.Provider);
+        connection.ToolTipText = connection.AccessibleDescription = restriction ?? AIConnectionText.ConnectionHelp(state, tutor.Account, tutor.Provider, tutor.ProviderLocked);
         browseMethods.Enabled = !busy && !disabled;
         ShareWorkbook.Enabled = !busy && !sharingRestricted;
         Acknowledge.Enabled = !busy && share;

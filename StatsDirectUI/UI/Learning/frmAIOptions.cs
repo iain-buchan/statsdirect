@@ -233,7 +233,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         }
         ShowDetails();
         // A restriction is already in its own row.
-        Say(connection, disabled ? "" : AIConnectionText.ConnectionHelp(state, current, tutor.Provider)
+        Say(connection, disabled ? "" : AIConnectionText.ConnectionHelp(state, current, tutor.Provider, tutor.ProviderLocked)
             + (connected && signingIn ? " Finish signing in to the other account in your browser. Until then this account stays connected." : ""));
         if (!busy || tutor.Detail != null)
             Say(message, connected || state is AIConnectionState.Restoring or AIConnectionState.Disabled || tutor.Detail == connection.Text || tutor.Detail == policy

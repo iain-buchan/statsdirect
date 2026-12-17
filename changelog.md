@@ -9,7 +9,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - With Microsoft Copilot, share one visible selection and its column headings. Open Data used in the worksheet chat to check which cells went with a reply.
 
 ### Changed
-- StatsDirect is built with the newest releases of the WebView2 SDK (1.0.4402.50), Microsoft's .NET compilers (5.13.0), marked (18.4.2) and emf-converter (5.0.17).
+- StatsDirect is built with the newest releases of the WebView2 SDK (1.0.4402.50), Microsoft's .NET compilers (5.13.0) and emf-converter (5.0.17).
 
 ##[v5.3.50] 2026-12-14
 

@@ -211,15 +211,15 @@ internal static class AIConnectionText
         _ => "Use my AI…"
     };
 
-    internal static string SendHelp(AIConnectionState state, AIAccount account, AIProvider provider = AIProvider.ChatGPT) => state == AIConnectionState.Connected
-        ? "Send to " + ProviderName(provider) + AsAccount(account) : Help(state, provider);
+    internal static string SendHelp(AIConnectionState state, AIAccount account, AIProvider provider = AIProvider.ChatGPT, bool managed = false) => state == AIConnectionState.Connected
+        ? "Send to " + ProviderName(provider) + AsAccount(account, provider) : Help(state, provider, managed);
 
-    internal static string ConnectionHelp(AIConnectionState state, AIAccount account, AIProvider provider = AIProvider.ChatGPT) => state == AIConnectionState.Connected
-        ? Label(state, provider) + AsAccount(account) : Help(state, provider);
+    internal static string ConnectionHelp(AIConnectionState state, AIAccount account, AIProvider provider = AIProvider.ChatGPT, bool managed = false) => state == AIConnectionState.Connected
+        ? Label(state, provider) + AsAccount(account, provider) : Help(state, provider, managed);
 
-    private static string AsAccount(AIAccount account) => account?.Name is { } name ? " as " + name + "." : ". " + NoDetails;
+    private static string AsAccount(AIAccount account, AIProvider provider) => provider == AIProvider.Claude ? " using the saved API key." : account?.Name is { } name ? " as " + name + "." : ". " + NoDetails;
 
-    private static string Help(AIConnectionState state, AIProvider provider) => state switch
+    private static string Help(AIConnectionState state, AIProvider provider, bool managed) => state switch
     {
         AIConnectionState.Restoring when provider == AIProvider.Claude => "Checking your saved Claude API key. Your draft is kept.",
         AIConnectionState.Restoring => "Checking your saved " + ProviderName(provider) + " sign-in. Your draft is kept.",
@@ -230,7 +230,7 @@ internal static class AIConnectionText
         AIConnectionState.Disabled => ChatGPTTutor.PolicyMessage,
         _ when provider == AIProvider.Claude => "Set up your Claude API key in AI Options. Your draft is kept.",
         _ => provider == AIProvider.MicrosoftCopilot ? "Sign in with your Microsoft 365 work or school account. Your draft is kept."
-            : "Choose an AI provider and sign in. Your draft is kept."
+            : managed ? "Sign in to use AI. Your draft is kept." : "Choose an AI provider and sign in. Your draft is kept."
     };
 
     internal const string QuestionBack = "Your question is back in the question box.";
