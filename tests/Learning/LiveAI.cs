@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -28,26 +29,43 @@ internal static partial class Program
         public void Dispose() => client.Dispose();
     }
 
+    /// <summary>Keeps the text of each answer as Claude wrote it. Requests, and so the key, are never kept.</summary>
+    private sealed class RecordedClaude(List<string> replies) : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var response = await base.SendAsync(request, token);
+            if (request.Method != HttpMethod.Post || !response.IsSuccessStatusCode) return response;
+            await response.Content.LoadIntoBufferAsync(token);
+            if (JsonNode.Parse(await response.Content.ReadAsStringAsync(token))?["content"] is JsonArray parts)
+                replies.Add(string.Concat(parts.Where(part => part.S("type") == "text").Select(part => part.S("text"))));
+            return response;
+        }
+    }
+
     /// <summary>
-    /// Asks the real Microsoft Copilot for R about made-up figures, through the worksheet pane, and runs what Open in R would hold.
-    /// It needs the Copilot policy of this computer and one Microsoft sign-in, kept in STATSDIRECT_LIVE_STORAGE for the next run.
+    /// Asks the real Microsoft Copilot, or Claude, for R about made-up figures, through the worksheet pane, and runs what Open in R would hold.
+    /// Copilot needs the policy of this computer and one Microsoft sign-in; Claude needs the key that StatsDirect saved.
+    /// Either is kept in STATSDIRECT_LIVE_STORAGE for the next run.
     /// STATSDIRECT_LIVE_SIGNIN=1 opens the sign-in page when there is none. The account is never written out.
     /// </summary>
-    private static async Task RunCopilotLive(frmMain main)
+    private static async Task RunLiveAI(frmMain main, AIProvider provider)
     {
         string storage = Environment.GetEnvironmentVariable("STATSDIRECT_LIVE_STORAGE")
             ?? throw new Exception("STATSDIRECT_LIVE_STORAGE must name the folder that keeps the test sign-in.");
         Directory.CreateDirectory(storage);
         var replies = new List<string>();
-        var mock = new MockProvider("copilot-live");
-        using var tutor = new ChatGPTTutor(Environment.GetEnvironmentVariable("STATSDIRECT_TEST_NODE"), mock.Storage,
+        string live = provider == AIProvider.Claude ? "claude-live" : "copilot-live";
+        var mock = new MockProvider(live);
+        using var tutor = new ChatGPTTutor(Environment.GetEnvironmentVariable("STATSDIRECT_TEST_NODE"), provider == AIProvider.Claude ? storage : mock.Storage,
             Path.Combine(AppContext.BaseDirectory, "Tutor"), Path.Combine(AppContext.BaseDirectory, "mock-server.mjs"), "--accounts", Path.GetDirectoryName(mock.Trace))
         {
             ReadSecurityLevel = () => AISecurityLevel.Unrestricted,
             ReadWorkspaceId = () => null,
+            ClaudeFactory = () => new ClaudeClient(new RecordedClaude(replies)),
             CopilotFactory = (tenant, client, _) => new RecordedCopilot(new CopilotClient(tenant, client, storage), replies)
         };
-        using var service = UseService(main, "Copilot live Learning", tutor, []);
+        using var service = UseService(main, live + " Learning", tutor, []);
         var grid = (frmSpreadsheetGear)main.CreateGrid("Made-up peak flow");
         try
         {
@@ -56,10 +74,10 @@ internal static partial class Program
                 new JsonObject { ["title"] = "Before", ["values"] = new JsonArray([.. before.Select(v => (JsonNode)v)]) },
                 new JsonObject { ["title"] = "After", ["values"] = new JsonArray([.. after.Select(v => (JsonNode)v)]) }));
             var view = (WorkbookView)Field(grid, "workbookView");
-            await service.ChangeProviderAsync(AIProvider.MicrosoftCopilot);
+            await service.ChangeProviderAsync(provider);
             await service.CheckConnectionAsync();
-            if (!tutor.Connected && Environment.GetEnvironmentVariable("STATSDIRECT_LIVE_SIGNIN") == "1") await service.SignInAsync(main);
-            Check(tutor.IsCopilot && tutor.Connected, "the real Microsoft Copilot is connected");
+            if (!tutor.Connected && provider == AIProvider.MicrosoftCopilot && Environment.GetEnvironmentVariable("STATSDIRECT_LIVE_SIGNIN") == "1") await service.SignInAsync(main);
+            Check(tutor.Provider == provider && tutor.Connected, "the real " + tutor.ProviderName + " is connected");
             var pane = await OpenWorksheetAssistant(main, service, grid);
             WithWorksheet(view, sheet => { view.RangeSelection = sheet.Cells["A2:B10"]; return true; });
             pane.ShareWorkbook.Checked = true;
@@ -77,7 +95,7 @@ internal static partial class Program
             int failed = 0, joined = 0;
             for (int i = 0; i < questions.Length; i++)
             {
-                string name = "copilot-live-" + (i + 1);
+                string name = live + "-" + (i + 1);
                 try
                 {
                     int had = messages.Count, asked = replies.Count;
@@ -96,7 +114,7 @@ internal static partial class Program
                 catch (Exception ex) { failed++; Console.WriteLine($"LIVE FAULT {name}: {ex.Message}"); }
             }
             Console.WriteLine($"LIVE {questions.Length} questions, {failed} failed, {joined} replies with brackets joined");
-            Check(failed == 0, "every script that the real Copilot wrote runs in R");
+            Check(failed == 0, "every script that the real " + tutor.ProviderName + " wrote runs in R");
         }
         finally
         {
