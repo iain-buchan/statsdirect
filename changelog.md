@@ -2,7 +2,13 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.4.0]
+##[v5.4.1]
+
+### Fixed
+- R code from Microsoft Copilot no longer stops with “unexpected '['” when Copilot splits the brackets of a worksheet data lookup over two lines.
+- Microsoft Copilot no longer asks you to sign in again when two checks of the account happen at once.
+
+##[v5.4.0] 2026-12-17
 
 ### Added
 - Choose ChatGPT or Claude (API key) in Help > AI Options. Microsoft Copilot (work or school) is offered too where your organisation has set it up. To connect Claude, create and copy a key in Claude Console, then choose Paste key and connect. Organisations can require a provider and control document sharing separately.

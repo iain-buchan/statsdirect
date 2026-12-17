@@ -148,6 +148,24 @@ internal static partial class Program
         try { await connection.AskAsync(prompt, none, Verify, Dispatched); throw new Exception("Expected missing answer."); }
         catch (InvalidOperationException) { Check(sent == 5, "an echoed prompt is never shown as the Copilot answer"); }
 
+        // Every refresh may replace the saved sign-in, as Microsoft's does.
+        int saved = 0;
+        async Task<CopilotClient.Grant> Refresh(byte[] cache, bool interactive, CancellationToken token)
+        {
+            if (!interactive && Encoding.UTF8.GetString(cache) != "saved " + saved) throw new Exception("An old sign-in was refreshed.");
+            await Task.Delay(40, token);
+            return new(tenant, "synthetic-a", "worker@example.org", [CopilotClient.Scope], synthetic, Encoding.UTF8.GetBytes("saved " + ++saved));
+        }
+        echo = false;
+        using (var refreshing = new CopilotClient(tenant, client, Path.Combine(folder, "refreshing"), new CopilotHttp(Respond), Refresh))
+        {
+            Check(await refreshing.SignInAsync(true, false, none), "the account whose sign-in is refreshed is connected");
+            var question = refreshing.AskAsync(prompt, none, Verify, () => { });
+            var together = await Task.WhenAll(refreshing.SignInAsync(false, false, none), refreshing.SignInAsync(false, false, none));
+            Check(together.All(connected => connected) && await question == "Mock answer" && refreshing.AccountId != null && saved == 4,
+                "a question and two account checks at the same moment all keep the Microsoft sign-in");
+        }
+
         using var previous = NewClient(tenant, client);
         Check(await previous.SignInAsync(false, false, none), "another open window initially sees the same account");
         account = "synthetic-b";

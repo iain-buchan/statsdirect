@@ -15,6 +15,7 @@ internal static partial class Program
         internal AIProviderPolicy Policy = new(null, OrganisationTenant, OrganisationClient);
         internal AISecurityLevel Level = AISecurityLevel.Unrestricted;
         internal string Workspace;
+        internal Func<string, string> Answer;
         internal bool Saved;
         internal int Interactive, Silent, SignOuts;
         internal Action BeforeInteractiveSignInCompletes, BeforeSend;
@@ -69,7 +70,7 @@ internal static partial class Program
                 checkBeforeSend();
                 fixture.Prompts.Add(prompt);
                 sent?.Invoke();
-                return Task.FromResult("COPILOT_ONLY synthetic reply");
+                return Task.FromResult(fixture.Answer?.Invoke(prompt) ?? "COPILOT_ONLY synthetic reply");
             }
 
             public void Dispose() { }
@@ -85,8 +86,24 @@ internal static partial class Program
             await TestCopilotWorksheet(main);
             await TestSnapshotReports(main, AIProvider.MicrosoftCopilot);
             TestEarlierProviderRCode();
+            TestSplitBrackets();
         }
         finally { typeof(frmMain).GetField("learning", Members)!.SetValue(main, null); }
+    }
+
+    private static void TestSplitBrackets()
+    {
+        const string fence = "```", id = "ab0123456789abcdef0123456789abcd";
+        static string Joined(string reply) => ConversationRScript.JoinSplitBrackets(reply);
+        string wrapped = $"Text [\n[kept]\n\n{fence}r\ndat <- .statsdirect_data[\n  [\"{id}\"]\n]\nx <- dat[ [\"column_0\"]]\n{fence}\nAfter [ [kept]";
+        string expected = $"Text [\n[kept]\n\n{fence}r\ndat <- .statsdirect_data[[\"{id}\"]\n]\nx <- dat[[\"column_0\"]]\n{fence}\nAfter [ [kept]";
+        Check(Joined(wrapped) == expected && Joined(wrapped.Replace("\n", "\r\n")) == expected, "split opening brackets are joined in R code and nowhere else in the reply");
+        var ids = ConversationRScript.ReferencedDatasets(ConversationRScript.Blocks(expected));
+        Check(ids.UsesData && ids.Ids.SetEquals([id]), "a lookup whose closing brackets stay on two lines still names its own data");
+        string list = $"1. Run this:\n\n   {fence}r\n   a <- x[\n     [1]\n   ][\n\n     [2]]\n   b <- 1\n   {fence}\n\n> {fence}r\n> y[\n>   ['k']]\n> {fence}";
+        Check(ConversationRScript.Blocks(Joined(list)).SequenceEqual(["a <- x[[1]\n][[2]]\nb <- 1", "y[['k']]"]), "the same holds under a numbered step and in a quotation");
+        foreach (string same in new[] { null, "", "No code.", $"{fence}r\nx[c(1, 2)][1]\ny <- \"[\n [\" # [ [\nz <- x[[1]]\n{fence}", $"{fence}python\na = [\n  [1]\n]\n{fence}", $"{fence}r\nx[\n [1]]" })
+            Check(Joined(same) == same, "valid R, strings, comments, other languages and unfinished blocks are left alone");
     }
 
     private static void TestEarlierProviderRCode()
@@ -352,8 +369,17 @@ internal static partial class Program
                 """);
             Check(receipt == "true", "the Copilot reply shows Data used for the actual heading and selected rows");
 
-            // Change the selection after the client has the prompt, immediately before transport.
             var messages = (JsonArray)Field(Field(pane, "chat"), "Messages");
+            // Copilot has wrapped the lookup between its two opening brackets, which R cannot read.
+            fixture.Answer = request => "```r\ndat <- .statsdirect_data[\n  [\"" + Payload(request)["selectedData"].S("datasetId") + "\"]\n]\nvalues <- suppressWarnings(as.numeric(dat$column_0))\n```";
+            await Ask("COPILOT_ONLY Give me R for the selected values.");
+            fixture.Answer = null;
+            string code = await pane.Transcript.Browser.CoreWebView2.ExecuteScriptAsync("[...document.querySelectorAll('.message.assistant')].at(-1).querySelector('pre').textContent");
+            Check(JsonNode.Parse(code).GetValue<string>().StartsWith("dat <- .statsdirect_data[[\"", StringComparison.Ordinal), "the pane shows the lookup that R can read");
+            await RunConversationR(ConversationRScript.Build(messages, messages.Count - 1, currentReplyOnly: true), "copilot-split-brackets",
+                "stopifnot(identical(values[is.finite(values)], c(271828, 314159)))\ncat('SPLIT_BRACKETS_OK\\n')", "SPLIT_BRACKETS_OK");
+
+            // Change the selection after the client has the prompt, immediately before transport.
             int beforeStale = messages.Count, delivered = fixture.Prompts.Count;
             bool moved = false;
             fixture.BeforeSend = () => { Select("A3:A4"); moved = true; };

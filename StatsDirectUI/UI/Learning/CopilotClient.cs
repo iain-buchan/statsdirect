@@ -30,6 +30,7 @@ internal sealed partial class CopilotClient : ICopilotClient
     private readonly string path;
     private readonly HttpClient http;
     private readonly Func<byte[], bool, CancellationToken, Task<Grant>> acquire;
+    private readonly SemaphoreSlim silentCheck = new(1, 1);
     private CancellationTokenSource session = new();
     private byte[] confirmedCache;
 
@@ -185,6 +186,15 @@ internal sealed partial class CopilotClient : ICopilotClient
     }
 
     private async Task<Grant> AuthorizeAsync(bool interactive, string expected, CancellationToken token)
+    {
+        if (interactive) return await GrantAsync(true, expected, token);
+        // Two checks at once could each refresh the saved sign-in. The later one would find it changed and ask for a sign-in.
+        await silentCheck.WaitAsync(token);
+        try { return await GrantAsync(false, expected, token); }
+        finally { silentCheck.Release(); }
+    }
+
+    private async Task<Grant> GrantAsync(bool interactive, string expected, CancellationToken token)
     {
         byte[] input = null;
         Grant result = null;

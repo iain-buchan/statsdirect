@@ -26,7 +26,7 @@ internal static class Program
                     return new CompletedCodeBlocks.Block(b.GetProperty("r").GetBoolean(), shown, b.TryGetProperty("text", out var text) ? text.GetString() : shown);
                 }).ToList();
                 var read = CompletedCodeBlocks.ReadBlocks(markdown);
-                Check(read.SequenceEqual(expected), $"{name}: expected {Show(expected)}, read {Show(read)}");
+                Check(read.Select(b => b with { FirstLine = 0 }).SequenceEqual(expected), $"{name}: expected {Show(expected)}, read {Show(read)}");
             }
             Check(replies.Count >= 36, "the shared examples hold at least the 36 replies of learning-v1.1.6");
             foreach (var click in examples.RootElement.GetProperty("matches").EnumerateArray())

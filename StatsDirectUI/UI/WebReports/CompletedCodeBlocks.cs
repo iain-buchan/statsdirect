@@ -16,7 +16,11 @@ internal static class CompletedCodeBlocks
 {
     /// <summary>Whether the block's language is R; the code as the page shows it (leading tabs as spaces), which is what a click
     /// sends; and the code as the reply has it (leading tabs kept), which is what the program opens or copies.</summary>
-    internal readonly record struct Block(bool R, string Shown, string Text);
+    internal readonly record struct Block(bool R, string Shown, string Text)
+    {
+        /// <summary>The place of the block's first line among the lines of the reply.</summary>
+        internal int FirstLine { get; init; }
+    }
 
     /// <summary>Said when a clicked block cannot be matched to the saved reply. The Mac says the same sentence.</summary>
     internal const string Unmatched = "StatsDirect could not match that code block to the saved reply. Select the code in the conversation and copy it instead.";
@@ -50,6 +54,7 @@ internal static class CompletedCodeBlocks
             bool r = language.Equals("r", StringComparison.OrdinalIgnoreCase) || language.Equals("rscript", StringComparison.OrdinalIgnoreCase);
             var shown = new List<string>(); var text = new List<string>();
             bool closed = false;
+            int firstLine = i + 1;
             while (++i < lines.Length)
             {
                 // A line inside the block loses as many quote markers as its opener had, then the opener's indent, but only
@@ -62,7 +67,7 @@ internal static class CompletedCodeBlocks
                 // The reply's own characters when the removed prefix is literally there; otherwise the line as shown.
                 text.Add(original[i].StartsWith(lines[i][..removed], StringComparison.Ordinal) ? original[i][removed..] : code);
             }
-            if (closed) blocks.Add(new Block(r, string.Join("\n", shown), string.Join("\n", text)));
+            if (closed) blocks.Add(new Block(r, string.Join("\n", shown), string.Join("\n", text)) { FirstLine = firstLine });
         }
         return blocks;
     }
