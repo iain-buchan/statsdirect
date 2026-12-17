@@ -31,13 +31,44 @@ internal static class ConversationRScript
                 if (token.Length == 34 && token.Groups["quoted"].Success) return token.Value;
                 return token.Value.Contains(".statsdirect_data", StringComparison.Ordinal) ? " .statsdirect_data " : " ";
             });
-            foreach (Match match in Regex.Matches(code, """\.statsdirect_data(?:\s*\[\[\s*(["'])([a-f0-9]{32})\1\s*\]\])?"""))
+            foreach (Match match in Regex.Matches(code, """\.statsdirect_data(?:\s*\[\[\s*(["'])([a-f0-9]{32})\1\s*\]\s*\])?"""))
             {
                 if (!match.Groups[2].Success) return (true, []);
                 ids.Add(match.Groups[2].Value);
             }
         }
         return (ids.Count > 0, ids);
+    }
+
+    private static readonly Regex SplitOpening = new(@"\[\s+\[", RegexOptions.CultureInvariant);
+
+    /// <summary>The reply with the two brackets that open [[ ]] together in its R blocks. R has no use for an opening bracket after
+    /// another across a space or a line break, so code that splits them cannot run, and joining them changes no valid code.
+    /// Copilot wraps long lookups there. Text outside R blocks, strings and comments is left as it is.</summary>
+    internal static string JoinSplitBrackets(string reply)
+    {
+        List<string> lines = null;
+        // The last block and the last pair first, so that the places still to be read do not move.
+        foreach (var block in Enumerable.Reverse(WebReports.CompletedCodeBlocks.ReadBlocks(reply)))
+        {
+            if (!block.R) continue;
+            string masked = QuestionLines.RLiteralOrComment.Replace(block.Text, token => new string('x', token.Length));
+            foreach (Match pair in SplitOpening.Matches(masked).Reverse())
+            {
+                lines ??= [.. reply.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')];
+                int second = pair.Index + pair.Length - 1;
+                int first = block.FirstLine + block.Text.AsSpan(0, pair.Index).Count('\n');
+                int last = block.FirstLine + block.Text.AsSpan(0, second).Count('\n');
+                int start = block.Text.LastIndexOf('\n', pair.Index) + 1;
+                // The line in the reply may begin with a list's indent or a quotation mark that the block does not have.
+                int prefix = lines[first].IndexOf(block.Text[start..(pair.Index + 1)], StringComparison.Ordinal);
+                int rest = first == last ? prefix + second - start : lines[last].IndexOf('[');
+                if (prefix < 0 || rest < 0) continue;
+                lines[first] = lines[first][..(prefix + pair.Index - start + 1)] + lines[last][rest..];
+                lines.RemoveRange(first + 1, last - first);
+            }
+        }
+        return lines == null ? reply : string.Join("\n", lines);
     }
 
     internal static string Build(JsonArray messages, int messageIndex, int blockIndex = -1, bool currentReplyOnly = false)
