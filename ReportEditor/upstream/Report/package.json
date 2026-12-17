@@ -8,8 +8,8 @@
   "dependencies": {
     "docx": "9.16.2",
     "dompurify": "3.5.1",
-    "emf-converter": "5.0.16",
-    "marked": "18.4.1"
+    "emf-converter": "5.0.17",
+    "marked": "18.4.2"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
