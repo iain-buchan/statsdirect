@@ -60,10 +60,10 @@ internal sealed partial class CopilotClient
             sent?.Invoke();
             using var response = await pending;
             token.ThrowIfCancellationRequested();
+            if (response.StatusCode == HttpStatusCode.Unauthorized) throw new GrantRefusedException();
             if (response.StatusCode != HttpStatusCode.OK && !(url == Conversations && response.StatusCode == HttpStatusCode.Created))
                 throw new InvalidOperationException(response.StatusCode switch
                 {
-                    HttpStatusCode.Unauthorized => Reconnect,
                     HttpStatusCode.Forbidden => "Microsoft Copilot denied access. Ask your administrator to check Work IQ access for this account.",
                     HttpStatusCode.TooManyRequests => "Microsoft Copilot is busy. Try again later.",
                     HttpStatusCode.RequestEntityTooLarge => "The question and its context are too long for Microsoft Copilot.",

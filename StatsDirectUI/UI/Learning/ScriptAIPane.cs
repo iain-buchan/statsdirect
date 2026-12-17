@@ -70,6 +70,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         // A narrower grant starts a new outbound history. The transcript remains available locally.
         private readonly HashSet<string> historyDocuments = new();
         private int historyStart;
+        internal bool SentWithWorksheet;
         internal void RetireSharedHistory()
         {
             if (historyDocuments.Count == 0) return;
@@ -79,22 +80,21 @@ internal sealed partial class ScriptAIPane : IDisposable
 
         internal void UseDocuments(StatsDirectForm[] documents)
         {
-            // An unsent question returned to the composer on an account change
-            // is removed from Messages after the previous scope is retired.
+            // A question that never reached the provider may have been returned to the composer.
             historyStart = Math.Min(historyStart, Messages.Count);
             var ids = documents.Select(d => d.Id()).ToHashSet();
             if (!historyDocuments.IsSubsetOf(ids)) RetireSharedHistory();
             historyDocuments.UnionWith(ids);
         }
 
-        internal JsonArray ForProvider(JsonObject resumed)
+        internal JsonArray ForProvider(JsonObject resumed, bool currentQuestionOnly)
         {
             // A pending question can join the request only through its own Yes. The local
             // permission exchange itself never goes out, even on a later approved turn.
             var rows = Messages.Skip(historyStart).Where(m => !ReferenceEquals(m, resumed)
                 && !m.B(ChatGPTTutor.EarlierAccount) && !m.B(ChatGPTTutor.LocalReportPermissionAcknowledgement));
             if (resumed != null) rows = rows.Append(resumed);
-            return new JsonArray(rows.TakeLast(40).Select(m => (JsonNode)new JsonObject
+            return new JsonArray(rows.TakeLast(currentQuestionOnly ? 1 : 40).Select(m => (JsonNode)new JsonObject
                 { ["role"] = m.S("role"), ["text"] = m.S("text") }).ToArray());
         }
 
@@ -132,6 +132,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         internal void StartAfresh()
         {
             foreach (var message in Messages.OfType<JsonObject>()) message[ChatGPTTutor.EarlierAccount] = true;
+            SentWithWorksheet = false;
             MethodAnswers = new(); AwaitsMethodDetail = AwaitsStudyDescription = false;
             RetireSharedHistory();
             ScopeQuestion = ""; ReportLastRead = null;
@@ -1179,7 +1180,10 @@ internal sealed partial class ScriptAIPane : IDisposable
                 }
             }
 
-            var outgoing = current.ForProvider(reportPermission?.Question);
+            // After withdrawing worksheet sharing, every question stands on its own until
+            // sharing is confirmed again or the user starts a fresh conversation.
+            var outgoing = current.ForProvider(reportPermission?.Question,
+                worksheetMode && !worksheetShared && current.SentWithWorksheet);
             // Snapshot providers cannot call local tools. Use the same permission card and read path,
             // before sending the question, when a report is in front of a shared worksheet.
             JsonNode reportSnapshot = null;
@@ -1201,6 +1205,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             void Dispatched()
             {
                 sent = true;
+                if (worksheetShared) current.SentWithWorksheet = true;
                 reportPermission?.Question?.Remove(ChatGPTTutor.LocalReportPermissionAcknowledgement);
             }
             var reply = await service.Tutor.ConverseAsync(reference, outgoing, tools, true,
@@ -1241,9 +1246,10 @@ internal sealed partial class ScriptAIPane : IDisposable
         {
             // A question whose account no longer counts stopped for that reason, whatever it was waiting for at the time.
             bool accountChanged = ex is AIRecipientChangedException || recipientRevision != service.RecipientRevision;
-            if (accountChanged && !sent && asked != null)
+            if (!sent && asked != null && (reportCard == null || accountChanged))
             {
-                // Nothing went out, so the question leaves the conversation and waits in its question box.
+                // A rejected or cancelled draft must never be included in the next Send.
+                // A pending report question stays local until its own Yes.
                 current.Messages.Remove(asked);
                 if (chat != current && current.Draft.Length == 0) current.Draft = question;
             }

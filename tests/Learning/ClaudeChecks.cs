@@ -116,7 +116,8 @@ internal static partial class Program
                     var status = Part<Label>(dialog, "aiClaudeStatus");
                     var console = Part<Button>(dialog, "aiClaudeConsole");
                     string copied = "";
-                    dialog.ReadClipboard = () => copied;
+                    int clipboardReads = 0;
+                    dialog.ReadClipboard = () => { clipboardReads++; return copied; };
                     Check(dialog.ActiveControl == console, "the guide opens with the keyboard on its first step");
                     Check(input.UseSystemPasswordChar && input.TextLength == 0 && Label(verify) == "Paste key and connect" && verify.Enabled,
                         "the API key field is empty and masked, and one button pastes and connects");
@@ -146,6 +147,15 @@ internal static partial class Program
                     }
                     Capture("claude-setup-no-key");
                     Check(dialog.ClientRectangle.Contains(dialog.RectangleToClient(verify.RectangleToScreen(verify.ClientRectangle))), "the message leaves Paste key and connect in view");
+                    int readsBeforeManualEntry = clipboardReads;
+                    copied = ClaudeFixture.Second;
+                    input.Text = "   ";
+                    Check(Label(verify) == "Connect", "spaces in the masked box still mean manual entry");
+                    verify.PerformClick();
+                    Check(clipboardReads == readsBeforeManualEntry && fixture.Checks == 0 && !tutor.HasClaudeKey
+                        && input.TextLength == 0 && !input.CanUndo && status.Visible && status.Text.Contains("only spaces")
+                        && Label(verify) == "Paste key and connect" && verify.Enabled,
+                        "manual spaces never read or verify a copied Claude key and leave an explicit paste action");
                     input.Text = "sk-ant-admin01-" + new string('A', 48);
                     Check(Label(verify) == "Connect" && !status.Visible, "a key in the box is connected without reading the clipboard");
                     verify.PerformClick();
@@ -160,6 +170,7 @@ internal static partial class Program
                         + $" ({Label(verify)}; enabled {verify.Enabled}, {console.Enabled}; keyboard in {dialog.ActiveControl?.Name}, focused {verify.Focused}, window active {Form.ActiveForm == dialog})");
                     copied = " " + ClaudeFixture.Key + "\r\n";
                     verify.PerformClick();
+                    Check(clipboardReads == readsBeforeManualEntry + 1, "only the explicit paste action reads the clipboard, once");
                     await Wait(() => tutor.Connected, "one click pastes the copied key, verifies it with just the model list and connects Claude");
                 });
                 var model = Part<Button>(form, "aiModel");
@@ -561,6 +572,18 @@ internal static partial class Program
             await pane.SendAsync();
             Check(fixture.Prompts.Count == count, "hidden values cannot go to Claude");
             WithWorksheet(view, sheet => { sheet.Cells["A2"].EntireRow.Hidden = false; return true; });
+            Check(pane.Composer.Text == "HIDDEN_REFUSED", "Claude leaves the rejected question in the composer");
+            await Ask("FIRST_KEY unrelated replacement", "Worksheet");
+            Check(!fixture.Prompts.Last().Contains("HIDDEN_REFUSED") && fixture.Prompts.Last().Contains("FIRST_KEY describe"),
+                "a failed Claude question stays out of future messages while earlier delivered questions remain");
+            pane.ShareWorkbook.Checked = false;
+            await Ask("FIRST_KEY Follow-up one", "Worksheet");
+            var followUp = await Ask("FIRST_KEY Follow-up two", "Worksheet");
+            Check(followUp.A("conversation").Count == 1 && !fixture.Prompts.Last().Contains("Follow-up one")
+                && !fixture.Prompts.Last().Contains("PRIVATE_CELL_"),
+                "the second unshared Claude follow-up contains only the current question");
+            pane.ShareWorkbook.Checked = true;
+            pane.Acknowledge.Checked = true;
 
             fixture.Level = AISecurityLevel.DataSharingRestricted;
             pane.UpdateConnection();

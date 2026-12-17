@@ -25,6 +25,7 @@ internal sealed partial class CopilotClient : ICopilotClient
 {
     internal const string Scope = "api://workiq.svc.cloud.microsoft/WorkIQAgent.Ask";
     private const string Reconnect = "Sign in to Microsoft Copilot again in AI Options.";
+    private sealed class GrantRefusedException() : InvalidOperationException(Reconnect);
     private readonly Guid tenant, client;
     private readonly byte[] entropy;
     private readonly string path;
@@ -82,7 +83,17 @@ internal sealed partial class CopilotClient : ICopilotClient
             EndSession();
             throw new InvalidOperationException(Reconnect);
         }
-        return await ChatAsync(prompt, grant.AccessToken, turn.Token, VerifyRecipient, sent);
+        try { return await ChatAsync(prompt, grant.AccessToken, turn.Token, VerifyRecipient, sent); }
+        catch (GrantRefusedException)
+        {
+            // A 401 from either POST requires a fresh sign-in. Never replay the question or
+            // discard a newer grant, even when it belongs to the same person.
+            turn.Token.ThrowIfCancellationRequested();
+            if (recipient != AccountId || !grant.CacheVersion.AsSpan().SequenceEqual(confirmedCache))
+                throw new InvalidOperationException("The Microsoft sign-in changed. Check AI Options and try again.");
+            ForgetSignIn(refused: true);
+            throw;
+        }
 
         void VerifyRecipient()
         {
@@ -112,6 +123,12 @@ internal sealed partial class CopilotClient : ICopilotClient
 
     public Task SignOutAsync()
     {
+        ForgetSignIn(refused: false);
+        return Task.CompletedTask;
+    }
+
+    private void ForgetSignIn(bool refused)
+    {
         var expected = confirmedCache;
         EndSession();
         try
@@ -119,7 +136,10 @@ internal sealed partial class CopilotClient : ICopilotClient
             using var guard = LockCache();
             var saved = ReadCache();
             if (saved != null && (expected == null || !expected.AsSpan().SequenceEqual(saved)))
+            {
+                if (refused) return; // Another window already replaced the rejected sign-in.
                 throw new InvalidOperationException("The Microsoft sign-in changed in another window. Check AI Options before signing out.");
+            }
             File.Delete(path);
             confirmedCache = null;
         }
@@ -128,7 +148,6 @@ internal sealed partial class CopilotClient : ICopilotClient
         {
             throw new InvalidOperationException("Could not remove the saved Microsoft sign-in. Close other StatsDirect windows and try again.");
         }
-        return Task.CompletedTask;
     }
 
     public void Dispose()
@@ -146,6 +165,7 @@ internal sealed partial class CopilotClient : ICopilotClient
         internal readonly string TenantId = tenantId, HomeId = homeId, Username = username, AccessToken = accessToken;
         internal readonly IEnumerable<string> Scopes = scopes;
         internal readonly byte[] Cache = cache;
+        internal byte[] CacheVersion; // Protected bytes associated with this grant only.
     }
 
     private string Identifier(Grant grant) => $"{tenant:D}/{client:D}/{grant.HomeId}";
@@ -229,15 +249,17 @@ internal sealed partial class CopilotClient : ICopilotClient
                 finally { File.Delete(temporary); }
                 previous = encrypted;
             }
-            confirmedCache = previous;
+            result.CacheVersion = confirmedCache = previous;
             return result;
         }
         catch (MsalUiRequiredException) when (!interactive) { return null; }
         catch (CryptographicException) when (!interactive) { return null; }
-        catch (Exception)
+        catch (Exception ex)
         {
             token.ThrowIfCancellationRequested();
             // Provider diagnostics, account names, paths and tokens do not belong in a UI error or log.
+            if (!interactive && input != null && result == null && TemporaryFailure(ex))
+                throw new IOException(AIConnectionText.OfflineFor(AIProvider.MicrosoftCopilot));
             throw new InvalidOperationException("Could not verify the Microsoft Copilot sign-in. Check the connection and your organisation’s Work IQ access.");
         }
         finally
@@ -245,6 +267,17 @@ internal sealed partial class CopilotClient : ICopilotClient
             CryptographicOperations.ZeroMemory(input);
             CryptographicOperations.ZeroMemory(result?.Cache);
         }
+    }
+
+    private static bool TemporaryFailure(Exception error)
+    {
+        // MSAL may wrap a transport failure. A rejected credential takes the separate UI-required path.
+        for (; error != null; error = error.InnerException)
+        {
+            if (error is HttpRequestException or IOException or TimeoutException or OperationCanceledException) return true;
+            if (error is MsalException msal && (msal.IsRetryable || msal.ErrorCode == MsalError.RequestTimeout)) return true;
+        }
+        return false;
     }
 
     private FileStream LockCache() => new(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite,

@@ -26,7 +26,13 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
     private const int TextWidth = 500;
     private readonly LearningService service;
     private readonly TableLayoutPanel facts = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, Margin = new Padding(0, 0, 0, 8) };
-    private readonly List<AIProvider> offered = [AIProvider.ChatGPT];
+    private readonly List<AIProvider> offered = [];
+    private readonly CopilotRequestPanel request;
+    private readonly Button setupGuide;
+    // Everything above the buttons scrolls on a small screen or with large text, so that sign-in and Close stay in view.
+    private readonly Panel body = new() { Name = "aiBody", AutoScroll = true, Margin = Padding.Empty };
+    private readonly FlowLayoutPanel layout, buttons;
+    internal Func<Rectangle> ReadScreen;
     private readonly ComboBox provider = new()
     {
         Name = "aiProvider", AccessibleName = "AI provider", DropDownStyle = ComboBoxStyle.DropDownList,
@@ -81,16 +87,11 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         StartPosition = FormStartPosition.CenterParent; FormBorderStyle = FormBorderStyle.FixedDialog;
         MinimizeBox = MaximizeBox = ShowInTaskbar = false;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        var layout = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(18), FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        if (service.Tutor.OffersCopilot) offered.Add(AIProvider.MicrosoftCopilot);
-        offered.Add(AIProvider.Claude);
-        foreach (var choice in offered)
-            provider.Items.Add(choice switch
-            {
-                AIProvider.MicrosoftCopilot => "Microsoft Copilot (work or school)",
-                AIProvider.Claude => "Claude (API key)",
-                _ => "ChatGPT"
-            });
+        ReadScreen = () => Screen.FromControl(this).WorkingArea;
+        layout = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(18, 18, 18, 0), FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        request = new CopilotRequestPanel(service, ShowCopilotSetup, OpenSetupGuide, TextWidth);
+        setupGuide = CopilotRequestPanel.GuideButton("aiSetupGuide", OpenSetupGuide);
+        ShowCopilotSetup();
         provider.SelectedIndexChanged += async (_, _) =>
         {
             if (provider.SelectedIndex < 0) return;
@@ -99,11 +100,14 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
             if (!provider.Enabled || service.Tutor.ProviderLocked) { UpdateConnection(); return; }
             await RunAsync(() => service.ChangeProviderAsync(selected));
         };
-        foreach (var (caption, value) in new (Label, Control)[] { (Caption("AI &provider"), provider), (Caption("Account"), account), (workspaceCaption, workspace), (restrictionCaption, restriction) })
+        foreach (var (caption, value) in new (Label, Control)[] { (Caption("AI &provider"), provider), (null, request), (Caption("Account"), account), (workspaceCaption, workspace), (restrictionCaption, restriction) })
         {
             int row = facts.RowCount++;
-            facts.Controls.Add(caption, 0, row); facts.Controls.Add(value, 1, row);
+            if (caption != null) facts.Controls.Add(caption, 0, row);
+            facts.Controls.Add(value, caption == null ? 0 : 1, row);
+            if (caption == null) facts.SetColumnSpan(value, 2);
         }
+        facts.Controls.Add(setupGuide, 1, facts.RowCount++);
         int modelRow = facts.RowCount++, allowanceRow = facts.RowCount++;
         facts.Controls.Add(modelCaption, 0, modelRow);
         // Use a normal-contrast label while waiting. Reserve the picker's place so the rows below it stay put.
@@ -137,10 +141,15 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         facts.Controls.Add(effortRow, 0, facts.RowCount++);
         facts.SetColumnSpan(effortRow, 2);
         guidance.ForeColor = SystemColors.GrayText;
-        var buttons = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 8, 0, 0), WrapContents = false };
+        buttons = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, Padding = new Padding(18, 8, 18, 18), WrapContents = false };
         buttons.Controls.AddRange([primary, secondary, close]);
-        layout.Controls.AddRange([facts, progress, modelNotice, connection, message, guidance, buttons]);
-        Controls.Add(layout);
+        layout.Controls.AddRange([facts, progress, modelNotice, connection, message, guidance]);
+        body.Controls.Add(layout);
+        var whole = new FlowLayoutPanel { Margin = Padding.Empty, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        whole.Controls.AddRange([body, buttons]);
+        Controls.Add(whole);
+        layout.SizeChanged += (_, _) => FitScreen();
+        buttons.SizeChanged += (_, _) => FitScreen();
         account.LiveSetting = restriction.LiveSetting = modelStatus.LiveSetting = allowance.LiveSetting = connection.LiveSetting = message.LiveSetting = modelNotice.LiveSetting = AutomationLiveSetting.Polite;
         primary.Click += async (_, _) => await RunAsync(primaryAction);
         secondary.Click += async (_, _) => await RunAsync(secondaryAction, cancelSignIn: CopilotSigningIn);
@@ -148,12 +157,12 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         // Begin a connected account's refresh before the first visible frame, including a quick reopen.
         Load += (_, _) =>
         {
-            MaximumSize = Screen.FromControl(this).WorkingArea.Size;
-            AutoScroll = true;
             shown = true;
+            FitScreen();
             service.Tutor.OptionsChanged += ShowDetails;
             UpdateConnection();
         };
+        Activated += (_, _) => { if (shown) ShowCopilotSetup(); };
         Shown += async (_, _) =>
         {
             // The saved sign-in is looked at first, so that nobody is asked to sign in who does not have to.
@@ -165,6 +174,49 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
         ResumeLayout(true);
         UpdateConnection();
+    }
+
+    private void FitScreen()
+    {
+        if (!shown) { body.Size = layout.Size; return; }
+        var screen = ReadScreen();
+        Size frame = Size - ClientSize;
+        int most = Math.Max(120, screen.Height - frame.Height - buttons.Height);
+        bool scrolls = layout.Height > most;
+        body.Size = new Size(Math.Min(layout.Width + (scrolls ? SystemInformation.VerticalScrollBarWidth : 0), screen.Width - frame.Width), Math.Min(layout.Height, most));
+        // A window that has grown stays on the screen.
+        if (Bottom > screen.Bottom) Top = Math.Max(screen.Top, screen.Bottom - Height);
+    }
+
+    /// <summary>Offers the providers and the Copilot request that the policy allows now.</summary>
+    private CopilotSetup ShowCopilotSetup()
+    {
+        var tutor = service.Tutor;
+        List<AIProvider> now = tutor.OffersCopilot ? [AIProvider.ChatGPT, AIProvider.MicrosoftCopilot, AIProvider.Claude] : [AIProvider.ChatGPT, AIProvider.Claude];
+        if (!offered.SequenceEqual(now))
+        {
+            offered.Clear(); offered.AddRange(now);
+            provider.Items.Clear();
+            foreach (var choice in offered)
+                provider.Items.Add(choice switch
+                {
+                    AIProvider.MicrosoftCopilot => CopilotRequest.Title,
+                    AIProvider.Claude => "Claude (API key)",
+                    _ => "ChatGPT"
+                });
+            provider.SelectedIndex = tutor.NeedsProviderChoice ? -1 : offered.IndexOf(tutor.Provider);
+        }
+        var setup = tutor.CopilotSetup;
+        bool leaves = request.ContainsFocus && setup != CopilotSetup.Request || setupGuide.Focused && setup != CopilotSetup.GuideOnly;
+        request.Visible = setup == CopilotSetup.Request;
+        setupGuide.Visible = setup == CopilotSetup.GuideOnly;
+        if (leaves) close.Focus();
+        return setup;
+    }
+
+    private void OpenSetupGuide()
+    {
+        if (ShowCopilotSetup() != CopilotSetup.None) service.OpenGuide(this, CopilotRequest.Guide);
     }
 
     private static Button Action(string name) => new() { Name = name, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(10, 2, 10, 2), Margin = new Padding(0, 0, 8, 0) };
@@ -197,6 +249,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         bool signingIn = copilot ? state == AIConnectionState.SigningIn : tutor.IsChatGPT && tutor.LoginUrl != null;
         bool disabled = state == AIConnectionState.Disabled, busy = working || cancelling;
         bool hasKey = claude && !disabled && tutor.HasClaudeKey;
+        ShowCopilotSetup();
         provider.SelectedIndex = tutor.NeedsProviderChoice ? -1 : offered.IndexOf(tutor.Provider);
         provider.Enabled = !tutor.ProviderLocked && !busy && !disabled && !signingIn && state != AIConnectionState.Restoring;
         provider.AccessibleDescription = tutor.ProviderRestriction ?? (disabled ? ChatGPTTutor.PolicyMessage

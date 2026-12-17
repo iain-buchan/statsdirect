@@ -93,6 +93,8 @@ internal static partial class Program
                 "Give me R code for a Wilcoxon signed ranks test and its confidence interval."
             ];
             int failed = 0, joined = 0;
+            // STATSDIRECT_LIVE_PART=panes asks only the questions that need no R.
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_LIVE_PART") == "panes") questions = [];
             for (int i = 0; i < questions.Length; i++)
             {
                 string name = live + "-" + (i + 1);
@@ -114,11 +116,76 @@ internal static partial class Program
                 catch (Exception ex) { failed++; Console.WriteLine($"LIVE FAULT {name}: {ex.Message}"); }
             }
             Console.WriteLine($"LIVE {questions.Length} questions, {failed} failed, {joined} replies with brackets joined");
-            Check(failed == 0, "every script that the real " + tutor.ProviderName + " wrote runs in R");
+            failed += await AskOtherPanes(main, service, pane, replies, live);
+            Check(failed == 0, "every script that the real " + tutor.ProviderName + " wrote runs in R, and every assistant answers from what it was given");
         }
         finally
         {
             typeof(frmMain).GetField("learning", Members)!.SetValue(main, null);
         }
+    }
+
+    /// <summary>Questions whose answers show what the assistant was given: after sharing is withdrawn, in Script AI, in Report AI and in Learning.</summary>
+    private static async Task<int> AskOtherPanes(frmMain main, LearningService service, ScriptAIPane pane, List<string> replies, string live)
+    {
+        int failed = 0;
+        var script = service.OpenScript("made_up_dose <- 4173\nprint(made_up_dose * 2)\n", "Made-up script", false);
+        var report = (frmReportWebView)main.CreateReport();
+        async Task Expect(string name, Func<Task> ask, Func<string, bool> right)
+        {
+            int asked = replies.Count;
+            try
+            {
+                await ask();
+                string reply = replies.Count == asked + 1 ? replies[^1] : "";
+                string folder = Path.Combine(artifacts, live + "-" + name);
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "reply.md"), reply);
+                if (!right(reply)) throw new Exception(reply.Length == 0 ? "No reply: " + ((Label)Field(pane, "status")).Text : "Not the expected answer.");
+                Console.WriteLine($"LIVE PANE {name}: right answer");
+            }
+            catch (Exception ex) { failed++; Console.WriteLine($"LIVE FAULT {name}: {ex.Message}"); }
+        }
+        async Task InPane(string question)
+        {
+            pane.Composer.Text = question;
+            await pane.SendAsync();
+            await pane.Transcript.SettledAsync();
+        }
+        try
+        {
+            // The first question follows a shared one. Each stands alone once sharing is off.
+            await Expect("shared", () => InPane("What is the largest value in the selected Before column? Give the number."), reply => reply.Contains("401"));
+            pane.ShareWorkbook.Checked = false;
+            await Expect("withdrawn-1", () => InPane("Reply with the single word PLUM."), reply => reply.Contains("PLUM", StringComparison.OrdinalIgnoreCase));
+            await Expect("withdrawn-2", () => InPane("Which fruit did I ask you to name in my previous message? If this conversation shows you no previous message, reply only NONE."),
+                reply => reply.Contains("NONE") && !reply.Contains("PLUM", StringComparison.OrdinalIgnoreCase));
+
+            script.Activate();
+            service.ShowScriptAI(script);
+            pane.ShareScript.Checked = true; pane.Acknowledge.Checked = true;
+            await Expect("script", () => InPane("What number does this script print? Give the number."), reply => reply.Replace(",", "").Contains("8346"));
+
+            await report.LearningReport.Ready.WaitAsync(TimeSpan.FromSeconds(40));
+            await report.LearningReport.AppendAsync("<p>Made-up trial. Mean difference = 47.25 units.</p>", "Made-up result", "TUnpaired", 0);
+            report.Activate();
+            service.ShowReportAI(report);
+            pane.ShareScript.Checked = true; pane.Acknowledge.Checked = true;
+            await Expect("report", () => InPane("What mean difference does this report give? Give the number."), reply => reply.Contains("47.25"));
+
+            service.Show(false);
+            var view = service.View;
+            await view.Ready.Task.WaitAsync(TimeSpan.FromSeconds(40));
+            await JS(view, "document.querySelector('[data-lesson=precision]').click()");
+            view.SourceId = "__none__";
+            await Expect("learning", async () =>
+            {
+                int had = service.State.A("conversation").Count, asked = replies.Count;
+                await JS(view, "question.value='What is the median of 26, 53 and 68? Give the number and one sentence of explanation.';send.click()");
+                await Wait(() => replies.Count > asked && service.State.A("conversation").Count >= had + 2 && Field(service, "requestId") == null, "the tutor answers", 150000);
+            }, reply => reply.Contains("53"));
+        }
+        finally { await CloseTestScript(script); CloseTestDocument(report); }
+        return failed;
     }
 }

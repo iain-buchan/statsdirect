@@ -26,23 +26,39 @@ internal sealed partial class LearningService
         var ids = approved.Select(d => d.Id()).ToHashSet();
         var lessonRows = State.A("conversation").Where(row => row.S("lessonId") == lessonId ||
             (row.S("lessonId").Length == 0 && lessonId == "epidemiology")).ToArray();
-        if (lessonRows.Length == 0 || currentId.Length == 0 || lessonRows[^1].S("id") != currentId)
+        if (lessonRows.Length < messages.Count || currentId.Length == 0 || lessonRows[^1].S("id") != currentId)
             return new JsonArray(messages[^1].DeepClone());
 
         tutorScopes.TryGetValue(lessonId, out var previous);
         // A previous account's document use must not discard the current account's
         // own lesson-only questions on restart. The page already limits the request
         // to the current recipient's contiguous tail, including the bundled guide.
-        bool retired = previous == null
-            ? lessonRows.TakeLast(messages.Count).Any(row => row.A("workspaceSources").Count > 0)
-            : previous.Documents.Count != 0 &&
-                (previous.Revision != Sharing.Revision || !previous.Documents.IsSubsetOf(ids));
+        bool retired;
+        if (previous == null)
+        {
+            // Stop can leave an answer quoting the document without the completed reply's
+            // workspaceSources. The saved sharing receipt uses the answer's ID even then.
+            var shared = State.A("sharingConsents").Select(receipt => receipt.S("requestID")).ToHashSet();
+            retired = lessonRows.TakeLast(messages.Count).Any(row => row.A("workspaceSources").Count > 0
+                || row.S("role") == "assistant" && shared.Contains(row.S("id")));
+        }
+        else retired = previous.Documents.Count != 0 &&
+            (previous.Revision != Sharing.Revision || !previous.Documents.IsSubsetOf(ids));
         string first = retired ? currentId : previous?.FirstMessage;
         tutorScopes[lessonId] = new(ids, Sharing.Revision, first);
-        if (first == null) return messages;
-        int index = Array.FindLastIndex(lessonRows, row => row.S("id") == first);
-        int keep = index < 0 ? 1 : lessonRows.Length - index;
-        return keep >= messages.Count ? messages : new JsonArray(messages.TakeLast(keep).Select(row => row.DeepClone()).ToArray());
+        int start = first == null ? 0 : Array.FindLastIndex(lessonRows, row => row.S("id") == first);
+        if (start < 0) start = lessonRows.Length - 1;
+        // The page saves each question before the user can cancel sharing. An earlier
+        // unanswered question may never have left this PC. Keep it in the record only.
+        int offset = lessonRows.Length - messages.Count;
+        var outgoing = new JsonArray();
+        for (int i = Math.Max(0, start - offset); i < messages.Count; i++)
+        {
+            if (i < messages.Count - 1 && messages[i].S("role") == "user"
+                && (messages[i + 1].S("role") != "assistant" || lessonRows[offset + i + 1].B("lessonPrompt"))) continue;
+            outgoing.Add(messages[i].DeepClone());
+        }
+        return outgoing;
     }
 
     internal enum SharingDecision { Share, LessonsOnly, Cancel }
