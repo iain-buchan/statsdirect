@@ -2,7 +2,17 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.4.1]
+##[v5.4.2]
+
+### Added
+- Where Microsoft Copilot has not been set up, Help > AI Options has a request for your IT team to email or copy into a support ticket, and a setup guide for IT.
+- The Help page “Set up Microsoft Copilot for your organisation” covers setup, policy settings, pilot checks and removal on Windows and Mac.
+
+### Changed
+- On a small screen or with large text, AI Options keeps its sign-in buttons and Close in view.
+- The Help page for Script AI says that the names of the workbook and worksheet go to Claude and Microsoft Copilot with the selected cells.
+
+##[v5.4.1] 2026-12-17
 
 ### Fixed
 - R code from Microsoft Copilot no longer stops with “unexpected '['” when Copilot splits the brackets of a worksheet data lookup over two lines.

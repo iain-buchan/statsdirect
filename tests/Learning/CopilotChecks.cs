@@ -83,6 +83,7 @@ internal static partial class Program
         {
             await TestCopilotOptions(main);
             await TestCopilotPolicy(main);
+            await TestCopilotRequest(main);
             await TestCopilotWorksheet(main);
             await TestSnapshotReports(main, AIProvider.MicrosoftCopilot);
             TestEarlierProviderRCode();

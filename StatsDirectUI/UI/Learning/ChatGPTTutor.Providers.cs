@@ -51,6 +51,17 @@ internal sealed partial class ChatGPTTutor
     internal string ProviderChoiceReason => !NeedsProviderChoice ? null : withdrawnChoice ? AIProviderPolicy.CopilotNotSetUp : "The saved provider could not be read.";
     /// <summary>Copilot is listed only where an organisation has set it up, or where it is the provider in use.</summary>
     internal bool OffersCopilot => IsCopilot || Policy.CopilotSetUp;
+    /// <summary>Whether this computer's policy leaves the user free to ask IT for Copilot, or needs IT to correct it.</summary>
+    internal CopilotSetup CopilotSetup
+    {
+        get
+        {
+            if (ReadSecurityLevel() == AISecurityLevel.AIRestricted) return CopilotSetup.None;
+            var policy = Policy;
+            if (policy.Error != null) return CopilotSetup.GuideOnly;
+            return policy is { RequiredProvider: null, CopilotSetUp: false } && ProviderErrorMessage == null ? CopilotSetup.Request : CopilotSetup.None;
+        }
+    }
     internal string ProviderName => AIConnectionText.ProviderName(Provider);
     internal string ProviderId => Provider.ToString().ToLowerInvariant();
     internal string PromptVersion => IsChatGPT ? "statsdirect-chatgpt-tutor-v4" : IsClaude ? "statsdirect-claude-v1" : "statsdirect-copilot-v1";
