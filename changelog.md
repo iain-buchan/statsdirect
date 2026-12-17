@@ -2,13 +2,16 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-## [Unreleased]
+##[v5.3.51]
 
 ### Added
-- Choose ChatGPT, Microsoft Copilot (work or school) or Claude (API key) in Help > AI Options. The Claude setup guide helps you create a key, check it and choose a model. Organisations can require a provider and control document sharing separately.
+- Choose ChatGPT, Microsoft Copilot (work or school) or Claude (API key) in Help > AI Options. To connect Claude, create and copy a key in Claude Console, then choose Paste key and connect. Organisations can require a provider and control document sharing separately.
 - With Microsoft Copilot, share one visible selection and its column headings. Open Data used in the worksheet chat to check which cells went with a reply.
 
-##[v5.3.50]
+### Changed
+- StatsDirect is built with the newest releases of the WebView2 SDK (1.0.4402.50) and Microsoft's .NET compilers (5.13.0).
+
+##[v5.3.50] 2026-12-14
 
 ### Changed
 - The Help page for Worksheet Learn and AI Assist no longer says “On Windows” of the plot and the record kept after Continue: StatsDirect for Mac has them too.
