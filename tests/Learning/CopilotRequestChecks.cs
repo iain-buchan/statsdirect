@@ -48,6 +48,33 @@ internal static partial class Program
                 "opening AI Options with " + state + " asks no question and opens no sign-in");
         }
 
+        // The bundled page, opened by the real button beside the real window.
+        var bundled = new CopilotFixture("copilot-ask-guide") { Policy = none };
+        using (var service = UseService(main, "Ask IT: the guide", bundled.Start(), bundled.Pages))
+        {
+            string folder = StatsDirect.Configuration.SDConfiguration.HelpDirectory, page = File.ReadAllText(Path.Combine(folder, CopilotRequest.Guide.Replace('/', Path.DirectorySeparatorChar)));
+            Check(page.Contains("Set up Microsoft Copilot for your organisation</h1>") && CopilotRequest.Body.Contains("“Set up Microsoft Copilot for your organisation”")
+                && File.ReadAllText(Path.Combine(folder, "Data", "Alias.xml")).Contains("Name=\"COPILOT_SETUP\" Link=\"" + CopilotRequest.Guide + "\" ResolvedId=\"1406\""),
+                "the request names the bundled Help page, which has its own context ID");
+            var options = InAIOptions(async form =>
+            {
+                await Wait(() => service.Tutor.Checked, "AI Options is ready for the guide");
+                Part<Button>(form, "aiCopilotGuide").PerformClick();
+                var help = (StatsDirect.UI.HtmlHelp.HelpService)Field(SdApplication.SoleInstance, "htmlHelp");
+                string Address() => help.View?.Browser?.CoreWebView2?.Source ?? "";
+                try
+                {
+                    await Wait(() => Address().Contains("copilot_setup.htm"), "the real button opens the setup guide");
+                    Check(form.Visible && help.IsVisible && StatsDirect.UI.HtmlHelp.HelpCatalog.IsLocal(Address())
+                        && (await help.View.Browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('h1').textContent.trim()")).Contains("Set up Microsoft Copilot for your organisation"),
+                        "the guide opens from the files on this computer, beside AI Options");
+                }
+                finally { help.Hide(); }
+            });
+            service.ShowAIOptions(main);
+            await options;
+        }
+
         var request = new CopilotFixture("copilot-ask") { Policy = none };
         request.ChatGPT.Saved = Ada;
         using (var service = UseService(main, "Ask IT", request.Start(), request.Pages))
