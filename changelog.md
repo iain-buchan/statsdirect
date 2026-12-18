@@ -2,7 +2,7 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.4.3]
+##[v5.4.3] 2026-12-18
 
 ### Added
 - Answers from Claude and Microsoft Copilot appear as they are written, in Worksheet AI Assist, Script AI, Report AI and Learning. Stop ends an answer at once.
