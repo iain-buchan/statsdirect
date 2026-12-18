@@ -39,6 +39,22 @@ internal static class Program
                     click.GetProperty("position").GetInt32(), click.GetProperty("shown").GetString(), click.GetProperty("rOnly").GetBoolean(), before);
                 Check(found == click.GetProperty("expect").GetInt32(), $"{name}: expected {click.GetProperty("expect").GetInt32()}, found {found}");
             }
+            // A reply that stopped: what is added before the line that says so, so that the line is not read as code
+            // (learning-v2.1.1). The block the reply ended inside then counts as completed, and nothing else changes.
+            int stoppedReplies = 0;
+            foreach (var stopped in examples.RootElement.GetProperty("stopped").EnumerateArray())
+            {
+                string name = stopped.GetProperty("name").GetString(), markdown = stopped.GetProperty("markdown").GetString(), closing = stopped.GetProperty("closing").GetString();
+                string added = CompletedCodeBlocks.ClosingFence(markdown);
+                Check(added == closing, $"{name}: expected {JsonSerializer.Serialize(closing)} to be added, got {JsonSerializer.Serialize(added)}");
+                var before = CompletedCodeBlocks.ReadBlocks(markdown);
+                var after = CompletedCodeBlocks.ReadBlocks(markdown + added);
+                Check(after.Take(before.Count).SequenceEqual(before) && after.Count == before.Count + (closing.Length > 0 ? 1 : 0) && CompletedCodeBlocks.ClosingFence(markdown + added) == "",
+                    $"{name}: with the closing line the reply's last block is completed and nothing else changes");
+                stoppedReplies++;
+            }
+            Check(stoppedReplies >= 18, "the shared examples hold at least the 18 stopped replies of learning-v2.1.1");
+            Check(CompletedCodeBlocks.ClosingFence(null) == "" && CompletedCodeBlocks.ClosingFence("") == "", "no reply, nothing to close");
             // The entry point the R script builder uses gives the code to open or copy, with the reply's own characters.
             Check(CompletedCodeBlocks.Read("```python\nno_r()\n```\n~~~RSCRIPT\nx <- 1\n~~~\n```r\nincomplete <-").SequenceEqual(new[] { "x <- 1" }), "R blocks only, and never an unfinished block");
             Check(CompletedCodeBlocks.Read("```python\na\n```\n```r\n\tb\n```", rOnly: false).SequenceEqual(new[] { "a", "\tb" }), "every completed block, with a leading tab kept");

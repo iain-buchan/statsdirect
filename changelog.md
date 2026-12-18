@@ -8,9 +8,14 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Answers from Claude and Microsoft Copilot appear as they are written, in Worksheet AI Assist, Script AI, Report AI and Learning. Stop ends an answer at once.
 - An answer from Claude or Microsoft Copilot that was stopped or cut off is kept as incomplete. Its R code cannot be run from the conversation.
 
+### Changed
+- StatsDirect is built with the newest release of highlight.js (11.13.0).
+
 ### Fixed
 - In a short AI pane, a notice under the conversation no longer stops it following a new answer.
-- In Learning, Open in R on an answer that is still arriving asks you to wait until it is complete.
+- In Learning, sending a question brings the conversation to its end, and it keeps following the answer when the window changes size.
+- In Learning, Copy and Open in R are off on an answer that is still arriving.
+- When an answer is stopped inside R code, the line that says so is shown after the code, not inside it.
 
 ##[v5.4.2] 2026-12-17
 

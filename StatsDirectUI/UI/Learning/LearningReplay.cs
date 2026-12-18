@@ -78,7 +78,7 @@ internal sealed partial class LearningService
         if (text.Length == 0 || State.A("conversation").Any(c => c.S("id") == id)) return;
         var saved = (JsonObject)State.DeepClone();
         var entry = new JsonObject { ["id"] = id, ["at"] = DateTimeOffset.UtcNow.ToString("O"), ["role"] = "assistant",
-            ["text"] = text + (complete ? "" : "\n\n[Reply stopped before completion.]"), ["source"] = "StatsDirect AI tutor", ["lessonId"] = pending.S("lessonId") };
+            ["text"] = text + (complete ? "" : WebReports.CompletedCodeBlocks.ClosingFence(text) + "\n\n[Reply stopped before completion.]"), ["source"] = "StatsDirect AI tutor", ["lessonId"] = pending.S("lessonId") };
         foreach (string key in new[] { "model", "responseID", "promptVersion", "courseSources", "workspaceSources", "recipient" })
             if (value?[key] != null) entry[key] = value[key].DeepClone();
         saved.A("conversation").Add(entry);

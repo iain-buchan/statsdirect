@@ -37,8 +37,25 @@ internal static class CompletedCodeBlocks
         ReadBlocks(markdown).Where(b => !rOnly || b.R).Select(b => b.Text).ToArray();
 
     /// <summary>The completed fenced blocks of a reply, in order. A block with no closing fence is not returned.</summary>
-    internal static List<Block> ReadBlocks(string markdown)
+    internal static List<Block> ReadBlocks(string markdown) => ReadBlocks(markdown, out _);
+
+    /// <summary>
+    /// What to add to a reply that stopped, before the line that says so (learning-v2.1.1, HOST-CONTRACT.md, Code blocks, and
+    /// the shared examples' "stopped" list): nothing when the reply ends outside any block, and otherwise the line that closes
+    /// the block it ends inside, so that the line that follows is not read as code.  The closing line has "> " for each quote
+    /// marker of the opener, the opener's indent and the opener's own fence; a line break comes first unless the reply already
+    /// ends with one.  The Learning page and StatsDirect for Mac add the same characters.
+    /// </summary>
+    internal static string ClosingFence(string markdown)
     {
+        ReadBlocks(markdown, out string closing);
+        if (closing == null) return "";
+        return (markdown.EndsWith('\n') || markdown.EndsWith('\r') ? "" : "\n") + closing;
+    }
+
+    private static List<Block> ReadBlocks(string markdown, out string closing)
+    {
+        closing = null;
         string[] original = (markdown ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         string[] lines = Array.ConvertAll(original, line => LeadingTabs.Replace(line, m => m.Groups[1].Value + new string(' ', 4 * m.Groups[2].Length), 1));
         var blocks = new List<Block>();
@@ -68,6 +85,7 @@ internal static class CompletedCodeBlocks
                 text.Add(original[i].StartsWith(lines[i][..removed], StringComparison.Ordinal) ? original[i][removed..] : code);
             }
             if (closed) blocks.Add(new Block(r, string.Join("\n", shown), string.Join("\n", text)) { FirstLine = firstLine });
+            else closing = string.Concat(Enumerable.Repeat("> ", depth)) + pad + fence;
         }
         return blocks;
     }

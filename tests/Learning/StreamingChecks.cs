@@ -551,7 +551,8 @@ internal static partial class Program
         internal abstract Task<bool> Busy();
         /// <summary>The reply in progress as the page shows it: text (what is in view), all (with what is folded), buttons, enabled, folds, open, loose. Null without one.</summary>
         internal abstract Task<JsonNode> Partial();
-        /// <summary>The page: partial, all (the conversation's text), and of the last reply buttons, enabled, run, folds, open.</summary>
+        /// <summary>The page: partial, all (the conversation's text), and of the last reply buttons, enabled, run, folds, open,
+        /// stoppedShown (the line that says the reply stopped is a paragraph of its own, in view) and stoppedInCode (it is inside code).</summary>
         internal abstract Task<JsonNode> Page();
         internal abstract Kept Last(string marker);
         internal abstract Task<string> Status();
@@ -603,7 +604,9 @@ internal static partial class Program
                     all: [...document.querySelectorAll('.message')].map(message => message.textContent).join('\n'),
                     buttons: buttons.length, enabled: buttons.filter(button => !button.disabled).length,
                     run: buttons.filter(button => !button.disabled && (button.dataset.code === 'run' || button.dataset.code === 'run-all')).length,
-                    folds: folds.length, open: folds.filter(fold => fold.open).length };
+                    folds: folds.length, open: folds.filter(fold => fold.open).length,
+                    stoppedShown: !!last && [...last.querySelectorAll('p')].some(p => p.textContent.trim() === '[Reply stopped before completion.]' && !p.closest('details')),
+                    stoppedInCode: !!last && [...last.querySelectorAll('pre')].some(pre => pre.textContent.includes('Reply stopped before completion')) };
             })()
             """);
         internal override Kept Last(string marker)
@@ -649,7 +652,12 @@ internal static partial class Program
             })()
             """);
         internal override Task<JsonNode> Page() => JS(View, """
-            (() => ({ partial: !!document.getElementById('streamedReply'), all: document.getElementById('messages')?.textContent ?? '', run: 0 }))()
+            (() => {
+                const last = [...document.querySelectorAll('#messages article.message:not(.user):not(#streamedReply)')].at(-1);
+                return { partial: !!document.getElementById('streamedReply'), all: document.getElementById('messages')?.textContent ?? '', run: 0,
+                    stoppedShown: !!last && [...last.querySelectorAll('.message-body p')].some(p => p.textContent.trim() === '[Reply stopped before completion.]'),
+                    stoppedInCode: !!last && [...last.querySelectorAll('pre')].some(pre => pre.textContent.includes('Reply stopped before completion')) };
+            })()
             """);
         internal override Kept Last(string marker)
         {
@@ -802,12 +810,19 @@ internal static partial class Program
 
             await CheckStreamedSurface(provider, learning, 4, async reply =>
             {
-                // Learning shows code where the reply has it. Its Open in R waits until the reply is complete.
+                // Learning shows code where the reply has it. While the reply arrives its Copy and Open in R are off, and the
+                // program itself still refuses a request to open code from a reply that it does not hold yet.
+                var arriving = await learning.Partial();
                 int documents = main.MdiChildren.Length;
-                await JS(learning.View, "document.querySelector('#streamedReply button[data-code=r]').click()");
-                await Until(async () => await learning.Status() == LearningService.ReplyStillArriving, provider.Name + " in Learning: Open in R on a reply that is still arriving asks the learner to wait");
+                await JS(learning.View, "document.querySelectorAll('#streamedReply button[data-code]').forEach(button => button.click())");
+                await Task.Delay(300);
+                Check(arriving.I("buttons") >= 2 && arriving.I("enabled") == 0 && await learning.Status() != LearningService.ReplyStillArriving && main.MdiChildren.Length == documents,
+                    provider.Name + " in Learning: Copy and Open in R are off on a reply that is still arriving");
+                await JS(learning.View, "(() => { const button = document.querySelector('#streamedReply button[data-code=r]'); button.disabled = false; button.click(); button.disabled = true; })()");
+                await Until(async () => await learning.Status() == LearningService.ReplyStillArriving, provider.Name + " in Learning: asked all the same, the program does not open code from a reply that is still arriving");
                 Check(main.MdiChildren.Length == documents, provider.Name + " in Learning: no script is opened from an unfinished reply");
             });
+            if (claude) await CheckLearningFollowing(provider, learning);
         }
         finally
         {
@@ -894,6 +909,24 @@ internal static partial class Program
         Check(kept.Text == s.StoppedText(begun) && kept.Incomplete == s.Folds && page.I("run") == 0,
             $"{tag}: the stopped reply is kept as incomplete, with a line saying so, and its code is not run from here");
 
+        // Stop inside R code that is still being written. The block is closed before the line that says the reply stopped, so
+        // that the line is shown as text after the code, and the program reads the same block as the page shows.
+        string cut = $"STREAM_CUT{n} Run this.\n\n```r\nstream_cut{n} <- c(1, 2";
+        reply = await Ask(new Streamed { Events = p.Steps([cut, cut + $", 3)\n```\n\nSTREAM_LATE_CUT{n} must never be shown."], true) }, "stopping inside R code");
+        await Shows(reply, p.After(0), "stream_cut" + n, "R code that is still being written is shown before Stop");
+        await s.Stop();
+        await s.Finished();
+        reply.Pace.AllowAll();
+        await Wait(() => s.Last("STREAM_CUT" + n) != null, $"{tag}: what had arrived before Stop inside R code is kept");
+        await Task.Delay(250);
+        page = await s.Page();
+        kept = s.Last("STREAM_CUT" + n);
+        Check(kept.Text == s.StoppedText(cut + "\n```") && kept.Incomplete == s.Folds && page.I("run") == 0 && !page.B("partial") && !page.S("all").Contains("STREAM_LATE_CUT" + n),
+            $"{tag}: a reply stopped inside R code is kept with its block closed, as incomplete, and its code is not run from here");
+        Check(page.B("stoppedShown") && !page.B("stoppedInCode")
+            && StatsDirect.UI.WebReports.CompletedCodeBlocks.Read(kept.Text).SequenceEqual(new[] { $"stream_cut{n} <- c(1, 2" }),
+            $"{tag}: the line saying the reply stopped is shown as text after the code, and the program reads the block the page shows");
+
         foreach (bool lost in new[] { true, false })
         {
             string mark = (lost ? "STREAM_LOST" : "STREAM_SHORT") + n, part = mark + " Half an answer";
@@ -909,6 +942,92 @@ internal static partial class Program
                 && status.StartsWith(p.Interrupted, StringComparison.Ordinal) && !page.S("all").Contains("PRIVATE_NETWORK_DETAIL") && !status.Contains("PRIVATE_NETWORK_DETAIL"),
                 $"{tag}: a {(lost ? "lost connection" : "stream that ends early")} keeps what arrived as an incomplete reply and says that the connection was lost");
         }
+    }
+
+    // Where the Learning conversation is while a reply arrives (the shared page, learning-v2.1.1): a question that is sent
+    // brings it to its end from anywhere, it stays there when the box under it changes size, a reader who scrolls back keeps
+    // the place and the selected text, and coming back to within 80 px of the end starts following again.
+    private static async Task CheckLearningFollowing(StreamedService p, LearningSurface s)
+    {
+        string tag = p.Name + " in Learning: ";
+        static double N(JsonNode node, string key) => node[key].GetValue<double>();
+        async Task<JsonNode> Box() => await JS(s.View, """
+            (() => {
+                const box = document.getElementById('messages');
+                return { top: box.scrollTop, height: box.clientHeight, gap: box.scrollHeight - box.clientHeight - box.scrollTop,
+                    anchor: box.style.overflowAnchor, selected: String(getSelection()) };
+            })()
+            """);
+        async Task<JsonNode> Back(int fromEnd)
+        {
+            await JS(s.View, $"(() => {{ const box = document.getElementById('messages'); box.scrollTop = box.scrollHeight - box.clientHeight - {fromEnd}; }})()");
+            await Task.Delay(250);
+            return await Box();
+        }
+
+        await s.Open();
+        // A window of its own size, so that it can be made shorter and taller while a reply arrives.
+        var window = (Form)s.View;
+        var state = window.WindowState;
+        var bounds = window.Bounds;
+        window.WindowState = FormWindowState.Normal;
+        window.Size = new Size(940, 720);
+        await Task.Delay(400);
+        string Part(int k) => string.Join("\n\n", Enumerable.Range(1, 6).Select(i => $"STREAM_F{k} paragraph {i}. " + string.Concat(Enumerable.Repeat("These words fill the line and wrap in a narrow conversation. ", 4)).TrimEnd()));
+        string one = Part(1), two = one + "\n\n" + Part(2), three = two + "\n\n" + Part(3), whole = three + "\n\nSTREAM_F_END Done.";
+        var reply = new Streamed { Events = p.Steps([one, two, three, whole], true) };
+        p.Next(reply);
+
+        var away = await Back(300);
+        Check(Math.Abs(N(away, "gap") - 300) < 2 && away.S("anchor") == "", tag + "the reader has scrolled 300 px back from the end of a long conversation");
+        await s.Send("STREAM_QUESTION about following a reply?");
+        await Wait(() => reply.Served, tag + "the question sent from 300 px above the end reaches the synthetic service");
+        var asked = await Box();
+        Check(N(asked, "gap") < 1 && asked.S("anchor") == "none", tag + "a question sent from 300 px above the end brings the conversation to its end");
+
+        reply.Pace.Allow(p.After(0));
+        await Until(async () => (await s.Partial())?.S("all").Contains("STREAM_F1 paragraph 6") == true, tag + "the first paragraphs are shown");
+        var first = await Box();
+        Check(N(first, "gap") < 1, tag + "the conversation follows the first paragraphs of the reply");
+
+        // The conversation box changes size with no new text: the window is made shorter, then taller again.
+        window.Height -= 130;
+        await Task.Delay(500);
+        var shorter = await Box();
+        Check(N(shorter, "height") <= N(first, "height") - 15 && N(shorter, "gap") < 1,
+            tag + $"the conversation stays at its end when its box becomes shorter (box {N(first, "height"):0} then {N(shorter, "height"):0} px, {N(shorter, "gap"):0.0} px from the end)");
+        window.Height += 130;
+        await Task.Delay(500);
+        var taller = await Box();
+        Check(N(taller, "height") > N(shorter, "height") && N(taller, "gap") < 1, tag + "and when the box is taller again");
+
+        // A deliberate scroll back, with text selected: the place and the selection are kept while more arrives.
+        var reading = await Back(300);
+        await JS(s.View, "(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector('#streamedReply .message-body p')); getSelection().removeAllRanges(); getSelection().addRange(range); })()");
+        string selected = (await Box()).S("selected");
+        reply.Pace.Allow(p.After(1));
+        await Until(async () => (await s.Partial())?.S("all").Contains("STREAM_F2 paragraph 6") == true, tag + "more paragraphs arrive while the reader is scrolled back");
+        var kept = await Box();
+        Check(reading.S("anchor") == "" && Math.Abs(N(kept, "top") - N(reading, "top")) < 1 && N(kept, "gap") > 300 && selected.Contains("STREAM_F1 paragraph 1") && kept.S("selected") == selected,
+            tag + "a reader who scrolled back keeps the place and the selected text while more of the reply arrives");
+
+        // Back to within 80 px of the end, with nothing selected: the shared page takes that as the end and follows again.
+        await JS(s.View, "getSelection().removeAllRanges()");
+        var near = await Back(60);
+        reply.Pace.Allow(p.After(2));
+        await Until(async () => (await s.Partial())?.S("all").Contains("STREAM_F3 paragraph 6") == true, tag + "the next paragraphs arrive after the reader came back near the end");
+        var resumed = await Box();
+        Check(Math.Abs(N(near, "gap") - 60) < 2 && N(resumed, "gap") < 1 && resumed.S("anchor") == "none", tag + "60 px from the end the conversation follows the reply again");
+
+        reply.Pace.AllowAll();
+        await s.Finished();
+        await Wait(() => s.Last("STREAM_F_END") != null, tag + "the complete reply is kept");
+        await Task.Delay(250);
+        var done = await Box();
+        Check(s.Last("STREAM_F_END").Text == whole && N(done, "gap") < 1, tag + "the complete reply is exactly what was sent and the conversation is at its end");
+        window.WindowState = state;
+        if (state == FormWindowState.Normal) window.Bounds = bounds;
+        Console.WriteLine($"INFO {tag}the conversation box was {N(first, "height"):0} px, {N(shorter, "height"):0} px in the shorter window and {N(taller, "height"):0} px after it; from the end {N(asked, "gap"):0.0}, {N(first, "gap"):0.0}, {N(shorter, "gap"):0.0}, {N(taller, "gap"):0.0}, {N(kept, "gap"):0.0} (scrolled back), {N(resumed, "gap"):0.0}, {N(done, "gap"):0.0} px");
     }
 
     // Changes while an answer arrives, in the worksheet assistant: a slow network, the account, the shared selection and the policy.
