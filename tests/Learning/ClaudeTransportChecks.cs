@@ -75,14 +75,20 @@ internal static partial class Program
                 string body = await request.Content.ReadAsStringAsync(token);
                 var data = JsonNode.Parse(body);
                 var messages = data.A("messages");
-                if (body.Contains(expectedKey) || data.AsObject().Count != 4 || data.S("model") != model || data.S("system") != system || data.I("max_tokens") != ClaudeClient.MaxTokens || ClaudeClient.MaxTokens < 16_000
+                if (body.Contains(expectedKey) || data.AsObject().Count != 5 || data["stream"]?.GetValueKind() != JsonValueKind.True || data.S("model") != model || data.S("system") != system || data.I("max_tokens") != ClaudeClient.MaxTokens || ClaudeClient.MaxTokens < 16_000
                     || data["tools"] != null || messages.Count != 1 || messages[0].S("role") != "user" || messages[0].S("content") != question)
                     throw new Exception("Claude Messages sent unexpected fields or content.");
             }
             validated++;
             await Task.Yield();
             token.ThrowIfCancellationRequested();
-            return respond();
+            var response = respond();
+            if (request.Method != HttpMethod.Post || response.StatusCode != HttpStatusCode.OK) return response;
+            // A message written as its JSON is sent as the service streams it. Anything else stays as it is: not a stream.
+            JsonNode message;
+            try { message = JsonNode.Parse(await response.Content.ReadAsStringAsync(token)); }
+            catch (JsonException) { return response; }
+            return EventStream(ClaudeEvents(message));
         }
 
         using var client = new ClaudeClient(new ClaudeHttp(Respond));
@@ -131,7 +137,7 @@ internal static partial class Program
             type = "message", role = "assistant", stop_reason = "end_turn",
             content = new[] { new { type = "text", text }, new { type = "thinking", text = diagnostic }, new { type = "text", text = "Second block." } }
         }));
-        Check(await Ask() == text + "\nSecond block." && events.SequenceEqual(["check", "messages", "sent"]) && receipts == 1,
+        Check(await Ask() == text + "\n\nSecond block." && events.SequenceEqual(["check", "messages", "sent"]) && receipts == 1,
             "Claude records one dispatch before the reply and shows only the visible text blocks in order");
 
         // The next request must use only the replacement key. A denied request must leave no credential in its exception.

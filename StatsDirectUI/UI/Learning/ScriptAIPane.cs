@@ -1273,8 +1273,9 @@ internal sealed partial class ScriptAIPane : IDisposable
                 if (partial.Length > 0)
                 {
                     // An incomplete reply: its completed code can still be copied, or opened for review, but is not run
-                    // from the conversation. StatsDirect for Mac does the same.
-                    var incomplete = AssistantMessage(partial + "\n[Reply stopped before completion.]", answeringModel);
+                    // from the conversation. A reply that stopped inside a code block has the block closed first, so that
+                    // the line saying it stopped is not shown as code. StatsDirect for Mac does the same.
+                    var incomplete = AssistantMessage(partial + WebReports.CompletedCodeBlocks.ClosingFence(partial) + "\n[Reply stopped before completion.]", answeringModel);
                     incomplete["incomplete"] = true;
                     Keep(incomplete);
                 }

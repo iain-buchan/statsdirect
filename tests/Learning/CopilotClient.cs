@@ -64,20 +64,14 @@ internal static partial class Program
             chats++;
             using var document = JsonDocument.Parse(body);
             var data = document.RootElement;
-            if (url != $"{endpoint}/test-{created}/chat" || data.EnumerateObject().Count() != 3 ||
+            if (url != $"{endpoint}/test-{created}/chatOverStream" || data.EnumerateObject().Count() != 3 ||
                 data.GetProperty("message").GetProperty("text").GetString() != prompt ||
                 string.IsNullOrEmpty(data.GetProperty("locationHint").GetProperty("timeZone").GetString()) ||
                 data.GetProperty("contextualResources").GetProperty("webContext").GetProperty("isWebEnabled").GetBoolean())
                 throw new Exception("Incorrect Work IQ chat request.");
             if (forbid) return new(HttpStatusCode.Forbidden) { Content = new StringContent(synthetic + prompt) };
             if (unauthorizedAt == "chat") return new(HttpStatusCode.Unauthorized) { Content = new StringContent(synthetic + prompt) };
-            return new(HttpStatusCode.OK)
-            {
-                Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    id = $"test-{created}", turnCount = 1, messages = new[] { new { text = prompt }, new { text = echo ? prompt : "Mock answer" } }
-                }))
-            };
+            return EventStream(CopilotEvents($"test-{created}", prompt, echo ? prompt : "Mock answer"));
         }
 
         CopilotClient NewClient(string tenantId, string clientId) =>

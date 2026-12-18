@@ -15,6 +15,8 @@ The same choice applies to Worksheet AI Assist, Script AI, Report AI and the Lea
 
 Each question goes directly to Anthropic with the permitted conversation and reference material. Claude cannot open documents or run local tools. When sharing one workbook, select a visible rectangle of 2 to 4,000 cells in up to 32 columns. Row 1 headings can accompany the selection. A single cursor position sends no cell values. Check **Data used** in the worksheet chat. The unchanged public Example workbook shares automatically. Worksheet AI asks before reading a report. Review suggested R code before running it.
 
+An answer appears as Claude writes it. Suggested R code stays folded, and its buttons wait until the answer is complete. **Stop** ends the answer at once. An answer that was stopped, cut off by the network or ended at Claude’s output limit is kept as incomplete, and its R code cannot be run from the conversation. StatsDirect shows only Claude’s answer text, never its reasoning.
+
 ## For administrators
 
 Under `HKLM\Software\Policies\StatsDirect` (64-bit view), set the string `AIProvider` to `Claude` to require Claude. Each user supplies a key. This setting alone does not enforce a particular Claude organisation. Keep keys out of registry policy. Only permit approved providers and data categories. Connections use HTTPS to `api.anthropic.com`. There is no automatic fallback to another provider.

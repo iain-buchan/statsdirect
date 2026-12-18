@@ -31,11 +31,14 @@ internal sealed partial class LearningService
         SaveCurrent();
     }
 
+    internal const string ReplyStillArriving = "This reply is still arriving. Wait until it is complete, then open its code in R.";
     internal string LearningRScript(string messageId, string lessonId, int blockIndex, string shown = null, IReadOnlyList<string> before = null)
     {
         var lesson = State.A("conversation").Where(c => c.S("lessonId") == lessonId ||
             c["lessonId"] == null && lessonId == "epidemiology").ToArray();
         int end = Array.FindIndex(lesson, row => row.S("id") == messageId);
+        // A reply that is still arriving is not in the record yet, and its code may be unfinished.
+        if (end < 0) throw new InvalidOperationException(question != null ? ReplyStillArriving : WebReports.CompletedCodeBlocks.Unmatched);
         // Local review can open any older block. Only the immediately preceding turns for
         // that recipient can supply source, data or code, including after a portfolio reload.
         int start = end;
@@ -75,7 +78,7 @@ internal sealed partial class LearningService
         if (text.Length == 0 || State.A("conversation").Any(c => c.S("id") == id)) return;
         var saved = (JsonObject)State.DeepClone();
         var entry = new JsonObject { ["id"] = id, ["at"] = DateTimeOffset.UtcNow.ToString("O"), ["role"] = "assistant",
-            ["text"] = text + (complete ? "" : "\n\n[Reply stopped before completion.]"), ["source"] = "StatsDirect AI tutor", ["lessonId"] = pending.S("lessonId") };
+            ["text"] = text + (complete ? "" : WebReports.CompletedCodeBlocks.ClosingFence(text) + "\n\n[Reply stopped before completion.]"), ["source"] = "StatsDirect AI tutor", ["lessonId"] = pending.S("lessonId") };
         foreach (string key in new[] { "model", "responseID", "promptVersion", "courseSources", "workspaceSources", "recipient" })
             if (value?[key] != null) entry[key] = value[key].DeepClone();
         saved.A("conversation").Add(entry);

@@ -17,7 +17,8 @@ internal interface ICopilotClient : IDisposable
     string DisplayName { get; }
     Task<bool> SignInAsync(bool interactive, bool switchAccount, CancellationToken token);
     Task SignOutAsync();
-    Task<string> AskAsync(string prompt, CancellationToken token, Action checkBeforeSend, Action sent);
+    /// <summary>progress is given the whole answer text so far each time it grows. Only the text returned is a complete answer.</summary>
+    Task<string> AskAsync(string prompt, CancellationToken token, Action checkBeforeSend, Action sent, Action<string> progress = null);
 }
 
 /// <summary>One Windows user's selected work account for one organisation and public client registration.</summary>
@@ -72,7 +73,7 @@ internal sealed partial class CopilotClient : ICopilotClient
         return true;
     }
 
-    public async Task<string> AskAsync(string prompt, CancellationToken token, Action checkBeforeSend, Action sent)
+    public async Task<string> AskAsync(string prompt, CancellationToken token, Action checkBeforeSend, Action sent, Action<string> progress = null)
     {
         var recipient = AccountId ?? throw new InvalidOperationException(Reconnect);
         using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, session.Token);
@@ -83,7 +84,9 @@ internal sealed partial class CopilotClient : ICopilotClient
             EndSession();
             throw new InvalidOperationException(Reconnect);
         }
-        try { return await ChatAsync(prompt, grant.AccessToken, turn.Token, VerifyRecipient, sent); }
+        // What is shown of an answer on its way is subject to the same sign-in check as the question was.
+        Action<string> shown = progress == null ? null : text => { VerifySignIn(); progress(text); };
+        try { return await ChatAsync(prompt, grant.AccessToken, turn.Token, VerifyRecipient, sent, shown); }
         catch (GrantRefusedException)
         {
             // A 401 from either POST requires a fresh sign-in. Never replay the question or
@@ -97,7 +100,12 @@ internal sealed partial class CopilotClient : ICopilotClient
 
         void VerifyRecipient()
         {
-            // Another StatsDirect window might have signed out during conversation creation.
+            VerifySignIn();
+            checkBeforeSend();
+        }
+        void VerifySignIn()
+        {
+            // Another StatsDirect window might have signed out during conversation creation, or while the answer arrives.
             bool current;
             try { current = confirmedCache != null && confirmedCache.AsSpan().SequenceEqual(ReadCache()); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { current = false; }
@@ -106,7 +114,6 @@ internal sealed partial class CopilotClient : ICopilotClient
                 EndSession();
                 throw new InvalidOperationException(Reconnect);
             }
-            checkBeforeSend();
         }
     }
 

@@ -20,6 +20,8 @@ internal static partial class Program
         internal int Interactive, Silent, SignOuts;
         internal Action BeforeInteractiveSignInCompletes, BeforeSend;
         internal (string Tenant, string Client)? Registration;
+        // The real connection over an in-memory service, when a check needs the real reading of a stream.
+        internal Func<string, string, string, ICopilotClient> Connection;
 
         internal Func<ClaudeClient> ClaudeEndpoint = () => throw new Exception("Unexpected Claude connection");
         internal ChatGPTTutor Start() => new(Environment.GetEnvironmentVariable("STATSDIRECT_TEST_NODE"),
@@ -33,7 +35,7 @@ internal static partial class Program
             CopilotFactory = (tenant, client, storage) =>
             {
                 Registration = (tenant, client);
-                return new Client(this);
+                return Connection?.Invoke(tenant, client, storage) ?? new Client(this);
             }
         };
 
@@ -63,7 +65,7 @@ internal static partial class Program
                 return Task.CompletedTask;
             }
 
-            public Task<string> AskAsync(string prompt, CancellationToken token, Action checkBeforeSend, Action sent)
+            public Task<string> AskAsync(string prompt, CancellationToken token, Action checkBeforeSend, Action sent, Action<string> progress = null)
             {
                 token.ThrowIfCancellationRequested();
                 fixture.BeforeSend?.Invoke();

@@ -804,7 +804,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
             if (selected.LastOrDefault().S("role") != "user") throw new InvalidOperationException("Enter a question.");
             if (UsesSnapshots)
                 return await AskWithSnapshotsAsync(recipient, selected, context, approvedContext, approvedReport, checkReport,
-                    questionNote, guidanceOnly, worksheet, report, script, token, sent, worksheetReadSent, modelReported);
+                    questionNote, guidanceOnly, worksheet, report, script, token, sent, worksheetReadSent, modelReported, progress);
             // What StatsDirect itself has established for this question (QuestionLines) is said in the question's own text,
             // after its first sentence as in StatsDirect for Mac, and never under a policy that restricts data sharing.
             string note = string.IsNullOrWhiteSpace(questionNote) ? "" : " " + questionNote.ReplaceLineEndings(" ").Trim();

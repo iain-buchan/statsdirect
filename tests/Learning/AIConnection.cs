@@ -51,7 +51,21 @@ internal static partial class Program
             new(Environment.GetEnvironmentVariable("STATSDIRECT_TEST_NODE"), Storage, Path.Combine(AppContext.BaseDirectory, "Tutor"),
                 Path.Combine(AppContext.BaseDirectory, "mock-server.mjs"), "--accounts", folder)
             { ReadSecurityLevel = level ?? (() => AISecurityLevel.Unrestricted), ReadWorkspaceId = workspace ?? (() => null) };
-        private string[] Runs => File.Exists(Path.Combine(folder, "launches.jsonl")) ? File.ReadAllLines(Path.Combine(folder, "launches.jsonl")) : [];
+        // The stand-in component adds a line each time it starts, so the file can be open for writing while it is read
+        // here: it is read without refusing the writer, and a line that is still being written is not counted yet.
+        private string[] Runs
+        {
+            get
+            {
+                string path = Path.Combine(folder, "launches.jsonl");
+                if (!File.Exists(path)) return [];
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                string text = reader.ReadToEnd();
+                int whole = text.LastIndexOf('\n');
+                return whole < 0 ? [] : text[..whole].Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            }
+        }
         internal int Launches => Runs.Length;
         internal string[] Lines => ReadWorksheetTrace(Trace).Split('\n', StringSplitOptions.RemoveEmptyEntries);
         internal int Requests(string method) => Lines.Count(line => JsonNode.Parse(line).S("method") == method);
