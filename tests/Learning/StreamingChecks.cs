@@ -542,8 +542,8 @@ internal static partial class Program
         internal readonly string Name = name;
         /// <summary>True where R code is folded under Suggested R code and a stopped reply is marked incomplete.</summary>
         internal abstract bool Folds { get; }
-        /// <summary>The text kept of a reply that stopped after this much.</summary>
-        internal abstract string StoppedText(string partial);
+        /// <summary>The text kept of a reply that stopped after this much: the line saying so is a paragraph of its own.</summary>
+        internal string StoppedText(string partial) => partial + "\n\n" + StoppedLine;
         internal abstract Task Open();
         internal abstract Task Send(string question);
         internal abstract Task Stop();
@@ -563,7 +563,6 @@ internal static partial class Program
         private Task sending = Task.CompletedTask;
         internal ScriptAIPane Pane { get; private set; }
         internal override bool Folds => true;
-        internal override string StoppedText(string partial) => partial + "\n" + StoppedLine;
         internal override async Task Open() => Pane = await open();
         internal override Task Send(string question)
         {
@@ -604,6 +603,7 @@ internal static partial class Program
                     all: [...document.querySelectorAll('.message')].map(message => message.textContent).join('\n'),
                     buttons: buttons.length, enabled: buttons.filter(button => !button.disabled).length,
                     run: buttons.filter(button => !button.disabled && (button.dataset.code === 'run' || button.dataset.code === 'run-all')).length,
+                    copy: buttons.filter(button => !button.disabled && button.dataset.code === 'copy').length,
                     folds: folds.length, open: folds.filter(fold => fold.open).length,
                     stoppedShown: !!last && [...last.querySelectorAll('p')].some(p => p.textContent.trim() === '[Reply stopped before completion.]' && !p.closest('details')),
                     stoppedInCode: !!last && [...last.querySelectorAll('pre')].some(pre => pre.textContent.includes('Reply stopped before completion')) };
@@ -621,7 +621,6 @@ internal static partial class Program
     {
         internal LearningView View { get; private set; }
         internal override bool Folds => false;
-        internal override string StoppedText(string partial) => partial + "\n\n" + StoppedLine;
         internal override async Task Open()
         {
             service.Show(false);
@@ -908,6 +907,22 @@ internal static partial class Program
             $"{tag}: Stop ends the reply promptly and nothing that arrives afterwards is shown");
         Check(kept.Text == s.StoppedText(begun) && kept.Incomplete == s.Folds && page.I("run") == 0,
             $"{tag}: the stopped reply is kept as incomplete, with a line saying so, and its code is not run from here");
+        Check(page.B("stoppedShown") && !page.B("stoppedInCode"),
+            $"{tag}: a reply stopped in the middle of a paragraph shows the line saying so as a paragraph of its own");
+
+        // Stopped in the middle of a list item: the line is not drawn inside the item.
+        string listed = $"STREAM_LIST{n} Steps:\n\n1. Read the data.\n2. Fit the model and";
+        reply = await Ask(new Streamed { Events = p.Steps([listed, listed + $" STREAM_LATE_LIST{n} must never be shown."], true) }, "stopping inside a list");
+        await Shows(reply, p.After(0), "STREAM_LIST" + n, "a list is shown before Stop");
+        await s.Stop();
+        await s.Finished();
+        reply.Pace.AllowAll();
+        await Wait(() => s.Last("STREAM_LIST" + n) != null, $"{tag}: what had arrived before Stop inside a list is kept");
+        await Task.Delay(250);
+        page = await s.Page();
+        kept = s.Last("STREAM_LIST" + n);
+        Check(kept.Text == s.StoppedText(listed) && page.B("stoppedShown") && !page.S("all").Contains("STREAM_LATE_LIST" + n),
+            $"{tag}: a reply stopped in the middle of a list item shows the line saying so as a paragraph of its own, after the list");
 
         // Stop inside R code that is still being written. The block is closed before the line that says the reply stopped, so
         // that the line is shown as text after the code, and the program reads the same block as the page shows.
@@ -926,11 +941,16 @@ internal static partial class Program
         Check(page.B("stoppedShown") && !page.B("stoppedInCode")
             && StatsDirect.UI.WebReports.CompletedCodeBlocks.Read(kept.Text).SequenceEqual(new[] { $"stream_cut{n} <- c(1, 2" }),
             $"{tag}: the line saying the reply stopped is shown as text after the code, and the program reads the block the page shows");
+        if (s.Folds)
+            Check(page.I("folds") == 1 && page.I("open") == 0 && page.I("copy") >= 1 && page.I("run") == 0,
+                $"{tag}: the block closed after Stop stays folded under Suggested R code, with Copy on and Run off");
 
         foreach (bool lost in new[] { true, false })
         {
-            string mark = (lost ? "STREAM_LOST" : "STREAM_SHORT") + n, part = mark + " Half an answer";
-            reply = new Streamed(held: false) { Events = p.Steps([mark + " Half", part], false), Failure = lost ? new IOException("PRIVATE_NETWORK_DETAIL") : null };
+            string mark = (lost ? "STREAM_LOST" : "STREAM_SHORT") + n;
+            string part = lost ? mark + " Half an answer" : mark + $" Run this.\n\n```r\nstream_short{n} <- c(1, 2";
+            // Each step extends the one before, as the service's text does.
+            reply = new Streamed(held: false) { Events = p.Steps([mark + (lost ? " Half" : " Run"), part], false), Failure = lost ? new IOException("PRIVATE_NETWORK_DETAIL") : null };
             await Ask(reply, lost ? "a lost connection" : "a reply that ends early");
             await s.Finished();
             await Wait(() => s.Last(mark) != null, $"{tag}: what arrived before the {(lost ? "connection was lost" : "stream ended early")} is kept");
@@ -938,9 +958,12 @@ internal static partial class Program
             kept = s.Last(mark);
             page = await s.Page();
             string status = await s.Status();
-            Check(kept.Text == s.StoppedText(part) && kept.Incomplete == s.Folds && page.I("run") == 0 && !page.B("partial")
+            Check(kept.Text == s.StoppedText(part + (lost ? "" : "\n```")) && kept.Incomplete == s.Folds && page.I("run") == 0 && !page.B("partial")
                 && status.StartsWith(p.Interrupted, StringComparison.Ordinal) && !page.S("all").Contains("PRIVATE_NETWORK_DETAIL") && !status.Contains("PRIVATE_NETWORK_DETAIL"),
                 $"{tag}: a {(lost ? "lost connection" : "stream that ends early")} keeps what arrived as an incomplete reply and says that the connection was lost");
+            if (!lost)
+                Check(page.B("stoppedShown") && !page.B("stoppedInCode") && (!s.Folds || page.I("folds") == 1 && page.I("open") == 0 && page.I("copy") >= 1),
+                    $"{tag}: a stream that ends early inside R code has its block closed{(s.Folds ? ", folded, with Copy on and Run off" : "")}, and the line saying so after it");
         }
     }
 

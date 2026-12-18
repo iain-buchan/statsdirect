@@ -7,6 +7,9 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ### Added
 - AI Options offers Claude's reasoning effort under Advanced, for models that have a choice of levels.
 
+### Changed
+- When an AI answer is stopped or cut off, the line that says so is shown on its own, not at the end of the last paragraph or list item.
+
 ##[v5.4.3] 2026-12-18
 
 ### Added
