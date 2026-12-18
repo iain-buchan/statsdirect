@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -26,6 +27,17 @@ internal sealed class ClaudeClient : IDisposable
     private const string Unusable = "Claude did not return a usable response.";
     private const string ModelUnavailable = "This Claude model is unavailable. Choose another model in AI Options.";
     private const string Balance = "Check the Claude API credit balance and spending limit in the Claude Console.";
+    private const string TooLong = "Claude took too long to respond. Try again later.";
+    private const string Busy = "Claude is busy. Try again later.";
+    private const string RateLimit = "Claude reached a rate or usage limit. Try again later or check the spending limit in the Claude Console.";
+    private const string NoPermission = "This API key does not have permission to use Claude or the selected model. Check workspace access in the Claude Console.";
+    private const string NotAccepted = "Claude could not accept the request. Check the model and size of the question. " + Balance;
+    private const string Failed = "Claude could not complete the request. Try again later.";
+    private const string Interrupted = "The connection to Claude was lost before the reply was complete. Try again.";
+    private const string ResponseLimit = "Claude reached its response limit. Ask for a shorter answer or share less material.";
+    private const string Declined = "Claude declined this request.";
+    // The whole of one answer, from sending the question to its last word.
+    internal TimeSpan ReplyLimit { private get; init; } = TimeSpan.FromMinutes(10);
     private readonly HttpClient http;
 
     internal static HttpClientHandler CreateHandler() => new() { AllowAutoRedirect = false, UseCookies = false };
@@ -108,11 +120,122 @@ internal sealed class ClaudeClient : IDisposable
         return models.OrderBy(m => m.Priority).ThenByDescending(m => m.Released).Select(m => m.Model).ToArray();
     }
 
-    private sealed record Block(string type, string text);
-    private sealed record Message(string type, string role, string stop_reason, Block[] content);
+    private sealed record StreamMessage(string type, string role);
+    private sealed record StreamBlock(string type, string text);
+    private sealed record StreamDelta(string type, string text, string stop_reason);
+    private sealed record StreamEvent(string type, int? index, StreamMessage message, StreamBlock content_block,
+        StreamDelta delta, Error error);
 
+    /// <summary>The message that a stream has described so far. Only the text of its text blocks is ever given out.</summary>
+    private sealed class StreamedAnswer(string key)
+    {
+        private sealed class Part(string type)
+        {
+            internal readonly string Type = type;
+            internal readonly StringBuilder Text = new();
+            internal bool Open = true;
+        }
+
+        private readonly SortedDictionary<int, Part> parts = new();
+        private bool started;
+        private string stopReason;
+
+        internal bool Refused => stopReason == "refusal";
+
+        /// <summary>Takes one event. Returns true once Claude has said that the message is complete.</summary>
+        internal bool Accept(ServerSentEvent item)
+        {
+            StreamEvent data;
+            try { data = JsonSerializer.Deserialize<StreamEvent>(item.Data); }
+            catch (JsonException) { throw new InvalidOperationException(Unusable); }
+            switch (data?.type)
+            {
+                case "ping":
+                    return false;
+                case "error":
+                    throw StreamFailure(data.error);
+                case "message_start":
+                    if (started || data.message is not { type: "message", role: "assistant" }) throw new InvalidOperationException(Unusable);
+                    started = true;
+                    return false;
+                case "content_block_start":
+                    if (!started || data.index is not int at || at < 0 || parts.Count >= 256 || parts.ContainsKey(at)
+                        || data.content_block?.type is not ("text" or "thinking" or "redacted_thinking"))
+                        throw new InvalidOperationException(Unusable);
+                    var part = new Part(data.content_block.type);
+                    if (part.Type == "text") part.Text.Append(data.content_block.text);
+                    parts.Add(at, part);
+                    return false;
+                case "content_block_delta":
+                    var open = OpenPart(data.index);
+                    // Thinking, its signature and any kind of delta added later are never text to show.
+                    if (data.delta?.type != "text_delta") return false;
+                    if (open.Type != "text" || data.delta.text == null || open.Text.Length + data.delta.text.Length > 1_000_000)
+                        throw new InvalidOperationException(Unusable);
+                    open.Text.Append(data.delta.text);
+                    return false;
+                case "content_block_stop":
+                    OpenPart(data.index).Open = false;
+                    return false;
+                case "message_delta":
+                    if (!started) throw new InvalidOperationException(Unusable);
+                    if (data.delta?.stop_reason != null) stopReason = data.delta.stop_reason;
+                    return false;
+                case "message_stop":
+                    if (!started) throw new InvalidOperationException(Unusable);
+                    return true;
+                default:
+                    // The service may add event types. Nothing unknown is shown or counted.
+                    return false;
+            }
+        }
+
+        private Part OpenPart(int? index) => index is int at && parts.TryGetValue(at, out var part) && part.Open
+            ? part : throw new InvalidOperationException(Unusable);
+
+        /// <summary>The answer text so far, for display only.</summary>
+        internal string Text
+        {
+            get
+            {
+                string text = string.Join("\n\n", parts.Values.Where(p => p.Type == "text" && p.Text.Length > 0).Select(p => p.Text.ToString()));
+                if (text.Contains(key, StringComparison.Ordinal)) throw new InvalidOperationException(Unusable);
+                // A key that the service is echoing is not shown in part either. A tail that could be its beginning,
+                // beyond the seven characters that every key starts with, waits for what follows it.
+                for (int length = Math.Min(key.Length - 1, text.Length); length > 7; length--)
+                {
+                    if (!text.AsSpan(text.Length - length).SequenceEqual(key.AsSpan(0, length))) continue;
+                    text = text[..^length];
+                    break;
+                }
+                return string.IsNullOrWhiteSpace(text) ? "" : text;
+            }
+        }
+
+        /// <summary>The complete answer, once the message has stopped. Anything else is a failure.</summary>
+        internal string Complete()
+        {
+            // Partial output must never be offered as a completed answer or runnable R code.
+            if (stopReason is "max_tokens" or "model_context_window_exceeded") throw new InvalidOperationException(ResponseLimit);
+            if (stopReason == "refusal") throw new InvalidOperationException(Declined);
+            if (stopReason is not ("end_turn" or "stop_sequence") || parts.Values.Any(p => p.Open))
+                throw new InvalidOperationException(Unusable);
+            var texts = parts.Values.Where(p => p.Type == "text").Select(p => p.Text.ToString()).ToArray();
+            if (texts.Any(string.IsNullOrEmpty)) throw new InvalidOperationException(Unusable);
+            string answer = string.Join("\n\n", texts);
+            if (string.IsNullOrWhiteSpace(answer) || answer.Contains(key, StringComparison.Ordinal))
+                throw new InvalidOperationException(Unusable);
+            return answer;
+        }
+    }
+
+    /// <summary>
+    /// Asks one question and reads the answer as Claude writes it. After each read that added to it, progress is given
+    /// the whole answer text so far, and never Claude's thinking. Only the text returned is a complete answer: a stream that
+    /// stops early, fails or is cut off ends in an exception, whatever was shown.
+    /// </summary>
     internal async Task<string> AskAsync(string key, string model, string instructions, string payload,
-        CancellationToken token, Action checkBeforeSend, Action sent)
+        CancellationToken token, Action checkBeforeSend, Action sent, Action<string> progress = null)
     {
         token.ThrowIfCancellationRequested();
         key = ValidateKey(key);
@@ -125,32 +248,109 @@ internal sealed class ClaudeClient : IDisposable
         {
             model,
             max_tokens = MaxTokens,
+            stream = true,
             system = instructions,
             messages = new[] { new { role = "user", content = payload } }
         });
-        var message = await SendAsync<Message>(key, "messages", body, token, checkBeforeSend, sent);
-        // Partial output must never be offered as a completed answer or runnable R code.
-        if (message.stop_reason is "max_tokens" or "model_context_window_exceeded")
-            throw new InvalidOperationException("Claude reached its response limit. Ask for a shorter answer or share less material.");
-        if (message.stop_reason == "refusal") throw new InvalidOperationException("Claude declined this request.");
-        if (message.type != "message" || message.role != "assistant" || message.stop_reason is not ("end_turn" or "stop_sequence")
-            || message.content == null || message.content.Any(b => b?.type is not ("text" or "thinking" or "redacted_thinking")))
-            throw new InvalidOperationException(Unusable);
-        var texts = message.content.Where(b => b.type == "text").Select(b => b.text).ToArray();
-        if (texts.Any(string.IsNullOrEmpty)) throw new InvalidOperationException(Unusable);
-        string answer = string.Join("\n", texts);
-        if (string.IsNullOrWhiteSpace(answer) || answer.Contains(key, StringComparison.Ordinal))
-            throw new InvalidOperationException(Unusable);
-        return answer;
+        using var request = NewRequest(key, "messages", body);
+
+        // Stay on the caller's context. Recheck policy and recipient. Do not retry a paid request.
+        token.ThrowIfCancellationRequested();
+        checkBeforeSend();
+        token.ThrowIfCancellationRequested();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(ReplyLimit);
+        HttpResponseMessage response;
+        try
+        {
+            var pending = http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
+            sent?.Invoke();
+            response = await pending;
+        }
+        catch (OperationCanceledException)
+        {
+            token.ThrowIfCancellationRequested();
+            throw new ClaudeConnectionException(TooLong);
+        }
+        catch (Exception)
+        {
+            token.ThrowIfCancellationRequested();
+            throw new ClaudeConnectionException("Could not reach Claude. Check your connection and try again.");
+        }
+        using (response)
+        {
+            token.ThrowIfCancellationRequested();
+            if (response.StatusCode != HttpStatusCode.OK)
+                throw Failure(response.StatusCode, await Network(() => FailureBodyAsync(response, limit.Token), token));
+            if (response.Content.Headers.ContentType?.MediaType != "text/event-stream") throw new InvalidOperationException(Unusable);
+            using var stream = await Network(() => response.Content.ReadAsStreamAsync(limit.Token), token);
+            var reader = new ServerSentEventReader(stream, 16_777_216, 1_048_576);
+            var answer = new StreamedAnswer(key);
+            string shown = "";
+            while (true)
+            {
+                // Only the wait for the network is translated. The caller's own checks, made from progress, pass through.
+                var events = await Network(() => reader.ReadAsync(limit.Token), token);
+                token.ThrowIfCancellationRequested();
+                if (events == null) throw new ClaudeConnectionException(Interrupted);
+                if (events.Count == 0) continue;
+                foreach (var item in events)
+                {
+                    if (!answer.Accept(item)) continue;
+                    // What a refused message had begun to say is taken back. Any other message shows all that arrived
+                    // before it is judged, so that one cut short at a limit keeps its last words.
+                    string last = answer.Refused ? "" : answer.Text;
+                    if (last != shown) progress?.Invoke(last);
+                    return answer.Complete();
+                }
+                string text = answer.Text;
+                if (text == shown) continue;
+                shown = text;
+                progress?.Invoke(text);
+            }
+        }
+    }
+
+    private static async Task<T> Network<T>(Func<Task<T>> read, CancellationToken token)
+    {
+        try { return await read(); }
+        catch (OperationCanceledException)
+        {
+            token.ThrowIfCancellationRequested();
+            throw new ClaudeConnectionException(TooLong);
+        }
+        catch (InvalidDataException) { throw new InvalidOperationException(Unusable); }
+        catch (Exception ex) when (ex is IOException or HttpRequestException)
+        {
+            token.ThrowIfCancellationRequested();
+            throw new ClaudeConnectionException(Interrupted);
+        }
+    }
+
+    // The status decides what went wrong. Its body only refines that, so one that is too large or cut short counts as none.
+    private static async Task<byte[]> FailureBodyAsync(HttpResponseMessage response, CancellationToken limit)
+    {
+        try
+        {
+            await response.Content.LoadIntoBufferAsync(1_048_576, limit);
+            return await response.Content.ReadAsByteArrayAsync(limit);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException) { return []; }
+    }
+
+    private static HttpRequestMessage NewRequest(string key, string resource, string body)
+    {
+        var request = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post, resource);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        request.Headers.Add("anthropic-version", "2026-10-21");
+        if (body != null) request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        return request;
     }
 
     private async Task<T> SendAsync<T>(string key, string resource, string body, CancellationToken token,
         Action checkBeforeSend, Action sent) where T : class
     {
-        using var request = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post, resource);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        request.Headers.Add("anthropic-version", "2026-10-21");
-        if (body != null) request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        using var request = NewRequest(key, resource, body);
 
         // Stay on the caller's context. Recheck policy and recipient even between pages. Do not retry a paid request.
         token.ThrowIfCancellationRequested();
@@ -172,7 +372,7 @@ internal sealed class ClaudeClient : IDisposable
         catch (OperationCanceledException)
         {
             token.ThrowIfCancellationRequested();
-            throw new ClaudeConnectionException("Claude took too long to respond. Try again later.");
+            throw new ClaudeConnectionException(TooLong);
         }
         catch (Exception)
         {
@@ -202,16 +402,35 @@ internal sealed class ClaudeClient : IDisposable
             return new InvalidOperationException(Balance);
         string message = (int)status switch
         {
-            400 => "Claude could not accept the request. Check the model and size of the question. " + Balance,
-            403 => "This API key does not have permission to use Claude or the selected model. Check workspace access in the Claude Console.",
+            400 => NotAccepted,
+            403 => NoPermission,
             404 => ModelUnavailable,
             413 => "The question and its context are too long for Claude. Share less material.",
-            429 => "Claude reached a rate or usage limit. Try again later or check the spending limit in the Claude Console.",
-            504 => "Claude took too long to respond. Try again later.",
-            529 => "Claude is busy. Try again later.",
-            _ => "Claude could not complete the request. Try again later."
+            429 => RateLimit,
+            504 => TooLong,
+            529 => Busy,
+            _ => Failed
         };
         // A busy or failing service says nothing about the key: a saved key is offered Retry, not a change of key.
         return (int)status is 429 or >= 500 ? new ClaudeConnectionException(message) : new InvalidOperationException(message);
+    }
+
+    // An error that arrives inside a stream, after the 200. The same rule: its type decides, and its text is never shown.
+    private static InvalidOperationException StreamFailure(Error error)
+    {
+        if (error?.details?.error_code == "enforced_spend_limit_reached") return new InvalidOperationException(Balance);
+        return error?.type switch
+        {
+            "authentication_error" => new ClaudeAuthenticationException(),
+            "billing_error" => new InvalidOperationException(Balance),
+            "invalid_request_error" => new InvalidOperationException(NotAccepted),
+            "permission_error" => new InvalidOperationException(NoPermission),
+            "not_found_error" => new InvalidOperationException(ModelUnavailable),
+            "request_too_large" => new InvalidOperationException("The question and its context are too long for Claude. Share less material."),
+            "rate_limit_error" => new ClaudeConnectionException(RateLimit),
+            "timeout_error" => new ClaudeConnectionException(TooLong),
+            "overloaded_error" => new ClaudeConnectionException(Busy),
+            _ => new ClaudeConnectionException(Failed)
+        };
     }
 }

@@ -2,7 +2,17 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.4.2]
+##[v5.4.3]
+
+### Added
+- Answers from Claude and Microsoft Copilot appear as they are written, in Worksheet AI Assist, Script AI, Report AI and Learning. Stop ends an answer at once.
+- An answer from Claude or Microsoft Copilot that was stopped or cut off is kept as incomplete. Its R code cannot be run from the conversation.
+
+### Fixed
+- In a short AI pane, a notice under the conversation no longer stops it following a new answer.
+- In Learning, Open in R on an answer that is still arriving asks you to wait until it is complete.
+
+##[v5.4.2] 2026-12-17
 
 ### Added
 - Where Microsoft Copilot has not been set up, Help > AI Options has a request for your IT team to email or copy into a support ticket, and a setup guide for IT.

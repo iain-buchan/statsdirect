@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,27 +21,130 @@ internal static partial class Program
         public string DisplayName => client.DisplayName;
         public Task<bool> SignInAsync(bool interactive, bool switchAccount, CancellationToken token) => client.SignInAsync(interactive, switchAccount, token);
         public Task SignOutAsync() => client.SignOutAsync();
-        public async Task<string> AskAsync(string prompt, CancellationToken token, Action checkBeforeSend, Action sent)
+        public async Task<string> AskAsync(string prompt, CancellationToken token, Action checkBeforeSend, Action sent, Action<string> progress = null)
         {
-            string reply = await client.AskAsync(prompt, token, checkBeforeSend, sent);
+            string reply = await client.AskAsync(prompt, token, checkBeforeSend, sent, progress);
             replies.Add(reply);
             return reply;
         }
         public void Dispose() => client.Dispose();
     }
 
-    /// <summary>Keeps the text of each answer as Claude wrote it. Requests, and so the key, are never kept.</summary>
-    private sealed class RecordedClaude(List<string> replies) : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    /// <summary>A streamed reply, kept as the service sent it with the time of each read, and handed on unchanged.</summary>
+    private sealed class KeptStream(Stream source, string path, Action<byte[]> ended) : Stream
     {
+        private readonly MemoryStream kept = new();
+        private readonly StringBuilder reads = new("milliseconds\tbytes before\tbytes read\n");
+        private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        private bool closed;
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            int count = await source.ReadAsync(buffer, token);
+            reads.Append(clock.ElapsedMilliseconds).Append('\t').Append(kept.Length).Append('\t').Append(count).Append('\n');
+            kept.Write(buffer.Span[..count]);
+            return count;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && !closed)
+            {
+                closed = true;
+                if (path != null)
+                {
+                    File.WriteAllBytes(path + ".sse", kept.ToArray());
+                    File.WriteAllText(path + ".reads.txt", reads.ToString());
+                }
+                ended?.Invoke(kept.ToArray());
+                source.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int at, int count, CancellationToken token) => ReadAsync(buffer.AsMemory(at, count), token).AsTask();
+        public override int Read(byte[] buffer, int at, int count) => throw new NotSupportedException();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long at, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int at, int count) => throw new NotSupportedException();
+    }
+
+    /// <summary>
+    /// Watches the replies that a real service streams. Requests, and so credentials, are never kept. With a folder, each
+    /// stream is also written there exactly as it came (STATSDIRECT_LIVE_RAW=1), for one look at how a provider streams.
+    /// </summary>
+    private sealed class StreamWatch(string folder, string name, Action<byte[]> ended) : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    {
+        private int count;
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var response = await base.SendAsync(request, token);
-            if (request.Method != HttpMethod.Post || !response.IsSuccessStatusCode) return response;
-            await response.Content.LoadIntoBufferAsync(token);
-            if (JsonNode.Parse(await response.Content.ReadAsStringAsync(token))?["content"] is JsonArray parts)
-                replies.Add(string.Concat(parts.Where(part => part.S("type") == "text").Select(part => part.S("text"))));
+            if (request.Method != HttpMethod.Post || !response.IsSuccessStatusCode
+                || response.Content.Headers.ContentType?.MediaType != "text/event-stream") return response;
+            var stream = new KeptStream(await response.Content.ReadAsStreamAsync(token),
+                folder == null ? null : Path.Combine(folder, $"{name}-stream-{++count}"), ended);
+            var content = new StreamContent(stream, 4096);
+            foreach (var header in response.Content.Headers) content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            response.Content = content;
             return response;
         }
+    }
+
+    /// <summary>What a pane showed while one real reply arrived: when its first text came, and how that text then grew.</summary>
+    private sealed class PartialWatch : IDisposable
+    {
+        private readonly System.Windows.Forms.Timer timer = new() { Interval = 40 };
+        private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        private readonly List<string> seen = [];
+        private long first = -1;
+
+        internal int States => seen.Count;
+
+        internal PartialWatch(ScriptAIPane pane)
+        {
+            timer.Tick += (_, _) =>
+            {
+                string text = (string)Field(pane, "partial");
+                if (text.Length == 0 || (seen.Count > 0 && seen[^1] == text)) return;
+                if (first < 0) first = clock.ElapsedMilliseconds;
+                seen.Add(text);
+            };
+            timer.Start();
+        }
+
+        internal string Summary(string complete)
+        {
+            timer.Stop();
+            int rewritten = Enumerable.Range(1, Math.Max(0, seen.Count - 1)).Count(i => !seen[i].StartsWith(seen[i - 1], StringComparison.Ordinal));
+            string last = seen.Count == 0 ? "" : seen[^1];
+            return $"first text after {first} ms, complete after {clock.ElapsedMilliseconds} ms, {seen.Count} states seen in the pane, "
+                + $"{rewritten} of them not a continuation of the state before, last state seen {last.Length} of {complete.Length} characters"
+                + (complete.StartsWith(last, StringComparison.Ordinal) ? ", a beginning of the complete reply" : ", NOT a beginning of the complete reply");
+        }
+
+        public void Dispose() => timer.Dispose();
+    }
+
+    /// <summary>The text of an Anthropic Messages stream, read here apart from the program's own reader: every text piece, in block order.</summary>
+    private static string ClaudeStreamText(byte[] stream)
+    {
+        var blocks = new SortedDictionary<int, StringBuilder>();
+        foreach (string line in Encoding.UTF8.GetString(stream).Split('\n'))
+        {
+            if (!line.StartsWith("data:") || JsonNode.Parse(line[5..]) is not JsonObject data) continue;
+            if (data.S("type") == "content_block_start" && data["content_block"].S("type") == "text")
+                blocks[data.I("index")] = new StringBuilder(data["content_block"].S("text"));
+            if (data.S("type") == "content_block_delta" && data["delta"].S("type") == "text_delta")
+                blocks[data.I("index")].Append(data["delta"].S("text"));
+        }
+        return string.Join("\n\n", blocks.Values.Where(block => block.Length > 0));
     }
 
     /// <summary>
@@ -56,14 +160,16 @@ internal static partial class Program
         Directory.CreateDirectory(storage);
         var replies = new List<string>();
         string live = provider == AIProvider.Claude ? "claude-live" : "copilot-live";
+        string raw = Environment.GetEnvironmentVariable("STATSDIRECT_LIVE_RAW") == "1" ? artifacts : null;
+        if (raw != null) Directory.CreateDirectory(raw);
         var mock = new MockProvider(live);
         using var tutor = new ChatGPTTutor(Environment.GetEnvironmentVariable("STATSDIRECT_TEST_NODE"), provider == AIProvider.Claude ? storage : mock.Storage,
             Path.Combine(AppContext.BaseDirectory, "Tutor"), Path.Combine(AppContext.BaseDirectory, "mock-server.mjs"), "--accounts", Path.GetDirectoryName(mock.Trace))
         {
             ReadSecurityLevel = () => AISecurityLevel.Unrestricted,
             ReadWorkspaceId = () => null,
-            ClaudeFactory = () => new ClaudeClient(new RecordedClaude(replies)),
-            CopilotFactory = (tenant, client, _) => new RecordedCopilot(new CopilotClient(tenant, client, storage), replies)
+            ClaudeFactory = () => new ClaudeClient(new StreamWatch(raw, live, stream => replies.Add(ClaudeStreamText(stream)))),
+            CopilotFactory = (tenant, client, _) => new RecordedCopilot(new CopilotClient(tenant, client, storage, new StreamWatch(raw, live, null), null), replies)
         };
         using var service = UseService(main, live + " Learning", tutor, []);
         var grid = (frmSpreadsheetGear)main.CreateGrid("Made-up peak flow");
@@ -94,7 +200,10 @@ internal static partial class Program
             ];
             int failed = 0, joined = 0;
             // STATSDIRECT_LIVE_PART=panes asks only the questions that need no R.
-            if (Environment.GetEnvironmentVariable("STATSDIRECT_LIVE_PART") == "panes") questions = [];
+            string part = Environment.GetEnvironmentVariable("STATSDIRECT_LIVE_PART");
+            if (part == "panes") questions = [];
+            // STATSDIRECT_LIVE_PART=stream asks one question only, to look at how the service streams.
+            if (part == "stream") questions = questions[..1];
             for (int i = 0; i < questions.Length; i++)
             {
                 string name = live + "-" + (i + 1);
@@ -102,10 +211,13 @@ internal static partial class Program
                 {
                     int had = messages.Count, asked = replies.Count;
                     pane.Composer.Text = questions[i];
+                    using var watch = new PartialWatch(pane);
                     await pane.SendAsync();
                     await pane.Transcript.SettledAsync();
                     if (replies.Count != asked + 1 || messages.Count <= had) throw new Exception("No reply: " + ((Label)Field(pane, "status")).Text);
                     string shown = messages.Last(message => message.S("role") == "assistant").S("text");
+                    Console.WriteLine($"LIVE STREAM {name}: " + watch.Summary(shown));
+                    if (watch.States < 2) throw new Exception("The reply was not shown as it was written.");
                     string folder = Path.Combine(artifacts, name);
                     Directory.CreateDirectory(folder);
                     File.WriteAllText(Path.Combine(folder, "reply.md"), replies[^1]);
@@ -116,7 +228,7 @@ internal static partial class Program
                 catch (Exception ex) { failed++; Console.WriteLine($"LIVE FAULT {name}: {ex.Message}"); }
             }
             Console.WriteLine($"LIVE {questions.Length} questions, {failed} failed, {joined} replies with brackets joined");
-            failed += await AskOtherPanes(main, service, pane, replies, live);
+            if (part != "stream") failed += await AskOtherPanes(main, service, pane, replies, live);
             Check(failed == 0, "every script that the real " + tutor.ProviderName + " wrote runs in R, and every assistant answers from what it was given");
         }
         finally

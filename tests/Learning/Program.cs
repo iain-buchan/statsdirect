@@ -56,6 +56,7 @@ internal static partial class Program
                 else if (mode == "managed-providers") await TestManagedProviders(main);
                 else if (mode == "claude") { await TestClaudeTransport(); await TestClaude(main); }
                 else if (mode == "copilot") { await TestCopilotClient(); await TestCopilot(main); }
+                else if (mode == "streaming") await TestStreaming(main);
                 else if (mode == "copilot-live") await RunLiveAI(main, AIProvider.MicrosoftCopilot);
                 else if (mode == "claude-live") await RunLiveAI(main, AIProvider.Claude);
                 else if (mode == "worksheet-ai") await RunWorksheetAssistantFixture(main);

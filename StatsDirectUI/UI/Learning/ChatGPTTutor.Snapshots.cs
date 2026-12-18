@@ -23,7 +23,7 @@ internal sealed partial class ChatGPTTutor
     private async Task<Reply> AskWithSnapshotsAsync(string recipient, List<JsonNode> messages, string context,
         QuestionContext approved, JsonNode reportResults, Action checkReport, string note, bool guidanceOnly,
         bool worksheet, bool report, bool script, CancellationToken cancellation, Action sent,
-        Action<JsonNode> worksheetReadSent, Action<string> modelReported)
+        Action<JsonNode> worksheetReadSent, Action<string> modelReported, Action<string> progress)
     {
         var client = IsCopilot ? MicrosoftClient() : null;
         var claude = IsClaude ? ClaudeConnection(recipient) : null;
@@ -98,9 +98,18 @@ internal sealed partial class ChatGPTTutor
 
             string name = model?.Name ?? ProviderName;
             modelReported?.Invoke(name);
+            // The answer is shown as it is written. Before each addition the checks made before sending are made again, so
+            // a reply stops at the moment that Stop, the account, the policy or a shared document changes it, and nothing
+            // that arrives afterwards is shown.
+            void Partial(string text)
+            {
+                if (snapshotReply != pending) return;
+                Check();
+                progress?.Invoke(ConversationRScript.JoinSplitBrackets(text));
+            }
             string answer = claude == null
-                ? await client.AskAsync(instructions + "\n" + dataJson, token, Check, Dispatched)
-                : await claude.Client.AskAsync(claude.Key, model.Id, instructions, dataJson, token, Check, Dispatched);
+                ? await client.AskAsync(instructions + "\n" + dataJson, token, Check, Dispatched, Partial)
+                : await claude.Client.AskAsync(claude.Key, model.Id, instructions, dataJson, token, Check, Dispatched, Partial);
             Check();
             return new Reply(ConversationRScript.JoinSplitBrackets(answer), name, "");
         }

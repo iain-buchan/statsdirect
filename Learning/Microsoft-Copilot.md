@@ -12,6 +12,8 @@ The unchanged public Example workbook is shared automatically when policy allows
 
 Copilot answers from the supplied context. The Windows client does not turn Copilot’s text into commands. Use the local method choices, **Analyse** and the existing R review controls for actions. ChatGPT model, effort and allowance controls apply only to ChatGPT.
 
+An answer appears as Copilot writes it. Suggested R code stays folded, and its buttons wait until the answer is complete. **Stop** ends the answer at once. An answer that was stopped or cut off by the network is kept as incomplete, and its R code cannot be run from the conversation.
+
 ## For IT administrators
 
 Use a pilot group and synthetic data first. A Microsoft 365 sign-in alone does not establish Work IQ access or approval for clinical data. StatsDirect supplies no registration of its own. Each organisation provisions its own application and deploys its own two public identifiers. Until it does, **AI Options** does not list Microsoft Copilot as a provider and shows the request for IT instead, unless policy requires another provider or turns online AI off. If the settings are incomplete or invalid, it shows the explanation and the guide alone.
@@ -39,4 +41,4 @@ Keep [AI sharing restrictions](README.md#windows-administrator-ai-policy) indepe
 
 StatsDirect protects the Microsoft token cache using Windows data protection for the current Windows user, scoped to the tenant and client. Each question starts a fresh [Work IQ conversation](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/rest/copilotconversation-chat) with locally permitted context. Ending a local session does not delete information already processed by a provider.
 
-Developers can run `tests/Learning` with `STATSDIRECT_LEARNING_ONLY=copilot`, `STATSDIRECT_TEST_NODE` set to the Node executable and isolated user and WebView2 profiles. This suite uses simulated accounts and HTTP responses. It requires no organisation sign-in and sends no live requests. It cannot show how Copilot really writes a reply: before a release that changes the Copilot connection, ask live questions in the installed program, open the suggested R code and run it.
+Developers can run `tests/Learning` with `STATSDIRECT_LEARNING_ONLY=copilot`, `STATSDIRECT_TEST_NODE` set to the Node executable and isolated user and WebView2 profiles. `STATSDIRECT_LEARNING_ONLY=streaming` runs both services’ answers as paced synthetic streams, from the cases in `tests/Learning/Fixtures/Streams/streams.json`. These suites use simulated accounts and HTTP responses. They require no organisation sign-in and send no live requests. They cannot show how Copilot really writes a reply: before a release that changes the Copilot connection, ask live questions in the installed program, open the suggested R code and run it.

@@ -26,6 +26,8 @@ internal static partial class Program
         internal Action OnCheck;
         internal Action OnReply;
         internal string ReplyText { get; set; } = "Synthetic Claude reply.";
+        // The next answer, when a check paces its stream itself.
+        internal Streamed Next;
         internal ClaudeClient Client() => new(new ClaudeHttp(Handle));
         internal ChatGPTTutor Start() => new(Environment.GetEnvironmentVariable("STATSDIRECT_TEST_NODE"),
             ChatGPT.Storage, Path.Combine(AppContext.BaseDirectory, "Tutor"),
@@ -63,10 +65,8 @@ internal static partial class Program
             OnReply?.Invoke();
             if (BlockAnswer) await Task.Delay(TimeSpan.FromSeconds(20), token);
             if (RejectReply) return Response("INVALID_SECRET_MESSAGE", HttpStatusCode.Unauthorized);
-            return Response(System.Text.Json.JsonSerializer.Serialize(new
-            {
-                type = "message", role = "assistant", content = new[] { new { type = "text", text = ReplyText } }, stop_reason = "end_turn"
-            }));
+            if (Next is { } next) { Next = null; return next.Serve(null, Prompts[^1]); }
+            return EventStream(ClaudeEvents(ReplyText));
         }
     }
 
