@@ -2,6 +2,11 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.4]
+
+### Added
+- AI Options offers Claude's reasoning effort under Advanced, for models that have a choice of levels.
+
 ##[v5.4.3] 2026-12-18
 
 ### Added

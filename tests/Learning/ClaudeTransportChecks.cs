@@ -120,6 +120,23 @@ internal static partial class Program
         Check(models.Select(item => item.Id).SequenceEqual([model, haiku]) && models[0].Name == "Claude Sonnet 4.6"
             && events.SequenceEqual(["check", "models", "check", "next"]) && receipts == 0,
             "Claude checks each model page, follows the cursor, omits retired or unsafe entries and sends no question");
+        Check(models.All(item => item.Efforts.Count == 0 && item.MaxTokens == null), "a list without capabilities offers no choice of effort");
+
+        // The effort levels and the limit are read from each model's own entry. Nothing unexpected there fails the list.
+        respond = () => Reply("""
+            {"data":[
+            {"type":"model","id":"claude-sonnet-4-6","display_name":"Claude Sonnet 4.6","line":"sonnet","max_tokens":64000,
+             "capabilities":{"effort":{"supported":true,"low":{"supported":true},"medium":{"supported":false},"high":{"supported":true},"xhigh":null,"max":{"supported":true},"ultra":{"supported":true}}}},
+            {"type":"model","id":"claude-haiku-4-5","display_name":"Claude Haiku 4.5","line":"haiku","max_tokens":1.5,
+             "capabilities":{"effort":{"supported":false,"low":{"supported":true},"high":{"supported":true}}}},
+            {"type":"model","id":"claude-opus-z","display_name":"Claude Opus Z","line":"opus","max_tokens":"64000","capabilities":"unexpected"},
+            {"type":"model","id":"claude-opus-y","display_name":"Claude Opus Y","line":"opus","capabilities":{"effort":{"supported":"true","low":{"supported":1},"high":{"supported":true}}}}
+            ],"has_more":false}
+            """);
+        models = await Models();
+        Check(models.Length == 4 && models[0].Efforts.SequenceEqual(["low", "high", "max"]) && models[0].MaxTokens == 64_000
+            && models.Skip(1).All(item => item.Efforts.Count == 0 && item.MaxTokens == null),
+            "Claude reads the levels each model accepts in order, and only levels and limits in the documented form");
 
         respond = () => Reply(JsonSerializer.Serialize(new
         {
@@ -128,7 +145,7 @@ internal static partial class Program
         await SafeFailure(() => Models(), "a reflected credential cannot become a model page URL");
         await SafeFailure(() => client.AskAsync(key, model, system, question + key, CancellationToken.None, Verify, Sent),
             "a key pasted into the request is refused locally");
-        Check(requests == 3 && receipts == 0, "neither a credential-bearing cursor nor a key pasted into a question reaches HTTP");
+        Check(requests == 4 && receipts == 0, "neither a credential-bearing cursor nor a key pasted into a question reaches HTTP");
 
         events.Clear();
         const string text = "Synthetic answer β.";
@@ -200,6 +217,31 @@ internal static partial class Program
         await SafeFailure(() => Ask(), "Claude does not relay network diagnostics or inner exceptions");
         // The transport deliberately translates HTTP exceptions. Check the fake even for expected failures.
         Check(requests == validated, "every Claude request used the expected endpoint and headers and kept credentials out of URLs and bodies");
+
+        // A chosen level is sent as output_config.effort. The two highest have a larger limit, never above the model's own.
+        var bodies = new List<JsonNode>();
+        using var levels = new ClaudeClient(new ClaudeHttp(async (request, token) =>
+        {
+            bodies.Add(JsonNode.Parse(await request.Content!.ReadAsStringAsync(token)));
+            return EventStream(ClaudeEvents(text));
+        }));
+        foreach (var (effort, maximum, limit) in new (string, int?, int)[]
+        {
+            (null, 128_000, ClaudeClient.MaxTokens), ("low", null, ClaudeClient.MaxTokens), ("medium", 128_000, ClaudeClient.MaxTokens),
+            ("high", 128_000, ClaudeClient.MaxTokens), ("xhigh", 128_000, ClaudeClient.LargeMaxTokens), ("max", null, ClaudeClient.LargeMaxTokens),
+            ("max", 32_000, 32_000)
+        })
+        {
+            string answer = await levels.AskAsync(replacement, model, system, question, CancellationToken.None, () => { }, null, null, effort, maximum);
+            var body = bodies[^1];
+            Check(answer == text && body.I("max_tokens") == limit && (effort == null
+                    ? body["output_config"] == null && body.AsObject().Count == 5
+                    : body["output_config"]["effort"].GetValue<string>() == effort && body["output_config"].AsObject().Count == 1 && body.AsObject().Count == 6),
+                $"Claude sends {(effort == null ? "no level" : "the level " + effort)} with a response limit of {limit} when the model allows {maximum?.ToString() ?? "an unstated maximum"}");
+        }
+        await SafeFailure(() => levels.AskAsync(replacement, model, system, question, CancellationToken.None, () => { }, null, null, "ultra", null),
+            "a level StatsDirect does not know is refused before sending");
+        Check(bodies.Count == 7, "the unknown level never reached Claude");
     }
 
     private static void TestClaudeKeyStore(string key, string replacement)

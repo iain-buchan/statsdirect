@@ -28,6 +28,8 @@ internal sealed partial class ChatGPTTutor
         var client = IsCopilot ? MicrosoftClient() : null;
         var claude = IsClaude ? ClaudeConnection(recipient) : null;
         var model = claude == null ? null : Choice ?? throw new InvalidOperationException("Choose a Claude model in AI Options.");
+        // The level is taken with the model it was chosen for.
+        string effort = claude == null ? null : SelectedEffort?.Id;
         using var pending = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         snapshotReply = pending;
         var token = pending.Token;
@@ -109,7 +111,8 @@ internal sealed partial class ChatGPTTutor
             }
             string answer = claude == null
                 ? await client.AskAsync(instructions + "\n" + dataJson, token, Check, Dispatched, Partial)
-                : await claude.Client.AskAsync(claude.Key, model.Id, instructions, dataJson, token, Check, Dispatched, Partial);
+                : await claude.Client.AskAsync(claude.Key, model.Id, instructions, dataJson, token, Check, Dispatched, Partial,
+                    effort, model.MaxTokens);
             Check();
             return new Reply(ConversationRScript.JoinSplitBrackets(answer), name, "");
         }

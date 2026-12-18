@@ -7,12 +7,15 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace StatsDirect.UI.Learning;
 
-internal sealed record ClaudeModel(string Id, string Name);
+/// <summary>A model from the list, with the effort levels it accepts (in the order of <see cref="ClaudeClient.Levels"/>)
+/// and its own largest response limit, when the list gives them.</summary>
+internal sealed record ClaudeModel(string Id, string Name, IReadOnlyList<string> Efforts = null, int? MaxTokens = null);
 
 internal sealed class ClaudeAuthenticationException() : InvalidOperationException(
     "Claude did not accept the API key. Check the key in AI Options.");
@@ -24,6 +27,14 @@ internal sealed class ClaudeClient : IDisposable
 {
     // The models think before they answer, and that thinking counts towards the same limit as the answer.
     internal const int MaxTokens = 16_000;
+    // At the two highest levels a model may think for much longer, so a chosen xhigh or max has more room,
+    // never more than the model's own limit. Anthropic suggests starting there at 64,000.
+    internal const int LargeMaxTokens = 64_000;
+    // The effort levels StatsDirect knows, lowest first. A level the list adds later is not offered until it is named here.
+    internal static readonly string[] Levels = ["low", "medium", "high", "xhigh", "max"];
+
+    internal static int TokenLimit(string effort, int? modelMaximum) => effort is "xhigh" or "max"
+        ? Math.Min(LargeMaxTokens, modelMaximum ?? LargeMaxTokens) : MaxTokens;
     private const string Unusable = "Claude did not return a usable response.";
     private const string ModelUnavailable = "This Claude model is unavailable. Choose another model in AI Options.";
     private const string Balance = "Check the Claude API credit balance and spending limit in the Claude Console.";
@@ -82,8 +93,21 @@ internal sealed class ClaudeClient : IDisposable
         && id.StartsWith("claude-", StringComparison.Ordinal)
         && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
 
-    private sealed record Model(string type, string id, string display_name, string line, string lifecycle, DateTimeOffset? created_at);
+    // The capabilities and the limit are read loosely: an unexpected shape there means no choice of level, never a failed list.
+    private sealed record Model(string type, string id, string display_name, string line, string lifecycle, DateTimeOffset? created_at,
+        JsonNode max_tokens, JsonNode capabilities);
     private sealed record Page(Model[] data, bool has_more, string last_id);
+
+    private static string[] EffortLevels(JsonNode capabilities)
+    {
+        static bool Supported(JsonNode node) => node is JsonObject item && item["supported"] is JsonValue flag
+            && flag.GetValueKind() == JsonValueKind.True;
+        if (capabilities is not JsonObject all || all["effort"] is not JsonObject effort || !Supported(effort)) return [];
+        return Levels.Where(level => Supported(effort[level])).ToArray();
+    }
+
+    private static int? Limit(JsonNode value) => value is JsonValue number && number.GetValueKind() == JsonValueKind.Number
+        && number.TryGetValue(out int tokens) && tokens > 0 ? tokens : null;
 
     internal async Task<ClaudeModel[]> ModelsAsync(string key, CancellationToken token, Action checkBeforeSend)
     {
@@ -108,7 +132,7 @@ internal sealed class ClaudeClient : IDisposable
                 int priority = family switch { "sonnet" => 0, "haiku" => 1, "opus" => 2, "fable" => 3, "mythos" => 4, _ => -1 };
                 if (priority < 0 || !ids.Add(row.id)) continue;
                 if (row.lifecycle == "deprecated") priority += 5;
-                models.Add((new ClaudeModel(row.id, name), priority, row.created_at));
+                models.Add((new ClaudeModel(row.id, name, EffortLevels(row.capabilities), Limit(row.max_tokens)), priority, row.created_at));
             }
             if (!page.has_more) break;
             if (page.data.Length == 0 || string.IsNullOrWhiteSpace(page.last_id) || page.last_id.Length > 256
@@ -234,24 +258,31 @@ internal sealed class ClaudeClient : IDisposable
     /// the whole answer text so far, and never Claude's thinking. Only the text returned is a complete answer: a stream that
     /// stops early, fails or is cut off ends in an exception, whatever was shown.
     /// </summary>
+    /// <param name="effort">A level the model's list offered, or null to leave the model at its own default.</param>
+    /// <param name="modelMaximum">The model's largest response limit from its list, if given.</param>
     internal async Task<string> AskAsync(string key, string model, string instructions, string payload,
-        CancellationToken token, Action checkBeforeSend, Action sent, Action<string> progress = null)
+        CancellationToken token, Action checkBeforeSend, Action sent, Action<string> progress = null,
+        string effort = null, int? modelMaximum = null)
     {
         token.ThrowIfCancellationRequested();
         key = ValidateKey(key);
         if (!ModelId(model) || model.Contains(key, StringComparison.Ordinal)) throw new InvalidOperationException(ModelUnavailable);
+        if (effort != null && !Levels.Contains(effort)) throw new InvalidOperationException(NotAccepted);
         if (string.IsNullOrWhiteSpace(instructions) || string.IsNullOrWhiteSpace(payload))
             throw new InvalidOperationException("Enter a question.");
         if (instructions.Contains(key, StringComparison.Ordinal) || payload.Contains(key, StringComparison.Ordinal))
             throw new InvalidOperationException("Remove the Claude API key from the question or shared material.");
-        var body = JsonSerializer.Serialize(new
+        var fields = new JsonObject
         {
-            model,
-            max_tokens = MaxTokens,
-            stream = true,
-            system = instructions,
-            messages = new[] { new { role = "user", content = payload } }
-        });
+            ["model"] = model,
+            ["max_tokens"] = TokenLimit(effort, modelMaximum),
+            ["stream"] = true,
+            ["system"] = instructions,
+            ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = payload })
+        };
+        // Only a level the user chose is sent. Without one the model uses its own default, which may change.
+        if (effort != null) fields["output_config"] = new JsonObject { ["effort"] = effort };
+        var body = fields.ToJsonString();
         using var request = NewRequest(key, "messages", body);
 
         // Stay on the caller's context. Recheck policy and recipient. Do not retry a paid request.
