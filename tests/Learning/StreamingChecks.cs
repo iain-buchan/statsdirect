@@ -990,16 +990,40 @@ internal static partial class Program
         var first = await Box();
         Check(N(first, "gap") < 1, tag + "the conversation follows the first paragraphs of the reply");
 
-        // The conversation box changes size with no new text: the window is made shorter, then taller again.
+        // The conversation box changes size with no new text: the window is made shorter, then taller again. On a desktop
+        // where the window leaves the box no height to lose (GitHub's runner: about 30 px), the page is given a least height
+        // for the box and then loses it, with the window as it was: the box becomes taller, then shorter again.
+        // STATSDIRECT_LEARNING_BOX_BY_STYLE=1 takes that second route on any desktop.
         window.Height -= 130;
         await Task.Delay(500);
         var shorter = await Box();
-        Check(N(shorter, "height") <= N(first, "height") - 15 && N(shorter, "gap") < 1,
-            tag + $"the conversation stays at its end when its box becomes shorter (box {N(first, "height"):0} then {N(shorter, "height"):0} px, {N(shorter, "gap"):0.0} px from the end)");
-        window.Height += 130;
-        await Task.Delay(500);
-        var taller = await Box();
-        Check(N(taller, "height") > N(shorter, "height") && N(taller, "gap") < 1, tag + "and when the box is taller again");
+        bool byWindow = Environment.GetEnvironmentVariable("STATSDIRECT_LEARNING_BOX_BY_STYLE") != "1" && N(shorter, "height") <= N(first, "height") - 15;
+        JsonNode taller;
+        if (byWindow)
+        {
+            Check(N(shorter, "gap") < 1,
+                tag + $"the conversation stays at its end when its box becomes shorter (box {N(first, "height"):0} then {N(shorter, "height"):0} px, {N(shorter, "gap"):0.0} px from the end)");
+            window.Height += 130;
+            await Task.Delay(500);
+            taller = await Box();
+            Check(N(taller, "height") > N(shorter, "height") && N(taller, "gap") < 1, tag + "and when the box is taller again");
+        }
+        else
+        {
+            window.Height += 130;
+            await Task.Delay(500);
+            int least = (int)Math.Round(N(first, "height")) + 90;
+            await JS(s.View, $"(() => {{ const rule = document.createElement('style'); rule.id = 'testBoxHeight'; rule.textContent = '#messages{{min-height:{least}px !important}}'; document.head.append(rule); }})()");
+            await Task.Delay(500);
+            taller = await Box();
+            Check(N(taller, "height") >= N(first, "height") + 15 && N(taller, "gap") < 1,
+                tag + $"the conversation stays at its end when its box becomes taller (box {N(first, "height"):0} then {N(taller, "height"):0} px, {N(taller, "gap"):0.0} px from the end)");
+            await JS(s.View, "document.getElementById('testBoxHeight').remove()");
+            await Task.Delay(500);
+            shorter = await Box();
+            Check(N(shorter, "height") <= N(taller, "height") - 15 && N(shorter, "gap") < 1,
+                tag + $"and when the box is shorter again (box {N(shorter, "height"):0} px, {N(shorter, "gap"):0.0} px from the end)");
+        }
 
         // A deliberate scroll back, with text selected: the place and the selection are kept while more arrives.
         var reading = await Back(300);
@@ -1027,7 +1051,9 @@ internal static partial class Program
         Check(s.Last("STREAM_F_END").Text == whole && N(done, "gap") < 1, tag + "the complete reply is exactly what was sent and the conversation is at its end");
         window.WindowState = state;
         if (state == FormWindowState.Normal) window.Bounds = bounds;
-        Console.WriteLine($"INFO {tag}the conversation box was {N(first, "height"):0} px, {N(shorter, "height"):0} px in the shorter window and {N(taller, "height"):0} px after it; from the end {N(asked, "gap"):0.0}, {N(first, "gap"):0.0}, {N(shorter, "gap"):0.0}, {N(taller, "gap"):0.0}, {N(kept, "gap"):0.0} (scrolled back), {N(resumed, "gap"):0.0}, {N(done, "gap"):0.0} px");
+        string sizes = byWindow ? $"{N(shorter, "height"):0} px in the shorter window and {N(taller, "height"):0} px after it"
+            : $"{N(taller, "height"):0} px with a least height and {N(shorter, "height"):0} px without it (the window did not change the box)";
+        Console.WriteLine($"INFO {tag}the conversation box was {N(first, "height"):0} px, {sizes}; from the end {N(asked, "gap"):0.0}, {N(first, "gap"):0.0}, {N(shorter, "gap"):0.0}, {N(taller, "gap"):0.0}, {N(kept, "gap"):0.0} (scrolled back), {N(resumed, "gap"):0.0}, {N(done, "gap"):0.0} px");
     }
 
     // Changes while an answer arrives, in the worksheet assistant: a slow network, the account, the shared selection and the policy.
