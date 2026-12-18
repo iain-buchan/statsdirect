@@ -150,6 +150,11 @@ import {pairedDifferencePlot} from './paired-difference-plot.mjs';
   }
   const scroller = () => document.scrollingElement || document.documentElement;
   const atEnd = () => { const d = scroller(); return d.scrollTop + d.clientHeight >= d.scrollHeight - 4; };
+  // While the view follows a reply, the browser leaves it where it is. A notice that narrows the conversation wraps its lines
+  // again, and scroll anchoring would then move the view as though the reader had scrolled away. A reader who does move away
+  // has the anchoring back, so that the lines being read keep their place.
+  const followed = top => { followedTop = top; document.documentElement.style.overflowAnchor = document.body.style.overflowAnchor = top === null ? '' : 'none'; };
+  addEventListener('scroll', () => { if (followedTop !== null && Math.abs(scroller().scrollTop - followedTop) >= 1 && !atEnd()) followed(null); }, { passive: true });
 
   // Where another account took over: the messages above the line stay on this computer. The program words it from the account
   // connected now. It is not saved with the conversation.
@@ -451,7 +456,7 @@ import {pairedDifferencePlot} from './paired-difference-plot.mjs';
     updateEarlier(m.earlier);
     restoreSelection(selection);
     scroll.scrollTop = follow ? scroll.scrollHeight : top;
-    followedTop = follow ? scroll.scrollTop : null;
+    followed(follow ? scroll.scrollTop : null);
     if (typeof m.sequence === 'number') applied = m.sequence;
   }
 

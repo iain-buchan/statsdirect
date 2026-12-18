@@ -20120,6 +20120,13 @@ Please report this to https://github.com/markedjs/marked.`;
       const d = scroller();
       return d.scrollTop + d.clientHeight >= d.scrollHeight - 4;
     };
+    const followed = (top) => {
+      followedTop = top;
+      document.documentElement.style.overflowAnchor = document.body.style.overflowAnchor = top === null ? "" : "none";
+    };
+    addEventListener("scroll", () => {
+      if (followedTop !== null && Math.abs(scroller().scrollTop - followedTop) >= 1 && !atEnd()) followed(null);
+    }, { passive: true });
     function updateEarlier(earlier) {
       const count = Number.isInteger(earlier?.count) && earlier.count <= rendered.length ? earlier.count : 0;
       if (count < 1) {
@@ -20419,7 +20426,7 @@ Please report this to https://github.com/markedjs/marked.`;
       updateEarlier(m.earlier);
       restoreSelection(selection);
       scroll.scrollTop = follow ? scroll.scrollHeight : top;
-      followedTop = follow ? scroll.scrollTop : null;
+      followed(follow ? scroll.scrollTop : null);
       if (typeof m.sequence === "number") applied = m.sequence;
     }
     const textNodes = () => {
