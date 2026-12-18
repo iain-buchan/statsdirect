@@ -66,6 +66,7 @@ internal sealed partial class ChatGPTTutor
                     foreach (string field in new[] { "datasetId", "workbook", "sheet", "range", "firstRow", "lastRow",
                         "rowCount", "hasErrors", "hasStaleFormulas", "headerRow" })
                         data[field] = selection[field]?.DeepClone();
+                    if (selection["columnTitles"] is JsonNode positions) data["columnTitles"] = positions.DeepClone();
                     data["columns"] = new JsonArray(selection.A("columns").Select(column => (JsonNode)new JsonObject
                     {
                         ["index"] = column.I("index"), ["title"] = column.S("title"), ["values"] = column["values"].DeepClone()

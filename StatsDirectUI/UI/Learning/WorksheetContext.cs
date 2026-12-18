@@ -15,6 +15,11 @@ internal partial class frmSpreadsheetGear
     internal event EventHandler WorkbookContentsChanged;
     internal event EventHandler WorkbookSelectionChanged;
 
+    // Sent with a read whose titles include positions. The Mac sends the same rule in words that name its own checkbox.
+    internal const string PositionTitles = "Titles of the form \"Column A\" are column positions, not headings: row 1 of those columns holds no text. "
+        + "If the question asks about one column by a name that is not a title here, do not guess which it is: name the columns supplied, "
+        + "ask which one is meant, and say that typing a heading in row 1 names the column.";
+
     internal (string Sheet, string Range, bool SingleCell) WorksheetSelectionInfo() => workbookView.WithLock(() =>
     {
         if (workbookView.ActiveWorksheet is not IWorksheet sheet || workbookView.RangeSelection is not IRange selection)
@@ -123,6 +128,7 @@ internal partial class frmSpreadsheetGear
         if (first < 1 || last > 1048576 || count <= 0 || (long)count * columns.Length > 4000) throw new ArgumentException("Choose a smaller range: at most 4,000 cells per read. No cells have been sampled or cropped.");
         bool errors = false; var data = new JsonArray();
         var headingColumns = captureEvidence != null && first > 1 ? new List<int>() : null;
+        bool positions = false;
         foreach (int column in columns)
         {
             var values = new JsonArray(); var texts = new JsonArray();
@@ -138,7 +144,9 @@ internal partial class frmSpreadsheetGear
             // Titles are descriptive metadata only: row 1 is not silently discarded from the requested range.
             string heading = sheet.Cells[0, column].Value as string;
             if (heading != null) headingColumns?.Add(column);
-            string title = heading?.Limit(200) ?? "Column " + (column + 1);
+            // Without a text heading the title is only the column's position, by its worksheet letter as on the Mac.
+            positions |= heading == null;
+            string title = heading?.Limit(200) ?? "Column " + Formatting.ToExcelColumnName(column);
             data.Add(new JsonObject { ["index"] = column, ["title"] = title, ["values"] = values, ["text"] = texts });
         }
         JsonObject coverage = null;
@@ -179,6 +187,8 @@ internal partial class frmSpreadsheetGear
         var result = new JsonObject { ["documentId"] = Id(), ["columns"] = data, ["rowCount"] = count, ["firstRow"] = first, ["lastRow"] = last, ["sheetIndex"] = sheetIndex, ["sheet"] = sheet.Name, ["workbook"] = Text, ["range"] = sheet.Cells[first - 1, columns.Min(), last - 1, columns.Max()].Address,
             ["complete"] = true, ["hasErrors"] = errors, ["hasStaleFormulas"] = workbookView.ActiveWorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic,
             ["headerRow"] = false, ["note"] = "Rows are literal worksheet rows; select firstRow 2 to exclude row-1 headings where appropriate." };
+        // A real Copilot guessed which of two such columns was "After" (seen on the Mac).
+        if (positions) result["columnTitles"] = PositionTitles;
         if (coverage != null) result["rowCoverage"] = coverage;
         if (requestedLast > last)
             result["blankRowsOmitted"] = $"Rows {last + 1} to {requestedLast} are blank in every requested column and were left out.";

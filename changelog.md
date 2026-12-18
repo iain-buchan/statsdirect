@@ -9,6 +9,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
 ### Changed
 - When an AI answer is stopped or cut off, the line that says so is shown on its own, not at the end of the last paragraph or list item.
+- A worksheet column without a text heading in row 1 is named to the AI by its letter, such as Column C, and the AI asks which column is meant instead of guessing.
 
 ##[v5.4.3] 2026-12-18
 

@@ -568,7 +568,7 @@ internal static partial class Program
             Check(new[] { "rowCoverage", "lastDataRow", "hasLaterRows", "blankRowsOmitted", "documentId", "rCode" }
                 .All(field => cells["selectedData"][field] == null), "Claude receives no information on rows outside the selection or internal replay metadata");
             var column = cells["selectedData"].A("columns").Single();
-            Check(column.S("title") == "PRIVATE_CELL_HEADING" && column.A("values").Select(v => v.GetValue<double>()).SequenceEqual([312123, 480147])
+            Check(column.S("title") == "PRIVATE_CELL_HEADING" && cells["selectedData"]["columnTitles"] == null && column.A("values").Select(v => v.GetValue<double>()).SequenceEqual([312123, 480147])
                 && !fixture.Prompts.Last().Contains("550119") && !await LatestReplyOmitsWorksheetEvidence(pane),
                 "Claude gets only approved selected rows and heading with a local receipt");
             int count = fixture.Prompts.Count;

@@ -356,7 +356,7 @@ internal static partial class Program
         // A reply that was stopped before it was complete: Copy stays on its completed code; nothing of it can be run.
         var stoppedMessages = new JsonArray(
             new JsonObject { ["role"] = "user", ["text"] = "Summarise these observations" },
-            new JsonObject { ["role"] = "assistant", ["text"] = worksheetReply + "\n[Reply stopped before completion.]", ["incomplete"] = true });
+            new JsonObject { ["role"] = "assistant", ["text"] = worksheetReply + "\n\n[Reply stopped before completion.]", ["incomplete"] = true });
         page.Update(stoppedMessages, "", true, collapseRCode: true, runInCurrentR: true, allRCodeActions: true); await page.SettledAsync();
         Check(await PageTrue("""
             (() => {
