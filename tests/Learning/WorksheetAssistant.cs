@@ -197,8 +197,16 @@ internal static partial class Program
         var reads = context.WorksheetReads;
         Check(reads.Count == 1 && reads[0].B("partial") && reads[0].A("ranges").Select(range => range.GetValue<string>())
             .SequenceEqual(["A1 (headings)", "A2:A4", "C2:C4"])
-            && data.A("columns").Select(column => column.S("title")).SequenceEqual(["Column 3", "Age"]),
-            "disjoint evidence identifies only the requested data columns and the row-1 text used as a title");
+            && data.A("columns").Select(column => column.S("title")).SequenceEqual(["Column C", "Age"])
+            && data.S("columnTitles") == frmSpreadsheetGear.PositionTitles,
+            "disjoint evidence identifies only the requested data columns, the row-1 text used as a title, "
+            + "and a column without one by its position, with the rule against guessing which column is meant");
+        var headed = await context.CallAsync("statsdirect_read_data", new JsonObject
+        {
+            ["documentId"] = grid.Id(), ["firstRow"] = 2, ["lastRow"] = 4, ["columns"] = new JsonArray(0)
+        });
+        Check(headed.A("columns").Single().S("title") == "Age" && headed["columnTitles"] == null,
+            "a read whose columns all have text headings carries no rule about positions");
         context.WorksheetReadSent(await context.CallAsync("statsdirect_read_data", separated));
         Check(context.WorksheetReads.Count == 1, "repeating a read keeps one evidence entry");
 
@@ -245,7 +253,7 @@ internal static partial class Program
         {
             ("WORKSHEET_AI_RECEIPT_STOP_AFTER_READ", "[Reply stopped before any text.]", true, false),
             ("WORKSHEET_AI_RECEIPT_FAIL_AFTER_READ", "[No reply was received.]", false, false),
-            ("WORKSHEET_AI_RECEIPT_STOP_AFTER_TEXT", partialReply + "\n[Reply stopped before completion.]", true, true),
+            ("WORKSHEET_AI_RECEIPT_STOP_AFTER_TEXT", partialReply + "\n\n[Reply stopped before completion.]", true, true),
             ("WORKSHEET_AI_RECEIPT_STOP_BEFORE_READ", null, true, false)
         };
 

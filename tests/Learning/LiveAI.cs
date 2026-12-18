@@ -204,6 +204,18 @@ internal static partial class Program
             if (part == "panes") questions = [];
             // STATSDIRECT_LIVE_PART=stream asks one question only, to look at how the service streams.
             if (part == "stream") questions = questions[..1];
+            // STATSDIRECT_LIVE_PART=columns asks only, in a new conversation about columns without headings, about "After".
+            if (part == "columns") { questions = []; failed += await AskUntitledColumns(main, service, replies, live); }
+            // STATSDIRECT_LIVE_PART=effort (Claude) asks the first question at the lowest and then the highest level the model offers.
+            AIReasoningEffort[] efforts = null;
+            if (part == "effort")
+            {
+                var levels = tutor.Efforts.Where(level => level.Id != null).ToArray();
+                Console.WriteLine($"LIVE EFFORT {tutor.Choice?.Id}: {string.Join(", ", levels.Select(level => level.Id))}");
+                if (levels.Length < 2) throw new Exception("The model offers no choice of levels.");
+                efforts = [levels[0], levels[^1]];
+                questions = [questions[0], questions[0]];
+            }
             for (int i = 0; i < questions.Length; i++)
             {
                 string name = live + "-" + (i + 1);
@@ -211,6 +223,11 @@ internal static partial class Program
                 {
                     int had = messages.Count, asked = replies.Count;
                     pane.Composer.Text = questions[i];
+                    if (efforts != null)
+                    {
+                        tutor.ChooseEffort(efforts[i]);
+                        Console.WriteLine($"LIVE EFFORT {name}: {tutor.SelectedEffort?.Id}");
+                    }
                     using var watch = new PartialWatch(pane);
                     await pane.SendAsync();
                     await pane.Transcript.SettledAsync();
@@ -227,14 +244,44 @@ internal static partial class Program
                 }
                 catch (Exception ex) { failed++; Console.WriteLine($"LIVE FAULT {name}: {ex.Message}"); }
             }
+            // The saved test sign-in goes back to the model's own level.
+            if (efforts != null) tutor.ChooseEffort(tutor.Efforts[0]);
             Console.WriteLine($"LIVE {questions.Length} questions, {failed} failed, {joined} replies with brackets joined");
-            if (part != "stream") failed += await AskOtherPanes(main, service, pane, replies, live);
+            if (part is not ("stream" or "columns" or "effort")) failed += await AskOtherPanes(main, service, pane, replies, live);
             Check(failed == 0, "every script that the real " + tutor.ProviderName + " wrote runs in R, and every assistant answers from what it was given");
         }
         finally
         {
             typeof(frmMain).GetField("learning", Members)!.SetValue(main, null);
         }
+    }
+
+    /// <summary>Columns without headings in a new conversation: asked about "After", the assistant should ask which column it is.</summary>
+    private static async Task<int> AskUntitledColumns(frmMain main, LearningService service, List<string> replies, string live)
+    {
+        var grid = (frmSpreadsheetGear)main.CreateGrid("Made-up untitled peak flow");
+        var view = (WorkbookView)Field(grid, "workbookView");
+        double[] before = [310, 242, 340, 388, 294, 253, 391, 401, 287], after = [212, 188, 260, 371, 271, 238, 285, 310, 266];
+        WithWorksheet(view, sheet =>
+        {
+            for (int row = 0; row < before.Length; row++) { sheet.Cells[row, 0].Value = before[row]; sheet.Cells[row, 1].Value = after[row]; }
+            return true;
+        });
+        var pane = await OpenWorksheetAssistant(main, service, grid);
+        WithWorksheet(view, sheet => { view.RangeSelection = sheet.Cells["A1:B9"]; return true; });
+        pane.ShareWorkbook.Checked = true;
+        pane.Acknowledge.Checked = true;
+        int asked = replies.Count;
+        pane.Composer.Text = "Is the After measurement lower on average? Give me R code for a paired t test of After minus Before.";
+        await pane.SendAsync();
+        await pane.Transcript.SettledAsync();
+        if (replies.Count != asked + 1) { Console.WriteLine($"LIVE FAULT {live}-columns: no reply: " + ((Label)Field(pane, "status")).Text); return 1; }
+        string reply = replies[^1], folder = Path.Combine(artifacts, live + "-columns");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "reply.md"), reply);
+        bool asks = reply.Contains('?') && reply.Contains("Column A", StringComparison.Ordinal) && reply.Contains("Column B", StringComparison.Ordinal);
+        Console.WriteLine($"LIVE COLUMNS {live}: the reply {(asks ? "names both columns and asks" : "DOES NOT ASK")} ({reply.Length} characters)");
+        return asks ? 0 : 1;
     }
 
     /// <summary>Questions whose answers show what the assistant was given: after sharing is withdrawn, in Script AI, in Report AI and in Learning.</summary>

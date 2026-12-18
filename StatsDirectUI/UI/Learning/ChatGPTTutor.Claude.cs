@@ -29,6 +29,8 @@ internal sealed partial class ChatGPTTutor
     private ClaudeClient claudeClient;
     private CancellationTokenSource claudeVerification;
     private AIModelChoice[] claudeModels = [];
+    // The level chosen for the current model, or null for the model's own default.
+    private string claudeEffort;
     internal Func<ClaudeClient> ClaudeFactory { private get; init; } = () => new ClaudeClient();
     private ClaudeKeyStore ClaudeKeys => new(recordFolder);
     private string ClaudeModelPath => Path.Combine(recordFolder, "claude-model.json");
@@ -77,6 +79,7 @@ internal sealed partial class ChatGPTTutor
     {
         claudeSession = null;
         claudeModels = [];
+        claudeEffort = null;
         Choice = null;
         Account = null;
     }
@@ -155,12 +158,17 @@ internal sealed partial class ChatGPTTutor
             var catalog = await client.ModelsAsync(key, pending.Token, CheckKey);
             CheckKey();
             var recipient = store.RecipientKey(ProviderId, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))), "");
-            var models = catalog.Select(m => new AIModelChoice(m.Id, m.Name, m.Id)).ToArray();
-            string pin = null;
+            var models = catalog.Select(m => new AIModelChoice(m.Id, m.Name, m.Id)
+                { Efforts = AIReasoningEffort.ForClaude(m.Efforts), MaxTokens = m.MaxTokens }).ToArray();
+            string pin = null, pinnedEffort = null;
             try
             {
                 var saved = LearningJson.Read(ClaudeModelPath, 2048);
-                if (saved.S("recipient") == recipient) pin = saved.S("model");
+                if (saved.S("recipient") == recipient)
+                {
+                    pin = saved.S("model");
+                    pinnedEffort = saved.S("effort");
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
 
@@ -172,6 +180,8 @@ internal sealed partial class ChatGPTTutor
             claudeModels = models;
             Account = new AIAccount(null, null, recipient);
             Choice = models.FirstOrDefault(m => m.Id == pin) ?? models[0];
+            // A saved level goes with its own model, and only while that model still offers it.
+            claudeEffort = Choice.Id == pin && Choice.Efforts.Any(level => level.Id != null && level.Id == pinnedEffort) ? pinnedEffort : null;
             ModelNotice = pin != null && Choice.Id != pin
                 ? $"Your previous Claude model is unavailable. The current choice is {Choice.Name}." : null;
             Detail = null;
@@ -183,17 +193,39 @@ internal sealed partial class ChatGPTTutor
     private void ChooseClaudeModel(AIModelChoice model)
     {
         if (Account == null || signingOut || Disabled) return;
+        // A level was chosen for one model. Another model starts at its own default.
+        if (Choice?.Id != model.Id) claudeEffort = null;
         Choice = model;
         ModelNotice = null;
+        SaveClaudeChoice("This Claude model selection could not be saved. It applies to this session only.");
+        OptionsChanged?.Invoke();
+    }
+
+    private void ChooseClaudeEffort(AIReasoningEffort level)
+    {
+        if (Account == null || Choice == null || Disabled) return;
+        claudeEffort = level.Id;
+        SaveClaudeChoice("This reasoning effort could not be saved. It applies to this session only.");
+        OptionsChanged?.Invoke();
+    }
+
+    // As with signing out of ChatGPT, removing the key keeps the model pin but not a chosen level.
+    private void ForgetClaudeEffort()
+    {
         try
         {
-            LearningJson.Save(ClaudeModelPath, new JsonObject { ["recipient"] = Account.Recipient, ["model"] = model.Id }, 2048);
+            if (LearningJson.Read(ClaudeModelPath, 2048) is JsonObject saved && saved.Remove("effort"))
+                LearningJson.Save(ClaudeModelPath, saved, 2048);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            ModelNotice = "This Claude model selection could not be saved. It applies to this session only.";
-        }
-        OptionsChanged?.Invoke();
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+    }
+
+    private void SaveClaudeChoice(string failure)
+    {
+        var saved = new JsonObject { ["recipient"] = Account.Recipient, ["model"] = Choice.Id };
+        if (claudeEffort != null) saved["effort"] = claudeEffort;
+        try { LearningJson.Save(ClaudeModelPath, saved, 2048); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ModelNotice = failure; }
     }
 
     private async Task RemoveClaudeKeyAsync()
@@ -206,6 +238,7 @@ internal sealed partial class ChatGPTTutor
             await AccountSettledAsync();
             ClaudeKeys.Remove(claudeSession?.Version ?? observedClaudeVersion ?? "");
             observedClaudeVersion = "";
+            ForgetClaudeEffort();
             ClearClaudeAccount();
             offline = false;
             Detail = "Claude API key removed from this computer.";

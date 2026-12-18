@@ -17,6 +17,12 @@ internal static partial class Program
         internal readonly List<string> Prompts = [];
         internal readonly List<Uri> Pages = [];
         internal readonly List<string> Models = [];
+        // Every question's request as it was sent, to check the effort and the response limit.
+        internal readonly List<JsonNode> Bodies = [];
+        internal string ModelList = """
+            {"data":[{"id":"claude-haiku-x","type":"model","display_name":"Claude Haiku X","line":"haiku"},
+            {"id":"claude-sonnet-y","type":"model","display_name":"Claude Sonnet Y","line":"sonnet"}],"has_more":false}
+            """;
         internal AIProviderPolicy Policy = new(null, null, null);
         internal AISecurityLevel Level = AISecurityLevel.Unrestricted;
         internal string Workspace;
@@ -52,15 +58,13 @@ internal static partial class Program
                 if (FailCheck) throw new HttpRequestException("PRIVATE_NETWORK_DIAGNOSTIC");
                 if (CheckStatus is { } refused) return Response("INVALID_SECRET_MESSAGE", refused);
                 if (key != Key && key != Second) return Response("INVALID_SECRET_MESSAGE", HttpStatusCode.Unauthorized);
-                return Response("""
-                    {"data":[{"id":"claude-haiku-x","type":"model","display_name":"Claude Haiku X","line":"haiku"},
-                    {"id":"claude-sonnet-y","type":"model","display_name":"Claude Sonnet Y","line":"sonnet"}],"has_more":false}
-                    """);
+                return Response(ModelList);
             }
             if (request.Method != HttpMethod.Post || request.RequestUri.AbsolutePath != "/v1/messages" || key != Key && key != Second)
                 throw new Exception("Unexpected request");
             var body = JsonNode.Parse(await request.Content.ReadAsStringAsync(token));
             Models.Add(body.S("model"));
+            Bodies.Add(body);
             Prompts.Add(body.A("messages").Single().S("content"));
             OnReply?.Invoke();
             if (BlockAnswer) await Task.Delay(TimeSpan.FromSeconds(20), token);
@@ -75,6 +79,7 @@ internal static partial class Program
         try
         {
             await TestClaudeOptions(main);
+            await TestClaudeEffort(main);
             await TestClaudePolicies(main);
             await TestClaudeSwitch(main);
             await TestClaudeConcurrentChanges(main);
@@ -563,7 +568,7 @@ internal static partial class Program
             Check(new[] { "rowCoverage", "lastDataRow", "hasLaterRows", "blankRowsOmitted", "documentId", "rCode" }
                 .All(field => cells["selectedData"][field] == null), "Claude receives no information on rows outside the selection or internal replay metadata");
             var column = cells["selectedData"].A("columns").Single();
-            Check(column.S("title") == "PRIVATE_CELL_HEADING" && column.A("values").Select(v => v.GetValue<double>()).SequenceEqual([312123, 480147])
+            Check(column.S("title") == "PRIVATE_CELL_HEADING" && cells["selectedData"]["columnTitles"] == null && column.A("values").Select(v => v.GetValue<double>()).SequenceEqual([312123, 480147])
                 && !fixture.Prompts.Last().Contains("550119") && !await LatestReplyOmitsWorksheetEvidence(pane),
                 "Claude gets only approved selected rows and heading with a local receipt");
             int count = fixture.Prompts.Count;

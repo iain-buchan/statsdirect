@@ -32,6 +32,25 @@ internal sealed record AIReasoningEffort(string Id, string Name, string Descript
             "Use the level recommended by the model, even if it changes."));
         return choices;
     }
+
+    // Claude's list says which levels a model accepts, not which is its default, so the first choice names none.
+    private static readonly AIReasoningEffort[] ClaudeLevels =
+    [
+        new("low", "Low", "The quickest and least costly answers, with the least thinking."),
+        new("medium", "Medium", "A balance of speed, cost and depth."),
+        new("high", "High", "More thinking, for complex questions."),
+        new("xhigh", "Extra high", "Longer thinking for the hardest questions. Slower, and uses more API credit."),
+        new("max", "Max", "As much thinking as the response limit allows. The slowest, and uses the most API credit.")
+    ];
+
+    internal static IReadOnlyList<AIReasoningEffort> ForClaude(IReadOnlyList<string> levels)
+    {
+        // New items for every list, so that a menu kept from another model or key is recognised as stale.
+        var choices = ClaudeLevels.Where(choice => levels?.Contains(choice.Id) == true).Select(choice => choice with { }).ToList();
+        if (choices.Count < 2) return [];
+        choices.Insert(0, new(null, "Model default", "Use the level Claude sets for this model, even if it changes."));
+        return choices;
+    }
 }
 
 internal sealed record AIEffortPreference(string Recipient, string ModelId, string Level);
@@ -40,6 +59,8 @@ internal sealed record AIEffortPreference(string Recipient, string ModelId, stri
 internal sealed record AIModelChoice(string Id, string Name, string Description = null, string Model = null)
 {
     internal IReadOnlyList<AIReasoningEffort> Efforts { get; init; } = [];
+    // Claude only: the model's own largest response limit, when its list gives one.
+    internal int? MaxTokens { get; init; }
     internal const string Default = "ChatGPT's default";
     internal static AIModelChoice FollowDefault(string label = Default) =>
         new(null, label, "The model ChatGPT uses for this account unless you choose another.");
@@ -79,13 +100,21 @@ internal sealed partial class ChatGPTTutor
     // Following the default model must never pin it. Resolve which row it represents only from a complete list.
     private AIModelChoice EffortModel => State == AIConnectionState.Connected && options?.Catalog != null
         ? Choice ?? options.Standard : null;
-    internal IReadOnlyList<AIReasoningEffort> Efforts => EffortModel?.Efforts ?? [];
-    internal AIReasoningEffort SelectedEffort => Efforts.FirstOrDefault(item => item.Id == options.Preference?.Level);
+    // A Claude level belongs to the chosen model and its verified key. Every Claude model is a concrete choice.
+    internal IReadOnlyList<AIReasoningEffort> Efforts => IsClaude
+        ? (State == AIConnectionState.Connected ? Choice?.Efforts : null) ?? []
+        : EffortModel?.Efforts ?? [];
+    internal AIReasoningEffort SelectedEffort => Efforts.FirstOrDefault(item => item.Id == (IsClaude ? claudeEffort : options.Preference?.Level));
 
     internal void ChooseEffort(AIReasoningEffort item)
     {
         // A menu may still belong to a previous account or catalogue, even if the labels are identical.
         if (signingOut || !Efforts.Any(current => ReferenceEquals(current, item))) return;
+        if (IsClaude)
+        {
+            ChooseClaudeEffort(item);
+            return;
+        }
         options.Preference = item.Id == null ? null : new(options.Recipient, EffortModel.Id, item.Id);
         store.SaveOptions(AIConnectionText.ProviderId, Choice, options.Preference);
         OptionsChanged?.Invoke();

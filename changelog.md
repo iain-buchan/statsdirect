@@ -2,6 +2,16 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.4] 2026-12-19
+
+### Added
+- AI Options offers Claude's reasoning effort under Advanced, for models that have a choice of levels.
+
+### Changed
+- When an AI answer is stopped or cut off, the line that says so is shown on its own, not at the end of the last paragraph or list item.
+- A worksheet column without a text heading in row 1 is named to the AI by its letter, such as Column C, and the AI asks which column is meant instead of guessing.
+- In a short window, the Learning conversation keeps a readable height and the page scrolls instead.
+
 ##[v5.4.3] 2026-12-18
 
 ### Added

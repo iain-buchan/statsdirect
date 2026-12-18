@@ -377,7 +377,8 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         model.AccessibleName = "Model: " + model.Text;
         model.AccessibleDescription = selected?.Description;
         modelHelp.SetToolTip(model, selected?.Description);
-        var level = chatGPT && !modelsPending ? tutor.SelectedEffort : null;
+        // ChatGPT and Claude report the levels a model accepts. Copilot has no such setting.
+        var level = (chatGPT || connected && tutor.IsClaude) && !modelsPending ? tutor.SelectedEffort : null;
         if (level == null) expanded = false;
         if (effortList.Visible && (!expanded || !ReferenceEquals(effortList.Tag, tutor.Efforts))) effortList.Close();
         advanced.Visible = level != null;
@@ -447,7 +448,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
     private void ShowEfforts()
     {
         var tutor = service.Tutor;
-        if (!tutor.IsChatGPT || !expanded || tutor.SelectedEffort == null || effortList.Visible) return;
+        if (!(tutor.IsChatGPT || tutor.IsClaude) || !expanded || tutor.SelectedEffort == null || effortList.Visible) return;
         ClearItems(effortList);
         effortList.Tag = tutor.Efforts;
         foreach (var choice in tutor.Efforts)
