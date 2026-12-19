@@ -36,7 +36,7 @@ internal static partial class Program
             async Task Refused(string source, Func<Task> append)
             {
                 try { await append(); }
-                catch (InvalidOperationException ex) when (ex.Message.Contains("This report holds 10000 sections")) { if (!report.Dirty) refusals.Add(source); }
+                catch (InvalidOperationException ex) when (ex.Message.Contains("This report holds 10,000 sections")) { if (!report.Dirty) refusals.Add(source); }
             }
             await Refused("R", () => report.AppendROutputAsync("<p>R_EXTRA</p>"));
             await Refused("the tutor", () => report.AppendLearningResultAsync("<p>TUTOR_EXTRA</p>", "TUnpaired", null, () => { }));
@@ -50,7 +50,7 @@ internal static partial class Program
             for (int i = 0; i < 100 && messages.Count == 0; i++) await Task.Delay(50);
             int sections = (await report.LearningReport.CallAsync("snapshot")).GetProperty("entries").GetArrayLength();
             Check(clean && refusals.Count == 3 && !report.Dirty && sections == full && File.ReadAllBytes(file).AsSpan().SequenceEqual(before)
-                && messages.Count == 1 && messages[0].Contains("This report holds 10000 sections"),
+                && messages.Count == 1 && messages[0].Contains("This report holds 10,000 sections"),
                 "a report of 10,000 sections refuses a further result from R, the tutor, an analysis and Add Text, and an unchanged report stays unchanged: "
                 + string.Join(", ", refusals) + "; dirty " + report.Dirty + ", sections " + sections + ", messages " + messages.Count);
             // A report with unsaved changes keeps them marked when a result is refused
@@ -59,7 +59,7 @@ internal static partial class Program
             for (int i = 0; i < 100 && !report.Dirty; i++) await Task.Delay(30);
             bool kept = false;
             try { await report.AppendROutputAsync("<p>R_EXTRA_AGAIN</p>"); }
-            catch (InvalidOperationException ex) when (ex.Message.Contains("This report holds 10000 sections")) { kept = report.Dirty; }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("This report holds 10,000 sections")) { kept = report.Dirty; }
             Check(kept, "a full report with unsaved changes still has them after a further result is refused");
         }
         finally
