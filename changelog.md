@@ -2,6 +2,11 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.5] 2026-12-19
+
+### Fixed
+- In Set up R, Check installation waits up to 30 seconds for a newly installed R to start, so a slow first start is no longer reported as R not being ready.
+
 ##[v5.4.4] 2026-12-19
 
 ### Added
