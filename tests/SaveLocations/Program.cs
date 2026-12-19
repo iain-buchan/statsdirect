@@ -182,7 +182,9 @@ internal static class Program
     private static void BySizeAndTime(string folder)
     {
         string large = Path.Combine(folder, "Large.csv"), locked = Path.Combine(folder, "Locked.csv"), cloud = Path.Combine(folder, "Cloud.csv");
-        void Fill() { using var file = File.Create(large); file.SetLength(ChosenName.ReadInFull + 1); }
+        // The file there is from earlier: Windows often gives two writes within some milliseconds of each other the same time.
+        void Earlier(string file) => File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-5));
+        void Fill() { using (var file = File.Create(large)) file.SetLength(ChosenName.ReadInFull + 1); Earlier(large); }
         bool Read(string file) => typeof(ChosenName).GetField("contents", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(new ChosenName(file)) != null;
         string? refusal = null;
         Fill();
@@ -195,6 +197,7 @@ internal static class Program
         foreach (bool changes in new[] { false, true })
         {
             File.WriteAllText(locked, "before");
+            Earlier(locked);
             refusal = null;
             var holder = new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
             try { DocumentWrite.Save(locked, temp => { File.WriteAllText(temp, "ours"); holder.Dispose(); if (changes) File.WriteAllText(locked, "theirs"); }); }
