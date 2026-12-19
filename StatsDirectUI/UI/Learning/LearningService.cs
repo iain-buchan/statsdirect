@@ -12,6 +12,10 @@ using System.Windows.Forms;
 
 namespace StatsDirect.UI.Learning;
 
+// The learning record changed in another window, so these changes were saved in a separate recovery copy instead (host contract 3:
+// saveFailed with copy true).
+internal sealed class LearningRecordConflictException(string message) : IOException(message);
+
 internal sealed partial class LearningService : IDisposable
 {
     private readonly frmMain main;
@@ -118,7 +122,14 @@ internal sealed partial class LearningService : IDisposable
                 }
                 break;
             case "save":
-                SaveState(body["state"]);
+                try { SaveState(body["state"]); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    // The main record was not saved: both labels say so, and whether a separate copy was saved; the notice that
+                    // follows gives the reason (host contract 3). Nothing is acknowledged and a recovery copy grants nothing.
+                    await view.CallAsync("saveFailed", new JsonObject { ["revision"] = body["revision"]?.DeepClone(), ["copy"] = ex is LearningRecordConflictException });
+                    throw;
+                }
                 view.AcknowledgeReply(State);
                 await view.CallAsync("saved", body["revision"]?.DeepClone()); break;
             case "aiOptions":
@@ -208,7 +219,8 @@ internal sealed partial class LearningService : IDisposable
         // Never merge histories or approved replay material across sessions.
         // Keep one recoverable local branch per conflicting session. Reporting a
         // conflict by throwing also prevents a "saved" acknowledgement to the page.
-        if (Revision(ReadPortfolioText()) != loadedRevision)
+        string stored = ReadPortfolioText();
+        if (Revision(stored) != loadedRevision)
         {
             if (conflictPath == null || conflictPortfolioId != saved.S("id"))
             {
@@ -217,12 +229,31 @@ internal sealed partial class LearningService : IDisposable
             }
             LearningJson.Save(conflictPath, saved);
             State = saved;
-            throw new IOException("The learning record changed in another window. Your changes were saved separately in " +
+            throw new LearningRecordConflictException("The learning record changed in another window. Your changes were saved separately in " +
                 Path.GetFileName(conflictPath) + " in the local Learning folder. Export your record before closing.");
         }
-        LearningJson.Save(PortfolioPath, saved);
-        loadedRevision = Revision(saved.ToJsonString());
+        // Opening or restoring a record changes nothing but its updatedAt: the same record is not written again, so that another
+        // window's next save of it is not taken for a conflict (D4).
+        if (!SameApartFromUpdatedAt(stored, saved))
+        {
+            LearningJson.Save(PortfolioPath, saved);
+            loadedRevision = Revision(saved.ToJsonString());
+        }
         State = saved;
+    }
+
+    private static bool SameApartFromUpdatedAt(string stored, JsonObject saved)
+    {
+        if (stored == null) return false;
+        try
+        {
+            if (JsonNode.Parse(stored) is not JsonObject before) return false;
+            var after = (JsonObject)saved.DeepClone();
+            before.Remove("updatedAt");
+            after.Remove("updatedAt");
+            return JsonNode.DeepEquals(before, after);
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException) { return false; }
     }
     internal bool SaveCurrent() { if (State == null) return false; SaveState(State); return true; }
     internal void ImportPack(params string[] paths)

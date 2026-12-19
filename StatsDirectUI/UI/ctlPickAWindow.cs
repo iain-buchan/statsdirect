@@ -31,6 +31,11 @@ namespace StatsDirect.UI
                 WritePosition = (RelativePosition) ((object[])parameter.ExtraData)[0];
         }
 
+        /// <summary>The sheet the operation read its data from, offered first as the destination; null for none.</summary>
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        internal Pane SourcePane { get; set; }
+
         [Browsable(true)]
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public RelativePosition WritePosition
@@ -77,7 +82,16 @@ namespace StatsDirect.UI
                 case OutputType.Frame:
                     panesAndPositions = SdApplication.SoleInstance.AvailableFramePanesAndPositions();
                     newName = "New workbook";
-                    if (null != SdApplication.SoleInstance.ActiveGrid && SdApplication.SoleInstance.ActiveGrid.HasWindow)
+                    // The sheet the data came from is offered first, by identity, so that bringing another sheet forward while the prompts
+                    // were open does not move the results there; another destination can still be picked.
+                    Pane source = SourcePane ?? SdApplication.SoleInstance.SourcePane;
+                    bool listed = false;
+                    if (null != source)
+                        foreach (PaneAndPosition each in panesAndPositions)
+                            listed |= source.Equals(each.Pane);
+                    if (listed)
+                        defaultSelection = source;
+                    else if (null != SdApplication.SoleInstance.ActiveGrid && SdApplication.SoleInstance.ActiveGrid.HasWindow)
                         defaultSelection = SdApplication.SoleInstance.ActiveGrid.Window.SelectedPane;
                     break;
                 case OutputType.Report:

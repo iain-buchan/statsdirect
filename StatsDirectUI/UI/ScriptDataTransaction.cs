@@ -105,7 +105,7 @@ internal static class ScriptDataTransaction
                 }
                 if (hashes.DataBefore == null) File.Move(stagedData, data);
                 else File.Replace(stagedData, data, backup);
-                try { File.Move(stagedScript, script, overwrite: true); }
+                try { DocumentWrite.Replace(stagedScript, script); }
                 catch
                 {
                     if (Hash(data) == hashes.DataAfter && Hash(backup) == hashes.DataBefore)

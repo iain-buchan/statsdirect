@@ -301,7 +301,10 @@ internal sealed class ReportView : UserControl
             Notice?.Invoke(string.Join(" ", warnings.EnumerateArray().Select(w => w.GetString())));
     }
 
-    internal async Task<long> SaveAsync(string filename, string title, string format)
+    // The version of the HTML report file written by the last save, for the check before the next one.
+    internal WorkbookSource SavedVersion { get; private set; }
+
+    internal async Task<long> SaveAsync(string filename, string title, string format, WorkbookSource expected = null)
     {
         await mutations;
         byte[] data;
@@ -312,7 +315,7 @@ internal sealed class ReportView : UserControl
             try
             {
                 if (!await Browser.CoreWebView2.PrintToPdfAsync(tempPdf)) throw new IOException("The report could not be printed to PDF.");
-                File.Move(tempPdf, filename, true);
+                DocumentWrite.Replace(tempPdf, filename);
             }
             finally { if (File.Exists(tempPdf)) File.Delete(tempPdf); }
             return Revision;
@@ -321,9 +324,10 @@ internal sealed class ReportView : UserControl
         string content = exported.GetProperty("content").GetString();
         data = format == "docx" ? Convert.FromBase64String(content) : Encoding.UTF8.GetBytes(content);
         if (format == "html" && data.Length > 30_000_000) throw new IOException("This report is too large to save and reopen as one HTML file (30 MB limit).");
-        string temp = TemporaryName(filename);
-        try { await File.WriteAllBytesAsync(temp, data); File.Move(temp, filename, true); }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+        // Written in full beside the file before it replaces it. An HTML report is not written over a version that another window
+        // or program saved after `expected` (Codex's audit, D1).
+        if (format == "html") SavedVersion = await Task.Run(() => DocumentWrite.SaveWorkbook(filename, temp => File.WriteAllBytes(temp, data), expected));
+        else await Task.Run(() => DocumentWrite.Save(filename, temp => File.WriteAllBytes(temp, data)));
         return exported.GetProperty("revision").GetInt64();
     }
 
@@ -333,7 +337,7 @@ internal sealed class ReportView : UserControl
         return await CallAsync("notebook", new { title });
     }
 
-    private static string TemporaryName(string filename) => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(filename)), ".statsdirect-" + Guid.NewGuid().ToString("N") + System.IO.Path.GetExtension(filename));
+    private static string TemporaryName(string filename) => DocumentWrite.Temporary(filename);
 
     internal async Task ClipboardCommandAsync(string command)
     {

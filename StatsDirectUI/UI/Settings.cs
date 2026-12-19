@@ -202,7 +202,8 @@ namespace StatsDirect.UI.Properties
             }
             DocumentWrite.Save(path, temporary =>
             {
-                using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                // The staged file may already exist, holding the preferences file's own access rules (R5)
+                using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
                     JsonSerializer.Serialize(output, merged);
                 using var input = File.OpenRead(temporary);
                 if (input.Length > MAX_SETTINGS_FILE_LENGTH) throw new IOException("The preferences file is too large.");

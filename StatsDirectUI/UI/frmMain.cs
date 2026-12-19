@@ -1028,6 +1028,11 @@ namespace StatsDirect.UI
                 WindowInformation activeInfo = ActiveWindowInformation();
                 activeInfo?.Window.SaveContents();
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A file that could not be written or replaced, such as a file Windows does not let you replace: its message says what to do
+                SdApplication.SoleInstance.FriendlyError("The file was not saved.", ex, false);
+            }
             catch (Exception ex)
             {
                 SdApplication.SoleInstance.FriendlyError("Save failed due to an internal error", ex, false);
@@ -3625,6 +3630,11 @@ namespace StatsDirect.UI
                 WindowInformation lastClickedTab = TabStripLastClickedTab();
                 lastClickedTab?.Window.SaveContents();
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A file that could not be written or replaced, such as a file Windows does not let you replace: its message says what to do
+                SdApplication.SoleInstance.FriendlyError("The file was not saved.", ex, false);
+            }
             catch (Exception ex)
             {
                 SdApplication.SoleInstance.FriendlyError("Save failed due to an internal error", ex, false);
@@ -3637,6 +3647,11 @@ namespace StatsDirect.UI
             {
                 WindowInformation lastClickedTab = TabStripLastClickedTab();
                 lastClickedTab?.Window.SaveAsContents();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A file that could not be written or replaced, such as a file Windows does not let you replace: its message says what to do
+                SdApplication.SoleInstance.FriendlyError("The file was not saved.", ex, false);
             }
             catch (Exception ex)
             {

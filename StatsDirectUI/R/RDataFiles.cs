@@ -79,7 +79,7 @@ internal static class RDataFiles
                             if (kinds[r] == 6) table.NaLevelCells.Add((r,c));
                             if (raw != null && !double.IsNaN(raw[r]))
                             {
-                                string exact = raw[r].ToString("R", Invariant);
+                                string exact = ExactText(raw[r]);
                                 table.OriginalDates[(r,c)] = exact;
                                 if (dates.TryGetValue(text[r], out string previous) && previous != exact) table.AmbiguousDates.Add(c);
                                 dates[text[r]] = exact;
@@ -157,8 +157,8 @@ internal static class RDataFiles
             WriteLines(Path.Combine(exchange.Folder, $"rows-{t}.txt"), original?.RowNames ?? []);
         }
         File.WriteAllLines(Path.Combine(exchange.Folder, "manifest.csv"), manifest, new UTF8Encoding(false));
-        string target = Path.GetFullPath(path), temp = Path.Combine(Path.GetDirectoryName(target), ".statsdirect-" + Guid.NewGuid().ToString("N") + Path.GetExtension(target));
-        try { Run(view, executable, "write", exchange.Folder, temp, single ? "rds" : "rdata"); File.Move(temp, target, true); }
+        string target = Path.GetFullPath(path), temp = DocumentWrite.Temporary(target);
+        try { Run(view, executable, "write", exchange.Folder, temp, single ? "rds" : "rdata"); DocumentWrite.Replace(temp, target); }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
@@ -174,6 +174,20 @@ internal static class RDataFiles
         return result;
     }
     private static string InferType(object[] values) => values.All(v => v == null || v is double) ? "double" : values.All(v => v == null || v is bool) ? "logical" : "character";
+    // The exact value of a date or time, as R reads it back exactly: hexadecimal. R's decimal reader can be one unit out in the last
+    // place (R 4.6.2 on Windows misread 2 of 20,000 shortest round-trip strings, one of them a time with microseconds), so an unedited
+    // table would not come back identical. Infinities stay as before.
+    internal static string ExactText(double value)
+    {
+        if (!double.IsFinite(value)) return value.ToString("R", Invariant);
+        long bits = BitConverter.DoubleToInt64Bits(value);
+        int exponent = (int)((bits >> 52) & 0x7FF);
+        long fraction = bits & 0xFFFFFFFFFFFFFL;
+        string sign = bits < 0 ? "-" : "";
+        if (exponent == 0) return fraction == 0 ? sign + "0x0p+0" : sign + "0x0." + fraction.ToString("x13", Invariant) + "p-1022";
+        return sign + "0x1." + fraction.ToString("x13", Invariant) + "p" + (exponent - 1023).ToString("+0;-0", Invariant);
+    }
+
     private static string Fingerprint(IWorksheet sheet, int rows, int columns)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);

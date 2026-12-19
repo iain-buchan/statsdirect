@@ -1,7 +1,9 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +13,11 @@ namespace StatsDirect.UI;
 
 // Stage in the destination directory so the commit is a same-volume rename.
 // A failure anywhere before the rename leaves the previous document intact.
+// Windows does not let you delete or rename the file where it is, so a save cannot replace it safely (DocumentWrite.CheckReplaceable).
+internal sealed class DocumentNotReplaceableException(string path) : UnauthorizedAccessException(
+    "StatsDirect cannot save over " + Path.GetFileName(path) + ", because Windows does not let you delete or replace that file. "
+    + "The file is unchanged. Use Save As to save under another name or in another folder.");
+
 internal static class DocumentWrite
 {
     internal static void Save(string destination, Action<string> write)
@@ -40,8 +47,72 @@ internal static class DocumentWrite
         finally { Discard(temp); }
     }
 
-    private static string Temporary(string destination) => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination)),
-        ".statsdirect-" + Guid.NewGuid().ToString("N") + Path.GetExtension(destination));
+    // The staged file sits beside the document. When the document has access rules of its own (its owner restricted who may
+    // open it), the staged file is created with the same rules before anything is written to it, so that the new contents are
+    // never open to more people than the document is (Codex's audit, R5).
+    internal static string Temporary(string destination)
+    {
+        string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination)), ".statsdirect-" + Guid.NewGuid().ToString("N") + Path.GetExtension(destination));
+        Stage(temp, destination);
+        return temp;
+    }
+
+    internal static void Stage(string staged, string destination)
+    {
+        if (!File.Exists(destination)) return;
+        CheckReplaceable(destination);
+        var current = new FileInfo(destination).GetAccessControl(AccessControlSections.Access);
+        var own = current.GetAccessRules(includeExplicit: true, includeInherited: false, typeof(SecurityIdentifier));
+        if (own.Count == 0 && !current.AreAccessRulesProtected) return; // inherited rules only: the staged file inherits the same
+        if (!current.AreAccessRulesProtected)
+        {
+            // Explicit rules beside inherited ones, such as a deny: the staged file inherits the folder's rules as the document does and
+            // takes its explicit rules before anything is written into it
+            using (new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+            var staging = new FileInfo(staged).GetAccessControl(AccessControlSections.Access);
+            foreach (FileSystemAccessRule rule in own) staging.AddAccessRule(rule);
+            new FileInfo(staged).SetAccessControl(staging);
+            return;
+        }
+        var rules = new FileSecurity();
+        rules.SetAccessRuleProtection(current.AreAccessRulesProtected, preserveInheritance: false);
+        foreach (FileSystemAccessRule rule in own) rules.AddAccessRule(rule);
+        using (new FileInfo(staged).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, rules)) { }
+    }
+
+    // A document that Windows does not let you delete or rename where it is (Delete denied to you on the file, in a folder that does not
+    // let you delete its files, as an administrator may set up a shared drive) cannot be replaced, so its save is refused before
+    // anything is written: the document, its access rules and the window's changes are kept, and nothing is left beside it. Writing
+    // over it in place instead could leave neither version whole if the save stopped part way (Codex's review). Office needs the same
+    // right to save over a file.
+    private static void CheckReplaceable(string destination)
+    {
+        string target = File.ResolveLinkTarget(destination, true)?.FullName ?? destination;
+        using SafeFileHandle probe = CreateFile(target, 0x00010000 /* DELETE */, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
+        if (probe.IsInvalid && Marshal.GetLastWin32Error() == 5 /* ERROR_ACCESS_DENIED */)
+            throw new DocumentNotReplaceableException(destination);
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(string name, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
+
+    // Puts a finished staged file in place of the document. An existing document is replaced by ReplaceFile, which keeps its
+    // access rules, attributes and creation time, so a document restricted to its owner stays restricted; if they cannot be
+    // kept, nothing is replaced. The document waits under a backup name meanwhile and is put back if the replacement stops part
+    // way. A new document is moved into place.
+    internal static void Replace(string staged, string destination)
+    {
+        if (!File.Exists(destination)) { File.Move(staged, destination); return; }
+        string backup = staged + ".previous";
+        try { File.Replace(staged, destination, backup, ignoreMetadataErrors: false); }
+        catch when (!File.Exists(destination) && File.Exists(backup))
+        {
+            File.Move(backup, destination);
+            throw;
+        }
+        try { File.Delete(backup); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
 
     private static void Discard(string temp)
     {
@@ -67,7 +138,7 @@ internal static class DocumentWrite
         try
         {
             expected?.CheckUnchanged(target);
-            File.Move(temp, target, overwrite: true);
+            Replace(temp, target);
         }
         finally { gate.ReleaseMutex(); }
     }
@@ -83,6 +154,13 @@ internal sealed class WorkbookSource
     {
         identity = Identity(file);
         hash = SHA256.HashData(file);
+    }
+
+    // A file read in full through this handle: its identity, and the hash of exactly the bytes read.
+    internal WorkbookSource(FileStream file, byte[] content)
+    {
+        identity = Identity(file);
+        hash = SHA256.HashData(content);
     }
 
     internal static WorkbookSource Capture(string file)

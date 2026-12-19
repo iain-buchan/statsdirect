@@ -987,7 +987,13 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (reportPermission?.Question != null)
                 userMessage[ChatGPTTutor.LocalReportPermissionAcknowledgement] = true;
             current.Messages.Add(userMessage); asked = userMessage;
-            if (choiceAnswer == null) { Composer.Clear(); current.Draft = ""; }
+            if (choiceAnswer == null)
+            {
+                // Only the question sent leaves the question box: a newer draft typed while the context was gathered or a report was
+                // read stays, as does the draft of another conversation on view.
+                if (chat == current && Composer.Text.Trim() == question) Composer.Clear();
+                if (current.Draft.Trim() == question) current.Draft = "";
+            }
             partial = ""; Render();
             status.Text = WorksheetMode ? "" : guidanceOnly ? "Sending your question…" : approved.Length == 0
                 ? "Sending the question and conversation only…" : "Sending the confirmed context…";

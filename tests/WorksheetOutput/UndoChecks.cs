@@ -62,6 +62,9 @@ internal static class UndoChecks
 
         // Every case is run and what it showed is printed before the first failure stops the checks
         foreach ((_, string description) in results.Where(result => !result.Passed)) Console.WriteLine("OBSERVED " + description);
+        Console.WriteLine("progress: source cases");
+        SourceCases(main, app, results);
+        results.Add((AnsweredBoxes.Count == 0, "no unexpected message box appeared" + (AnsweredBoxes.Count == 0 ? "" : ": " + string.Join(" | ", AnsweredBoxes.Take(4)))));
         foreach ((bool passed, string description) in results) check(passed, description);
     }
 
@@ -399,6 +402,7 @@ internal static class UndoChecks
         Button run = (Button)typeof(frmMain).GetField("cmdCalculate", Members)!.GetValue(main)!;
         string destination = "(no destination was asked for)";
         DateTime patience = DateTime.UtcNow.AddSeconds(30);
+        using BoxWatcher boxes = new(main);
         using System.Windows.Forms.Timer user = new() { Interval = 65 };
         user.Tick += (_, _) =>
         {
@@ -433,5 +437,233 @@ internal static class UndoChecks
 
     static IEnumerable<Control> Descendants(Control control) => control.Controls.Cast<Control>().SelectMany(child => Descendants(child).Prepend(child));
     static string Letter(int column) => ((char)('A' + column)).ToString();
+    // A1: a value edited while Apply Function's prompts are open is never left beside a result worked out from the old value; and when
+    // another sheet is brought forward meanwhile, the results still go beside the data, on its own sheet
+    static void SourceCases(frmMain main, object app, List<(bool, string)> results)
+    {
+        stackWindow ??= new StackWindow();
+        foreach (bool atDestination in new[] { false, true })
+        {
+            string stage = atDestination ? "while the destination is offered" : "while the expression is asked";
+            Console.WriteLine("progress: A3 changed " + stage);
+            (Form child, WorkbookView view) = Grid(main);
+            IGrid grid = (IGrid)child;
+            Snapshot before = Locked(view, sheet => { Fill(sheet); return Take(sheet); });
+            Locked(view, sheet => Select(view, sheet, "A1:A10"));
+            grid.EnsureActive(); Application.DoEvents();
+            Action edit = () => Locked(view, sheet => sheet.Cells["A3"].Value = 20.0);
+            (bool completed, _, bool refused) = ApplyFunctionDuring(main, app, "X1*2", atDestination ? null : edit, atDestination ? edit : null);
+            Application.DoEvents();
+            Snapshot after = Locked(view, Take);
+            List<string> changed = new();
+            for (int row = 0; row < before.Values.GetLength(0); row++)
+                for (int c = 0; c < before.Values.GetLength(1); c++)
+                    if (!(row == 2 && c == 0) && !Equals(before.Values[row, c], after.Values[row, c]))
+                        changed.Add($"{Letter(c)}{row + 1} {Show(before.Values[row, c])} is {Show(after.Values[row, c])}");
+            results.Add((!completed && refused, $"A3 changed {stage}: Apply Function refuses, saying the data changed"));
+            results.Add((Equals(after.Values[2, 0], 20.0) && changed.Count == 0,
+                $"A3 changed {stage}: the change is kept and nothing is written" + (changed.Count == 0 ? "" : ": " + string.Join("; ", changed.Take(6)))));
+        }
+
+        {
+            (Form child, WorkbookView view) = Grid(main);
+            IGrid grid = (IGrid)child;
+            Console.WriteLine("progress: another sheet brought forward");
+            double[] other = { 9, 8, 7, 6, 5, 4, 3, 2, 1, 0.5 };
+            IWorksheet first = Locked(view, sheet => { Fill(sheet); return sheet; });
+            IWorksheet second = Locked(view, sheet =>
+            {
+                IWorksheet added = sheet.Workbook.Worksheets.Add();
+                for (int i = 0; i < other.Length; i++)
+                    added.Cells[i, 0].Value = other[i];
+                return added;
+            });
+            Locked(view, _ => view.ActiveSheet = first);
+            Locked(view, sheet => Select(view, sheet, "A1:A10"));
+            Pane source = grid.SelectedPane;
+            Snapshot secondBefore = Locked(view, _ => Take(second));
+            grid.EnsureActive(); Application.DoEvents();
+            Action bringForward = () => Locked(view, _ => { view.ActiveSheet = second; view.RangeSelection = second.Cells["A1:A10"]; return 0; });
+            (bool completed, PaneAndPosition? offered, bool refused) = ApplyFunctionDuring(main, app, "X1*2", bringForward, null);
+            Application.DoEvents();
+            Snapshot firstAfter = Locked(view, _ => Take(first)), secondAfter = Locked(view, _ => Take(second));
+            int column = Enumerable.Range(0, firstAfter.Values.GetLength(1)).FirstOrDefault(c => Equals(firstAfter.Values[0, c], Title), -1);
+            bool doubled = column >= 0 && Enumerable.Range(0, First.Length).All(i => firstAfter.Values[i + 1, column] is double value && Math.Abs(value - 2 * First[i]) < 1e-10);
+            results.Add((completed && !refused, "another sheet brought forward while the expression is asked: Apply Function runs to its end"));
+            results.Add((offered != null && source.Equals(offered.Pane), $"another sheet brought forward: the destination offered first is the sheet the data came from: {offered?.Pane}"));
+            results.Add((doubled, "another sheet brought forward: twice A1:A10 is written beside the data on its own sheet" + (column < 0 ? ": no result title there" : $", in {Letter(column)}")));
+            results.Add(Same("another sheet brought forward: the sheet brought forward is left as it was", secondBefore, secondAfter));
+        }
+
+        {
+            // A2, A3: B2's result is older than A2 and B3 was entered while calculation was manual; the analysis reads current results
+            Console.WriteLine("progress: manual calculation");
+            (Form child, WorkbookView view) = Grid(main);
+            IGrid grid = (IGrid)child;
+            Locked(view, sheet =>
+            {
+                double[] inputs = { 2, 5, 12 };
+                for (int i = 0; i < inputs.Length; i++)
+                    sheet.Cells[i, 0].Value = inputs[i];
+                sheet.Cells["B1"].Formula = "=A1*2";
+                sheet.Cells["B2"].Formula = "=A2*2";
+                sheet.Workbook.WorkbookSet.Calculate();
+                sheet.Workbook.WorkbookSet.Calculation = Calculation.Manual;
+                sheet.Cells["A2"].Value = 20.0;
+                sheet.Cells["B3"].Formula = "=A3*3";
+                return Select(view, sheet, "B1:B3");
+            });
+            try
+            {
+                grid.EnsureActive(); Application.DoEvents();
+                (bool completed, _, bool refused) = ApplyFunctionDuring(main, app, "X1", null, null);
+                Application.DoEvents();
+                Snapshot after = Locked(view, Take);
+                double[] expected = { 4, 40, 36 };
+                bool current = Enumerable.Range(0, 3).All(i => after.Values[i + 1, 2] is double value && Math.Abs(value - expected[i]) < 1e-10);
+                results.Add((completed && !refused, "manual calculation: Apply Function on formula results runs to its end"));
+                results.Add((current, "manual calculation: it uses the current results 4, 40, 36, as F9 gives them: "
+                    + string.Join(",", Enumerable.Range(1, 3).Select(row => Show(after.Values[row, 2])))));
+                results.Add((Locked(view, sheet => sheet.Workbook.WorkbookSet.Calculation) == Calculation.Manual, "manual calculation: the workbook keeps calculating manually"));
+            }
+            finally { Locked(view, sheet => sheet.Workbook.WorkbookSet.Calculation = Calculation.Automatic); }
+        }
+    }
+
+    // Apply Function with something done once when its expression is asked and once when its destination is offered. A message box
+    // titled Data changed is answered with OK. Returns whether the operation ran to its end, the destination offered and whether it refused.
+    static (bool, PaneAndPosition?, bool) ApplyFunctionDuring(frmMain main, object app, string expression, Action? atExpression, Action? atDestination)
+    {
+        ITemplateHost host = (ITemplateHost)app;
+        FieldInfo inputting = typeof(frmMain).GetField("inputtingData", Members)!;
+        Button run = (Button)typeof(frmMain).GetField("cmdCalculate", Members)!.GetValue(main)!;
+        PaneAndPosition? offered = null;
+        bool asked = false, placed = false;
+        DateTime patience = DateTime.UtcNow.AddSeconds(30);
+        using BoxWatcher boxes = new(main);
+        using System.Windows.Forms.Timer user = new() { Interval = 65 };
+        user.Tick += (_, _) =>
+        {
+            if (DateTime.UtcNow > patience)
+            {
+                user.Stop();
+                typeof(frmMain).GetMethod("cmdClose_Click", Members)!.Invoke(main, new object?[] { null, EventArgs.Empty });
+                return;
+            }
+            if (!(bool)inputting.GetValue(main)!) return;
+            Control[] shown = Descendants(main).Where(control => control.Visible).ToArray();
+            foreach (TextBox field in shown.OfType<TextBox>())
+                if (field.Tag is StringParameter prompt)
+                {
+                    if (prompt.Name == "expression")
+                    {
+                        if (!asked) { asked = true; atExpression?.Invoke(); }
+                        field.Text = expression;
+                    }
+                    else if (prompt.Name == "new_column_name")
+                        field.Text = Title;
+                }
+            ctlPickAWindow? picker = shown.OfType<ctlPickAWindow>().SingleOrDefault();
+            if (picker != null)
+            {
+                if (!placed) { placed = true; atDestination?.Invoke(); }
+                offered = (PaneAndPosition)typeof(ctlPickAWindow).GetMethod("SelectedPaneAndPosition", Members)!.Invoke(picker, null)!;
+            }
+            run.PerformClick();
+        };
+        user.Start();
+        try { return (((ITemplateProcessor)new TemplateProcessor(host)).Execute(TemplateFactory.Operations["ApplyFunction"], new ParameterBag()) != null, offered, boxes.Refused); }
+        catch (Exception error) when (Returned(error)) { return (false, offered, boxes.Refused); }
+        finally { user.Stop(); }
+    }
+
+    delegate bool ThreadWindow(IntPtr window, IntPtr parameter);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EnumThreadWindows(uint thread, ThreadWindow callback, IntPtr parameter);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int count);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern int GetClassName(IntPtr window, System.Text.StringBuilder text, int count);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+
+    static readonly List<string> AnsweredBoxes = new();
+
+    // Answers the messages an operation shows while it runs, also when the prompt timer that pressed Run is still on the stack (A1):
+    // a native box and the main window's own message, from a timer of its own. The refusal "Data changed" is
+    // answered with OK; any other message is kept in AnsweredBoxes and answered with Cancel, No or OK.
+    // For a hang: a hidden window on the window's thread, captioned StatsDirectTestsStack, that writes that thread's stack to the log
+    // when sent the registered message StatsDirectTestsDumpStack. A wait that still answers sent messages then shows where it is.
+    static StackWindow? stackWindow;
+    sealed class StackWindow : NativeWindow
+    {
+        static readonly uint DumpStack = RegisterWindowMessage("StatsDirectTestsDumpStack");
+        public StackWindow() => CreateHandle(new CreateParams { Caption = "StatsDirectTestsStack" });
+        protected override void WndProc(ref Message m)
+        {
+            if ((uint)m.Msg == DumpStack)
+            {
+                Console.WriteLine("STACK " + Environment.StackTrace.Replace(Environment.NewLine, " | "));
+                Console.Out.Flush();
+                m.Result = (IntPtr)1;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern uint RegisterWindowMessage(string name);
+
+    sealed class BoxWatcher : IDisposable
+    {
+        const string Refusal = "changed after StatsDirect read it";
+        // A timer of its own on the window's thread: its ticks run inside the box's modal loop while the prompt timer's tick that pressed
+        // Run is still on the stack. (A separate thread cannot be used: on the tests' hidden desktop it does not see the window's boxes.)
+        readonly System.Windows.Forms.Timer timer = new() { Interval = 50 };
+        readonly HashSet<IntPtr> seen = new();
+        bool refused;
+        public bool Refused => refused;
+
+        public BoxWatcher(frmMain main)
+        {
+            timer.Tick += (_, _) =>
+            {
+                EnumThreadWindows(GetCurrentThreadId(), (window, _) =>
+                {
+                    System.Text.StringBuilder name = new(64), caption = new(256), text = new(1024);
+                    GetClassName(window, name, name.Capacity);
+                    if (name.ToString() != "#32770" || !IsWindowVisible(window)) return true;
+                    GetWindowText(window, caption, caption.Capacity);
+                    IntPtr item = GetDlgItem(window, 0xFFFF);
+                    if (item != IntPtr.Zero) GetWindowText(item, text, text.Capacity);
+                    // A box with only OK gives that button the id of Cancel (2), so that Esc closes it: the button is pressed by its own id.
+                    int ok = 0;
+                    EnumChildWindows(window, (child, _) =>
+                    {
+                        System.Text.StringBuilder label = new(32);
+                        GetWindowText(child, label, label.Capacity);
+                        if (label.ToString() == "OK") { ok = GetDlgCtrlID(child); return false; }
+                        return true;
+                    }, IntPtr.Zero);
+                    if (caption.ToString() == "Data changed" && text.ToString().Contains(Refusal) && ok != 0) { refused = true; PostMessage(window, 0x0111 /* WM_COMMAND */, (IntPtr)ok, IntPtr.Zero); return true; }
+                    if (seen.Add(window)) AnsweredBoxes.Add(caption + ": " + text.ToString().Replace("\r", " ").Replace("\n", " "));
+                    foreach (int answer in new[] { 2, 7, 1 }) PostMessage(window, 0x0111 /* WM_COMMAND */, (IntPtr)answer, IntPtr.Zero);
+                    return true;
+                }, IntPtr.Zero);
+                if (!(bool)typeof(frmMain).GetField("waitingForModalMessage", Members)!.GetValue(main)!) return;
+                string message = ((Label)typeof(frmMain).GetField("lblModalMessageText", Members)!.GetValue(main)!).Text;
+                Button[] buttons = new[] { "cmdModalMessage1", "cmdModalMessage2", "cmdModalMessage3" }
+                    .Select(field => (Button)typeof(frmMain).GetField(field, Members)!.GetValue(main)!).Where(button => button.Visible).ToArray();
+                if (message.Contains(Refusal)) { refused = true; ((Button)typeof(frmMain).GetField("cmdModalMessage1", Members)!.GetValue(main)!).PerformClick(); return; }
+                AnsweredBoxes.Add("in the window: " + message.Replace("\r", " ").Replace("\n", " "));
+                buttons.LastOrDefault()?.PerformClick();
+            };
+            timer.Start();
+        }
+
+        public void Dispose() { timer.Stop(); timer.Dispose(); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int item);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr control);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr window, ThreadWindow callback, IntPtr parameter);
+
     static string Show(object? value) => value == null ? "blank" : Convert.ToString(value, CultureInfo.InvariantCulture)!;
 }

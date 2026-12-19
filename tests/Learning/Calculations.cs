@@ -89,6 +89,47 @@ internal static partial class Program
             var pending=canceled.CallAsync("statsdirect_run_analysis",Args("TPaired",canceledData.S("datasetId")));stop.Cancel();
             await Reject(()=>pending,"cancellation while a calculation is pending prevents publication");
             Check((await report.LearningReport.CallAsync("snapshot")).GetProperty("entries").GetArrayLength()==before&&!main.LearningCalculationRunning,"cancelled calculation adds no result and releases the engine");
+            // A2, A3: a workbook that calculates manually is calculated before its values are read, as F9 does, and keeps calculating manually
+            workbookView.GetLock();
+            try
+            {
+                var sheet = workbookView.ActiveWorksheet;
+                sheet.Cells["F2"].Value = 10d; sheet.Cells["F3"].Value = 20d;
+                sheet.Cells["G2"].Formula = "=F2*2";
+                workbookView.ActiveWorkbookSet.Calculate();
+                workbookView.ActiveWorkbookSet.Calculation = SpreadsheetGear.Calculation.Manual;
+                sheet.Cells["F2"].Value = 15d;              // G2 keeps its old result, 20
+                sheet.Cells["G3"].Formula = "=F3*2";        // entered while calculation is manual
+                sheet.Cells["G1"].Formula = "=\"Twice \"&\"F\"";   // a heading that is a formula, entered while calculation is manual
+            }
+            finally { workbookView.ReleaseLock(); }
+            try
+            {
+                var manualRead = grid.LearningRead(new JsonObject { ["firstRow"] = 2, ["lastRow"] = 3, ["columns"] = new JsonArray(6) });
+                var manualValues = manualRead["columns"]![0]!["values"]!.AsArray().Select(value => value?.GetValue<double>()).ToArray();
+                Check(manualValues.SequenceEqual(new double?[] { 30, 40 }), "manual calculation: the reader sends current formula results, not stale or missing ones: " + string.Join(",", manualValues));
+                Check(manualRead["hasStaleFormulas"]?.GetValue<bool>() == false, "manual calculation: the read is not marked stale once calculated");
+                string manualTitle = manualRead["columns"]![0]!["title"]?.GetValue<string>();
+                Check(manualTitle == "Twice F", "manual calculation: a row-1 heading that is a formula is sent as calculated with rows 2 to 3: " + manualTitle);
+                // Again with cells changed while calculation is manual: a read of the selection with no rows given, then its bounds
+                workbookView.GetLock();
+                try { var cells = workbookView.ActiveWorksheet.Cells; cells["F3"].Value = 25d; cells["G1"].Value = 7d; cells["G1"].Formula = "=\"Twice \"&\"G\""; cells["G1:G3"].Select(); }
+                finally { workbookView.ReleaseLock(); }
+                var selectionValues = grid.LearningRead(new JsonObject { ["columns"] = new JsonArray(6) })["columns"]![0]!["values"]!.AsArray().ToJsonString();
+                Check(selectionValues == "[\"Twice G\",30,50]", "manual calculation: a read with no rows given sends the selection's calculated heading and results: " + selectionValues);
+                workbookView.GetLock();
+                try { var cells = workbookView.ActiveWorksheet.Cells; cells["G1"].Value = 7d; cells["G1"].Formula = "=\"Twice \"&\"H\""; }
+                finally { workbookView.ReleaseLock(); }
+                Check(grid.LearningSelectionBounds()?.DataRows == 2, "manual calculation: a selection headed by a formula heading counts its two data rows");
+                bool stillManual; workbookView.GetLock(); try { stillManual = workbookView.ActiveWorkbookSet.Calculation == SpreadsheetGear.Calculation.Manual; } finally { workbookView.ReleaseLock(); }
+                Check(stillManual, "manual calculation: the workbook keeps calculating manually");
+            }
+            finally
+            {
+                workbookView.GetLock();
+                try { workbookView.ActiveWorkbookSet.Calculation = SpreadsheetGear.Calculation.Automatic; workbookView.ActiveWorksheet.Cells["F2:G3"].Clear(); workbookView.ActiveWorksheet.Cells["G1"].Clear(); }
+                finally { workbookView.ReleaseLock(); }
+            }
             var changing=new QuestionContext([grid],false,CancellationToken.None);
             var changingData=await changing.CallAsync("statsdirect_read_data",new JsonObject { ["documentId"]=grid.Id(),["firstRow"]=2,["lastRow"]=3,["columns"]=new JsonArray(0,1) });
             var stale=changing.CallAsync("statsdirect_run_analysis",Args("TUnpaired",changingData.S("datasetId")));

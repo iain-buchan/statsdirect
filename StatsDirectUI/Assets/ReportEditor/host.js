@@ -4,6 +4,9 @@
  * identified by its result id; the editor replaces, extends and reorders the
  * blocks for this host (StatsDirectReportEditor.replace/replaceEntries/extend). */
 const entries=[],undo=[],redo=[];
+// The most sections a report holds: what is added can always be saved and opened again (ReportNotebook and ReportNotebookImport agree).
+const MAXIMUM_ENTRIES=10000;
+const FULL='This report holds '+MAXIMUM_ENTRIES+' sections, the most StatsDirect can save and open again. Save it and start a new report for further results.';
 let revision=0,editing=true;
 const encode=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const post=m=>chrome.webview.postMessage(m);
@@ -60,7 +63,7 @@ window.statsDirectReportHost={post(m){
     case 'editBody':edits([{id:m.resultID,html:m.html}],m.typing);break;
     case 'editBodies':edits(m.edits,false,m.remove??[]);break;
     case 'context':{const result=entryOf(m.resultId);contextTarget={resultId:m.resultId??null,helpContextId:result?.helpContextId??0,operation:result?.operation??'',hasRecord:isRecord(result?.record),chart:!!m.picture,chartKind:m.chartKind??null,hasSelection:!!m.hasSelection,editable:!!m.editable,picture:!!m.picture,pictureWidth:m.pictureWidth??null};break;}
-    case 'addText':append({id:crypto.randomUUID(),title:'Text',operation:'',helpContextId:0,html:'<p>Enter your text here.</p>'});StatsDirectReportEditor.setEditing(true);changed();break;
+    case 'addText':if(entries.length<MAXIMUM_ENTRIES)append({id:crypto.randomUUID(),title:'Text',operation:'',helpContextId:0,html:'<p>Enter your text here.</p>'});StatsDirectReportEditor.setEditing(true);changed();break;
     case 'undoText':case 'redoText':{
       const back=m.action==='undoText',t=(back?undo:redo).pop();if(!t)break;
       (back?redo:undo).push(t);
@@ -87,6 +90,7 @@ window.WindowsReport={async run(request){
   try {let value;
     switch(request.method){
       case 'append':{
+        if(entries.length>=MAXIMUM_ENTRIES)throw Error(FULL);
         const {focusResult,namespaceCharts,...entry}=request.args;
         if(!isRecord(entry.record))delete entry.record;
         if(namespaceCharts && /<svg\b/i.test(entry.html)){
@@ -138,7 +142,8 @@ window.WindowsReport={async run(request){
       case 'command':StatsDirectReportEditor.command(request.args.name,request.args.value);value=true;break;
       case 'load':{
         const incoming=request.args.entries??[{id:crypto.randomUUID(),title:request.args.title,operation:'',helpContextId:0,html:request.args.html}];
-        if(!Array.isArray(incoming)||incoming.length>1000)throw Error('Invalid report entries.');
+        if(!Array.isArray(incoming))throw Error('Invalid report entries.');
+        if(incoming.length>MAXIMUM_ENTRIES)throw Error('This report has '+incoming.length+' sections, more than the '+MAXIMUM_ENTRIES+' StatsDirect can open. The file is unchanged: open it in a web browser to read or copy it.');
         const clean=[],importWarnings=[];
         // No imported markup enters the editor until EVERY section is sanitized.
         for(const e of incoming){const converted=JSON.parse(await StatsDirectReportImport.convert({html:e.html,pictures:request.args.pictures??[],legacy:request.args.legacy===true}));importWarnings.push(...converted.warnings);const entry={id:crypto.randomUUID(),title:String(e.title??'Report'),operation:String(e.operation??''),helpContextId:Number.isSafeInteger(e.helpContextId)?e.helpContextId:0,html:converted.html};if(isRecord(e.record))entry.record=e.record;clean.push(entry);}

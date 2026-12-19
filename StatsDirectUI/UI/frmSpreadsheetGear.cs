@@ -180,6 +180,8 @@ namespace StatsDirect.UI
             return workbookView.WithLock(() =>
             {
                 var book = workbookView.ActiveWorkbook;
+                if (RDataFiles.IsRData(extension) && book.WorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic)
+                    book.WorkbookSet.Calculate();   // formula cells go to R with their current results, as F9 gives them
                 var revision = LearningVersion;
                 bool wholeDocument = extension != ".rds" || book.Worksheets.Count == 1;
                 WorkbookSource written = DocumentWrite.SaveWorkbook(destination, temp =>
@@ -195,7 +197,8 @@ namespace StatsDirect.UI
                             ".xls" => FileFormat.Excel8,
                             _ => throw new InvalidOperationException("Choose an Excel, RDS or RData filename.")
                         };
-                        using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                        // The staged file may already exist, holding the document's own access rules (R5)
+                        using var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None);
                         book.SaveToStream(stream, format);
                     }
                     if (LearningVersion != revision || workbookView.ActiveWorkbook != book)
@@ -327,6 +330,7 @@ namespace StatsDirect.UI
         /// </summary>
         private DataFrame ReadColumns(IList<WorksheetOrigin> origins, bool expand)
         {
+            CalculateIfManual();
             CellSelection revisedCellSelection = new();
 
             foreach (WorksheetOrigin worksheetOrigin in origins)
@@ -858,6 +862,10 @@ namespace StatsDirect.UI
 
             CellSelectionResult cellSelectionResult = GetSelection(minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, shouldDefaultSelection);
             userCancelled = cellSelectionResult.UserCancelled;
+            // Titles and values the selection read before this calculation are read again (A2, A3)
+            if (!userCancelled && CalculateIfManual())
+                foreach (CellColumnSelection column in cellSelectionResult.CellSelection?.ColumnSelections ?? [])
+                    column.Recalculated();
             wasPivoted = cellSelectionResult.WasPivoted;
             CellSelection cellSelection = cellSelectionResult.CellSelection;
 
@@ -938,6 +946,102 @@ namespace StatsDirect.UI
             });
         }
 
+        /// <summary>
+        /// Brings formula results up to date before StatsDirect reads them for an analysis, R data or an assistant: a workbook that
+        /// calculates manually can hold results older than the cells they come from, or none, so it is calculated first, as F9 does. It
+        /// keeps calculating manually.
+        /// </summary>
+        internal bool CalculateIfManual() => workbookView.WithLock(() =>
+        {
+            IWorkbookSet set = workbookView.ActiveWorkbookSet;
+            if (set.Calculation == SpreadsheetGear.Calculation.Automatic) return false;
+            set.Calculate();
+            return true;
+        });
+
+        /// <summary>
+        /// The cells of the active sheet in this column and these rows, with that sheet itself: an operation checks them before it works
+        /// out and writes its results, and offers the sheet as the first place for them, whichever sheet is in front by then.
+        /// </summary>
+        public SourceCells Source(int column, int firstRow, int lastRow)
+        {
+            if (lastRow < firstRow)
+                return null;
+            WeakReference<frmSpreadsheetGear> window = new(this);
+            return workbookView.WithLock(() =>
+            {
+                IWorksheet sheet = workbookView.ActiveWorksheet;
+                WeakReference<IWorksheet> held = new(sheet);
+                IRange cells = sheet.Cells[firstRow, column, lastRow, column];
+                return new SourceCells(sheet.Name + "!" + cells.Address.Replace("$", ""), Stamp(cells),
+                    () => window.TryGetTarget(out frmSpreadsheetGear grid) && held.TryGetTarget(out IWorksheet same) ? grid.StampOf(same, column, firstRow, lastRow) : null,
+                    () => window.TryGetTarget(out frmSpreadsheetGear grid) && held.TryGetTarget(out IWorksheet same) ? grid.PaneOf(same) : null);
+            });
+        }
+
+        // The same cells of the same sheet now; null when the sheet has been deleted or its window closed
+        private byte[] StampOf(IWorksheet sheet, int column, int firstRow, int lastRow)
+        {
+            if (IsDisposed)
+                return null;
+            return workbookView.WithLock(() =>
+            {
+                if (!Holds(sheet))
+                    return null;
+                IWorkbookSet set = workbookView.ActiveWorkbookSet;
+                if (set.Calculation != SpreadsheetGear.Calculation.Automatic)
+                    set.Calculate();
+                return Stamp(sheet.Cells[firstRow, column, lastRow, column]);
+            });
+        }
+
+        // That sheet as the destinations list names it now; null when it has gone
+        private Pane PaneOf(IWorksheet sheet)
+        {
+            if (IsDisposed)
+                return null;
+            WindowInformation info = WindowInformation;
+            string prefix = Text;
+            return workbookView.WithLock(() => Holds(sheet) ? new Pane(prefix + " " + sheet.Name, info, sheet.Name) : null);
+        }
+
+        private bool Holds(IWorksheet sheet)
+        {
+            foreach (IWorksheet each in workbookView.ActiveWorkbook.Worksheets)
+                if (ReferenceEquals(each, sheet))
+                    return true;
+            return false;
+        }
+
+        // A digest of the values in these cells, each with its kind, in order
+        private static byte[] Stamp(IRange cells)
+        {
+            object value = cells.Value;
+            object[,] values = value as object[,] ?? new object[,] { { value } };
+            using System.Security.Cryptography.IncrementalHash hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            Span<byte> item = stackalloc byte[9];
+            foreach (object cell in values)
+            {
+                string text;
+                switch (cell)
+                {
+                    case null:
+                        item[0] = 0; hash.AppendData(item[..1]); continue;
+                    case double number:
+                        item[0] = 1; System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(item[1..], BitConverter.DoubleToInt64Bits(number)); hash.AppendData(item); continue;
+                    case bool truth:
+                        item[0] = truth ? (byte)2 : (byte)3; hash.AppendData(item[..1]); continue;
+                    case string words:
+                        item[0] = 4; text = words; break;
+                    default:
+                        item[0] = 5; text = cell.GetType().Name + ":" + Convert.ToString(cell, CultureInfo.InvariantCulture); break;
+                }
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(item[1..5], text.Length);
+                hash.AppendData(item[..5]);
+                hash.AppendData(System.Runtime.InteropServices.MemoryMarshal.AsBytes(text.AsSpan()));
+            }
+            return hash.GetHashAndReset();
+        }
         /// <summary>
         /// Obtain a raw array of objects from SpreadsheetGear, ensuring that even a single cell is wrapped in a 2-D array for subsequent processing.
         /// </summary>

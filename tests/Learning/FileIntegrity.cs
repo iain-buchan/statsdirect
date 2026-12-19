@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using SpreadsheetGear;
 using SpreadsheetGear.Windows.Forms;
 using StatsDirect.Builtins;
@@ -18,6 +20,33 @@ internal static partial class Program
         public bool Update(double fractionComplete) => fractionComplete >= cancelAt;
     }
 
+    // The access rules a save must keep (Codex's audit, R5), each with an explicit deny for the Guests group: "protected" is inheritance
+    // off with the current user's rule alone; "mixed" keeps the folder's inherited rules beside the deny; "explicit" is inheritance off
+    // with the inherited rules copied as explicit ones. Returns the file's DACL, which a save must leave exactly as it was.
+    // "undeletable" (mixed, with everyone denied Delete and Change permissions) is checked apart, in folders that do and do not let you
+    // delete their files (the denial case).
+    internal static readonly string[] Shapes = { "protected", "mixed", "explicit" };
+    internal static string Restrict(string file, string shape = "protected")
+    {
+        var rules = new FileInfo(file).GetAccessControl(AccessControlSections.Access);
+        if (shape == "protected")
+        {
+            rules = new FileSecurity();
+            rules.SetAccessRuleProtection(true, false);
+            rules.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.FullControl, AccessControlType.Allow));
+        }
+        else if (shape == "explicit") rules.SetAccessRuleProtection(true, true);
+        rules.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinGuestsSid, null),
+            FileSystemRights.ReadData | FileSystemRights.WriteData, AccessControlType.Deny));
+        if (shape == "undeletable")
+            rules.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+                FileSystemRights.Delete | FileSystemRights.ChangePermissions, AccessControlType.Deny));
+        new FileInfo(file).SetAccessControl(rules);
+        return Dacl(file);
+    }
+
+    internal static string Dacl(string file) => new FileInfo(file).GetAccessControl(AccessControlSections.Access).GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+
     private static async Task CheckDocumentWrites(frmMain main, string folder)
     {
         Directory.CreateDirectory(folder);
@@ -31,10 +60,12 @@ internal static partial class Program
 
         using var answer = new System.Windows.Forms.Timer { Interval = 40 };
         int questions = 0, errors = 0;
+        string lastMessage = "";
         answer.Tick += (_, _) =>
         {
             if (!(bool)Field(main, "waitingForModalMessage")) return;
             string text = ((Label)Field(main, "lblModalMessageText")).Text;
+            lastMessage = text;
             if (text.Contains("changes that have not been saved")) questions++;
             else errors++;
             ((Button)Field(main, "cmdModalMessage1")).PerformClick(); // Yes, then OK if the write failed
@@ -85,6 +116,78 @@ internal static partial class Program
                 chosenBook.Close();
             }
         }
+        // A script and a workbook keep their access rules, explicit deny included, when a save replaces them (Codex's audit, R5).
+        foreach (string shape in Shapes)
+        {
+            string restrictedScript = Path.Combine(folder, "Restricted script " + shape + ".vb");
+            File.WriteAllText(restrictedScript, "' old");
+            string scriptRules = Restrict(restrictedScript, shape);
+            DocumentWrite.Save(restrictedScript, temp => File.WriteAllText(temp, "' new"));
+            Check(File.ReadAllText(restrictedScript) == "' new" && Dacl(restrictedScript) == scriptRules, "a script keeps its " + shape + " access rules when a save replaces it: " + Dacl(restrictedScript));
+            string restrictedBook = Path.Combine(folder, "Restricted workbook " + shape + ".xlsx");
+            var restricting = Factory.GetWorkbook();
+            restricting.SaveAs(restrictedBook, FileFormat.OpenXMLWorkbook);
+            string bookRules = Restrict(restrictedBook, shape);
+            restricting.Worksheets[0].Cells["A1"].Value = "new";
+            DocumentWrite.SaveWorkbook(restrictedBook, temp => restricting.SaveAs(temp, FileFormat.OpenXMLWorkbook), WorkbookSource.Capture(restrictedBook));
+            restricting.Close();
+            Check(Dacl(restrictedBook) == bookRules, "a workbook keeps its " + shape + " access rules when a save replaces it: " + Dacl(restrictedBook));
+        }
+        // Two report windows on one HTML file (Codex's audit, D1): the second window's ordinary save finds the file saved by the
+        // first since it opened it and is refused, its edits kept unsaved, instead of overwriting the first window's edits.
+        string sharedReport = Path.Combine(folder, "Shared report.html");
+        var reportA = (frmReportWebView)main.CreateReport();
+        var reportB = (frmReportWebView)main.CreateReport();
+        try
+        {
+            await reportA.SaveReportFileAsync(sharedReport, 1);
+            await reportB.LoadHtmlAsync(sharedReport, false);
+            await reportA.LearningReport.AppendAsync("<p>EDIT_A_1183</p>", "Edit A", "TUnpaired", 0);
+            await reportB.LearningReport.AppendAsync("<p>EDIT_B_1183</p>", "Edit B", "TUnpaired", 0);
+            bool savedA = await reportA.SaveReportFileAsync(sharedReport, 1), refused = false;
+            try { await reportB.SaveReportFileAsync(sharedReport, 1); }
+            catch (WorkbookChangedException) { refused = true; }
+            string onDisk = File.ReadAllText(sharedReport);
+            Check(savedA && refused && reportB.Dirty && onDisk.Contains("EDIT_A_1183") && !onDisk.Contains("EDIT_B_1183"),
+                "a report window's ordinary save is refused when another window saved the file since, and keeps its edits unsaved");
+            string reportRules = Restrict(sharedReport);
+            await reportA.LearningReport.AppendAsync("<p>EDIT_A_1184</p>", "Edit A again", "TUnpaired", 0);
+            Check(await reportA.SaveReportFileAsync(sharedReport, 1) && Dacl(sharedReport) == reportRules && File.ReadAllText(sharedReport).Contains("EDIT_A_1184"),
+                "the window that saved last saves again, and the report keeps its protected access rules: " + Dacl(sharedReport));
+            // R5: exports keep their access rules too when they replace a file
+            var exportNotebook = typeof(frmReportWebView).GetMethod("ExportNotebookFileAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            foreach (string shape in Shapes)
+            {
+                foreach ((int index, string extension) in new[] { (2, ".docx"), (3, ".pdf") })
+                {
+                    string exported = Path.Combine(folder, "Restricted export " + shape + extension);
+                    await reportA.SaveReportFileAsync(exported, index);
+                    string exportRules = Restrict(exported, shape);
+                    await reportA.SaveReportFileAsync(exported, index);
+                    Check(Dacl(exported) == exportRules, "a " + extension + " export keeps its " + shape + " access rules when it is exported again: " + Dacl(exported));
+                }
+                string notebook = Path.Combine(folder, "Restricted export " + shape + ".ipynb");
+                await (Task)exportNotebook.Invoke(reportA, new object[] { notebook })!;
+                string notebookRules = Restrict(notebook, shape);
+                await (Task)exportNotebook.Invoke(reportA, new object[] { notebook })!;
+                Check(Dacl(notebook) == notebookRules, "a notebook export keeps its " + shape + " access rules when it is exported again: " + Dacl(notebook));
+            }
+        }
+        finally { CloseTestDocument(reportA); CloseTestDocument(reportB); }
+        // D2: a report of 1,001 sections, more than an earlier version could open again, saves and opens again whole
+        string largeReport = Path.Combine(folder, "Large report.html");
+        var large = (frmReportWebView)main.CreateReport();
+        var reopened = (frmReportWebView)main.CreateReport();
+        try
+        {
+            for (int section = 1; section <= 1001; section++)
+                await large.LearningReport.AppendAsync($"<p>SECTION_{section}</p>", $"Section {section}", "TUnpaired", 0);
+            Check(await large.SaveReportFileAsync(largeReport, 1), "a report of 1,001 sections saves");
+            await reopened.LoadHtmlAsync(largeReport, false);
+            int sections = (await reopened.LearningReport.CallAsync("snapshot")).GetProperty("entries").GetArrayLength();
+            Check(sections == 1001 && File.ReadAllText(largeReport).Contains("SECTION_1001"), "a report of 1,001 sections opens again with every section: " + sections);
+        }
+        finally { CloseTestDocument(large); CloseTestDocument(reopened); }
         foreach (string file in new[] { workbook, code })
         {
             questions = errors = 0;
@@ -144,6 +247,80 @@ internal static partial class Program
             Check(result.FileFormat == format && result.Worksheets[0].Cells["A1"].Text == "42", "reopened correct format " + extension);
             result.Close();
             CloseTestDocument(grid);
+        }
+        // R5 through the window's own save: a workbook with access rules of its own is saved again, and keeps them
+        foreach (string shape in Shapes)
+        {
+            string file = Path.Combine(folder, "Restricted window save " + shape + ".xlsx");
+            var grid = (frmSpreadsheetGear)main.CreateGrid();
+            var save = typeof(frmSpreadsheetGear).GetMethod("SaveWorkbookAs", Members)!;
+            WithWorksheet((WorkbookView)Field(grid, "workbookView"), s => { s.Cells["A1"].Value = 1; return true; });
+            save.Invoke(grid, [file]);
+            string rules = Restrict(file, shape);
+            WithWorksheet((WorkbookView)Field(grid, "workbookView"), s => { s.Cells["A1"].Value = 2; return true; });
+            bool saved = (bool)save.Invoke(grid, [file])!;
+            var result = Factory.GetWorkbook(file);
+            Check(saved && result.Worksheets[0].Cells["A1"].Text == "2" && Dacl(file) == rules,
+                "the window saves a workbook with " + shape + " access rules of its own again, and the rules are kept: " + Dacl(file));
+            result.Close();
+            CloseTestDocument(grid);
+        }
+        // R5, the denial case (Codex's review): a file that Windows does not let you delete. Where the folder lets you delete its files, a
+        // save still replaces it and keeps its rules. Where it does not, as an administrator may set up a shared drive, the save is refused
+        // before anything is written, with a message to use Save As: the file and its rules are unchanged, nothing is left beside it, and
+        // the window keeps its changes. Nothing is written over the file in place, which could leave neither version whole.
+        var you = WindowsIdentity.GetCurrent().User!;
+        foreach (bool deleteAllowed in new[] { true, false })
+        {
+            string place = Directory.CreateDirectory(Path.Combine(folder, deleteAllowed ? "Delete allowed" : "No delete")).FullName;
+            string where = deleteAllowed ? " in a folder that lets you delete its files" : " in a folder that does not let you delete its files";
+            void Allow(FileSystemRights rights)
+            {
+                var rules = new DirectorySecurity();
+                rules.SetAccessRuleProtection(true, false);
+                rules.AddAccessRule(new FileSystemAccessRule(you, rights, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None, AccessControlType.Allow));
+                new DirectoryInfo(place).SetAccessControl(rules);
+            }
+            Allow(deleteAllowed ? FileSystemRights.FullControl : FileSystemRights.Modify | FileSystemRights.Synchronize);
+            string script = Path.Combine(place, "Undeletable script.vb");
+            File.WriteAllText(script, "' old");
+            string scriptRules = Restrict(script, "undeletable");
+            string refusal = null;
+            try { DocumentWrite.Save(script, temp => File.WriteAllText(temp, "' new")); }
+            catch (DocumentNotReplaceableException ex) { refusal = ex.Message; }
+            bool clean = !Directory.EnumerateFiles(place, ".statsdirect-*").Any();
+            Check(deleteAllowed ? refusal == null && File.ReadAllText(script) == "' new" && Dacl(script) == scriptRules && clean
+                : refusal?.Contains("Use Save As") == true && File.ReadAllText(script) == "' old" && Dacl(script) == scriptRules && clean,
+                (deleteAllowed ? "a script that you may not delete is saved over" + where + ", and keeps its rules"
+                    : "a save over a script that you may not delete is refused" + where + ", saying to use Save As; the script, its rules and the folder are unchanged") + ": " + Dacl(script));
+            string undeletableBook = Path.Combine(place, "Undeletable workbook.xlsx");
+            var grid = (frmSpreadsheetGear)main.CreateGrid();
+            WithWorksheet((WorkbookView)Field(grid, "workbookView"), s => { s.Cells["A1"].Value = 1; return true; });
+            typeof(frmSpreadsheetGear).GetMethod("SaveWorkbookAs", Members)!.Invoke(grid, [undeletableBook]);
+            string bookRules = Restrict(undeletableBook, "undeletable");
+            byte[] saved = File.ReadAllBytes(undeletableBook);
+            WithWorksheet((WorkbookView)Field(grid, "workbookView"), s => { s.Cells["A1"].Value = 2; return true; });
+            typeof(frmSpreadsheetGear).GetMethod("MarkWorkbookEdited", Members)!.Invoke(grid, null);
+            int errorsBefore = errors;
+            bool active = main.ActiveMdiChild == grid && grid.Dirty;
+            answer.Start(); // answers the message that the file was not saved
+            typeof(frmMain).GetMethod("saveToolStripButton_Click", Members)!.Invoke(main, [null, EventArgs.Empty]);
+            answer.Stop();
+            clean = !Directory.EnumerateFiles(place, ".statsdirect-*").Any();
+            if (deleteAllowed)
+            {
+                var result = Factory.GetWorkbook(undeletableBook);
+                Check(active && errors == errorsBefore && !grid.Dirty && result.Worksheets[0].Cells["A1"].Text == "2" && Dacl(undeletableBook) == bookRules && clean,
+                    "Save writes a workbook that you may not delete" + where + ", and it keeps its rules: " + Dacl(undeletableBook));
+                result.Close();
+            }
+            else
+                Check(active && errors == errorsBefore + 1 && lastMessage.Contains("The file was not saved.") && lastMessage.Contains("Use Save As") && grid.Dirty
+                    && File.ReadAllBytes(undeletableBook).SequenceEqual(saved) && Dacl(undeletableBook) == bookRules && clean,
+                    "Save refuses a workbook that you may not delete" + where + ", saying to use Save As; the workbook, its rules and the folder are unchanged, and the window keeps its changes: " + lastMessage);
+            CloseTestDocument(grid);
+            Allow(FileSystemRights.FullControl); // so that the test's folder can be removed
         }
         var stamp = WorkbookSource.Capture(workbook);
         File.WriteAllBytes(workbook, [1, 2, 3]);

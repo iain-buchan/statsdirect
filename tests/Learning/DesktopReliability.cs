@@ -166,7 +166,7 @@ internal static partial class Program
         a.SaveState(State("editA"));
         bool conflict = false;
         try { b.SaveState(State("editB")); }
-        catch (IOException error) { conflict = error.Message.Contains("saved separately") && !error.Message.Contains(folder); }
+        catch (IOException error) { conflict = error is LearningRecordConflictException && error.Message.Contains("saved separately") && !error.Message.Contains(folder); }
         string latest = File.ReadAllText(Path.Combine(folder, "portfolio.json"));
         string copy = File.ReadAllText(Directory.GetFiles(folder, "portfolio-conflict-*.json").Single());
         Check(conflict && latest.Contains("editA") && latest.Contains("sourceA") && !latest.Contains("sourceB") &&
@@ -186,6 +186,25 @@ internal static partial class Program
             Directory.GetFiles(folder, "portfolio-conflict-*.json").Length == 2 &&
             File.ReadAllText(Path.Combine(folder, "portfolio.json")) == latest,
             "further edits update only their own recovery copy and a new portfolio cannot overwrite it");
+
+        // D4: opening or restoring a record alone changes only its updatedAt, which is not written, so another window's next save is no conflict
+        string restoredFolder = Path.Combine(root, "restored portfolio");
+        using var c = new LearningService(main, restoredFolder);
+        using var d = new LearningService(main, restoredFolder);
+        foreach (var session in new[] { c, d })
+            typeof(LearningService).GetField("canSave", Members)!.SetValue(session, true);
+        c.SaveState(State("initial"));
+        string portfolio = Path.Combine(restoredFolder, "portfolio.json");
+        byte[] written = File.ReadAllBytes(portfolio);
+        typeof(LearningService).GetMethod("LoadRContexts", Members)!.Invoke(d, [typeof(LearningService).GetMethod("ReadPortfolio", Members)!.Invoke(d, null)]);
+        var restored = State("initial");
+        restored["updatedAt"] = "2026-12-19T12:00:00.000Z";
+        c.SaveState(restored);
+        bool unchanged = File.ReadAllBytes(portfolio).AsSpan().SequenceEqual(written), accepted = true;
+        try { d.SaveState(State("draftD")); }
+        catch (IOException) { accepted = false; }
+        Check(unchanged && accepted && File.ReadAllText(portfolio).Contains("draftD") && Directory.GetFiles(restoredFolder, "portfolio-conflict-*.json").Length == 0,
+            "restoring a learning record alone writes nothing, so another window's next save of it is not a conflict");
     }
 
     static async Task TestReportTimeout(frmMain main)

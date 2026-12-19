@@ -716,6 +716,14 @@ namespace StatsDirect.UI
                 grid = SelectGridWindow(preferredOutputLocation.Pane, ref writePosition);
                 honouredOutputLocation = preferredOutputLocation;
             }
+            else if (keepSelection && null != SourcePane && !SourcePane.Equals(ActiveGrid?.Window?.SelectedPane)
+                && SelectGridWindow(SourcePane, ref writePosition) is IGrid source)
+            {
+                // The first frame of results goes beside the cells the operation read, on their own sheet, even when another sheet was
+                // brought forward while its prompts were open; the frames after it follow it as below.
+                grid = source;
+                writePosition = defaultPosition != RelativePosition.ReplaceSelection ? RelativePosition.AfterSelection : defaultPosition;
+            }
             else if (keepSelection && null != ActiveGrid)
             {
                 grid = (IGrid)ActiveGrid.Window;
@@ -1184,6 +1192,9 @@ namespace StatsDirect.UI
         internal bool SelectingData => null != MainWindow && MainWindow.SelectingData;
 
         public Operation Operation { get; set; }
+
+        /// <summary>While an operation puts out its first frame of results, the sheet it read its data from; null otherwise.</summary>
+        public Pane SourcePane { get; set; }
 
         internal void ShowCurrentHelp()
         {

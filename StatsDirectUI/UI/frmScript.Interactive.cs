@@ -303,6 +303,7 @@ public partial class frmScript
         string token = "statsdirect-" + Guid.NewGuid().ToString("N");
         string temporary = System.IO.Path.Combine(folder, token + ".tmp");
         string temporaryCsv = System.IO.Path.Combine(folder, token + ".worksheet-data.tmp");
+        DocumentWrite.Stage(temporary, full); // a script restricted to its owner is written into a file with its access rules (R5)
         string notice = null, companion = null, dataFile = null;
         byte[] hash = null, expectedData = null;
         bool copyData = false;
@@ -357,7 +358,7 @@ public partial class frmScript
 
             File.WriteAllText(temporary, source, new UTF8Encoding(false));
             if (copyData) ScriptDataTransaction.Commit(full, temporary, temporaryCsv, expectedData);
-            else File.Move(temporary, destination, true);
+            else DocumentWrite.Replace(temporary, destination);
             return new WrittenRScript(notice, companion, companion == null ? null : hash, false);
         }
         finally

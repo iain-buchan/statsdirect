@@ -20,6 +20,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
     internal ReportView LearningReport => view;
     private readonly Label status = new() { Dock = DockStyle.Bottom, AutoSize = true, Text = "Loading the report editor…" };   // sized by its text: a fixed height cut it off at a display scaling above 100%
     private bool allowClosing, saving, opening;
+    private WorkbookSource savedVersion; // the report file as this window opened or last saved it
     private static readonly System.Threading.SemaphoreSlim closePrompts = new(1, 1);
     internal Task<bool> PendingClose { get; private set; }
 
@@ -269,24 +270,37 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         {
             string destination = path;
             int formatIndex = 1;
-            if (choose || string.IsNullOrEmpty(destination))
+            while (true)
             {
-                // Ordinary Save (including the close prompt) retains the editable
-                // HTML report. Explicit Save As also offers Word and PDF copies.
-                using var dialog = CreateSaveReportDialog(choose);
-                if (dialog.ShowDialog(this) != DialogResult.OK) return false;
-                destination = dialog.FileName;
-                formatIndex = dialog.FilterIndex;
+                if (choose || string.IsNullOrEmpty(destination))
+                {
+                    // Ordinary Save (including the close prompt) retains the editable
+                    // HTML report. Explicit Save As also offers Word and PDF copies.
+                    using var dialog = CreateSaveReportDialog(choose);
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return false;
+                    destination = dialog.FileName;
+                    formatIndex = dialog.FilterIndex;
+                }
+                try { return await SaveReportFileAsync(destination, formatIndex); }
+                catch (WorkbookChangedException)
+                {
+                    // Another window or program saved the file since this window opened or saved it: these edits stay unsaved.
+                    if (SdApplication.SoleInstance.MsgboxX("The report on disk has changed or moved since this window opened or saved it, so saving here would overwrite those changes.\r\n\r\nSave a copy now?",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning, "Report changed", false) != DialogResult.Yes)
+                        return false;
+                    choose = true;
+                }
             }
-            return await SaveReportFileAsync(destination, formatIndex);
         }
         finally { saving = false; }
     }
 
-    private async Task<bool> SaveReportFileAsync(string destination, int formatIndex)
+    internal async Task<bool> SaveReportFileAsync(string destination, int formatIndex)
     {
         string format = formatIndex switch { 1 => "html", 2 => "docx", 3 => "pdf", _ => throw new ArgumentOutOfRangeException(nameof(formatIndex)) };
-        long revision = await view.SaveAsync(destination, Text, format);
+        // An HTML report replaces the file this window opened or last saved only while that file is still that version (D1).
+        var expected = format == "html" && savedVersion != null && !string.IsNullOrEmpty(path) && savedVersion.Matches(path, destination) ? savedVersion : null;
+        long revision = await view.SaveAsync(destination, Text, format, expected);
         if (format != "html")
         {
             // Exporting must not redirect Ctrl+S to a Word/PDF file or discard
@@ -295,6 +309,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
             return false;
         }
         Path = destination; Text = System.IO.Path.GetFileName(destination);
+        savedVersion = view.SavedVersion;
         SdApplication.SoleInstance.NoteRecentFile(destination, true);
         // A user may continue typing while export awaits image conversion.
         // Such edits must not be marked as saved by an earlier snapshot.
@@ -327,8 +342,8 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
             throw new IOException("Choose a separate .ipynb file so the editable HTML report is retained.");
         JsonElement snapshot = await view.NotebookSnapshotAsync(Text);
         string notebook = ReportNotebook.Write(snapshot, Text, FrameReader.Read, Application.ProductVersion);
-        string temporary = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(destination)), ".statsdirect-" + Guid.NewGuid().ToString("N") + ".ipynb");
-        try { await File.WriteAllTextAsync(temporary, notebook, new System.Text.UTF8Encoding(false)); File.Move(temporary, destination, true); }
+        string temporary = DocumentWrite.Temporary(destination);
+        try { await File.WriteAllTextAsync(temporary, notebook, new System.Text.UTF8Encoding(false)); DocumentWrite.Replace(temporary, destination); }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
         status.Text = "Exported notebook with report, analysis data and R code: " + destination;
     }
@@ -347,7 +362,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         return true;
     }
 
-    private async Task LoadHtmlAsync(string filename, bool isTempFile)
+    internal async Task LoadHtmlAsync(string filename, bool isTempFile)
     {
         if (opening || saving) return;
         opening = true;
@@ -355,16 +370,26 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         {
             string extension = System.IO.Path.GetExtension(filename).ToLowerInvariant();
             status.Text = "Opened report.";
+            WorkbookSource version = null;
             if (extension == ".rtf")
                 await view.OpenLegacyAsync(await Task.Run(() => LegacyReport.Read(filename)), System.IO.Path.GetFileNameWithoutExtension(filename));
             else
             {
-                string html = await File.ReadAllTextAsync(filename);
+                // Read once, so that the version kept for the check before saving is that of exactly the bytes shown.
+                byte[] bytes;
+                using (var input = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    bytes = new byte[input.Length];
+                    input.ReadExactly(bytes);
+                    version = new WorkbookSource(input, bytes);
+                }
+                string html = new StreamReader(new MemoryStream(bytes), System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true).ReadToEnd();
                 if (extension == ".txt") html = "<pre>" + System.Net.WebUtility.HtmlEncode(html) + "</pre>";
                 await view.OpenHtmlAsync(html, System.IO.Path.GetFileNameWithoutExtension(filename));
             }
             bool importedText = extension is ".txt" or ".rtf";
             Path = isTempFile || importedText ? null : filename; Text = System.IO.Path.GetFileName(filename);
+            savedVersion = Path == null ? null : version;
             Dirty = false;
         }
         finally { opening = false; }
@@ -376,7 +401,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         try
         {
             string[] warnings = await view.OpenNotebookAsync(plan.Entries);
-            Path = null;
+            Path = null; savedVersion = null;
             Text = plan.Title + " report";
             Dirty = true;
             status.Text = "Imported notebook. Save to retain an editable HTML report." +

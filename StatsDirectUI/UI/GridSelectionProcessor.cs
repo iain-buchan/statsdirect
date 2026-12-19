@@ -752,7 +752,8 @@ namespace StatsDirect.UI
                 {
                     // The proved empty header was part of the acquired visible values; keep the new data and their physical rows aligned.
                     DataRowIndices = origin.DataRowIndices?.Length == requiredRows + 1 ? origin.DataRowIndices[1..] : null,
-                    WasPadded = origin.WasPadded
+                    WasPadded = origin.WasPadded,
+                    Source = origin.Source
                 };
             }
         }

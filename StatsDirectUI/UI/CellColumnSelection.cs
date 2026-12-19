@@ -177,6 +177,8 @@ namespace StatsDirect.UI
         internal IOrigin GetWorksheetOrigin(DataAcquisitionMode mode, bool titleIsInData, int originGroup)
         {
             WorksheetOrigin origin = new(WorkbookPath, WorksheetName, ColumnIndex, RowIndex, RowCount, mode, titleIsInData, WasFiltered, originGroup);
+            // the cells as they are now, so that the operation can tell before it writes its results whether they have changed since
+            origin.Source = RowCount > 0 ? cellGetter?.Source(ColumnIndex, RowIndex, RowIndex + RowCount - 1) : null;
             if (mode == DataAcquisitionMode.NumericPreserveRows && origin.WasFiltered)
             {
                 int[] rows = cellGetter.GetVisibleRowIndices(ColumnIndex, RowIndex, RowIndex + RowCount - 1);
@@ -218,6 +220,16 @@ namespace StatsDirect.UI
         {
             datesTypedAsTextAreData = true;
             hasColumnTitleValues = false;
+        }
+
+        /// <summary>The workbook was calculated after this selection was made, so its title and values are read again.</summary>
+        internal void Recalculated()
+        {
+            hasColumnTitleValues = false;
+            nonHiddenRowCount = nonHiddenDataRowCount = -1;
+            cachedDataValues = cachedSelectedDataValues = null;
+            cachedTextValues = cachedTexts = cachedFormulae = null;
+            cachedObjects = null;
         }
 
         // Text is a date where the date selections read it as one (frmSpreadsheetGear.ToCellDateValue).
