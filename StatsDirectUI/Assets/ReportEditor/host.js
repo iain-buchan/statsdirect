@@ -16,7 +16,8 @@ let revision=0,editing=true;
 const encode=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const post=m=>chrome.webview.postMessage(m);
 // Each change tells C# the number of sections too, as a load does (render), so that it knows a full report without asking (batch runs)
-const changed=()=>{revision++;post({action:'changed',revision,sections:entries.length});};
+// A section C# asked for is marked appended, so that C# stops counting it as on its way (ReportView.SectionsWithPending)
+const changed=(appended=false)=>{revision++;post({action:'changed',revision,sections:entries.length,appended});};
 // Help is a numeric context on Windows, kept with the entry: the block carries no data-help, so a saved report gets no help link (the
 // shared exporter writes one from a help path, as the Mac has). The entry's name is the block's accessible label.
 const entryHTML=e=>`<article class="report-entry" id="result-${e.id}" data-result-id="${e.id}" aria-label="${encode(e.title)}">${e.html}</article>`;
@@ -110,7 +111,7 @@ window.WindowsReport={async run(request){
           StatsDirectReportEditor.namespaceSvgIDs(fragment.content);
           entry.html=fragment.innerHTML;
         }
-        append(entry,focusResult);changed();value=true;break;
+        append(entry,focusResult);changed(true);value=true;break;
       }
       case 'extend':extend(request.args.id,request.args.html,request.args.record);changed();value=true;break;
       case 'record':{const e=entryOf(request.args.id);if(!e)throw Error('No such result.');value={title:e.title,operation:e.operation,record:isRecord(e.record)?e.record:null};break;}

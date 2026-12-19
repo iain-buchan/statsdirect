@@ -67,16 +67,24 @@ internal static partial class Program
                 "a full report ends a batch of runs as soon as an analysis gives it a result, before the next run could clear the selection: sections known "
                 + known + ", batch ended " + ended + ", dirty " + report.Dirty + ", messages " + messages.Count);
             // A report with unsaved changes keeps them marked when a result is refused
-            await report.LearningReport.CallAsync("load", new { entries = entries.Take(full - 1).ToArray() }, report.LearningReport.LoadTimeout(full - 1));
-            // With room for it, an analysis's result goes in and the batch goes on
+            await report.LearningReport.CallAsync("load", new { entries = entries.Take(full - 2).ToArray() }, report.LearningReport.LoadTimeout(full - 2));
+            // With room for them, results go in and the batch goes on, also when they come faster than the page takes them in; the result
+            // with no room ends the batch at once, counting those still on their way, and none twice (Codex's retest of ea420743)
             batch.Checked = true;
-            ((IReport)report).AppendRenderable(Picture(), 0, null, null);
+            var items = new List<Task>();
+            void Analysis() { ((IReport)report).AppendRenderable(Picture(), 0, null, null); items.Add((Task)Field(report, "lastItem")); }
+            Analysis(); Analysis();
             bool goesOn = batch.Checked;
+            Analysis();
+            bool endsAtOnce = !batch.Checked;
             batch.Checked = false;
-            await (Task)Field(report, "lastItem");
-            for (int i = 0; i < 100 && !report.Dirty; i++) await Task.Delay(30);
-            Check(goesOn && report.LearningReport.Sections == full, "with room for it, an analysis's result goes in and a batch of runs goes on: sections "
-                + report.LearningReport.Sections);
+            await items[0]; await items[1];
+            try { await items[2]; } catch (InvalidOperationException) { }
+            for (int i = 0; i < 100 && (!report.Dirty || messages.Count < 3); i++) await Task.Delay(50);
+            Check(goesOn && endsAtOnce && report.LearningReport.Sections == full && report.LearningReport.SectionsWithPending == full && messages.Count == 3
+                && (await report.LearningReport.CallAsync("snapshot")).GetProperty("entries").GetArrayLength() == full,
+                "with room for them, results go in and a batch of runs goes on even when they come faster than the page takes them in; the result with no room ends it at once: "
+                + "goes on " + goesOn + ", ends at once " + endsAtOnce + ", sections " + report.LearningReport.Sections + ", with those on their way " + report.LearningReport.SectionsWithPending);
             bool kept = false;
             try { await report.AppendROutputAsync("<p>R_EXTRA_AGAIN</p>"); }
             catch (InvalidOperationException ex) when (ex.Message.Contains("This report holds 10,000 sections")) { kept = report.Dirty; }

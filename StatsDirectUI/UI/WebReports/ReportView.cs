@@ -45,6 +45,12 @@ internal sealed class ReportView : UserControl
     internal const int MaximumSections = 10000;
     /// <summary>The number of sections, as the page last said with a change or a load, so that a full report is known without asking it.</summary>
     internal int Sections { get; private set; }
+    // Sections asked for and not yet in the page: counted from the call until the page's change for them, or until the call fails, so
+    // that a full report is known while a result is still on its way, and a section is not counted twice once it is in (Codex's retest
+    // of ea420743: a quick second run of a batch).
+    private int sectionsOnTheWay;
+    internal int SectionsWithPending => Sections + sectionsOnTheWay;
+    private void SectionArrivedOrFailed() { if (sectionsOnTheWay > 0) sectionsOnTheWay--; }
 
     internal ReportView(string assetDirectory, string userDataDirectory = null)
     {
@@ -138,6 +144,7 @@ internal sealed class ReportView : UserControl
                 case "changed":
                     Revision = m.GetProperty("revision").GetInt64();
                     if (m.TryGetProperty("sections", out var sections)) Sections = sections.GetInt32();
+                    if (m.TryGetProperty("appended", out var appended) && appended.ValueKind == JsonValueKind.True) SectionArrivedOrFailed();
                     Changed?.Invoke(); break;
                 case "sections": Sections = m.GetProperty("count").GetInt32(); break;
                 case "context": HelpContext = m.GetProperty("context").GetInt32(); break;
@@ -220,13 +227,18 @@ internal sealed class ReportView : UserControl
     {
         async Task<string> AppendAfter(Task prior)
         {
-            await prior;
-            await Ready.WaitAsync(TimeSpan.FromSeconds(45));
-            beforeAppend?.Invoke();
-            string id = Guid.NewGuid().ToString("D");
-            await CallAsync("append", new { id, html, title, operation, helpContextId, record = Record(record), focusResult, namespaceCharts });
-            return id;
+            try
+            {
+                await prior;
+                await Ready.WaitAsync(TimeSpan.FromSeconds(45));
+                beforeAppend?.Invoke();
+                string id = Guid.NewGuid().ToString("D");
+                await CallAsync("append", new { id, html, title, operation, helpContextId, record = Record(record), focusResult, namespaceCharts });
+                return id;
+            }
+            catch { SectionArrivedOrFailed(); throw; }   // refused or failed before the page added it: no longer on its way
         }
+        sectionsOnTheWay++;
         Task<string> appended = AppendAfter(mutations);
         // A cancelled consent check must reject this append without poisoning later edits.
         mutations = appended.ContinueWith(_ => { }, TaskScheduler.Default);

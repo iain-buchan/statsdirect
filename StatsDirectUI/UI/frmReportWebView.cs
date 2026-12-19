@@ -163,8 +163,9 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         else
         {
             // A full report refuses this result (host.js says why). A batch of runs ends now, in the same call, before the run returns,
-            // so it neither clears the worksheet's selection nor asks for new data with nothing delivered (the Mac's finding, D2 repeat)
-            if (view.Sections >= ReportView.MaximumSections) ((MdiParent as frmMain) ?? System.Linq.Enumerable.FirstOrDefault(System.Linq.Enumerable.OfType<frmMain>(Application.OpenForms)))?.EndBatchRuns();
+            // so it neither clears the worksheet's selection nor asks for new data with nothing delivered (the Mac's finding, D2 repeat).
+            // Results still on their way count, for a quick second run (Codex's retest of ea420743).
+            if (view.SectionsWithPending >= ReportView.MaximumSections) ((MdiParent as frmMain) ?? System.Linq.Enumerable.FirstOrDefault(System.Linq.Enumerable.OfType<frmMain>(Application.OpenForms)))?.EndBatchRuns();
             lastRun = run;
             var item = lastItem = UnlessRefused(view.AppendAsync(html, operation?.FriendlyName ?? "Analysis", operation?.Name ?? "", helpContextId, record,
                 beforeAppend: FocusResultEditor, focusResult: true), () => (true, wasDirty, revision));
