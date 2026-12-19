@@ -65,9 +65,16 @@ internal static partial class Program
                 try
                 {
                     await Wait(() => Address().Contains("copilot_setup.htm"), "the real button opens the setup guide");
-                    Check(form.Visible && help.IsVisible && StatsDirect.UI.HtmlHelp.HelpCatalog.IsLocal(Address())
-                        && (await help.View.Browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('h1').textContent.trim()")).Contains("Set up Microsoft Copilot for your organisation"),
-                        "the guide opens from the files on this computer, beside AI Options");
+                    // The address changes when the guide starts to load: wait for its heading before reading it (a slow runner read it too soon)
+                    string heading = "";
+                    for (int i = 0; i < 200 && !heading.Contains("Set up Microsoft Copilot for your organisation"); i++)
+                    {
+                        try { heading = await help.View.Browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('h1')?.textContent.trim() ?? ''"); }
+                        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { heading = ""; }
+                        if (!heading.Contains("Set up Microsoft Copilot for your organisation")) await Task.Delay(50);
+                    }
+                    Check(form.Visible && help.IsVisible && StatsDirect.UI.HtmlHelp.HelpCatalog.IsLocal(Address()) && heading.Contains("Set up Microsoft Copilot for your organisation"),
+                        $"the guide opens from the files on this computer, beside AI Options (AI Options shown {form.Visible}, Help shown {help.IsVisible}, address {Address()}, heading {heading})");
                 }
                 finally { help.Hide(); }
             });

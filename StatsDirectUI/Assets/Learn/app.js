@@ -33132,10 +33132,31 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
         return revision;
       },
       saved(value, computer) {
-        if (value === revision) show(`Saved on ${computer}`);
+        if (value !== revision) return false;
+        show(`Saved on ${computer}`);
+        return true;
       },
       failed(value) {
         if (value != null && value.revision === revision) show(value.copy === true ? copyText : failedText);
+      }
+    };
+  }
+  function saveNotices(setNotice, shownNotice) {
+    let reason = null, next = false;
+    return {
+      failed() {
+        next = true;
+      },
+      notice(text3) {
+        if (next) {
+          next = false;
+          reason = text3;
+        }
+        setNotice(text3);
+      },
+      saved() {
+        if (reason !== null && shownNotice() === reason) setNotice("");
+        reason = null;
       }
     };
   }
@@ -33187,6 +33208,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     if ($2("optionSaved")) $2("optionSaved").textContent = text3;
   }
   var saving = saveStatus(showSaveStatus);
+  var saveNotice = saveNotices(notice, () => $2("notice").textContent);
   function save() {
     if (!loaded) return;
     state.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -33828,12 +33850,15 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       if (value.id === pending && $2("chatStatus")) $2("chatStatus").textContent = value.text;
     },
     saved(value) {
-      saving.saved(value, words2().computer);
+      if (saving.saved(value, words2().computer)) saveNotice.saved();
     },
     saveFailed(value) {
       saving.failed(value);
+      saveNotice.failed();
     },
-    notice,
+    notice(text3) {
+      saveNotice.notice(text3);
+    },
     reply(value) {
       if (value.id !== pending) return;
       pending = null;

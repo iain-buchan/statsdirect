@@ -27,10 +27,11 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Two copies of StatsDirect running at once no longer undo each other's changes to preferences, and a damaged preferences file is set aside so that preferences save again.
 - Opening the learning record in a second window no longer makes the next save in the first a conflict.
 - When the learning record cannot be saved, the save status says so, and says whether a separate copy was saved.
+- Learning edits that could not be saved survive a restart of the learning page, and the message about the failure goes once a save succeeds.
 - ChatGPT: a very long answer or a stalled connection ends with a clear message, Stop also works while ChatGPT is signing in or starting, and a stopped question sends nothing more.
 - AI Assist keeps a question you type while a question about a report is being sent.
 - A report snapshot that stalls ends instead of waiting indefinitely, and Find and Replace is unavailable where there is nothing to search.
-- A report of more than 1,000 sections opens again; a report now holds up to 10,000.
+- A report of more than 1,000 sections opens again, and large reports open much faster; a report now holds up to 10,000.
 - An upgrade that fails part way leaves the previous version installed.
 
 ### Changed

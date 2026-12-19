@@ -215,6 +215,10 @@ internal sealed partial class LearningService : IDisposable
         // cannot inherit the previous learner's approved document snapshots.
         if (replayPortfolioId != saved.S("id")) { rContexts = new(); replayPortfolioId = saved.S("id"); }
         saved["rContexts"] = rContexts.DeepClone();
+        // The record is kept for this session before anything is written, so that a replacement browser, or the window opened again,
+        // restores the latest edits even when the write fails (D4). The disk revision moves, the page hears "saved" and a sharing
+        // consent is granted only once the write has succeeded (the callers act only when SaveState returns).
+        State = saved; closedSnapshot = saved;
         using var gate = UserRecord.Lock(PortfolioPath);
         // Never merge histories or approved replay material across sessions.
         // Keep one recoverable local branch per conflicting session. Reporting a
@@ -228,7 +232,7 @@ internal sealed partial class LearningService : IDisposable
                 conflictPortfolioId = saved.S("id");
             }
             LearningJson.Save(conflictPath, saved);
-            State = saved;
+            closedSnapshot = null;   // the separate copy holds these edits; the window opened again shows the main record
             throw new LearningRecordConflictException("The learning record changed in another window. Your changes were saved separately in " +
                 Path.GetFileName(conflictPath) + " in the local Learning folder. Export your record before closing.");
         }
@@ -239,7 +243,7 @@ internal sealed partial class LearningService : IDisposable
             LearningJson.Save(PortfolioPath, saved);
             loadedRevision = Revision(saved.ToJsonString());
         }
-        State = saved;
+        closedSnapshot = null;
     }
 
     private static bool SameApartFromUpdatedAt(string stored, JsonObject saved)

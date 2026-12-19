@@ -169,9 +169,13 @@ internal sealed class ReportView : UserControl
 
     private static string Json(string s) => System.Text.Json.JsonSerializer.Serialize(s);
 
-    internal async Task<JsonElement> CallAsync(string method, object args = null)
+    // Opening a report converts and lays out each section, about 4 ms each for small ones on a current PC: a report of 10,000 sections
+    // takes about 40 seconds. Its time limit grows with the sections, so that a report that can be saved also opens on a slower PC.
+    internal TimeSpan LoadTimeout(int sections) => RequestTimeout + TimeSpan.FromMilliseconds(15.0 * Math.Max(0, sections));
+
+    internal async Task<JsonElement> CallAsync(string method, object args = null, TimeSpan? timeout = null)
     {
-        using var deadline = new System.Threading.CancellationTokenSource(RequestTimeout);
+        using var deadline = new System.Threading.CancellationTokenSource(timeout ?? RequestTimeout);
         string id = Guid.NewGuid().ToString("N");
         var result = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         try
@@ -271,7 +275,8 @@ internal sealed class ReportView : UserControl
         {
             using var doc = JsonDocument.Parse(metadata.Groups[1].Value);
             if (doc.RootElement.GetProperty("version").GetInt32() != 1) throw new InvalidDataException("Unsupported saved report version.");
-            await CallAsync("load", new { entries = doc.RootElement.GetProperty("entries").Clone() });
+            JsonElement entries = doc.RootElement.GetProperty("entries").Clone();
+            await CallAsync("load", new { entries }, LoadTimeout(entries.ValueKind == JsonValueKind.Array ? entries.GetArrayLength() : 0));
         }
         else await CallAsync("load", new { html, title });
         Revision = 0;
@@ -282,7 +287,7 @@ internal sealed class ReportView : UserControl
         async Task<string[]> LoadAfter(Task prior)
         {
             await prior;
-            var result = await CallAsync("loadNotebook", new { entries });
+            var result = await CallAsync("loadNotebook", new { entries }, LoadTimeout(entries.ValueKind == JsonValueKind.Array ? entries.GetArrayLength() : 0));
             Revision = 0;
             return result.GetProperty("importWarnings").EnumerateArray().Select(w => w.GetString()).ToArray();
         }
