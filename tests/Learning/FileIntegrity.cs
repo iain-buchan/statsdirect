@@ -40,6 +40,22 @@ internal static partial class Program
             ((Button)Field(main, "cmdModalMessage1")).PerformClick(); // Yes, then OK if the write failed
         };
         answer.Start();
+        // Excel keeps a file it has open locked against writing. StatsDirect must still open it, as a workbook or as a CSV file.
+        string csv = Path.Combine(folder, "Held by Excel.csv");
+        File.WriteAllText(csv, "Before,After\n1,2\n3,4\n");
+        foreach (string held in new[] { workbook, csv })
+        {
+            errors = 0;
+            var before = main.MdiChildren.ToHashSet();
+            bool opened;
+            using (new FileStream(held, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+                opened = main.OpenFile(held, false);
+            await Task.Delay(100);
+            var added = main.MdiChildren.Where(child => !before.Contains(child)).ToArray();
+            Check(opened && errors == 0 && added is [frmSpreadsheetGear], "a file that Excel holds open still opens: " + Path.GetExtension(held));
+            added[0].Close(); // only the window this open added: later checks use the others
+            await Task.Delay(100);
+        }
         foreach (string file in new[] { workbook, code })
         {
             questions = errors = 0;

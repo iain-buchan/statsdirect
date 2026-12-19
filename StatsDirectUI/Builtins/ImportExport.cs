@@ -68,7 +68,7 @@ namespace StatsDirect.Builtins
 
         internal static DataFrame ReadWorksheet(string path, DelimitedData.SelectSeparator choose = null)
         {
-            using var input = File.OpenRead(path);
+            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = DelimitedData.Open(input, Path.GetExtension(path).ToLowerInvariant(), choose, out _);
             int columns = reader.FieldCount, rows = reader.RowCount;
             if (columns > 16384 || rows > 1048576)

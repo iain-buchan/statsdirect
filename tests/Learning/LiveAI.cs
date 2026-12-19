@@ -279,9 +279,9 @@ internal static partial class Program
         string reply = replies[^1], folder = Path.Combine(artifacts, live + "-columns");
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "reply.md"), reply);
-        bool asks = reply.Contains('?') && reply.Contains("Column A", StringComparison.Ordinal) && reply.Contains("Column B", StringComparison.Ordinal);
-        Console.WriteLine($"LIVE COLUMNS {live}: the reply {(asks ? "names both columns and asks" : "DOES NOT ASK")} ({reply.Length} characters)");
-        return asks ? 0 : 1;
+        var (passes, reason) = UntitledColumnsRule.Verdict(reply);
+        Console.WriteLine($"LIVE COLUMNS {live}: {(passes ? "passes" : "FAILS")}: the reply {reason} ({reply.Length} characters)");
+        return passes ? 0 : 1;
     }
 
     /// <summary>Questions whose answers show what the assistant was given: after sharing is withdrawn, in Script AI, in Report AI and in Learning.</summary>

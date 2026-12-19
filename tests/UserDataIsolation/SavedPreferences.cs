@@ -441,6 +441,16 @@ internal static partial class Program
         try { unavailable.Save(); throw new Exception("unreadable preferences were replaced"); }
         catch (IOException) { }
         Check(savedBeforeFailure.SequenceEqual(File.ReadAllBytes(profileSettings)), "locked startup cannot overwrite preferences after the lock is released");
+        // A damaged file gives the defaults; the first save sets it aside and writes the preferences afresh.
+        string damagedText = "{\"pDecimalPlaces\": 6, \"displayDec";
+        File.WriteAllText(profileSettings, damagedText);
+        Settings afterDamage = Settings.Load(profileSettings, Laptop);
+        afterDamage.PDecimalPlaces = 5;
+        afterDamage.Save();
+        string[] setAside = Directory.GetFiles(Path.GetDirectoryName(profileSettings)!, Path.GetFileNameWithoutExtension(profileSettings) + ".damaged-*");
+        Check(Settings.Load(profileSettings, Laptop) is { WasLoaded: true, PDecimalPlaces: 5 } && setAside.Length == 1 && File.ReadAllText(setAside[0]) == damagedText,
+            "a damaged preferences file is set aside and the preferences save again");
+        foreach (string file in setAside) File.Delete(file);
 
         File.Delete(profileSettings);
         Settings.LoadSaved();

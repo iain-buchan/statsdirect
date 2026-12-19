@@ -109,6 +109,7 @@ internal static partial class Program
         TestSecurityLevelResolution();
         TestPackageInstructions();
         TestQuestionLines();
+        TestUntitledColumnsRule();
         var securityLevel = AISecurityLevel.Unrestricted;
         using var tutor=new ChatGPTTutor(node,Path.Combine(root,"mock-account"),Path.Combine(AppContext.BaseDirectory,"Tutor"),Path.Combine(AppContext.BaseDirectory,"mock-server.mjs"))
         { ReadSecurityLevel = () => securityLevel };

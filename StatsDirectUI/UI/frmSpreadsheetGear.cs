@@ -223,7 +223,8 @@ namespace StatsDirect.UI
             string extension = System.IO.Path.GetExtension(filename).ToLowerInvariant();
             string rExecutable = RDataFiles.IsRData(extension) ? RDataFiles.Executable() : null;
             bool track = !isTempFile && !SpreadsheetFiles.Imported(extension);
-            using var original = track ? File.OpenRead(filename) : null;
+            // Excel keeps a workbook it has open locked against writing, so read it without denying others write access.
+            using var original = track ? new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete) : null;
             var openedVersion = track ? new WorkbookSource(original) : null;
             return workbookView.WithLock(() =>
             {

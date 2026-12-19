@@ -87,12 +87,27 @@ namespace StatsDirect.UI.Properties
         private JsonObject baseline;
         private bool unreadable;
 
+        /// <summary>The preferences file could not be read at startup, so it is left as it was.</summary>
+        internal sealed class UnavailableException() : IOException("The saved preferences could not be read at startup. They have been left unchanged.");
+
         private JsonObject Snapshot() => JsonSerializer.SerializeToNode(this, options).AsObject();
+
+        // A damaged file gives the defaults. Its first save renames it, never replaces it, then writes afresh.
+        private static Settings Damaged(Settings settings)
+        {
+            settings.unreadable = false;
+            settings.baseline = settings.Snapshot();
+            return settings;
+        }
+
+        private static void SetAside(string path) => File.Move(path, Path.Combine(Path.GetDirectoryName(path),
+            Path.GetFileNameWithoutExtension(path) + ".damaged-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture)
+            + Path.GetExtension(path)));
 
         public void Save()
         {
             if (unreadable)
-                throw new IOException("The saved preferences could not be read at startup. They have been left unchanged.");
+                throw new UnavailableException();
             string path = SDConfiguration.SettingsPath;
             JsonObject local = Snapshot();
             using var gate = UserRecord.Lock(path);
@@ -102,12 +117,31 @@ namespace StatsDirect.UI.Properties
             // save too, so a later change here cannot undo the earlier merge.
             if (baseline != null)
             {
+                JsonObject latest = null;
+                bool damaged = false;
                 try
                 {
                     using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-                    if (input.Length > MAX_SETTINGS_FILE_LENGTH) throw new IOException("The preferences file is too large.");
-                    merged = JsonNode.Parse(input, documentOptions: readOptions) as JsonObject
-                        ?? throw new IOException("The saved preferences have an unexpected format.");
+                    if (input.Length > MAX_SETTINGS_FILE_LENGTH) damaged = true;
+                    else
+                    {
+                        try
+                        {
+                            latest = JsonNode.Parse(input, documentOptions: readOptions) as JsonObject;
+                            _ = latest?.Count; // builds the properties, which can fail on a repeated name
+                        }
+                        catch (Exception ex) when (ex is JsonException or ArgumentException) { latest = null; }
+                        damaged = latest == null;
+                    }
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // This is the first save in the profile.
+                }
+                if (damaged) SetAside(path);
+                else if (latest != null)
+                {
+                    merged = latest;
                     foreach (var pair in local)
                     {
                         if (merged.ContainsKey(pair.Key) && JsonNode.DeepEquals(pair.Value, baseline[pair.Key])) continue;
@@ -116,10 +150,6 @@ namespace StatsDirect.UI.Properties
                         else
                             merged[pair.Key] = pair.Value?.DeepClone();
                     }
-                }
-                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-                {
-                    // This is the first save in the profile.
                 }
             }
             DocumentWrite.Save(path, temporary =>
@@ -168,7 +198,7 @@ namespace StatsDirect.UI.Properties
             {
                 using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 if (stream.Length > MAX_SETTINGS_FILE_LENGTH)
-                    return settings;
+                    return Damaged(settings);
                 document = JsonDocument.Parse(stream, readOptions);
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
@@ -177,19 +207,22 @@ namespace StatsDirect.UI.Properties
                 settings.baseline = settings.Snapshot();
                 return settings;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException or SecurityException)
+            catch (JsonException)
+            {
+                return Damaged(settings);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
             {
                 return settings;
             }
             using (document)
             {
-                if (JsonValueKind.Object == document.RootElement.ValueKind)
-                {
-                    settings.Read(document.RootElement, workingAreas);
-                    settings.WasLoaded = true;
-                    settings.unreadable = false;
-                    settings.baseline = settings.Snapshot();
-                }
+                if (JsonValueKind.Object != document.RootElement.ValueKind)
+                    return Damaged(settings);
+                settings.Read(document.RootElement, workingAreas);
+                settings.WasLoaded = true;
+                settings.unreadable = false;
+                settings.baseline = settings.Snapshot();
             }
             if (settleRecentFiles)
                 settings.SettleRecentFiles();

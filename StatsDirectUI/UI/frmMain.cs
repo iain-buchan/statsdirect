@@ -1217,7 +1217,8 @@ namespace StatsDirect.UI
         private void SaveApplicationState()
         {
             SaveWindowState();
-            Settings.Default.Save();
+            try { Settings.Default.Save(); }
+            catch (Settings.UnavailableException) { /* Unreadable at startup, so the saved file is left as it was. */ }
         }
 
         private void frmMain_Load(object sender, EventArgs e)
