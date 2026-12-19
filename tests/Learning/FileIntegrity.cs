@@ -56,6 +56,35 @@ internal static partial class Program
             added[0].Close(); // only the window this open added: later checks use the others
             await Task.Delay(100);
         }
+        // A text file rewritten in place, to the same size, while its separator is chosen: File Open and Import worksheet read the
+        // bytes that were previewed (Codex's review of 8135a7eb, R1).
+        string ambiguous = Path.Combine(folder, "Rewritten while choosing.csv");
+        static string Lines(string line) => string.Concat(Enumerable.Repeat(line + "\r\n", 1000));
+        foreach (bool import in new[] { false, true })
+        {
+            File.WriteAllText(ambiguous, Lines("1,5;2,5;3,5"));
+            int asked = 0;
+            using var writer = new FileStream(ambiguous, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+            char Rewrite(DelimitedData.Preview first, DelimitedData.Preview other)
+            {
+                asked++;
+                writer.Position = 0;
+                writer.Write(System.Text.Encoding.ASCII.GetBytes(Lines("11,222,3333")));
+                writer.Flush();
+                return first.Columns == 3 ? first.Separator : other.Separator; // the semicolon reading, three columns
+            }
+            if (import)
+                Check(ImportExport.ReadWorksheet(ambiguous, Rewrite).VariableCount == 3 && asked == 1,
+                    "Import worksheet reads the previewed bytes of a file rewritten while its separator is chosen");
+            else
+            {
+                var chosenBook = SpreadsheetFiles.Open(Factory.GetWorkbookSet(), ambiguous, Rewrite);
+                var chosenSheet = chosenBook.Worksheets[0];
+                Check(asked == 1 && chosenSheet.UsedRange.ColumnCount == 3 && chosenSheet.Cells["A1"].Value is double a1 && a1 == 1.5,
+                    "File Open reads the previewed bytes of a file rewritten while its separator is chosen");
+                chosenBook.Close();
+            }
+        }
         foreach (string file in new[] { workbook, code })
         {
             questions = errors = 0;

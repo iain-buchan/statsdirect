@@ -100,9 +100,50 @@ namespace StatsDirect.UI.Properties
             return settings;
         }
 
-        private static void SetAside(string path) => File.Move(path, Path.Combine(Path.GetDirectoryName(path),
-            Path.GetFileNameWithoutExtension(path) + ".damaged-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture)
-            + Path.GetExtension(path)));
+        // Renamed, never replaced: a copy set aside earlier in the same second keeps its name, and this one takes the next free one.
+        private static void SetAside(string path)
+        {
+            var invariant = System.Globalization.CultureInfo.InvariantCulture;
+            string stem = Path.Combine(Path.GetDirectoryName(path), Path.GetFileNameWithoutExtension(path) + ".damaged-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", invariant));
+            for (int n = 1; ; n++)
+            {
+                string aside = stem + (n == 1 ? "" : "-" + n.ToString(invariant)) + Path.GetExtension(path);
+                try
+                {
+                    File.Move(path, aside);
+                    return;
+                }
+                catch (IOException) when (n < 100 && File.Exists(aside)) { }
+            }
+        }
+
+        // JSON that parses can still hold a name or a string that is not valid Unicode, which fails only when it is read: damage too.
+        private static bool Decodes(JsonElement element)
+        {
+            try
+            {
+                switch (element.ValueKind)
+                {
+                    case JsonValueKind.Object:
+                        foreach (var property in element.EnumerateObject())
+                        {
+                            _ = property.Name;
+                            if (!Decodes(property.Value)) return false;
+                        }
+                        return true;
+                    case JsonValueKind.Array:
+                        foreach (var item in element.EnumerateArray())
+                            if (!Decodes(item)) return false;
+                        return true;
+                    case JsonValueKind.String:
+                        _ = element.GetString();
+                        return true;
+                    default:
+                        return true;
+                }
+            }
+            catch (InvalidOperationException) { return false; }
+        }
 
         public void Save()
         {
@@ -127,10 +168,17 @@ namespace StatsDirect.UI.Properties
                     {
                         try
                         {
-                            latest = JsonNode.Parse(input, documentOptions: readOptions) as JsonObject;
-                            _ = latest?.Count; // builds the properties, which can fail on a repeated name
+                            bool usable;
+                            using (var check = JsonDocument.Parse(input, readOptions))
+                                usable = check.RootElement.ValueKind == JsonValueKind.Object && Decodes(check.RootElement);
+                            input.Position = 0;
+                            if (usable)
+                            {
+                                latest = JsonNode.Parse(input, documentOptions: readOptions) as JsonObject;
+                                _ = latest?.Count; // builds the properties, which can fail on a repeated name
+                            }
                         }
-                        catch (Exception ex) when (ex is JsonException or ArgumentException) { latest = null; }
+                        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException) { latest = null; }
                         damaged = latest == null;
                     }
                 }
@@ -217,9 +265,13 @@ namespace StatsDirect.UI.Properties
             }
             using (document)
             {
-                if (JsonValueKind.Object != document.RootElement.ValueKind)
+                if (JsonValueKind.Object != document.RootElement.ValueKind || !Decodes(document.RootElement))
                     return Damaged(settings);
-                settings.Read(document.RootElement, workingAreas);
+                try { settings.Read(document.RootElement, workingAreas); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    return Damaged(new Settings()); // fresh defaults, never a part-read mixture
+                }
                 settings.WasLoaded = true;
                 settings.unreadable = false;
                 settings.baseline = settings.Snapshot();

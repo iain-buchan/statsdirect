@@ -92,6 +92,10 @@ internal static partial class Program
             named<-x;row.names(named)<-letters[1:5];saveRDS(named,'named.rds')
             extra <- data.frame(x=1:3); attr(extra, 'source') <- 'synthetic'; saveRDS(extra, 'attribute.rds')
             coef <- c(intercept=42); save(x, coef, file='mixed.RData')
+            nalevels <- data.frame(plain=structure(c(1L,3L,2L,NA), levels=c('alpha','beta',NA), class='factor'),
+              severity=structure(c(1L,2L,3L,NA), levels=c('mild',NA,'severe'), class=c('ordered','factor')))
+            saveRDS(nalevels,'nalevels.rds')
+            saveRDS(data.frame(grade=structure(c(1L,3L,NA), levels=c('low',NA,'high'), class=c('ordered','factor'))),'levelonly.rds')
             """);
         foreach (string file in new[] { "attribute.rds", "mixed.RData" })
         {
@@ -127,6 +131,23 @@ internal static partial class Program
         byte[] before=File.ReadAllBytes(Path.Combine(folder,"named-copy.rds"));
         await Reject(()=>Task.Run(()=>RDataFiles.Write(rbook,rbook.Worksheets[0],Path.Combine(folder,"named-copy.rds"),meta,r)),"ambiguous edited row-name mapping refuses lossy R overwrite");
         Check(File.ReadAllBytes(Path.Combine(folder,"named-copy.rds")).SequenceEqual(before),"failed R export preserves destination bytes");rbook.Close();
+        // A factor's NA level (Mac audit R4): its member and a missing value both show as empty cells; an unedited table keeps every
+        // code and the level's place, an edited one with members in the level is refused, and one with the level empty keeps it.
+        rbook=RDataFiles.Read(set,Path.Combine(folder,"nalevels.rds"),r,out meta);
+        var naSheet=rbook.Worksheets[0];
+        Check(RDataFiles.LastWarnings.Length==0&&(string)naSheet.Cells[1,0].Value=="alpha"&&naSheet.Cells[2,0].Value==null&&(string)naSheet.Cells[3,0].Value=="beta"&&naSheet.Cells[4,0].Value==null,"a factor's NA level opens without a warning, its member and a missing value as empty cells");
+        RDataFiles.Write(rbook,naSheet,Path.Combine(folder,"nalevels-copy.rds"),meta,r);
+        RunRFile(r,folder,"nalevels.R","args<-commandArgs(TRUE);setwd(args[1]);stopifnot(identical(readRDS('nalevels.rds'),readRDS('nalevels-copy.rds')))");
+        Check(true,"an unedited factor keeps its NA level's place and every code, a missing value apart from a member of the NA level, ordered too");
+        naSheet.Cells[1,0].Value="beta";
+        before=File.ReadAllBytes(Path.Combine(folder,"nalevels-copy.rds"));
+        await Reject(()=>Task.Run(()=>RDataFiles.Write(rbook,naSheet,Path.Combine(folder,"nalevels-copy.rds"),meta,r)),"an edited table with values in a factor's NA level is refused before saving");
+        Check(File.ReadAllBytes(Path.Combine(folder,"nalevels-copy.rds")).SequenceEqual(before),"the refused save leaves the R file as it was");rbook.Close();
+        rbook=RDataFiles.Read(set,Path.Combine(folder,"levelonly.rds"),r,out meta);
+        rbook.Worksheets[0].Cells[1,0].Value="high";
+        RDataFiles.Write(rbook,rbook.Worksheets[0],Path.Combine(folder,"levelonly-edited.rds"),meta,r);
+        RunRFile(r,folder,"levelonly.R","args<-commandArgs(TRUE);setwd(args[1]);g<-readRDS('levelonly-edited.rds')$grade;stopifnot(identical(levels(g),c('low',NA,'high')),identical(unclass(g)[1:3],c(3L,3L,NA)),is.ordered(g))");
+        Check(true,"an edited factor whose NA level is empty keeps the level in its place");rbook.Close();
         string openRds=Path.Combine(folder,"opened.rds");File.Copy(Path.Combine(folder,"source.rds"),openRds);
         Check(main.OpenFile(openRds,false)&&main.ActiveMdiChild is frmSpreadsheetGear,"File Open dispatches RDS to its typed worksheet importer");
         var openedGrid=(frmSpreadsheetGear)main.ActiveMdiChild;

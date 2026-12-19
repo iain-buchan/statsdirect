@@ -21,7 +21,7 @@ internal static class SpreadsheetFiles
         string extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension is not (".csv" or ".tsv" or ".tab" or ".xlsb")) return set.Workbooks.Open(path);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var input = StableCopy.Open(path);
         bool csv = extension != ".xlsb";
         char separator = default;
         using var reader = csv ? DelimitedData.Open(input, extension, choose, out separator) : ExcelReaderFactory.CreateReader(input);

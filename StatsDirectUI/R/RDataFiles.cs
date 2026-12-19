@@ -27,6 +27,7 @@ internal static class RDataFiles
         internal readonly Dictionary<int, Dictionary<string, string>> PreciseDates = new();
         internal readonly HashSet<int> AmbiguousDates = new();
         internal readonly Dictionary<(int Row, int Column), string> OriginalDates = new();
+        internal readonly HashSet<(int Row, int Column)> NaLevelCells = new(); // members of a factor's NA level, shown as empty cells
     }
     internal sealed class Metadata : Dictionary<IWorksheet, Table> { }
     internal static bool IsRData(string extension) => extension is ".rds" or ".rdata" or ".rda";
@@ -74,7 +75,8 @@ internal static class RDataFiles
                         for (int i = 0; i < count; i++)
                         {
                             int r = first+i;
-                            values[i,0] = kinds[r] switch { 0 => null, 1 => numbers[r], 5 => text[r] == "TRUE", _ => text[r] };
+                            values[i,0] = kinds[r] switch { 0 or 6 => null, 1 => numbers[r], 5 => text[r] == "TRUE", _ => text[r] };
+                            if (kinds[r] == 6) table.NaLevelCells.Add((r,c));
                             if (raw != null && !double.IsNaN(raw[r]))
                             {
                                 string exact = raw[r].ToString("R", Invariant);
@@ -122,6 +124,7 @@ internal static class RDataFiles
             bool unchanged = original != null && Fingerprint(sheet, rows, columns) == original.Fingerprint;
             if (!unchanged && original?.RowNames is { Length: > 0 }) throw new InvalidDataException("This R table has explicit row names. To avoid assigning them to the wrong rows after editing or sorting, save the edited data as Excel, or export a copy with automatic row names.");
             if (!unchanged && original?.AmbiguousDates.Count > 0) throw new InvalidDataException("This R table has timestamps that look identical but differ beyond displayed precision. Save the edited data as Excel, or edit these values in R to preserve their exact timestamps.");
+            if (!unchanged && original?.NaLevelCells.Count > 0) throw new InvalidDataException("This R table has values in a factor's NA level, which look the same as missing values here. Save the edited data as Excel, or edit these values in R to keep them apart.");
             string objectName = original?.Schema["object"].GetValue<string>() ?? sheet.Name;
             string stem = objectName; int suffix = 1; while (!objectNames.Add(objectName)) objectName = stem + "_" + ++suffix;
             WriteLines(Path.Combine(exchange.Folder, $"names-{t}.txt"), names);
@@ -140,7 +143,10 @@ internal static class RDataFiles
                     numbers[r] = value is double number ? number : double.NaN;
                     raw[r] = "";
                     if (original != null && unchanged)
-                    { if (original.OriginalDates.TryGetValue((r,c), out string exact)) raw[r] = exact; }
+                    {
+                        if (original.OriginalDates.TryGetValue((r,c), out string exact)) raw[r] = exact;
+                        if (original.NaLevelCells.Contains((r,c))) missing[r] = 2; // a member of the factor's NA level, not a missing value
+                    }
                     else if (original != null && original.PreciseDates.TryGetValue(c, out var precise) && precise.TryGetValue(text[r], out string exact)) raw[r] = exact;
                 }
                 WriteLines(prefix + ".txt", text); File.WriteAllBytes(prefix + ".missing", missing);

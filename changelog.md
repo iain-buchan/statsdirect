@@ -10,6 +10,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Saving a workbook that changed on disk after it was opened offers to save a copy instead of overwriting those changes, and opening a workbook that is already open switches to its window.
 - A file that Excel has open can be opened in StatsDirect.
 - An R data file holding objects that the worksheet cannot keep opens for saving under another name, so the original stays intact.
+- R data files keep a factor's NA level in its place, and values in that level stay apart from missing values.
 - Opening and saving R data files can be cancelled and no longer stop the window responding.
 - Saving an R script with its data can no longer leave the script reading the wrong data after a crash.
 - Cancelling a CSV or TAB export keeps the existing file, and large text files import much faster.
