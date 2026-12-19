@@ -123,7 +123,7 @@ internal sealed partial class RConsoleView
             throw new InvalidOperationException("This chart is not a vector SVG. Save it as PNG instead.");
         path = Path.GetFullPath(path);
         if (IsChartAssetPath(path)) throw new InvalidOperationException("Choose a different filename to preserve the R chart's saved revision.");
-        bool replaces = File.Exists(path);
+        var chosen = new ChosenName(path);
 
         string source = plot.TryGetProperty("previewPath", out var previewPath) ? previewPath.GetString()! : plot.GetProperty("path").GetString()!;
         source = Path.GetFullPath(source);
@@ -166,7 +166,7 @@ internal sealed partial class RConsoleView
         if (closing || IsDisposed || originalSession != sessionId || originalGeneration != generation)
             throw new InvalidOperationException("The R session changed before the chart could be saved.");
         _ = PlotMetadata(id, revision);
-        await DocumentWrite.SaveAsync(path, temp => File.WriteAllBytesAsync(temp, bytes), replaces);
+        await DocumentWrite.SaveAsync(path, temp => File.WriteAllBytesAsync(temp, bytes), chosen);
         if (!closing) ReportNotice("Chart saved as " + path);
     }
 }

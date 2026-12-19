@@ -26,35 +26,33 @@ internal sealed class DocumentNotReplaceableException(string path, string reason
 
 internal static class DocumentWrite
 {
-    // Whether a save may replace a file is settled as it starts, when its name has just been chosen: a name that was free then is only
-    // ever added. So a file that someone else saves there while StatsDirect prepares its own (a PDF, an R conversion, a large report)
-    // is kept, and the save is refused (found by the Mac session and Codex). A caller that prepares its contents before it calls here
-    // looks first, and says in `replaces` whether there was a file.
-    internal static void Save(string destination, Action<string> write, bool? replaces = null)
+    // What a save may replace is settled as it starts, when its name has just been chosen (ChosenName). A caller that prepares its
+    // contents before it calls here looks first, and passes what it found as `chosen`.
+    internal static void Save(string destination, Action<string> write, ChosenName chosen = null)
     {
-        bool mayReplace = replaces ?? File.Exists(destination);
+        chosen ??= new ChosenName(destination);
         string temp = Temporary(destination);
-        try { write(temp); Commit(temp, destination, mayReplace); }
+        try { write(temp); Commit(temp, destination, chosen); }
         finally { Discard(temp); }
     }
 
-    internal static async Task SaveAsync(string destination, Func<string, Task> write, bool? replaces = null)
+    internal static async Task SaveAsync(string destination, Func<string, Task> write, ChosenName chosen = null)
     {
-        bool mayReplace = replaces ?? File.Exists(destination);
+        chosen ??= new ChosenName(destination);
         string temp = Temporary(destination);
-        try { await write(temp); Commit(temp, destination, mayReplace); }
+        try { await write(temp); Commit(temp, destination, chosen); }
         finally { Discard(temp); }
     }
 
-    internal static WorkbookSource SaveWorkbook(string destination, Action<string> write, WorkbookSource expected, bool? replaces = null)
+    internal static WorkbookSource SaveWorkbook(string destination, Action<string> write, WorkbookSource expected, ChosenName chosen = null)
     {
-        bool mayReplace = expected != null || (replaces ?? File.Exists(destination)); // the version expected is checked as it is replaced
+        chosen = expected != null ? null : chosen ?? new ChosenName(destination); // the version expected is checked as it is replaced
         string temp = Temporary(destination);
         try
         {
             write(temp);
             var version = WorkbookSource.Capture(temp);
-            Commit(temp, destination, mayReplace, expected);
+            Commit(temp, destination, chosen, expected);
             return version;
         }
         finally { Discard(temp); }
@@ -119,23 +117,21 @@ internal static class DocumentWrite
     }
 
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern SafeFileHandle CreateFile(string name, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
+    internal static extern SafeFileHandle CreateFile(string name, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
 
-    // Puts a finished staged file in place of the document. A new document is moved into place, which never replaces a file.
-    internal static void Replace(string staged, string destination, bool mayReplace = true)
+    // Puts a finished staged file in place of the document, which must still be as it was when its name was `chosen`. A new document
+    // is moved into place, which never replaces a file. Without `chosen`, as for a file of StatsDirect's own, any version is replaced.
+    internal static void Replace(string staged, string destination, ChosenName chosen = null)
     {
-        if (!mayReplace || !File.Exists(destination))
+        if (!(chosen?.Replaces(destination) ?? File.Exists(destination)))
         {
             try { File.Move(staged, destination); return; }
-            catch (IOException) when (File.Exists(destination)) { throw Appeared(destination); }
+            catch (IOException) when (File.Exists(destination)) { throw ChosenName.Appeared(destination); }
         }
         string backup = staged + ".previous";
         Exchange(staged, destination, backup);
         Discard(backup);
     }
-
-    internal static IOException Appeared(string destination) => new("StatsDirect has not saved " + Path.GetFileName(destination)
-        + ", because a file with that name appeared while it was being saved. That file is unchanged. Save again to replace it, or use another name.");
 
     // Puts the staged file in place of an existing document, which is kept under the backup name. ReplaceFile keeps the document's
     // access rules, attributes and creation time, so a document restricted to its owner stays restricted. If it stops part way the
@@ -219,7 +215,7 @@ internal static class DocumentWrite
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private static void Commit(string temp, string destination, bool mayReplace, WorkbookSource expected = null)
+    private static void Commit(string temp, string destination, ChosenName chosen, WorkbookSource expected = null)
     {
         using (var stream = new FileStream(temp, FileMode.Open, FileAccess.Write, FileShare.None))
             stream.Flush(flushToDisk: true);
@@ -237,9 +233,67 @@ internal static class DocumentWrite
         try
         {
             expected?.CheckUnchanged(target);
-            Replace(temp, target, mayReplace);
+            Replace(temp, target, chosen);
         }
         finally { gate.ReleaseMutex(); }
+    }
+}
+
+// What was at a name as it was chosen for a save: nothing, or the version of a file that the person agreed to replace. The save puts its
+// own file there only while that is still so. A name that was free is only ever added, and a file that has changed since is kept, so a
+// save that takes a while (a PDF, an R conversion, a large report) never discards what someone else saves there meanwhile (found by the
+// Mac session and Codex). A file deleted meanwhile leaves a free name.
+internal sealed class ChosenName
+{
+    // A version is its contents, as a sync client can keep the time and size. Its size and time have to do for a file that another
+    // program has locked, for a large one, as reading it twice could hold up a save to a slow share, and for one that is only in the
+    // cloud, as reading it would fetch it, or fail without a connection.
+    internal const long ReadInFull = 8L << 20;
+    private const FileAttributes Elsewhere = FileAttributes.Offline
+        | (FileAttributes)0x00040000 /* RECALL_ON_OPEN */ | (FileAttributes)0x00400000 /* RECALL_ON_DATA_ACCESS */;
+
+    private readonly (long size, DateTime written)? stamp; // null: the name was free
+    private readonly WorkbookSource contents;              // null: they were not read
+
+    internal ChosenName(string destination)
+    {
+        stamp = Stamp(destination, out FileAttributes attributes);
+        if (stamp == null || stamp.Value.size > ReadInFull || (attributes & Elsewhere) != 0) return;
+        try
+        {
+            using var input = new FileStream(destination, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            contents = new WorkbookSource(input);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    // Whether the save now replaces a file there, or adds one. Refuses when a file is there that the person did not agree to replace.
+    internal bool Replaces(string destination)
+    {
+        var now = Stamp(destination, out _);
+        if (now == null) return false;
+        if (stamp == null) throw Appeared(destination);
+        if (contents == null ? now != stamp : !contents.IsAt(destination))
+            throw NotSaved(destination, "that file changed while it was being saved. The changed file is kept.");
+        return true;
+    }
+
+    internal static IOException Appeared(string destination) =>
+        NotSaved(destination, "a file with that name appeared while it was being saved. That file is unchanged.");
+
+    private static IOException NotSaved(string destination, string because) =>
+        new("StatsDirect has not saved " + Path.GetFileName(destination) + ", because " + because + " Save again to replace it, or use another name.");
+
+    // Read through a handle, which asks the disk or the share itself: by name, Windows may answer for a share from some seconds ago.
+    // A handle for the attributes alone neither fetches a file from the cloud nor minds that another program has it locked.
+    private static (long size, DateTime written)? Stamp(string file, out FileAttributes attributes)
+    {
+        attributes = 0;
+        using SafeFileHandle handle = DocumentWrite.CreateFile(file, 0x00000080 /* FILE_READ_ATTRIBUTES */, FileShare.ReadWrite | FileShare.Delete,
+            IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
+        if (handle.IsInvalid) return null;
+        attributes = File.GetAttributes(handle);
+        return (RandomAccess.GetLength(handle), File.GetLastWriteTimeUtc(handle));
     }
 }
 
@@ -283,12 +337,18 @@ internal sealed class WorkbookSource
 
     internal void CheckUnchanged(string file)
     {
+        if (!IsAt(file)) throw new WorkbookChangedException();
+    }
+
+    // Whether the file there holds exactly these contents. Nobody can write to it while it is read.
+    internal bool IsAt(string file)
+    {
         try
         {
             using var current = File.OpenRead(file);
-            if (!SHA256.HashData(current).AsSpan().SequenceEqual(hash)) throw new WorkbookChangedException();
+            return SHA256.HashData(current).AsSpan().SequenceEqual(hash);
         }
-        catch (FileNotFoundException) { throw new WorkbookChangedException(); }
+        catch (FileNotFoundException) { return false; }
     }
 
     [StructLayout(LayoutKind.Sequential)]

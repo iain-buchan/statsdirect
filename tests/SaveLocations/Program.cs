@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -32,6 +33,7 @@ internal static class Program
         {
             string plain = Folder(root, "Plain", (you, FileSystemRights.FullControl));
             Everyday(plain, "in a folder of your own");
+            BySizeAndTime(plain);
             FromElsewhere(root, plain, plain, "in a folder of your own", mayChangeRules: true, you);
 
             string shared = Folder(root, "Shared", (you, Change), (ownerRights, Change));
@@ -131,6 +133,33 @@ internal static class Program
         refusal = Save(taken, "ours");
         Check(refusal == null && File.ReadAllText(taken) == "ours" && Clean(folder), "and is replaced when that name is chosen again " + where + Why(refusal));
 
+        string other = Path.Combine(folder, "Other.html");
+        string? SaveOverWhile(Action happens)
+        {
+            File.WriteAllText(taken, "before");
+            try { DocumentWrite.Save(taken, temp => { File.WriteAllText(temp, "ours"); happens(); }); return null; }
+            catch (IOException ex) { return ex.Message; }
+        }
+        foreach ((string what, Action happens) in new (string, Action)[]
+        {
+            ("that is written again", () => File.WriteAllText(taken, "theirs")),
+            ("that is written again with the same size and time", () =>
+            {
+                DateTime time = File.GetLastWriteTimeUtc(taken);
+                File.WriteAllText(taken, "theirs");
+                File.SetLastWriteTimeUtc(taken, time);
+            }),
+            ("that another file is put in place of", () => { File.WriteAllText(other, "theirs"); File.Move(other, taken, overwrite: true); })
+        })
+        {
+            refusal = SaveOverWhile(happens);
+            Check(refusal?.Contains("that file changed while it was being saved") == true && File.ReadAllText(taken) == "theirs" && Clean(folder), "a file " + what + " during the save over it is kept " + where + Why(refusal));
+        }
+        refusal = SaveOverWhile(() => File.SetLastWriteTimeUtc(taken, DateTime.UtcNow.AddMinutes(1)));
+        Check(refusal == null && File.ReadAllText(taken) == "ours" && Clean(folder), "a file that only gets a new time during the save is replaced " + where + Why(refusal));
+        refusal = SaveOverWhile(() => File.Delete(taken));
+        Check(refusal == null && File.ReadAllText(taken) == "ours" && Clean(folder), "a file that is deleted during the save is saved as a new one " + where + Why(refusal));
+
         string staged = Path.Combine(folder, "staged.tmp"), previous = Path.Combine(folder, "previous.csv");
         File.WriteAllText(staged, "newer");
         refusal = null;
@@ -147,6 +176,42 @@ internal static class Program
         refusal = Save(file, "four");
         Check(refusal == null && File.ReadAllText(file) == "four" && Clean(folder), "and is saved once it is free " + where + Why(refusal));
         Facts(folder);
+    }
+
+    // Versions that are told apart by size and time: the file is large, or another program has it locked as the save starts.
+    private static void BySizeAndTime(string folder)
+    {
+        string large = Path.Combine(folder, "Large.csv"), locked = Path.Combine(folder, "Locked.csv"), cloud = Path.Combine(folder, "Cloud.csv");
+        // The file there is from earlier: Windows often gives two writes within some milliseconds of each other the same time.
+        void Earlier(string file) => File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-5));
+        void Fill() { using (var file = File.Create(large)) file.SetLength(ChosenName.ReadInFull + 1); Earlier(large); }
+        bool Read(string file) => typeof(ChosenName).GetField("contents", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(new ChosenName(file)) != null;
+        string? refusal = null;
+        Fill();
+        try { DocumentWrite.Save(large, temp => { File.WriteAllText(temp, "ours"); using var theirs = File.OpenWrite(large); theirs.WriteByte(1); }); }
+        catch (IOException ex) { refusal = ex.Message; }
+        Check(!Read(large) && refusal?.Contains("that file changed while it was being saved") == true && new FileInfo(large).Length == ChosenName.ReadInFull + 1 && Clean(folder),
+            "a large file that changes during the save over it is kept, and is not read to tell" + Why(refusal));
+        Check((refusal = Save(large, "ours")) == null && File.ReadAllText(large) == "ours", "a large file that does not change is replaced" + Why(refusal));
+
+        foreach (bool changes in new[] { false, true })
+        {
+            File.WriteAllText(locked, "before");
+            Earlier(locked);
+            refusal = null;
+            var holder = new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            try { DocumentWrite.Save(locked, temp => { File.WriteAllText(temp, "ours"); holder.Dispose(); if (changes) File.WriteAllText(locked, "theirs"); }); }
+            catch (IOException ex) { refusal = ex.Message; }
+            finally { holder.Dispose(); }
+            Check(changes ? refusal?.Contains("that file changed while it was being saved") == true && File.ReadAllText(locked) == "theirs" : refusal == null && File.ReadAllText(locked) == "ours",
+                "a file that another program has locked as the save starts is " + (changes ? "kept when that program changes it" : "replaced once it is free") + Why(refusal));
+        }
+
+        File.WriteAllText(cloud, "before");
+        bool read = Read(cloud);
+        File.SetAttributes(cloud, FileAttributes.Offline);
+        Check(read && !Read(cloud), "a file that is only in the cloud is not fetched to tell its version");
+        File.SetAttributes(cloud, FileAttributes.Normal);
     }
 
     // Files whose rules are not those that their folder would give them. "local" is the folder itself, "place" the way to it that is saved

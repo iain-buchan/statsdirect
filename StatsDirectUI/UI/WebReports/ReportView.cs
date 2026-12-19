@@ -336,7 +336,7 @@ internal sealed class ReportView : UserControl
 
     internal async Task<long> SaveAsync(string filename, string title, string format, WorkbookSource expected = null)
     {
-        bool replaces = File.Exists(filename); // settled before the report is prepared, which can take a while
+        var chosen = expected == null ? new ChosenName(filename) : null; // before the report is prepared, which can take a while
         await mutations;
         byte[] data;
         if (format == "pdf")
@@ -354,7 +354,7 @@ internal sealed class ReportView : UserControl
                 pdf = copy.ToArray();
             }
             if (pdf.Length == 0) throw new IOException("The report could not be printed to PDF.");
-            await Task.Run(() => DocumentWrite.Save(filename, temp => File.WriteAllBytes(temp, pdf), replaces));
+            await Task.Run(() => DocumentWrite.Save(filename, temp => File.WriteAllBytes(temp, pdf), chosen));
             return Revision;
         }
         var exported = await CallAsync("export", new { format, title });
@@ -363,8 +363,8 @@ internal sealed class ReportView : UserControl
         if (format == "html" && data.Length > 30_000_000) throw new IOException("This report is too large to save and reopen as one HTML file (30 MB limit).");
         // Written in full beside the file before it replaces it. An HTML report is not written over a version that another window
         // or program saved after `expected` (Codex's audit, D1).
-        if (format == "html") SavedVersion = await Task.Run(() => DocumentWrite.SaveWorkbook(filename, temp => File.WriteAllBytes(temp, data), expected, replaces));
-        else await Task.Run(() => DocumentWrite.Save(filename, temp => File.WriteAllBytes(temp, data), replaces));
+        if (format == "html") SavedVersion = await Task.Run(() => DocumentWrite.SaveWorkbook(filename, temp => File.WriteAllBytes(temp, data), expected, chosen));
+        else await Task.Run(() => DocumentWrite.Save(filename, temp => File.WriteAllBytes(temp, data), chosen));
         return exported.GetProperty("revision").GetInt64();
     }
 

@@ -51,14 +51,18 @@ internal static partial class Program
 
         byte[] svgBytes = File.ReadAllBytes(Asset(svg)), pngBytes = File.ReadAllBytes(Asset(png));
         string svgOutput = Path.Combine(folder, "saved-chart.svg"), pngOutput = Path.Combine(folder, "saved-chart.png");
-        string taken = Path.Combine(folder, "taken-chart.png"), refusal = "";
-        File.Delete(taken);
-        Task takenSave = Save(svg, "png", taken);
-        File.WriteAllText(taken, "theirs");
-        try { await takenSave; }
-        catch (IOException error) { refusal = error.Message; }
-        Check(refusal.Contains("appeared while it was being saved") && File.ReadAllText(taken) == "theirs",
-            "a file that appears under an R chart's new name while the chart is drawn is kept: " + refusal);
+        foreach (bool there in new[] { false, true })
+        {
+            string taken = Path.Combine(folder, "taken-chart.png"), refusal = "";
+            File.Delete(taken);
+            if (there) File.WriteAllText(taken, "before");
+            Task takenSave = Save(svg, "png", taken);
+            File.WriteAllText(taken, "theirs");
+            try { await takenSave; }
+            catch (IOException error) { refusal = error.Message; }
+            Check(refusal.Contains(there ? "that file changed while it was being saved" : "appeared while it was being saved") && File.ReadAllText(taken) == "theirs",
+                (there ? "a file that changes" : "a file that appears under an R chart's new name") + " while the chart is drawn is kept: " + refusal);
+        }
         await Save(svg, "svg", svgOutput);
         byte[] savedSvg = File.ReadAllBytes(svgOutput);
         var document = XDocument.Load(svgOutput);
