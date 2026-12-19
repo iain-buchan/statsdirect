@@ -125,10 +125,11 @@ internal sealed partial class LearningService : IDisposable
                 try { SaveState(body["state"]); }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
                 {
-                    // The main record was not saved: both labels say so, and whether a separate copy was saved; the notice that
-                    // follows gives the reason (host contract 3). Nothing is acknowledged and a recovery copy grants nothing.
-                    await view.CallAsync("saveFailed", new JsonObject { ["revision"] = body["revision"]?.DeepClone(), ["copy"] = ex is LearningRecordConflictException });
-                    throw;
+                    // The main record was not saved: both labels say so, and whether a separate copy was saved, and the page shows the
+                    // reason sent with it (host contract 3). The reason travels with its revision and no separate notice follows, so a newer
+                    // save's success is never followed by an older save's reason. Nothing is acknowledged and a recovery copy grants nothing.
+                    await view.CallAsync("saveFailed", new JsonObject { ["revision"] = body["revision"]?.DeepClone(), ["copy"] = ex is LearningRecordConflictException, ["message"] = ex.Message });
+                    break;
                 }
                 view.AcknowledgeReply(State);
                 await view.CallAsync("saved", body["revision"]?.DeepClone()); break;

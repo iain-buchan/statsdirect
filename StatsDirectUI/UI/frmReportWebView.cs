@@ -105,31 +105,52 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
     {
         await view.Ready;
         var operation = TemplateFactory.Operations[operationName];
-        return await view.AppendAsync(html, operation.FriendlyName, operationName, operation.HelpContext?.ChmId ?? 0, record, () =>
+        bool marked = false, wasDirty = false; long revision = 0;
+        return await UnlessRefused(view.AppendAsync(html, operation.FriendlyName, operationName, operation.HelpContext?.ChmId ?? 0, record, () =>
         {
             check();
             if (IsDisposed) throw new InvalidOperationException("The report closed before the calculation finished.");
             if (allowClosing) CancelParentClose();
+            (marked, wasDirty, revision) = (true, Dirty, view.Revision);
             Dirty = true;
             Activate();
             FocusResultEditor();
-        }, focusResult: true);
+        }, focusResult: true), () => (marked, wasDirty, revision));
     }
 
-    internal Task<string> AppendROutputAsync(string html) =>
-        view.AppendAsync(html, "R output", "", 0, beforeAppend: () =>
+    internal Task<string> AppendROutputAsync(string html)
+    {
+        bool marked = false, wasDirty = false; long revision = 0;
+        return UnlessRefused(view.AppendAsync(html, "R output", "", 0, beforeAppend: () =>
         {
             if (IsDisposed || Disposing) throw new InvalidOperationException("The destination report closed.");
             if (allowClosing) CancelParentClose();
+            (marked, wasDirty, revision) = (true, Dirty, view.Revision);
             Dirty = true;
             Activate();
             FocusResultEditor();
-        }, focusResult: true, namespaceCharts: true);
+        }, focusResult: true, namespaceCharts: true), () => (marked, wasDirty, revision));
+    }
+
+    // An append marks the report changed before the result is sent, so that closing meanwhile asks to save what is on its way. When the
+    // editor refuses the result before changing anything (a report full at 10,000 sections), and nothing else changed meanwhile, a report
+    // that had no unsaved changes has none (Codex's retest of f7995dbe). Any other failure leaves the report marked changed.
+    private async Task<string> UnlessRefused(Task<string> append, Func<(bool Marked, bool WasDirty, long Revision)> mark)
+    {
+        try { return await append; }
+        catch (ReportRefusedException)
+        {
+            var (marked, wasDirty, revision) = mark();
+            if (marked && !wasDirty && view.Revision == revision && !IsDisposed) Dirty = false;
+            throw;
+        }
+    }
 
     void IReport.AppendRenderable(IRenderable renderable, int helpContextId, Operation operation, object run)
     {
         string html = new HtmlRenderer(SdApplication.SoleInstance).Render(renderable);
         if (allowClosing) CancelParentClose();
+        bool wasDirty = Dirty; long revision = view.Revision;
         Dirty = true;
         string record = (run as OperationRun)?.Record;   // the record of the run, kept with the item for the R script of the result
         if (run != null && run == lastRun && lastItem != null)
@@ -142,8 +163,8 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         else
         {
             lastRun = run;
-            var item = lastItem = view.AppendAsync(html, operation?.FriendlyName ?? "Analysis", operation?.Name ?? "", helpContextId, record,
-                beforeAppend: FocusResultEditor, focusResult: true);
+            var item = lastItem = UnlessRefused(view.AppendAsync(html, operation?.FriendlyName ?? "Analysis", operation?.Name ?? "", helpContextId, record,
+                beforeAppend: FocusResultEditor, focusResult: true), () => (true, wasDirty, revision));
             _ = Guard(() => item);
         }
     }

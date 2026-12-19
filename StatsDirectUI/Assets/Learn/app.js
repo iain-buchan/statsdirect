@@ -33137,22 +33137,19 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
         return true;
       },
       failed(value) {
-        if (value != null && value.revision === revision) show(value.copy === true ? copyText : failedText);
+        if (value == null || value.revision !== revision) return false;
+        show(value.copy === true ? copyText : failedText);
+        return true;
       }
     };
   }
   function saveNotices(setNotice, shownNotice) {
-    let reason = null, next = false;
+    let reason = null;
     return {
-      failed() {
-        next = true;
-      },
-      notice(text3) {
-        if (next) {
-          next = false;
-          reason = text3;
-        }
-        setNotice(text3);
+      failed(message) {
+        if (typeof message !== "string" || !message) return;
+        reason = message;
+        setNotice(message);
       },
       saved() {
         if (reason !== null && shownNotice() === reason) setNotice("");
@@ -33853,12 +33850,9 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       if (saving.saved(value, words2().computer)) saveNotice.saved();
     },
     saveFailed(value) {
-      saving.failed(value);
-      saveNotice.failed();
+      if (saving.failed(value)) saveNotice.failed(value.message);
     },
-    notice(text3) {
-      saveNotice.notice(text3);
-    },
+    notice,
     reply(value) {
       if (value.id !== pending) return;
       pending = null;

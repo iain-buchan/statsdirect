@@ -13,6 +13,9 @@ using System.Windows.Forms;
 
 namespace StatsDirect.UI.WebReports;
 
+/// <summary>The report editor refused a request before changing anything, such as a result for a report that is full.</summary>
+internal sealed class ReportRefusedException(string message) : InvalidOperationException(message);
+
 /// <summary>The browser boundary; it has no access to the engine or arbitrary native objects.</summary>
 internal sealed class ReportView : UserControl
 {
@@ -123,7 +126,9 @@ internal sealed class ReportView : UserControl
                 case "ready": ready.TrySetResult(); break;
                 case "reply":
                     if (!requests.Remove(m.GetProperty("id").GetString(), out var request)) break;
-                    if (m.TryGetProperty("error", out var error)) request.TrySetException(new InvalidOperationException(error.GetString()));
+                    if (m.TryGetProperty("error", out var error))
+                        request.TrySetException(m.TryGetProperty("unchanged", out var unchanged) && unchanged.ValueKind == JsonValueKind.True
+                            ? new ReportRefusedException(error.GetString()) : new InvalidOperationException(error.GetString()));
                     else request.TrySetResult(m.GetProperty("value").Clone());
                     break;
                 case "changed": Revision = m.GetProperty("revision").GetInt64(); Changed?.Invoke(); break;

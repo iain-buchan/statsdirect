@@ -55,6 +55,7 @@ internal static partial class Program
                     await Task.Delay(100);
                     await TestFileInterop(main, (frmSpreadsheetGear)main.ActiveMdiChild);
                     CheckWorksheetLocaleNumberAcquisition();
+                    await TestFullReport(main);
                 }
                 else if (mode == "filtered-replay")
                 {

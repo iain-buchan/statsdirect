@@ -32,6 +32,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - AI Assist keeps a question you type while a question about a report is being sent.
 - A report snapshot that stalls ends instead of waiting indefinitely, and Find and Replace is unavailable where there is nothing to search.
 - A report of more than 1,000 sections opens again, and large reports open much faster; a report now holds up to 10,000.
+- A full report refuses a further result, or Add Text, without being marked as changed.
 - An upgrade that fails part way leaves the previous version installed.
 
 ### Changed
