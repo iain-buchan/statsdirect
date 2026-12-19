@@ -61,6 +61,51 @@ internal static partial class Program
             try { await report.AppendROutputAsync("<p>R_EXTRA_AGAIN</p>"); }
             catch (InvalidOperationException ex) when (ex.Message.Contains("This report holds 10,000 sections")) { kept = report.Dirty; }
             Check(kept, "a full report with unsaved changes still has them after a further result is refused");
+            // Undo at the cap (Codex's retest of dc510bdd): at 10,000 sections, a deletion, a new result in its place and Undo made 10,001,
+            // a report StatsDirect cannot open again. Undo is refused before anything changes, for one deletion and for several at once, and
+            // says why; an Undo that still fits brings its section back; a report of more sections is never saved, as HTML or as a notebook.
+            var view = report.LearningReport;
+            async Task<string> Script(string code) => await view.Browser.CoreWebView2.ExecuteScriptAsync(code);
+            async Task<List<string>> Ids() => (await view.CallAsync("snapshot")).GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("id").GetString()).ToList();
+            async Task Delete(params string[] ids) { await Script("window.statsDirectReportHost.post({action:'editBodies',edits:[],remove:" + JsonSerializer.Serialize(ids) + "}),true"); await Task.Delay(200); }
+            async Task Undo() { await Script("window.statsDirectReportHost.post({action:'undoText'}),true"); await Task.Delay(300); }
+            async Task Tutor(string html) => await report.AppendLearningResultAsync(html, "TUnpaired", null, () => { });
+            string Status() => ((Label)Field(report, "status")).Text;
+            await view.CallAsync("load", new { entries });
+            var ids = await Ids();
+            await Delete(ids[0]);
+            await Tutor("<p>TUTOR_AFTER_DELETE</p>");
+            for (int i = 0; i < 100 && !report.Dirty; i++) await Task.Delay(30);
+            string revision = await Script("revision"); bool dirty = report.Dirty;
+            await Undo();
+            var after = await Ids();
+            Check(ids.Count == full && after.Count == full && !after.Contains(ids[0]) && await Script("revision") == revision && dirty && report.Dirty
+                && await Script("undo.length+','+redo.length") == "\"1,0\""
+                && Status().StartsWith("Nothing was undone: bringing back the deleted section would take this report to 10,001 sections, more than the 10,000"),
+                "at 10,000 sections, Undo of a deletion whose place a new result took is refused before anything changes, and says why: "
+                + after.Count + " sections, dirty " + report.Dirty + ", status " + Status());
+            await Delete(after[1], after[2]);
+            await Tutor("<p>TUTOR_AFTER_DELETE_2</p>");
+            await Tutor("<p>TUTOR_AFTER_DELETE_3</p>");
+            revision = await Script("revision");
+            await Undo();
+            var several = await Ids();
+            bool refusedSeveral = several.Count == full && !several.Contains(after[1]) && !several.Contains(after[2]) && await Script("revision") == revision
+                && Status().StartsWith("Nothing was undone: bringing back 2 deleted sections would take this report to 10,002 sections");
+            await Delete(several[3]);
+            await Undo();
+            var fits = await Ids();
+            Check(refusedSeveral && fits.Count == full && fits.Contains(several[3]) && await Script("undo.length+','+redo.length") == "\"2,1\"",
+                "Undo of several deleted sections that no longer fit is refused too, and an Undo that still fits brings its section back: "
+                + several.Count + " then " + fits.Count + " sections, status " + Status());
+            await Script("entries.push({...structuredClone(entries[0]),id:crypto.randomUUID()}),true");
+            string over = Path.Combine(folder, "Over.html");
+            string refusedHtml = null, refusedNotebook = null;
+            try { await view.SaveAsync(over, "Over", "html"); } catch (InvalidOperationException ex) { refusedHtml = ex.Message; }
+            try { await view.NotebookSnapshotAsync("Over"); } catch (InvalidOperationException ex) { refusedNotebook = ex.Message; }
+            Check(!File.Exists(over) && refusedHtml?.Contains("This report has 10,001 sections, more than the 10,000 StatsDirect can open again, so it was not saved") == true
+                && refusedNotebook?.Contains("so it was not saved") == true,
+                "a report of more than 10,000 sections is never saved, as HTML or as a notebook: " + refusedHtml + " | " + refusedNotebook);
         }
         finally
         {

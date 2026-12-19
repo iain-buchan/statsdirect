@@ -8,6 +8,10 @@ const entries=[],undo=[],redo=[];
 // Counts in messages have a thousands separator (10,000), as on the Mac and in StatsDirect's other report messages
 const MAXIMUM_ENTRIES=10000,sectionCount=n=>n.toLocaleString('en-GB');
 const FULL='This report holds '+sectionCount(MAXIMUM_ENTRIES)+' sections, the most StatsDirect can save and open again. Save it and start a new report for further results.';
+// Undo that would bring back more deleted sections than the report has room for (Codex's retest of dc510bdd)
+const undoRefused=n=>'Nothing was undone: bringing back '+(n===1?'the deleted section':sectionCount(n)+' deleted sections')+' would take this report to '+sectionCount(entries.length+n)+' sections, more than the '+sectionCount(MAXIMUM_ENTRIES)+' StatsDirect can save and open again.';
+// A defence for saving: a report of more sections than StatsDirect opens is never written (Codex's retest of dc510bdd)
+function savable(){if(entries.length>MAXIMUM_ENTRIES)throw Error('This report has '+sectionCount(entries.length)+' sections, more than the '+sectionCount(MAXIMUM_ENTRIES)+' StatsDirect can open again, so it was not saved. Delete sections, then save it again.');}
 let revision=0,editing=true;
 const encode=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const post=m=>chrome.webview.postMessage(m);
@@ -67,8 +71,11 @@ window.statsDirectReportHost={post(m){
     // A full report adds nothing and says why; it is not marked changed (Codex's retest of f7995dbe)
     case 'addText':if(entries.length>=MAXIMUM_ENTRIES){post({action:'transferNotice',text:FULL});break;}append({id:crypto.randomUUID(),title:'Text',operation:'',helpContextId:0,html:'<p>Enter your text here.</p>'});StatsDirectReportEditor.setEditing(true);changed();break;
     case 'undoText':case 'redoText':{
-      const back=m.action==='undoText',t=(back?undo:redo).pop();if(!t)break;
-      (back?redo:undo).push(t);
+      // Refused before anything changes: an Undo whose deleted sections no longer fit leaves the report, its history, revision and
+      // unsaved state as they were, and says why. Redo never adds a section.
+      const back=m.action==='undoText',t=(back?undo:redo).at(-1);if(!t)break;
+      if(back&&entries.length+t.deletions.length>MAXIMUM_ENTRIES){post({action:'transferNotice',text:undoRefused(t.deletions.length)});break;}
+      (back?undo:redo).pop();(back?redo:undo).push(t);
       const restored=[];
       if(back)for(const d of t.deletions){const at=Math.min(d.index,entries.length),e=structuredClone(d.entry);entries.splice(at,0,e);restored.push({id:e.id,html:entryHTML(e)});}
       else for(const d of t.deletions)discardEntry(d.entry.id);
@@ -123,7 +130,7 @@ window.WindowsReport={async run(request){
       case 'chartImage':value=await StatsDirectReportEditor.chartImage(request.args.format,request.args.scale);break;
       case 'snapshot':value=snapshot();break;
       case 'notebook':{
-        const state=snapshot(),portable=await StatsDirectReportExport.notebook({title:request.args.title});
+        savable();const state=snapshot(),portable=await StatsDirectReportExport.notebook({title:request.args.title});
         if(state.revision!==revision)throw Error('The report changed while the notebook was being prepared. Please export again.');
         if(portable.entries.length!==state.entries.length)throw Error('The report sections could not be exported.');
         state.entries.forEach((entry,index)=>Object.assign(entry,portable.entries[index]));
@@ -153,7 +160,7 @@ window.WindowsReport={async run(request){
         entries.splice(0,entries.length,...clean);undo.length=redo.length=0;render();StatsDirectReportEditor.setEditing(true);revision=0;value={...snapshot(),importWarnings:[...new Set(importWarnings)]};break;
       }
       case 'export':{
-        const state=snapshot();value=await StatsDirectReportExport.capture({format:request.args.format,title:request.args.title});
+        if(request.args.format==='html')savable();const state=snapshot();value=await StatsDirectReportExport.capture({format:request.args.format,title:request.args.title});
         if(request.args.format==='html'){
           // The editable entry metadata must contain the same resolved styles
           // as the visible export. Raw editor classes may depend on stylesheets
