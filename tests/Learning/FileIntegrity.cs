@@ -324,7 +324,8 @@ internal static partial class Program
             Allow(FileSystemRights.FullControl); // so that the test's folder can be removed
         }
         await CheckSharedFolderSaves(main, folder);
-        await CheckNamesTakenMeanwhile(main, folder);
+        await CheckNamesTakenMeanwhile(main, folder, there: false);
+        await CheckNamesTakenMeanwhile(main, folder, there: true);
         var stamp = WorkbookSource.Capture(workbook);
         File.WriteAllBytes(workbook, [1, 2, 3]);
         bool rejected = false;
@@ -427,12 +428,16 @@ internal static partial class Program
         public bool Update(double fractionComplete) { if (!done) { done = true; act(); } return false; }
     }
 
-    // Someone else saves a file under the new name chosen here, after it was chosen and before StatsDirect has written its own file there:
-    // theirs is kept and the save is refused. tests/SaveLocations checks the save code alone, also on a share and on FAT32 and exFAT.
-    private static async Task CheckNamesTakenMeanwhile(frmMain main, string folder)
+    // Someone else saves under the name chosen here, after it was chosen and before StatsDirect has written its own file there: a file
+    // under a new name, or another version of the file that is `there` already and was to be replaced. Theirs is kept and the save is
+    // refused. tests/SaveLocations checks the save code alone, also on a share and on FAT32 and exFAT.
+    private static async Task CheckNamesTakenMeanwhile(frmMain main, string folder, bool there)
     {
-        string place = Directory.CreateDirectory(Path.Combine(folder, "Names taken")).FullName;
-        bool Kept(string file, string refusal) => refusal?.Contains("appeared while it was being saved") == true && File.ReadAllText(file) == "theirs"
+        string place = Directory.CreateDirectory(Path.Combine(folder, there ? "Files changed" : "Names taken")).FullName;
+        string reason = there ? "that file changed while it was being saved" : "appeared while it was being saved";
+        string theirs = there ? "a file that changes while it is replaced by " : "a file that appears under the new name of ";
+        void Before(string file) { if (there) File.WriteAllText(file, "before"); }
+        bool Kept(string file, string refusal) => refusal?.Contains(reason) == true && File.ReadAllText(file) == "theirs"
             && !Directory.EnumerateFiles(place, "*statsdirect-*").Any();
 
         var report = (frmReportWebView)main.CreateReport();
@@ -443,11 +448,12 @@ internal static partial class Program
             foreach ((int index, string extension) in new[] { (1, ".html"), (2, ".docx"), (3, ".pdf"), (0, ".ipynb") })
             {
                 string file = Path.Combine(place, "Taken" + extension), refusal = null;
+                Before(file);
                 Task save = index == 0 ? (Task)exportNotebook.Invoke(report, [file])! : report.SaveReportFileAsync(file, index);
                 File.WriteAllText(file, "theirs");
                 try { await save; }
                 catch (IOException ex) { refusal = ex.Message; }
-                Check(Kept(file, refusal) && report.Dirty, "a file that appears under a " + extension + " report's new name while it is prepared is kept, and the report stays unsaved: " + refusal);
+                Check(Kept(file, refusal) && report.Dirty, theirs + "a " + extension + " report is kept, and the report stays unsaved: " + refusal);
             }
             string again = Path.Combine(place, "Taken.html");
             Check(await report.SaveReportFileAsync(again, 1) && File.ReadAllText(again).Contains("OURS"), "saved again under that name, as the user then chooses, the report replaces the file");
@@ -463,41 +469,44 @@ internal static partial class Program
         for (int attempt = 0; attempt < 20 && !theirsFirst; attempt++)
         {
             string name = book = Path.Combine(place, "Taken " + attempt + ".xlsx");
+            Before(name);
             WithWorksheet((WorkbookView)Field(grid, "workbookView"), s => { s.Cells["A1"].Value = attempt; return true; });
             bookRefusal = null;
             using var done = new CancellationTokenSource();
             var other = Task.Run(() =>
             {
                 while (!done.IsCancellationRequested && !Directory.EnumerateFiles(place, ".statsdirect-*").Any()) { }
-                try { using var theirs = new StreamWriter(new FileStream(name, FileMode.CreateNew)); theirs.Write("theirs"); return true; }
-                catch (IOException) { return false; }
+                try { using var writer = new StreamWriter(new FileStream(name, there ? FileMode.Truncate : FileMode.CreateNew)); writer.Write("theirs"); return true; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
             });
             try { saveAs.Invoke(grid, [book]); }
             catch (System.Reflection.TargetInvocationException ex) { bookRefusal = ex.InnerException!.Message; }
             done.Cancel();
-            theirsFirst = await other;
+            theirsFirst = await other && (!there || bookRefusal?.Contains(reason) == true);
         }
-        Check(theirsFirst && Kept(book, bookRefusal) && grid.Dirty, "a file that appears under a workbook's new name while it is written is kept, and the workbook stays unsaved: " + bookRefusal);
+        Check(theirsFirst && Kept(book, bookRefusal) && grid.Dirty, theirs + "a workbook is kept, and the workbook stays unsaved: " + bookRefusal);
         CloseTestDocument(grid);
 
         string table = Path.Combine(place, "Taken.csv"), tableRefusal = null;
         var frame = new DataFrame();
         frame.Variables.Add(new StringVariable(["1", "2"], "Ours"));
+        Before(table);
         try { ImportExport.WriteWorksheet(table, frame, new Meanwhile(() => File.WriteAllText(table, "theirs"))); }
         catch (IOException ex) { tableRefusal = ex.Message; }
-        Check(Kept(table, tableRefusal), "a file that appears under a CSV export's new name while it is written is kept: " + tableRefusal);
+        Check(Kept(table, tableRefusal), theirs + "a CSV export is kept: " + tableRefusal);
 
-        string import = Directory.CreateDirectory(Path.Combine(folder, "Import taken")).FullName, own = Path.Combine(import, "worksheet-data.csv");
+        string import = Directory.CreateDirectory(Path.Combine(folder, "Import taken" + (there ? " again" : ""))).FullName, own = Path.Combine(import, "worksheet-data.csv");
         string script = Path.Combine(place, "Taken.R"), data = frmScript.DataFileBeside(script), scriptRefusal = null;
         File.WriteAllText(own, "a\n1\n");
         File.WriteAllText(data, "someone else's data");
+        Before(script);
         var window = (frmScript)main.CreateScriptWindow();
         window.WorksheetImportFolder = import;
         window.ReplaceDataConfirmer = _ => { File.WriteAllText(script, "theirs"); return true; };
         try { typeof(frmScript).GetMethod("WriteRScript", Members)!.Invoke(window, [script, "d <- read.csv(\"" + own.Replace('\\', '/') + "\")\n", false]); }
         catch (System.Reflection.TargetInvocationException ex) { scriptRefusal = ex.InnerException!.Message; }
         Check(Kept(script, scriptRefusal) && File.ReadAllText(data) == "someone else's data",
-            "a script that appears under a new script's name while StatsDirect asks about its data is kept, and so is the data file beside it: " + scriptRefusal);
+            theirs + "a script, while StatsDirect asks about its data, is kept, and so is the data file beside it: " + scriptRefusal);
         CloseTestDocument(window);
     }
 

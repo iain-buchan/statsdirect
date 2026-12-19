@@ -2,6 +2,11 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.8] 2026-12-19
+
+### Fixed
+- A file that changes while StatsDirect is saving over it is kept: save again to replace it, or use another name.
+
 ##[v5.4.7] 2026-12-19
 
 ### Fixed

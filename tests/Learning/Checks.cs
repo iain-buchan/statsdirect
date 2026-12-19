@@ -234,10 +234,13 @@ internal static partial class Program
             string path=Path.Combine(artifacts,"learning-record."+format);await service.ExportToAsync(payload,path,format);
             Check(new FileInfo(path).Length>100,"learning record exports to "+format.ToUpperInvariant());
         }
-        string taken=Path.Combine(artifacts,"learning-record-taken.pdf"),refusal=null;File.Delete(taken);
-        Task export=service.ExportToAsync(payload,taken,"pdf");File.WriteAllText(taken,"theirs");
-        try{await export;}catch(IOException ex){refusal=ex.Message;}
-        Check(refusal?.Contains("appeared while it was being saved")==true&&File.ReadAllText(taken)=="theirs","a file that appears under a learning export's new name while it is prepared is kept: "+refusal);
+        foreach(bool there in new[]{false,true})
+        {
+            string taken=Path.Combine(artifacts,"learning-record-taken.pdf"),refusal=null;File.Delete(taken);if(there)File.WriteAllText(taken,"before");
+            Task export=service.ExportToAsync(payload,taken,"pdf");File.WriteAllText(taken,"theirs");
+            try{await export;}catch(IOException ex){refusal=ex.Message;}
+            Check(refusal?.Contains(there?"that file changed while it was being saved":"appeared while it was being saved")==true&&File.ReadAllText(taken)=="theirs",(there?"a file that changes while a learning export replaces it":"a file that appears under a learning export's new name while it is prepared")+" is kept: "+refusal);
+        }
         foreach(string format in new[]{"json","html"})
         {
             string restricted=Path.Combine(artifacts,"learning-record-restricted."+format);File.Delete(restricted);File.WriteAllText(restricted,"old");

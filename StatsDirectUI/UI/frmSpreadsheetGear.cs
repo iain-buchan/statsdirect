@@ -177,7 +177,7 @@ namespace StatsDirect.UI
                 throw new IOException("That workbook is open in another window. Choose another file name.");
 
             var expected = savedVersion?.Matches(path, destination) == true ? savedVersion : null;
-            bool replaces = File.Exists(destination);
+            var chosen = expected == null ? new ChosenName(destination) : null;
             return workbookView.WithLock(() =>
             {
                 var book = workbookView.ActiveWorkbook;
@@ -204,7 +204,7 @@ namespace StatsDirect.UI
                     }
                     if (LearningVersion != revision || workbookView.ActiveWorkbook != book)
                         throw new IOException("The workbook changed during the save. Please save it again.");
-                }, expected, replaces);
+                }, expected, chosen);
 
                 if (wholeDocument)
                 {

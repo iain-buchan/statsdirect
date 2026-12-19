@@ -53,14 +53,18 @@ internal static partial class Program
         await InvokeAsync(viewer, "SaveChartAsync", "png", pngBefore);
         byte[] vectorBefore = File.ReadAllBytes(svgBefore), rasterBefore = File.ReadAllBytes(pngBefore);
         CheckFullViewerPng(rasterBefore);
-        string taken = Path.Combine(exportRoot, "taken.png"), refusal = "";
-        File.Delete(taken);
-        Task takenSave = (Task)Call(viewer, "SaveChartAsync", "png", taken)!;
-        File.WriteAllText(taken, "theirs");
-        try { await takenSave; }
-        catch (IOException error) { refusal = error.Message; }
-        Check(refusal.Contains("appeared while it was being saved") && File.ReadAllText(taken) == "theirs",
-            "a file that appears under a chart's new name while the chart is drawn is kept: " + refusal);
+        foreach (bool there in new[] { false, true })
+        {
+            string taken = Path.Combine(exportRoot, "taken.png"), refusal = "";
+            File.Delete(taken);
+            if (there) File.WriteAllText(taken, "before");
+            Task takenSave = (Task)Call(viewer, "SaveChartAsync", "png", taken)!;
+            File.WriteAllText(taken, "theirs");
+            try { await takenSave; }
+            catch (IOException error) { refusal = error.Message; }
+            Check(refusal.Contains(there ? "that file changed while it was being saved" : "appeared while it was being saved") && File.ReadAllText(taken) == "theirs",
+                (there ? "a file that changes" : "a file that appears under a chart's new name") + " while the chart is drawn is kept: " + refusal);
+        }
 
         ((ToolStripButton)bar.Items["RChartZoomIn"]!).PerformClick();
         await WaitViewerZoom(viewer, 1.25);
