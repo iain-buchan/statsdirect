@@ -41,6 +41,10 @@ internal sealed class ReportView : UserControl
     internal bool Unavailable => browserFailure != null || Disposing || IsDisposed;
     internal TimeSpan RequestTimeout = TimeSpan.FromSeconds(45);
     internal long Revision { get; private set; }
+    /// <summary>The most sections a report holds, as host.js's MAXIMUM_ENTRIES: the most StatsDirect can save and open again.</summary>
+    internal const int MaximumSections = 10000;
+    /// <summary>The number of sections, as the page last said with a change or a load, so that a full report is known without asking it.</summary>
+    internal int Sections { get; private set; }
 
     internal ReportView(string assetDirectory, string userDataDirectory = null)
     {
@@ -131,7 +135,11 @@ internal sealed class ReportView : UserControl
                             ? new ReportRefusedException(error.GetString()) : new InvalidOperationException(error.GetString()));
                     else request.TrySetResult(m.GetProperty("value").Clone());
                     break;
-                case "changed": Revision = m.GetProperty("revision").GetInt64(); Changed?.Invoke(); break;
+                case "changed":
+                    Revision = m.GetProperty("revision").GetInt64();
+                    if (m.TryGetProperty("sections", out var sections)) Sections = sections.GetInt32();
+                    Changed?.Invoke(); break;
+                case "sections": Sections = m.GetProperty("count").GetInt32(); break;
                 case "context": HelpContext = m.GetProperty("context").GetInt32(); break;
                 case "help": TopicRequested?.Invoke(m.GetProperty("context").GetInt32()); break;
                 case "transferNotice": Notice?.Invoke(m.GetProperty("text").GetString()); break;

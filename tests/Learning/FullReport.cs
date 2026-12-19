@@ -40,9 +40,10 @@ internal static partial class Program
             }
             await Refused("R", () => report.AppendROutputAsync("<p>R_EXTRA</p>"));
             await Refused("the tutor", () => report.AppendLearningResultAsync("<p>TUTOR_EXTRA</p>", "TUnpaired", null, () => { }));
+            ReportVectorPicture Picture() => new("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\"/></svg>", 10, 10);
             await Refused("an analysis", () =>
             {
-                ((IReport)report).AppendRenderable(new ReportVectorPicture("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\"/></svg>", 10, 10), 0, null, null);
+                ((IReport)report).AppendRenderable(Picture(), 0, null, null);
                 return (Task)Field(report, "lastItem");
             });
             await report.LearningReport.Browser.CoreWebView2.ExecuteScriptAsync("window.statsDirectReportHost.post({action:'addText'}),true");
@@ -53,10 +54,29 @@ internal static partial class Program
                 && messages.Count == 1 && messages[0].Contains("This report holds 10,000 sections"),
                 "a report of 10,000 sections refuses a further result from R, the tutor, an analysis and Add Text, and an unchanged report stays unchanged: "
                 + string.Join(", ", refusals) + "; dirty " + report.Dirty + ", sections " + sections + ", messages " + messages.Count);
+            // "Start another run" ends at a full report (the Mac's finding in Codex's retest): the result an analysis gives a full report
+            // ends the batch in the same call, before the run returns, so the batch neither clears the worksheet's selection nor asks again
+            var batch = (CheckBox)Field(main, "chkBatchMode");
+            int known = report.LearningReport.Sections;
+            batch.Checked = true;
+            ((IReport)report).AppendRenderable(Picture(), 0, null, null);
+            bool ended = !batch.Checked;
+            try { await (Task)Field(report, "lastItem"); } catch (InvalidOperationException) { }
+            for (int i = 0; i < 100 && messages.Count < 2; i++) await Task.Delay(50);
+            Check(known == full && ended && !report.Dirty && messages.Count == 2 && messages[1].Contains("This report holds 10,000 sections"),
+                "a full report ends a batch of runs as soon as an analysis gives it a result, before the next run could clear the selection: sections known "
+                + known + ", batch ended " + ended + ", dirty " + report.Dirty + ", messages " + messages.Count);
             // A report with unsaved changes keeps them marked when a result is refused
-            await report.LearningReport.CallAsync("load", new { entries = entries.Take(full - 1).ToArray() });
-            await report.LearningReport.AppendAsync("<p>EDIT_FULL</p>", "Edit", "", 0);
+            await report.LearningReport.CallAsync("load", new { entries = entries.Take(full - 1).ToArray() }, report.LearningReport.LoadTimeout(full - 1));
+            // With room for it, an analysis's result goes in and the batch goes on
+            batch.Checked = true;
+            ((IReport)report).AppendRenderable(Picture(), 0, null, null);
+            bool goesOn = batch.Checked;
+            batch.Checked = false;
+            await (Task)Field(report, "lastItem");
             for (int i = 0; i < 100 && !report.Dirty; i++) await Task.Delay(30);
+            Check(goesOn && report.LearningReport.Sections == full, "with room for it, an analysis's result goes in and a batch of runs goes on: sections "
+                + report.LearningReport.Sections);
             bool kept = false;
             try { await report.AppendROutputAsync("<p>R_EXTRA_AGAIN</p>"); }
             catch (InvalidOperationException ex) when (ex.Message.Contains("This report holds 10,000 sections")) { kept = report.Dirty; }
@@ -71,7 +91,7 @@ internal static partial class Program
             async Task Undo() { await Script("window.statsDirectReportHost.post({action:'undoText'}),true"); await Task.Delay(300); }
             async Task Tutor(string html) => await report.AppendLearningResultAsync(html, "TUnpaired", null, () => { });
             string Status() => ((Label)Field(report, "status")).Text;
-            await view.CallAsync("load", new { entries });
+            await view.CallAsync("load", new { entries }, view.LoadTimeout(full));
             var ids = await Ids();
             await Delete(ids[0]);
             await Tutor("<p>TUTOR_AFTER_DELETE</p>");

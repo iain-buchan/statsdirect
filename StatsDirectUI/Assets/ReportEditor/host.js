@@ -15,7 +15,8 @@ function savable(){if(entries.length>MAXIMUM_ENTRIES)throw Error('This report ha
 let revision=0,editing=true;
 const encode=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const post=m=>chrome.webview.postMessage(m);
-const changed=()=>{revision++;post({action:'changed',revision});};
+// Each change tells C# the number of sections too, as a load does (render), so that it knows a full report without asking (batch runs)
+const changed=()=>{revision++;post({action:'changed',revision,sections:entries.length});};
 // Help is a numeric context on Windows, kept with the entry: the block carries no data-help, so a saved report gets no help link (the
 // shared exporter writes one from a help path, as the Mac has). The entry's name is the block's accessible label.
 const entryHTML=e=>`<article class="report-entry" id="result-${e.id}" data-result-id="${e.id}" aria-label="${encode(e.title)}">${e.html}</article>`;
@@ -86,7 +87,7 @@ window.statsDirectReportHost={post(m){
     case 'clipboard':case 'transferNotice':post(m);break;
   }
 }};
-function render(){document.getElementById('results').replaceChildren();StatsDirectReportEditor.replaceEntries(entries.map(e=>({id:e.id,html:entryHTML(e)})),order());history();}
+function render(){document.getElementById('results').replaceChildren();StatsDirectReportEditor.replaceEntries(entries.map(e=>({id:e.id,html:entryHTML(e)})),order());history();post({action:'sections',count:entries.length});}
 function snapshot(){for(const e of entries){const block=document.getElementById('result-'+e.id);if(block)e.html=StatsDirectReportEditor.serialize(block);}return {version:1,entries:structuredClone(entries),revision};}
 // The result the selection or focus is in, for F1 and the ribbon's Help: told to C# as it changes
 const resultAt=node=>{const el=node?.nodeType===1?node:node?.parentElement;return el?.closest?.('.report-entry')?.dataset.resultId??null;};

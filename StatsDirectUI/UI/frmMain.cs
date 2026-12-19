@@ -628,6 +628,10 @@ namespace StatsDirect.UI
 #endif
         }
 
+        /// <summary>Ends "Start another run": a full report refused the result of this run, so the batch ends here rather than clearing the
+        /// worksheet's selection and asking for new data with nothing delivered (the Mac's finding in Codex's retest of the report limit).</summary>
+        internal void EndBatchRuns() => ClearBatchMode();
+
         private void ClearBatchMode()
         {
             chkBatchMode.Checked = false;
