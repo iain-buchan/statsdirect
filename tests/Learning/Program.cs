@@ -48,6 +48,7 @@ internal static partial class Program
             try
             {
                 if (mode == "reliability-desktop") { await TestDesktopReliability(main); TestDocumentRecovery(); }
+                else if (mode == "reliability-ai") await TestChatGPTBoundaries();
                 else if (mode == "file-integrity")
                 {
                     main.EnsureStartupDocument();

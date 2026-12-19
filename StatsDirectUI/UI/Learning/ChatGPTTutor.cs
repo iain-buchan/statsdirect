@@ -208,13 +208,14 @@ internal sealed partial class ChatGPTTutor : IDisposable
     private sealed record PendingRequest(TaskCompletionSource<JsonNode> Completion, Action<JsonNode> Received);
     private readonly Dictionary<int, PendingRequest> requests = new();
     private readonly SemaphoreSlim writer = new(1);
-    private ReplySession reply;
+    private volatile ReplySession reply;
     private bool preparing, disposed;
     private readonly SynchronizationContext ui = SynchronizationContext.Current ?? new SynchronizationContext();
     private sealed class ReplySession
     {
         internal string Thread, Turn, Model, Recipient;
-        internal bool RecipientLost, Interrupted;
+        internal volatile bool RecipientLost;
+        internal bool Interrupted;
         internal bool GuidanceOnly;
         internal CancellationToken Token;
         internal TaskCompletionSource<Reply> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -225,7 +226,13 @@ internal sealed partial class ChatGPTTutor : IDisposable
         internal Action<JsonNode> WorksheetReadSent;
         internal Task WorksheetWrite;
     }
-    private sealed record WorksheetDelivery(ReplySession Session, JsonNode Response);
+    private sealed record ToolDelivery(ReplySession Session, JsonNode WorksheetRead)
+    {
+        internal void Delivered()
+        {
+            if (WorksheetRead != null) Session.WorksheetReadSent(WorksheetRead);
+        }
+    }
     internal ChatGPTTutor(string executable, string storage, string resources, params string[] prefixArguments)
         : this(executable, storage, resources, storage, prefixArguments) { }
     private ChatGPTTutor(string executable, string storage, string resources, string records, string[] prefixArguments)
@@ -322,11 +329,14 @@ internal sealed partial class ChatGPTTutor : IDisposable
     }
     private static async Task DrainErrorsAsync(Process child)
     { try { char[] buffer = new char[4096]; while (await child.StandardError.ReadAsync(buffer) > 0) { } } catch (ObjectDisposedException) { } catch (IOException) { } }
-    private async Task WriteAsync(JsonNode message, bool mayShareData = false, WorksheetDelivery worksheet = null, string recipient = null, Action writing = null, CancellationToken cancellation = default)
+    private async Task WriteAsync(JsonNode message, bool mayShareData = false, ToolDelivery tool = null, string recipient = null, Action writing = null, CancellationToken cancellation = default)
     {
         // Replies to component-initiated requests have no acknowledgement deadline of their own.
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         limit.CancelAfter(TimeSpan.FromSeconds(30));
+        // Even a tool with no worksheet receipt can carry report, script or Learning data.
+        // Check the owning turn again after queuing and immediately before writing any bytes.
+        bool Current() => tool == null || (reply == tool.Session && !tool.Session.RecipientLost && !tool.Session.Token.IsCancellationRequested);
         // The provider has said that the account may have changed. What the user shared waits until it is confirmed again.
         if (recipient != null) await AccountSettledAsync().WaitAsync(limit.Token);
         await writer.WaitAsync(limit.Token);
@@ -334,15 +344,15 @@ internal sealed partial class ChatGPTTutor : IDisposable
         try
         {
             limit.Token.ThrowIfCancellationRequested();
-            if (worksheet != null && (reply != worksheet.Session || worksheet.Session.Token.IsCancellationRequested)) return;
+            if (!Current()) return;
             CheckPolicy(mayShareData);
             RequireChatGPT();
             CheckRecipient(recipient);
             if (process == null || process.HasExited) throw new IOException("ChatGPT is disconnected. Reconnect and try again.");
-            if (worksheet != null)
+            if (tool?.WorksheetRead != null)
             {
                 settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                worksheet.Session.WorksheetWrite = settled.Task;
+                tool.Session.WorksheetWrite = settled.Task;
             }
             var child = process;
             var input = child.StandardInput;
@@ -355,15 +365,16 @@ internal sealed partial class ChatGPTTutor : IDisposable
             var transfer = Task.Run(async () =>
             {
                 dispatch.ThrowIfCancellationRequested();
-                worksheet?.Session.Token.ThrowIfCancellationRequested();
+                if (!Current()) return false;
                 await input.WriteLineAsync(frame).ConfigureAwait(false);
                 await input.FlushAsync().ConfigureAwait(false);
+                return true;
             });
-            try { await transfer.WaitAsync(limit.Token); }
+            try { if (!await transfer.WaitAsync(limit.Token)) return; }
             catch (OperationCanceledException) when (transfer.IsCompletedSuccessfully)
             {
                 // A completed transfer still needs its local disclosure receipt.
-                worksheet?.Session.WorksheetReadSent(worksheet.Response);
+                if (await transfer) tool?.Delivered();
                 throw;
             }
             catch (Exception)
@@ -372,7 +383,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
                 if (process == child) LoseConnection("ChatGPT disconnected while receiving a message. Please try again.");
                 throw;
             }
-            worksheet?.Session.WorksheetReadSent(worksheet.Response);
+            tool?.Delivered();
         }
         finally { settled?.TrySetResult(); writer.Release(); }
     }
@@ -571,7 +582,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
     {
         var current = reply; var args = message["params"];
         JsonObject result;
-        WorksheetDelivery worksheet = null;
+        JsonNode worksheetRead = null;
         try
         {
             string name = args.S("tool"), call = args.S("callId");
@@ -584,7 +595,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
             if (output.Length > 200_000) throw new IOException("Request a smaller range.");
             result = ToolResult(true, output);
             if (name == "statsdirect_read_data" && current.WorksheetReadSent != null)
-                worksheet = new(current, value);
+                worksheetRead = value;
         }
         catch (Exception ex)
         {
@@ -596,7 +607,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
         }
         if (current != null && reply != current) return;
         try { await WriteAsync(new JsonObject { ["id"] = message["id"].DeepClone(), ["result"] = result },
-            mayShareData: current is { GuidanceOnly: false }, worksheet: worksheet, recipient: current?.Recipient); }
+            mayShareData: current is { GuidanceOnly: false }, tool: current == null ? null : new(current, worksheetRead), recipient: current?.Recipient); }
         catch (InvalidOperationException ex) { current?.Completion.TrySetException(ex); }
         catch (Exception) { }
     }
@@ -837,6 +848,8 @@ internal sealed partial class ChatGPTTutor : IDisposable
         if (preparing || reply != null) throw new InvalidOperationException("Wait for the current reply or stop it first.");
         preparing = true;
         string threadId = null;
+        Process component = null;
+        bool turnSent = false;
         ReplySession active = null;
         AccountOptions currentOptions = null;
         AIModelChoice requested = null;
@@ -894,6 +907,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
             }
             var start = new JsonObject { ["cwd"] = Path.Combine(storage, "Workspace"), ["approvalPolicy"] = "never", ["sandbox"] = "read-only", ["ephemeral"] = true, ["environments"] = new JsonArray(), ["baseInstructions"] = instructions, ["serviceName"] = worksheet ? "statsdirect-worksheet-assistant" : report ? "statsdirect-report-assistant" : script ? "statsdirect-script-assistant" : "statsdirect-learning", ["dynamicTools"] = tools.DeepClone() };
             if (requested != null) start["model"] = requested.Model ?? requested.Id;
+            component = process;
             var response = await RequestAsync("thread/start", start, mayShareData: !guidanceOnly, recipient: recipient, cancellation: token);
             threadId = response["thread"].S("id"); token.ThrowIfCancellationRequested();
             if (threadId.Length == 0) throw new IOException("ChatGPT could not start this conversation.");
@@ -907,8 +921,9 @@ internal sealed partial class ChatGPTTutor : IDisposable
             };
             // Omission follows the component's recommendation. Never apply a pin to a substituted model.
             if (effort != null && effortModel == response.S("model")) parameters["effort"] = effort;
-            var turn = await RequestAsync("turn/start", parameters, mayShareData: !guidanceOnly, recipient: recipient, writing: sent, cancellation: token);
-            active.Turn ??= turn["turn"].S("id");
+            await RequestAsync("turn/start", parameters, mayShareData: !guidanceOnly, recipient: recipient,
+                writing: () => { turnSent = true; sent?.Invoke(); },
+                received: turn => active.Turn ??= turn["turn"].S("id"), cancellation: token);
             return await active.Completion.Task.WaitAsync(TimeSpan.FromMinutes(3), token);
         }
         catch (Exception) when (active?.RecipientLost == true)
@@ -936,8 +951,18 @@ internal sealed partial class ChatGPTTutor : IDisposable
                 catch (TimeoutException) { LoseConnection("ChatGPT disconnected while receiving worksheet data."); }
             }
             preparing = false;
-            if (current != null) Interrupt(current);
-            if (threadId != null) _ = QuietRequestAsync("thread/unsubscribe", new JsonObject { ["threadId"] = threadId });
+            if (component != null && component == process)
+            {
+                // Without the acknowledgement there is no ID for turn/interrupt. Do not
+                // reuse this component for the next question or send old IDs to a new one.
+                if (turnSent && token.IsCancellationRequested && string.IsNullOrEmpty(current?.Turn))
+                    LoseConnection("ChatGPT was stopped before confirming the question.");
+                else
+                {
+                    if (current != null) Interrupt(current);
+                    if (threadId != null) _ = QuietRequestAsync("thread/unsubscribe", new JsonObject { ["threadId"] = threadId });
+                }
+            }
         }
     }
     private void Interrupt(ReplySession session)

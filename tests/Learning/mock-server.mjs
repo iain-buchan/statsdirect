@@ -156,6 +156,12 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
    result({thread:{id},model:(accounts?control().replyModel:null)??p.model??'mock-no-network'});break;}
  case 'turn/start':{
    if (accounts && control().stall === 'turn') break;
+   if (accounts && control().stall === 'late-ack') {
+     const id='turn-'+(++sequence);
+     writeFileSync(join(accounts,'turn-accepted'),id);
+     setTimeout(()=>result({turn:{id}}),10000);
+     break;
+   }
    const id='turn-'+(++sequence);result({turn:{id}});const text=p.input[0].text;
    const request=JSON.parse(text.slice(text.indexOf('\n')+1));
    const lastQuestion=request.conversation.at(-1).text.replace(/^\[Lesson context: [^\n]*\]\n/,'');
