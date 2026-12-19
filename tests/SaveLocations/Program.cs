@@ -5,9 +5,9 @@ using System.Text.RegularExpressions;
 using StatsDirect.UI;
 
 // The save code (StatsDirectUI/UI/DocumentWrite.cs) in the places where Windows cannot copy a file's access rules to its new version, or
-// keeps none: a folder whose files you may change but not who may open them, as an administrator may set up a shared drive; and, run as an
-// administrator (GitHub's runner is one), a real share with only Change permission and real FAT32 and exFAT disks.
-// With --all it fails unless it can test the real share and disks.
+// keeps none: a folder whose files you may change but not who may open them, as an administrator may set up a shared drive; and, with --all
+// on GitHub's runner, a real share with only Change permission, used by its administrator and by an ordinary person, and real FAT32 and
+// exFAT disks. That part makes a share, disks and an account, so it runs on a throwaway machine only.
 internal static class Program
 {
     private static readonly SecurityIdentifier you = WindowsIdentity.GetCurrent().User!;
@@ -26,18 +26,20 @@ internal static class Program
     private static int Main(string[] arguments)
     {
         string root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "SaveLocations-" + Guid.NewGuid().ToString("N")[..8])).FullName;
-        bool elevated = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+        bool all = arguments.Contains("--all"), throwaway = Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true"
+            && new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
         try
         {
             string plain = Folder(root, "Plain", (you, FileSystemRights.FullControl));
             Everyday(plain, "in a folder of your own");
-            FromElsewhere(root, plain, plain, "in a folder of your own", mayChangeRules: true);
+            FromElsewhere(root, plain, plain, "in a folder of your own", mayChangeRules: true, you);
 
             string shared = Folder(root, "Shared", (you, Change), (ownerRights, Change));
             Everyday(shared, "in a folder that does not let you change permissions");
-            FromElsewhere(root, shared, shared, "in a folder that does not let you change permissions", mayChangeRules: false);
+            FromElsewhere(root, shared, shared, "in a folder that does not let you change permissions", mayChangeRules: false, you);
 
-            if (elevated)
+            Renamed(plain);
+            if (all && throwaway)
             {
                 Share(root);
                 Disk(root, "fat32");
@@ -45,8 +47,8 @@ internal static class Program
             }
             else
             {
-                Console.WriteLine("SKIP a real share, FAT32 and exFAT: they need an administrator");
-                if (arguments.Contains("--all")) failures.Add("--all needs an administrator");
+                Console.WriteLine("SKIP a real share, FAT32 and exFAT: they need --all and GitHub's runner");
+                if (all) failures.Add("--all needs GitHub's runner, as an administrator");
             }
         }
         catch (Exception ex) { failures.Add(ex.ToString()); Console.WriteLine("FAIL " + ex); }
@@ -59,15 +61,17 @@ internal static class Program
         return failures.Count == 0 ? 0 : 1;
     }
 
-    // A folder of yours whose files get the given rules and no others.
-    private static string Folder(string root, string name, params (SecurityIdentifier Who, FileSystemRights Rights)[] files)
+    // A folder of yours whose files get the given rules and no others. With "open", those people may also add files to it.
+    private static string Folder(string root, string name, params (SecurityIdentifier Who, FileSystemRights Rights)[] files) => Folder(root, name, open: false, files);
+
+    private static string Folder(string root, string name, bool open, (SecurityIdentifier Who, FileSystemRights Rights)[] files)
     {
         string folder = Directory.CreateDirectory(Path.Combine(root, name)).FullName;
         var rules = new DirectorySecurity();
         rules.SetAccessRuleProtection(true, false);
         rules.AddAccessRule(new FileSystemAccessRule(you, FileSystemRights.FullControl, AccessControlType.Allow));
         foreach ((SecurityIdentifier who, FileSystemRights rights) in files)
-            rules.AddAccessRule(new FileSystemAccessRule(who, rights, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.InheritOnly, AccessControlType.Allow));
+            rules.AddAccessRule(new FileSystemAccessRule(who, rights, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, open ? PropagationFlags.None : PropagationFlags.InheritOnly, AccessControlType.Allow));
         new DirectoryInfo(folder).SetAccessControl(rules);
         return folder;
     }
@@ -137,16 +141,17 @@ internal static class Program
         Facts(folder);
     }
 
-    // Files whose rules are not those that their folder would give them. "local" is the folder itself and "place" the way to it that is saved through.
-    private static void FromElsewhere(string root, string local, string place, string where, bool mayChangeRules)
+    // Files whose rules are not those that their folder would give them. "local" is the folder itself, "place" the way to it that is saved
+    // through and "who" the person saving.
+    private static void FromElsewhere(string root, string local, string place, string where, bool mayChangeRules, SecurityIdentifier who)
     {
         // restricted to you: kept so, or refused where Windows does not let you make such a file
-        string source = Folder(root, "Source " + Guid.NewGuid().ToString("N")[..6], (you, FileSystemRights.FullControl));
+        string source = Folder(root, "Source " + Guid.NewGuid().ToString("N")[..6], (you, FileSystemRights.FullControl), (who, FileSystemRights.FullControl));
         string made = Path.Combine(source, "Restricted to you.html"), restricted = Path.Combine(local, "Restricted to you.html");
         File.WriteAllText(made, "old");
         var own = new FileSecurity();
         own.SetAccessRuleProtection(true, false);
-        own.AddAccessRule(new FileSystemAccessRule(you, FileSystemRights.FullControl, AccessControlType.Allow));
+        foreach (SecurityIdentifier person in new[] { you, who }.Distinct()) own.AddAccessRule(new FileSystemAccessRule(person, FileSystemRights.FullControl, AccessControlType.Allow));
         new FileInfo(made).SetAccessControl(own);
         File.Move(made, restricted);
         string rules = Rules(restricted);
@@ -171,7 +176,7 @@ internal static class Program
         File.WriteAllText(fresh, "new");
         foreach (bool more in new[] { true, false })
         {
-            source = Folder(root, "Source " + Guid.NewGuid().ToString("N")[..6], more ? [(you, Change), (ownerRights, Change), (guests, Read)] : [(you, Change), (ownerRights, Change)]);
+            source = Folder(root, "Source " + Guid.NewGuid().ToString("N")[..6], more ? [(you, Change), (who, Change), (ownerRights, Change), (guests, Read)] : [(you, Change), (who, Change), (ownerRights, Change)]);
             made = Path.Combine(source, "Moved here.html");
             string moved = Path.Combine(local, "Moved here " + (more ? "more" : "fewer") + ".html");
             File.WriteAllText(made, "old");
@@ -189,18 +194,66 @@ internal static class Program
 
     private static string Moved(string before, string after) => Same(before, after) ? "" : " [" + before + " -> " + after + "]";
 
+    // A share with Change permission for everyone, as many are. Its administrator may change permissions all the same. An ordinary person may
+    // not, even on files of their own, which is what a user of a shared drive meets.
     private static void Share(string root)
     {
-        string top = Directory.CreateDirectory(Path.Combine(root, "On a share")).FullName, name = "SD" + Guid.NewGuid().ToString("N")[..8];
-        string team = Folder(top, "Team", (you, FileSystemRights.FullControl), (everyone, Change));
-        Run("net", $"share {name}=\"{top}\" /GRANT:Everyone,CHANGE");
+        string top = Directory.CreateDirectory(Path.Combine(root, "On a share")).FullName, share = "SD" + Guid.NewGuid().ToString("N")[..8], person = "sd" + Guid.NewGuid().ToString("N")[..8];
+        (SecurityIdentifier, FileSystemRights)[] rights = [(you, FileSystemRights.FullControl), (everyone, FileSystemRights.FullControl)];
+        string administrators = Folder(top, "Administrator", open: true, rights), persons = Folder(top, "Person", open: true, rights);
+        Run("net", "share", share + "=" + top, "/GRANT:Everyone,CHANGE");
         try
         {
-            string place = @"\\localhost\" + name + @"\Team", where = "on a share that lets you change files but not permissions";
+            string place = @"\\localhost\" + share + @"\Administrator", where = "on a share, as its administrator";
             Everyday(place, where);
-            FromElsewhere(root, team, place, where, mayChangeRules: false);
+            FromElsewhere(root, administrators, place, where, mayChangeRules: true, you);
+
+            string secret = "Aa1!" + Guid.NewGuid().ToString("N")[..10], server = @"\\127.0.0.1\" + share;
+            Run("net", "user", person, secret, "/add");
+            try
+            {
+                Run("net", "use", server, secret, "/user:" + Environment.MachineName + @"\" + person);
+                place = server + @"\Person";
+                where = "on a share that lets a person change files but not permissions";
+                Everyday(place, where);
+                FromElsewhere(root, persons, place, where, mayChangeRules: false, (SecurityIdentifier)new NTAccount(Environment.MachineName, person).Translate(typeof(SecurityIdentifier)));
+                string probe = Path.Combine(place, "Report α.html");
+                bool refused = false;
+                var rules = new FileInfo(probe).GetAccessControl(AccessControlSections.Access);
+                rules.AddAccessRule(new FileSystemAccessRule(guests, Read, AccessControlType.Allow));
+                try { new FileInfo(probe).SetAccessControl(rules); }
+                catch (UnauthorizedAccessException) { refused = true; }
+                Check(refused, "Windows does not let that person change permissions there, so this is the case that the save code must meet");
+            }
+            finally
+            {
+                Run("net", "use", server, "/delete", "/y");
+                Run("net", "user", person, "/delete");
+            }
         }
-        finally { Run("net", $"share {name} /DELETE /Y"); }
+        finally { Run("net", "share", share, "/DELETE", "/Y"); }
+    }
+
+    // The rename for a disk or share without ReplaceFile. None of the places here needs it, so it is called by itself.
+    private static void Renamed(string folder)
+    {
+        string staged = Path.Combine(folder, "renamed new"), document = Path.Combine(folder, "renamed"), previous = Path.Combine(folder, "renamed previous");
+        var moveOver = typeof(DocumentWrite).GetMethod("MoveOver", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        bool Move() => (bool)moveOver.Invoke(null, [staged, document, previous])!;
+        File.WriteAllText(staged, "new");
+        File.WriteAllText(document, "old");
+        Check(Move() && File.ReadAllText(document) == "new" && File.ReadAllText(previous) == "old" && !File.Exists(staged), "the rename used without ReplaceFile replaces the file and keeps the version replaced");
+        File.Delete(previous);
+        File.WriteAllText(staged, "newer");
+        bool moved;
+        using (new FileStream(document, FileMode.Open, FileAccess.Read, FileShare.Read)) moved = Move();
+        Check(!moved && File.ReadAllText(document) == "new" && File.ReadAllText(staged) == "newer" && !File.Exists(previous), "that rename leaves a file in use, and the new version, as they are, with no copy beside them");
+        File.SetAttributes(document, FileAttributes.ReadOnly);
+        moved = Move();
+        Check(!moved && File.ReadAllText(document) == "new" && File.ReadAllText(staged) == "newer" && !File.Exists(previous), "and so it does a read-only file");
+        File.SetAttributes(document, FileAttributes.Normal);
+        File.Delete(staged);
+        File.Delete(document);
     }
 
     private static void Disk(string root, string format)
@@ -235,14 +288,14 @@ internal static class Program
     {
         string script = Path.Combine(root, "diskpart.txt");
         File.WriteAllLines(script, commands);
-        Run("diskpart", "/s \"" + script + "\"");
+        Run("diskpart", "/s", script);
     }
 
-    private static void Run(string program, string arguments)
+    private static void Run(string program, params string[] arguments)
     {
         using var process = Process.Start(new ProcessStartInfo(program, arguments) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true })!;
         string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
         process.WaitForExit();
-        if (process.ExitCode != 0) throw new InvalidOperationException(program + " " + arguments + " failed: " + output);
+        if (process.ExitCode != 0) throw new InvalidOperationException(program + " " + arguments[0] + " failed: " + output); // the arguments may hold the account's password
     }
 }

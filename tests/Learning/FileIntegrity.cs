@@ -366,7 +366,7 @@ internal static partial class Program
                 async Task Save()
                 {
                     if (index == 0) await (Task)exportNotebook.Invoke(report, new object[] { file })!;
-                    else if (!await report.SaveReportFileAsync(file, index)) refusal = "not saved";
+                    else if (!await report.SaveReportFileAsync(file, index) && index == 1) refusal = "not saved"; // false for an export, by design
                 }
                 await Save();
                 string rules = Dacl(file);
