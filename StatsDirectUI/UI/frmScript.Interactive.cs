@@ -297,6 +297,7 @@ public partial class frmScript
     private WrittenRScript WriteRScript(string destination, string source, bool replacing)
     {
         string full = System.IO.Path.GetFullPath(destination);
+        bool replaces = File.Exists(full); // settled before any question about the data file
         ScriptDataTransaction.Recover(full, ConfirmRecovery);
         string folder = System.IO.Path.GetDirectoryName(full);
         // Working files have short names of their own, so that a long script name does not make theirs too long for Windows.
@@ -358,8 +359,8 @@ public partial class frmScript
             }
 
             File.WriteAllText(temporary, source, new UTF8Encoding(false));
-            if (copyData) ScriptDataTransaction.Commit(full, temporary, temporaryCsv, expectedData);
-            else DocumentWrite.Replace(temporary, destination);
+            if (copyData) ScriptDataTransaction.Commit(full, temporary, temporaryCsv, expectedData, replaces);
+            else DocumentWrite.Replace(temporary, destination, replaces);
             return new WrittenRScript(notice, companion, companion == null ? null : hash, false);
         }
         finally

@@ -80,8 +80,10 @@ internal static class ScriptDataTransaction
         File.Delete(marker);
     }
 
-    internal static void Commit(string script, string stagedScript, string stagedData, byte[] expectedData)
+    // Without mayReplace the script's name was free when it was chosen, and a script that has appeared there since is kept.
+    internal static void Commit(string script, string stagedScript, string stagedData, byte[] expectedData, bool mayReplace = true)
     {
+        if (!mayReplace && File.Exists(script)) throw DocumentWrite.Appeared(script);
         string data = frmScript.DataFileBeside(script);
         string marker = Journal(script);
         string backup = marker + ".previous.csv";
@@ -105,7 +107,7 @@ internal static class ScriptDataTransaction
                 }
                 if (hashes.DataBefore == null) File.Move(stagedData, data);
                 else DocumentWrite.Exchange(stagedData, data, backup);
-                try { DocumentWrite.Replace(stagedScript, script); }
+                try { DocumentWrite.Replace(stagedScript, script, hashes.ScriptBefore != null); }
                 catch
                 {
                     if (Hash(data) == hashes.DataAfter && Hash(backup) == hashes.DataBefore)
@@ -120,8 +122,11 @@ internal static class ScriptDataTransaction
             }
             catch
             {
-                // Remove the journal only after a verified rollback.
-                complete |= !File.Exists(backup) && Hash(data) == hashes.DataBefore && Hash(script) == hashes.ScriptBefore;
+                // Remove the journal only after a verified rollback. Under a new name, a script other than the one staged here is
+                // someone else's, and needs no recovery.
+                string present = Hash(script);
+                complete |= !File.Exists(backup) && Hash(data) == hashes.DataBefore
+                    && (present == hashes.ScriptBefore || hashes.ScriptBefore == null && present != hashes.ScriptAfter);
                 throw;
             }
         }

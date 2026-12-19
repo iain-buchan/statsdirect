@@ -26,28 +26,35 @@ internal sealed class DocumentNotReplaceableException(string path, string reason
 
 internal static class DocumentWrite
 {
-    internal static void Save(string destination, Action<string> write)
+    // Whether a save may replace a file is settled as it starts, when its name has just been chosen: a name that was free then is only
+    // ever added. So a file that someone else saves there while StatsDirect prepares its own (a PDF, an R conversion, a large report)
+    // is kept, and the save is refused (found by the Mac session and Codex). A caller that prepares its contents before it calls here
+    // looks first, and says in `replaces` whether there was a file.
+    internal static void Save(string destination, Action<string> write, bool? replaces = null)
     {
+        bool mayReplace = replaces ?? File.Exists(destination);
         string temp = Temporary(destination);
-        try { write(temp); Commit(temp, destination); }
+        try { write(temp); Commit(temp, destination, mayReplace); }
         finally { Discard(temp); }
     }
 
-    internal static async Task SaveAsync(string destination, Func<string, Task> write)
+    internal static async Task SaveAsync(string destination, Func<string, Task> write, bool? replaces = null)
     {
+        bool mayReplace = replaces ?? File.Exists(destination);
         string temp = Temporary(destination);
-        try { await write(temp); Commit(temp, destination); }
+        try { await write(temp); Commit(temp, destination, mayReplace); }
         finally { Discard(temp); }
     }
 
-    internal static WorkbookSource SaveWorkbook(string destination, Action<string> write, WorkbookSource expected)
+    internal static WorkbookSource SaveWorkbook(string destination, Action<string> write, WorkbookSource expected, bool? replaces = null)
     {
+        bool mayReplace = expected != null || (replaces ?? File.Exists(destination)); // the version expected is checked as it is replaced
         string temp = Temporary(destination);
         try
         {
             write(temp);
             var version = WorkbookSource.Capture(temp);
-            Commit(temp, destination, expected);
+            Commit(temp, destination, mayReplace, expected);
             return version;
         }
         finally { Discard(temp); }
@@ -114,14 +121,21 @@ internal static class DocumentWrite
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string name, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
 
-    // Puts a finished staged file in place of the document. A new document is moved into place.
-    internal static void Replace(string staged, string destination)
+    // Puts a finished staged file in place of the document. A new document is moved into place, which never replaces a file.
+    internal static void Replace(string staged, string destination, bool mayReplace = true)
     {
-        if (!File.Exists(destination)) { File.Move(staged, destination); return; }
+        if (!mayReplace || !File.Exists(destination))
+        {
+            try { File.Move(staged, destination); return; }
+            catch (IOException) when (File.Exists(destination)) { throw Appeared(destination); }
+        }
         string backup = staged + ".previous";
         Exchange(staged, destination, backup);
         Discard(backup);
     }
+
+    internal static IOException Appeared(string destination) => new("StatsDirect has not saved " + Path.GetFileName(destination)
+        + ", because a file with that name appeared while it was being saved. That file is unchanged. Save again to replace it, or use another name.");
 
     // Puts the staged file in place of an existing document, which is kept under the backup name. ReplaceFile keeps the document's
     // access rules, attributes and creation time, so a document restricted to its owner stays restricted. If it stops part way the
@@ -205,7 +219,7 @@ internal static class DocumentWrite
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private static void Commit(string temp, string destination, WorkbookSource expected = null)
+    private static void Commit(string temp, string destination, bool mayReplace, WorkbookSource expected = null)
     {
         using (var stream = new FileStream(temp, FileMode.Open, FileAccess.Write, FileShare.None))
             stream.Flush(flushToDisk: true);
@@ -223,7 +237,7 @@ internal static class DocumentWrite
         try
         {
             expected?.CheckUnchanged(target);
-            Replace(temp, target);
+            Replace(temp, target, mayReplace);
         }
         finally { gate.ReleaseMutex(); }
     }

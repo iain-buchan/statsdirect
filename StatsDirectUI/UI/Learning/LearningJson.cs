@@ -18,10 +18,15 @@ internal static class LearningJson
         if (new FileInfo(path).Length > limit) throw new IOException("This file is too large to open.");
         return JsonNode.Parse(File.ReadAllText(path)) ?? throw new IOException("This file is empty.");
     }
-    internal static void Save(string path, JsonNode value, int limit = 10_000_000)
+    internal static byte[] Bytes(JsonNode value, int limit = 10_000_000)
     {
         byte[] bytes = System.Text.Encoding.UTF8.GetBytes(value.ToJsonString());
         if (bytes.Length > limit) throw new IOException("The learning record is too large. Export a copy before continuing.");
+        return bytes;
+    }
+    internal static void Save(string path, JsonNode value, int limit = 10_000_000)
+    {
+        byte[] bytes = Bytes(value, limit);
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try { File.WriteAllBytes(temporary, bytes); File.Move(temporary, path, true); }

@@ -256,11 +256,12 @@ internal sealed class RChartWindow : Form
         if (path.Equals(originalPath, StringComparison.OrdinalIgnoreCase) || path.StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
             || IsProtectedSavePath?.Invoke(path) == true)
             throw new InvalidOperationException("Choose a different filename to preserve the chart's saved revision.");
+        bool replaces = File.Exists(path);
         byte[] bytes;
         if (format == "svg") bytes = Encoding.UTF8.GetBytes(RConsoleView.SaveableChartSvg(await File.ReadAllTextAsync(AssetPath)));
         else if (mime == "image/png") bytes = await File.ReadAllBytesAsync(AssetPath);
         else bytes = Convert.FromBase64String((await RasterAsync())["data:image/png;base64,".Length..]);
-        CheckOpen(); await DocumentWrite.SaveAsync(path, temp => File.WriteAllBytesAsync(temp, bytes));
+        CheckOpen(); await DocumentWrite.SaveAsync(path, temp => File.WriteAllBytesAsync(temp, bytes), replaces);
         if (!closed) notice("Chart saved as " + path);
     }
 

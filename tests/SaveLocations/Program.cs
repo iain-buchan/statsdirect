@@ -123,6 +123,14 @@ internal static class Program
         catch (Exception ex) { refusal = ex.Message; }
         Check(refusal == null && File.ReadAllText(book) == "new" && Clean(folder), "a workbook is saved over " + where + Why(refusal));
 
+        string taken = Path.Combine(folder, "Taken.html");
+        refusal = null;
+        try { DocumentWrite.Save(taken, temp => { File.WriteAllText(temp, "ours"); File.WriteAllText(taken, "theirs"); }); }
+        catch (IOException ex) { refusal = ex.Message; }
+        Check(refusal?.Contains("appeared while it was being saved") == true && File.ReadAllText(taken) == "theirs" && Clean(folder), "a file that appears under a new name during the save is kept " + where + Why(refusal));
+        refusal = Save(taken, "ours");
+        Check(refusal == null && File.ReadAllText(taken) == "ours" && Clean(folder), "and is replaced when that name is chosen again " + where + Why(refusal));
+
         string staged = Path.Combine(folder, "staged.tmp"), previous = Path.Combine(folder, "previous.csv");
         File.WriteAllText(staged, "newer");
         refusal = null;

@@ -14,6 +14,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Saving a report that changed on disk since it was opened or saved offers to save a copy instead of overwriting those changes.
 - A file saved over keeps its permissions, so a file that only you may open stays that way.
 - A file that Windows does not let you replace is left unchanged, with a message to use Save As, and your changes stay open.
+- A file that someone else saves under the new name you chose, while StatsDirect is still saving, is kept.
 - A file that Excel has open can be opened in StatsDirect.
 - An R data file holding objects that the worksheet cannot keep opens for saving under another name, so the original stays intact.
 - R data files keep a factor's NA level in its place, and values in that level stay apart from missing values.

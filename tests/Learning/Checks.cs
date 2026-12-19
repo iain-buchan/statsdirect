@@ -234,6 +234,16 @@ internal static partial class Program
             string path=Path.Combine(artifacts,"learning-record."+format);await service.ExportToAsync(payload,path,format);
             Check(new FileInfo(path).Length>100,"learning record exports to "+format.ToUpperInvariant());
         }
+        string taken=Path.Combine(artifacts,"learning-record-taken.pdf"),refusal=null;File.Delete(taken);
+        Task export=service.ExportToAsync(payload,taken,"pdf");File.WriteAllText(taken,"theirs");
+        try{await export;}catch(IOException ex){refusal=ex.Message;}
+        Check(refusal?.Contains("appeared while it was being saved")==true&&File.ReadAllText(taken)=="theirs","a file that appears under a learning export's new name while it is prepared is kept: "+refusal);
+        foreach(string format in new[]{"json","html"})
+        {
+            string restricted=Path.Combine(artifacts,"learning-record-restricted."+format);File.Delete(restricted);File.WriteAllText(restricted,"old");
+            string rules=Restrict(restricted);await service.ExportToAsync(payload,restricted,format);
+            Check(Dacl(restricted)==rules&&new FileInfo(restricted).Length>100,"a learning record exported to "+format.ToUpperInvariant()+" keeps the access rules of the file it replaces");
+        }
         payload["recipient"]="reviewer@example.invalid";string draft=service.PrepareEmail(payload);string eml=File.ReadAllText(draft);
         Check(eml.StartsWith("X-Unsent: 1")&&eml.Contains("learning-record.txt")&&eml.Contains("learning-record.json"),"assessment handoff prepares an unsent email with both record formats; no mail client or sending invoked");
         var pdfPack=CoursePack.Import([Path.Combine(artifacts,"learning-record.pdf")]);Check(pdfPack.A("documents").Count>0,"searchable PDF course material imports locally");

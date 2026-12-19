@@ -196,6 +196,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
+        bool replaces = File.Exists(dialog.FileName);
         JsonElement image = await view.CallAsync("chartImage", new { format, scale = 2 });
         string data = image.ValueKind == JsonValueKind.String ? image.GetString() : null;
         if (string.IsNullOrEmpty(data))
@@ -205,10 +206,10 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
             int comma = data.IndexOf(',');
             if (!data.StartsWith("data:image/png;base64,", StringComparison.Ordinal) || comma < 0)
                 throw new InvalidOperationException("The picture is not a PNG.");
-            await DocumentWrite.SaveAsync(dialog.FileName, temp => File.WriteAllBytesAsync(temp, Convert.FromBase64String(data[(comma + 1)..])));
+            await DocumentWrite.SaveAsync(dialog.FileName, temp => File.WriteAllBytesAsync(temp, Convert.FromBase64String(data[(comma + 1)..])), replaces);
         }
         else
-            await DocumentWrite.SaveAsync(dialog.FileName, temp => File.WriteAllTextAsync(temp, data, new System.Text.UTF8Encoding(false)));
+            await DocumentWrite.SaveAsync(dialog.FileName, temp => File.WriteAllTextAsync(temp, data, new System.Text.UTF8Encoding(false)), replaces);
         status.Text = "Chart saved as " + dialog.FileName;
     }
 
@@ -365,10 +366,11 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
     {
         if (!string.IsNullOrEmpty(path) && string.Equals(System.IO.Path.GetFullPath(path), System.IO.Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
             throw new IOException("Choose a separate .ipynb file so the editable HTML report is retained.");
+        bool replaces = File.Exists(destination);
         JsonElement snapshot = await view.NotebookSnapshotAsync(Text);
         string notebook = ReportNotebook.Write(snapshot, Text, FrameReader.Read, Application.ProductVersion);
         string temporary = DocumentWrite.Temporary(destination);
-        try { await File.WriteAllTextAsync(temporary, notebook, new System.Text.UTF8Encoding(false)); DocumentWrite.Replace(temporary, destination); }
+        try { await File.WriteAllTextAsync(temporary, notebook, new System.Text.UTF8Encoding(false)); DocumentWrite.Replace(temporary, destination, replaces); }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
         status.Text = "Exported notebook with report, analysis data and R code: " + destination;
     }

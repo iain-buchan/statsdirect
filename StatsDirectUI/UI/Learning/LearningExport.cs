@@ -36,8 +36,13 @@ internal sealed partial class LearningService
     internal async Task ExportToAsync(JsonObject body, string path, string format)
     {
         ValidateExport(body);
-        if (format == "json") { LearningJson.Save(path, body["record"]); return; }
-        if (format == "txt") { await DocumentWrite.SaveAsync(path, temp => File.WriteAllTextAsync(temp, body.S("text"), new UTF8Encoding(false))); return; }
+        // One save for every format: a file replaced keeps its access rules, and the name is settled before the record is prepared.
+        await DocumentWrite.SaveAsync(path, temp => WriteExportAsync(body, temp, format));
+    }
+    private async Task WriteExportAsync(JsonObject body, string path, string format)
+    {
+        if (format == "json") { await File.WriteAllBytesAsync(path, LearningJson.Bytes(body["record"])); return; }
+        if (format == "txt") { await File.WriteAllTextAsync(path, body.S("text"), new UTF8Encoding(false)); return; }
         if (format is not ("html" or "pdf" or "docx")) throw new ArgumentException("Choose a supported learning-record format.");
         string html = body.S("html");
         if (html.Length == 0 || Encoding.UTF8.GetByteCount(html) > 15_000_000) throw new IOException("The formatted record is empty or too large.");
