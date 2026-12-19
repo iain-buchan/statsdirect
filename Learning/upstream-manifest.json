@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/iain-buchan/statisticalhelp.git",
   "commit": "764c0d472cdf81bcb77e4bb59f393568b09e3b28",
-  "tag": null,
+  "tag": "learning-v3.0.0",
   "hostContract": 3,
   "files": {
     "Learning/.gitattributes": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9",
