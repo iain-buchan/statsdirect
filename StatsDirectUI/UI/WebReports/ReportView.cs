@@ -341,13 +341,19 @@ internal sealed class ReportView : UserControl
         if (format == "pdf")
         {
             await CallAsync("snapshot");
-            string tempPdf = TemporaryName(filename);
-            try
+            // Printed to a stream and written by StatsDirect, as the other exports are, so that a file replaced keeps exactly its access
+            // rules: a file the viewer's own process creates can carry rules of its own (Codex, from CI run 50507224167: an explicit
+            // Administrators grant added to a PDF whose rules were mixed).
+            byte[] pdf;
+            using (Stream printed = await Browser.CoreWebView2.PrintToPdfStreamAsync(null))
             {
-                if (!await Browser.CoreWebView2.PrintToPdfAsync(tempPdf)) throw new IOException("The report could not be printed to PDF.");
-                DocumentWrite.Replace(tempPdf, filename);
+                if (printed == null) throw new IOException("The report could not be printed to PDF.");
+                using var copy = new MemoryStream();
+                await printed.CopyToAsync(copy);
+                pdf = copy.ToArray();
             }
-            finally { if (File.Exists(tempPdf)) File.Delete(tempPdf); }
+            if (pdf.Length == 0) throw new IOException("The report could not be printed to PDF.");
+            await Task.Run(() => DocumentWrite.Save(filename, temp => File.WriteAllBytes(temp, pdf)));
             return Revision;
         }
         var exported = await CallAsync("export", new { format, title });
@@ -366,8 +372,6 @@ internal sealed class ReportView : UserControl
         await mutations;
         return await CallAsync("notebook", new { title });
     }
-
-    private static string TemporaryName(string filename) => DocumentWrite.Temporary(filename);
 
     internal async Task ClipboardCommandAsync(string command)
     {

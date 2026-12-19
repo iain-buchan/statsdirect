@@ -164,7 +164,8 @@ internal static partial class Program
                     await reportA.SaveReportFileAsync(exported, index);
                     string exportRules = Restrict(exported, shape);
                     await reportA.SaveReportFileAsync(exported, index);
-                    Check(Dacl(exported) == exportRules, "a " + extension + " export keeps its " + shape + " access rules when it is exported again: " + Dacl(exported));
+                    Check(Dacl(exported) == exportRules, "a " + extension + " export keeps its " + shape + " access rules when it is exported again: " + Dacl(exported)
+                        + (Dacl(exported) == exportRules ? "" : " (before the second export: " + exportRules + ")"));
                 }
                 string notebook = Path.Combine(folder, "Restricted export " + shape + ".ipynb");
                 await (Task)exportNotebook.Invoke(reportA, new object[] { notebook })!;
