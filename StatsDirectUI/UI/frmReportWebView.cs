@@ -179,10 +179,10 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
             int comma = data.IndexOf(',');
             if (!data.StartsWith("data:image/png;base64,", StringComparison.Ordinal) || comma < 0)
                 throw new InvalidOperationException("The picture is not a PNG.");
-            await File.WriteAllBytesAsync(dialog.FileName, Convert.FromBase64String(data[(comma + 1)..]));
+            await DocumentWrite.SaveAsync(dialog.FileName, temp => File.WriteAllBytesAsync(temp, Convert.FromBase64String(data[(comma + 1)..])));
         }
         else
-            await File.WriteAllTextAsync(dialog.FileName, data, new System.Text.UTF8Encoding(false));
+            await DocumentWrite.SaveAsync(dialog.FileName, temp => File.WriteAllTextAsync(temp, data, new System.Text.UTF8Encoding(false)));
         status.Text = "Chart saved as " + dialog.FileName;
     }
 
@@ -229,6 +229,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
     // Find on the toolbar: the bar at the top of the window, as the script window's, whose searches the view answers
     private readonly FindBar findBar;
     internal override void EditFind() => findBar.Open(false);
+    bool IFindTarget.FindUnavailable => view.Unavailable;
     string IFindTarget.SelectedText => null;
     void IFindTarget.FocusContent() => view.Browser.Focus();
     Task<bool> IFindTarget.FindNextAsync(string term, bool matchCase) => view.FindNextAsync(term, matchCase);
@@ -396,11 +397,22 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         if (saving || opening) return false;
         // Fence pending editor messages, including the last keystroke, before
         // deciding whether a close/open operation needs a save prompt.
-        try { await view.CallAsync("snapshot"); } catch { if (!Dirty) return true; }
+        try { await view.CallAsync("snapshot"); }
+        catch (Exception ex)
+        {
+            if (Disposing || IsDisposed || view.Disposing || view.IsDisposed) return false;
+            // A browser that never started cannot contain an edit. After it was
+            // ready the last change may still be in transit, even when Dirty is false.
+            if (!Dirty && (view.Ready.IsFaulted || view.Ready.IsCanceled)) return true;
+            Dirty = true;
+            status.Text = "The latest edits could not be checked. " + ex.Message;
+        }
+        if (Disposing || IsDisposed || view.Disposing || view.IsDisposed) return false;
         if (!Dirty) return true;
         await closePrompts.WaitAsync();
         try
         {
+            if (Disposing || IsDisposed || view.Disposing || view.IsDisposed) return false;
             // the same question, in the program's message banner, as a workbook or a script asks on closing
             DialogResult answer = AskToSaveChanges();
             return answer == DialogResult.No || (answer == DialogResult.Yes && await SaveReportAsync(false));
@@ -422,7 +434,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         bool accepted = await PendingClose;
         if (parentClosing) return; // frmMain awaits and retries the whole close.
         PendingClose = null;
-        if (accepted) Close();
+        if (accepted && !Disposing && !IsDisposed) Close();
     }
 
     private async Task<bool> ConfirmCloseAsync()
@@ -430,6 +442,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         try
         {
             bool accepted = await ConfirmDiscardAsync();
+            if (Disposing || IsDisposed) return false;
             allowClosing = accepted; dirtyButSafeToClose = accepted;
             if (!accepted) SdApplication.SoleInstance.NoteASubformCloseIsCancelled();
             return accepted;

@@ -260,7 +260,7 @@ internal sealed class RChartWindow : Form
         if (format == "svg") bytes = Encoding.UTF8.GetBytes(RConsoleView.SaveableChartSvg(await File.ReadAllTextAsync(AssetPath)));
         else if (mime == "image/png") bytes = await File.ReadAllBytesAsync(AssetPath);
         else bytes = Convert.FromBase64String((await RasterAsync())["data:image/png;base64,".Length..]);
-        CheckOpen(); await File.WriteAllBytesAsync(path, bytes);
+        CheckOpen(); await DocumentWrite.SaveAsync(path, temp => File.WriteAllBytesAsync(temp, bytes));
         if (!closed) notice("Chart saved as " + path);
     }
 

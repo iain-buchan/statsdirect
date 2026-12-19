@@ -11,6 +11,9 @@ internal static partial class Program
     static async Task TestFileInterop(frmMain main, frmSpreadsheetGear originalGrid)
     {
         string folder = Path.Combine(root, "files"); Directory.CreateDirectory(folder);
+        await CheckDocumentWrites(main, folder);
+        CheckDelimitedFiles(folder);
+        await CheckLegacyConversions(main, folder);
         string script = Path.Combine(folder,"Example.R"); File.WriteAllText(script,"before <- c(1, 2, 3)\nprint(before)\n");
         Check(main.OpenFile(script,false) && main.ActiveMdiChild is frmScript openedR && openedR.LearningScript.Contains("before <-"), "File Open dispatches uppercase .R to the script editor without running it");
         CloseTestDocument((StatsDirectForm)main.ActiveMdiChild);
@@ -87,8 +90,22 @@ internal static partial class Program
               time=as.POSIXct(c(100.123456789,NA,200,-Inf,NaN),origin='1970-01-01',tz='Europe/London'),check.names=FALSE)
             saveRDS(x,'source.rds'); y <- matrix(1:6,ncol=2); colnames(y)<-c('Left','Right');save(x,y,file='source.RData')
             named<-x;row.names(named)<-letters[1:5];saveRDS(named,'named.rds')
+            extra <- data.frame(x=1:3); attr(extra, 'source') <- 'synthetic'; saveRDS(extra, 'attribute.rds')
+            coef <- c(intercept=42); save(x, coef, file='mixed.RData')
             """);
+        foreach (string file in new[] { "attribute.rds", "mixed.RData" })
+        {
+            string partialPath = Path.Combine(folder, file);
+            var bytes = File.ReadAllBytes(partialPath);
+            var partial = RDataFiles.Read(set, partialPath, r, out var partialMetadata);
+            Check(RDataFiles.LastWarnings.Length > 0, "partial R import flagged for a separate copy " + file);
+            RDataFiles.Write(partial, partial.Worksheets[0], Path.Combine(folder, "copy-" + file), partialMetadata, r);
+            partial.Close();
+            Check(bytes.SequenceEqual(File.ReadAllBytes(partialPath)), "copy keeps original R file " + file);
+        }
+        RunRFile(r,folder,"original.R","args<-commandArgs(TRUE);setwd(args[1]);load('mixed.RData');stopifnot(coef[1]==42,attr(readRDS('attribute.rds'),'source')=='synthetic')");
         var rbook=RDataFiles.Read(set,Path.Combine(folder,"source.rds"),r,out var meta);
+        Check(RDataFiles.LastWarnings.Length == 0, "ordinary supported RDS retains ordinary Save");
         Check(rbook.Worksheets[0].Cells[1,3].Value is string empty && empty=="" && rbook.Worksheets[0].Cells[2,3].Value==null,"R character empty string remains distinct from NA in the grid");
         RDataFiles.Write(rbook,rbook.Worksheets[0],Path.Combine(folder,"roundtrip.rds"),meta,r);
         RunRFile(r,folder,"verify.R","args<-commandArgs(TRUE);setwd(args[1]);stopifnot(identical(readRDS('source.rds'),readRDS('roundtrip.rds')))");

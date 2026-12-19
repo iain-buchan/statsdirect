@@ -126,8 +126,7 @@ internal sealed partial class RConsoleView
 
         string source = plot.TryGetProperty("previewPath", out var previewPath) ? previewPath.GetString()! : plot.GetProperty("path").GetString()!;
         source = Path.GetFullPath(source);
-        string relative = Path.GetRelativePath(Path.GetFullPath(WorkingDirectory), source);
-        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) || !File.Exists(source))
+        if (!IsSessionChart(source) || !File.Exists(source))
             throw new InvalidOperationException("That chart is no longer available in this R session's output folder.");
         byte[] bytes;
         if (format == "svg")
@@ -166,7 +165,7 @@ internal sealed partial class RConsoleView
         if (closing || IsDisposed || originalSession != sessionId || originalGeneration != generation)
             throw new InvalidOperationException("The R session changed before the chart could be saved.");
         _ = PlotMetadata(id, revision);
-        await File.WriteAllBytesAsync(path, bytes);
+        await DocumentWrite.SaveAsync(path, temp => File.WriteAllBytesAsync(temp, bytes));
         if (!closing) ReportNotice("Chart saved as " + path);
     }
 }

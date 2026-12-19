@@ -12,5 +12,7 @@
     <Compile Include="../../StatsDirectUI/UI/frmDownloadUpdate.cs" Link="Production/frmDownloadUpdate.cs" />
     <Compile Include="../../StatsDirectUI/UI/ToolWindows/IKeepsToolsInPlace.cs" Link="Production/IKeepsToolsInPlace.cs" />
     <Compile Include="../../StatsDirectUI/Utilities/DiagnosticLog.cs" Link="Production/DiagnosticLog.cs" />
+    <Compile Include="../../StatsDirectUI/Utilities/TemporaryWorkspace.cs" Link="Production/TemporaryWorkspace.cs" />
+    <None Include="../../SDInstaller/StatsDirect-standalone-x64.wxs" Link="Upgrade.wxs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

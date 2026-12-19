@@ -9,6 +9,9 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using WorkbookView = SpreadsheetGear.Windows.Forms.WorkbookView;
 
 namespace StatsDirect.R;
 
@@ -35,10 +38,10 @@ internal static class RDataFiles
         return r == null ? throw new OperationCanceledException("R is required to open or save an R data file.") : Path.Combine(r.BinPath, "Rscript.exe");
     }
 
-    internal static IWorkbook Read(IWorkbookSet set, string path, string executable, out Metadata metadata)
+    internal static IWorkbook Read(IWorkbookSet set, string path, string executable, out Metadata metadata, WorkbookView view = null)
     {
         using var exchange = new Exchange();
-        Run(executable, "read", Path.GetFullPath(path), exchange.Folder);
+        Run(view, executable, "read", Path.GetFullPath(path), exchange.Folder);
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(exchange.Folder, "manifest.json")));
         var book = set.Workbooks.Add(); metadata = new();
         try
@@ -98,7 +101,7 @@ internal static class RDataFiles
     }
     internal static string LastWarnings { get; private set; } = "";
 
-    internal static void Write(IWorkbook book, IWorksheet current, string path, Metadata metadata, string executable)
+    internal static void Write(IWorkbook book, IWorksheet current, string path, Metadata metadata, string executable, WorkbookView view = null)
     {
         bool single = Path.GetExtension(path).Equals(".rds", StringComparison.OrdinalIgnoreCase);
         using var exchange = new Exchange();
@@ -149,7 +152,7 @@ internal static class RDataFiles
         }
         File.WriteAllLines(Path.Combine(exchange.Folder, "manifest.csv"), manifest, new UTF8Encoding(false));
         string target = Path.GetFullPath(path), temp = Path.Combine(Path.GetDirectoryName(target), ".statsdirect-" + Guid.NewGuid().ToString("N") + Path.GetExtension(target));
-        try { Run(executable, "write", exchange.Folder, temp, single ? "rds" : "rdata"); File.Move(temp, target, true); }
+        try { Run(view, executable, "write", exchange.Folder, temp, single ? "rds" : "rdata"); File.Move(temp, target, true); }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
@@ -194,23 +197,63 @@ internal static class RDataFiles
         return Enumerable.Range(0,count).Select(_ => reader.ReadDouble()).ToArray();
     }
     private static void WriteDoubles(string path, double[] values) { using var writer = new BinaryWriter(File.Create(path)); foreach (double value in values) writer.Write(value); }
-    private static void Run(string executable, params string[] arguments)
+    private static void Run(WorkbookView view, string executable, params string[] arguments)
+    {
+        // No SpreadsheetGear calls on the worker. The exchange is a snapshot and the modal wait
+        // prevents edits while the caller is between the read and write halves of its operation.
+        view?.ReleaseLock();
+        try
+        {
+            ExternalWait.Run(token => ConvertAsync(executable, arguments, token),
+                arguments[0] == "read" ? "Opening R data…" : "Saving R data…", TimeSpan.FromMinutes(5));
+        }
+        finally { view?.GetLock(); }
+    }
+
+    private static async Task<int> ConvertAsync(string executable, string[] arguments, CancellationToken token)
     {
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
-        start.ArgumentList.Add("--vanilla"); start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "R", "data-files.R"));
+        start.ArgumentList.Add("--vanilla");
+        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "R", "data-files.R"));
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var temp = new RTempFolder();
         temp.Give(start);
+        token.ThrowIfCancellationRequested();
         using var process = Process.Start(start) ?? throw new IOException("R could not be started.");
-        var error = process.StandardError.ReadToEndAsync(); var output = process.StandardOutput.ReadToEndAsync();
-        if (!process.WaitForExit(300_000)) { process.Kill(true); process.WaitForExit(); throw new IOException("R data-file conversion took too long. The original file has not been changed."); }
-        string details = error.GetAwaiter().GetResult(); output.GetAwaiter().GetResult();
-        if (process.ExitCode != 0) throw new InvalidDataException("R could not convert this data file. " + details.Trim());
+        var error = DrainAsync(process.StandardError, 8192, token);
+        var output = DrainAsync(process.StandardOutput, 0, token);
+        try
+        {
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+            await Task.WhenAll(error, output).WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (process.ExitCode != 0) throw new InvalidDataException("R could not convert this data file. " + (await error).Trim());
+            return process.ExitCode;
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) when (process.HasExited) { }
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+        }
     }
+
+    private static async Task<string> DrainAsync(StreamReader stream, int limit, CancellationToken token)
+    {
+        var kept = new StringBuilder();
+        char[] buffer = new char[4096];
+        int count;
+        while ((count = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) > 0)
+            if (kept.Length < limit) kept.Append(buffer, 0, Math.Min(count, limit - kept.Length));
+        return kept.ToString();
+    }
+
     private sealed class Exchange : IDisposable
     {
-        internal string Folder { get; } = Path.Combine(Path.GetTempPath(), RHousekeeping.DataFolderPrefix + Guid.NewGuid().ToString("N"));
-        internal Exchange() => Directory.CreateDirectory(Folder);
-        public void Dispose() { try { Directory.Delete(Folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        internal string Folder { get; } = RHousekeeping.CreateFolder(RHousekeeping.DataFolderPrefix);
+        public void Dispose() => RHousekeeping.DeleteFolder(Folder);
     }
 }

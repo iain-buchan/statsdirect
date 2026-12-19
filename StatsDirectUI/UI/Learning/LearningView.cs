@@ -135,7 +135,15 @@ internal sealed class LearningView : StatsDirectForm
         return envelope["value"]?.DeepClone();
     }
     internal void Loaded() { Restoring = false; notice.Text = "Learning record stored on this PC"; Ready.TrySetResult(); }
-    internal override bool SaveContents() => service.SaveCurrent();
+    internal override bool SaveContents()
+    {
+        try { return service.SaveCurrent(); }
+        catch (Exception ex)
+        {
+            SdApplication.SoleInstance.FriendlyError("Could not update the learning record.", ex, false);
+            return false;
+        }
+    }
     internal override bool SaveAsContents() { _ = CallAsync("exportRecord"); return true; }
     internal override void EditCopy() => Browser.CoreWebView2?.ExecuteScriptAsync("document.execCommand('copy')");
     internal override void EditCut() => Browser.CoreWebView2?.ExecuteScriptAsync("document.execCommand('cut')");

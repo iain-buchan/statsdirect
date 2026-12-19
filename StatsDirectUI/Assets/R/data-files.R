@@ -69,10 +69,27 @@ read_files <- function(path, folder) {
   for (object_name in names(objects)) {
     x <- objects[[object_name]]
     object_type <- if (is.matrix(x)) 'matrix' else 'data.frame'
+    # Anything outside the exchange schema must stay in the original workspace.
+    extra <- if (is.matrix(x)) {
+      length(setdiff(names(attributes(x)), c('dim', 'dimnames'))) > 0L ||
+        !is.null(names(dimnames(x))) || is.null(colnames(x))
+    } else if (is.data.frame(x)) {
+      !identical(class(x), 'data.frame') ||
+        length(setdiff(names(attributes(x)), c('names', 'class', 'row.names'))) > 0L
+    } else FALSE
     if (is.matrix(x) && (is.numeric(x) || is.character(x) || is.logical(x))) x <- as.data.frame(x, stringsAsFactors=FALSE, optional=TRUE)
     if (!is.data.frame(x)) { skipped <- c(skipped, paste0(object_name, ' (not a data frame or matrix)')); next }
     types <- vapply(x, column_type, character(1))
     if (anyNA(types) || ncol(x) == 0L) { skipped <- c(skipped, paste0(object_name, ' (unsupported or empty columns)')); next }
+    extra_column <- function(column) {
+      allowed <- if (is.factor(column)) c('levels', 'class') else if (inherits(column, 'Date')) 'class' else if (inherits(column, 'POSIXct')) c('class','tzone') else character()
+      length(setdiff(names(attributes(column)), allowed)) > 0L ||
+        (is.factor(column) && (!identical(class(column), if (is.ordered(column)) c('ordered','factor') else 'factor') || anyNA(levels(column)))) ||
+        (inherits(column, 'Date') && !identical(class(column), 'Date')) ||
+        (inherits(column, 'POSIXct') && (!identical(class(column), c('POSIXct','POSIXt')) || length(attr(column,'tzone')) != 1L))
+    }
+    if (extra || any(vapply(x, extra_column, logical(1))))
+      skipped <- c(skipped, paste0(object_name, ' (attributes outside the worksheet format)'))
     n <- nrow(x)
     if (n+1L > 1048576L || ncol(x) > 16384L) fail(paste('Table exceeds Excel dimensions:', object_name))
     columns <- vector('list', ncol(x))

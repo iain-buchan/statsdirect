@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -91,8 +92,7 @@ internal sealed partial class LearningService : IDisposable
                 string readyGeneration = view.Generation;
                 try
                 {
-                    string path = Path.Combine(Storage, "portfolio.json");
-                    var state = view.Restoring ? State?.DeepClone() : closedSnapshot?.DeepClone() ?? (File.Exists(path) ? LearningJson.Read(path, 10_000_000) : null);
+                    var state = view.Restoring ? State?.DeepClone() : closedSnapshot?.DeepClone() ?? ReadPortfolio();
                     if (state != null && (state is not JsonObject || state.I("schemaVersion") != 2)) throw new InvalidDataException("The saved learning record has an unsupported format. It has not been overwritten.");
                     LoadRContexts(state); closedSnapshot = null;
                     if (state is JsonObject record) record.Remove("rContexts");
@@ -170,6 +170,32 @@ internal sealed partial class LearningService : IDisposable
             default: await view.CallAsync("notice", JsonValue.Create("The learning page asked for an action this StatsDirect does not implement: " + body.S("action"))); break;
         }
     }
+    private string PortfolioPath => Path.Combine(Storage, "portfolio.json");
+    private string loadedRevision, conflictPath, conflictPortfolioId;
+
+    private string ReadPortfolioText()
+    {
+        try
+        {
+            using var stream = new FileStream(PortfolioPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length > 10_000_000) throw new IOException("The learning record is too large to open.");
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+    }
+
+    private static string Revision(string text) => text == null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+    private JsonNode ReadPortfolio()
+    {
+        string text = ReadPortfolioText();
+        loadedRevision = Revision(text);
+        conflictPath = null;
+        if (text == null) return null;
+        return JsonNode.Parse(text) ?? throw new IOException("The saved learning record is empty.");
+    }
+
     internal void SaveState(JsonNode state)
     {
         if (!canSave || state is not JsonObject || state.I("schemaVersion") != 2 || state.S("id").Length == 0) throw new InvalidDataException("The learning record is not ready to save. Export a copy before closing.");
@@ -178,7 +204,25 @@ internal sealed partial class LearningService : IDisposable
         // cannot inherit the previous learner's approved document snapshots.
         if (replayPortfolioId != saved.S("id")) { rContexts = new(); replayPortfolioId = saved.S("id"); }
         saved["rContexts"] = rContexts.DeepClone();
-        LearningJson.Save(Path.Combine(Storage, "portfolio.json"), saved); State = saved;
+        using var gate = UserRecord.Lock(PortfolioPath);
+        // Never merge histories or approved replay material across sessions.
+        // Keep one recoverable local branch per conflicting session. Reporting a
+        // conflict by throwing also prevents a "saved" acknowledgement to the page.
+        if (Revision(ReadPortfolioText()) != loadedRevision)
+        {
+            if (conflictPath == null || conflictPortfolioId != saved.S("id"))
+            {
+                conflictPath = Path.Combine(Storage, "portfolio-conflict-" + Guid.NewGuid().ToString("N") + ".json");
+                conflictPortfolioId = saved.S("id");
+            }
+            LearningJson.Save(conflictPath, saved);
+            State = saved;
+            throw new IOException("The learning record changed in another window. Your changes were saved separately in " +
+                Path.GetFileName(conflictPath) + " in the local Learning folder. Export your record before closing.");
+        }
+        LearningJson.Save(PortfolioPath, saved);
+        loadedRevision = Revision(saved.ToJsonString());
+        State = saved;
     }
     internal bool SaveCurrent() { if (State == null) return false; SaveState(State); return true; }
     internal void ImportPack(params string[] paths)

@@ -1,109 +1,96 @@
 ﻿using System;
+using System.Diagnostics;
 using System.IO;
-using System.IO.MemoryMappedFiles;
+using System.IO.Pipes;
+using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
+using StatsDirect.Utilities;
 
-namespace StatsDirect.UI
+namespace StatsDirect.UI;
+
+// Each client has its own bounded transaction. The UI, rather than the pipe
+// thread, must accept the hand-off before the launching process can exit.
+internal sealed class IpcListener : IDisposable
 {
-    /// <summary>
-    /// This class spawns a thread that listens for IPC from other StatsDirect instances and processes the messages on receipt.
-    /// </summary>
-    static class IpcListener
+    internal static string Name
     {
-        public const string WAIT_SEMAPHORE_NAME = "StatsDirect3IPCWait";
-        public const string MEMORY_SEMAPHORE_NAME = "StatsDirect3IPCMemoryAccess";
-        public const string MEMORY_FILE_NAME = "StatsDirect3IPCMemoryFile";
-        public const long MAXIMUM_PATH_LENGTH = 0x3000; // Bytes
-        public const int IPC_TIMEOUT = 1000; // Time between IPC timeouts and hence checks that the thread should shut down (milliseconds).
-        private static Semaphore waitSemaphore;
-        private static MemoryMappedFile memoryMappedFile;
-        private static bool shouldStopListening;
-        private static bool listening;
-
-        /// <summary>
-        /// Notify this class that it should start listening.
-        /// </summary>
-        public static void StartListening()
+        get
         {
-            if (listening)
-                return;
-            shouldStopListening = false;
-            listening = true;
-            // We don't use this but, if wasCreated is true, no other process presently knows about that mutex.  If wasCreated is false, some other process has got a handle on it (which shouldn't happen unless we happen to be created at the same time as another SD instance is trying to get hold of the mutex).
-            waitSemaphore = new Semaphore(0, 1, WAIT_SEMAPHORE_NAME, out bool wasCreated);
-            memoryMappedFile = MemoryMappedFile.CreateNew(MEMORY_FILE_NAME, MAXIMUM_PATH_LENGTH);
-            new Thread(ListenThreadTop) {Name = "IPC Listener", IsBackground = true }.Start();
+            using var process = Process.GetCurrentProcess();
+            return "StatsDirect.FileOpen.v2." + process.SessionId;
         }
+    }
+    internal const int MaxPathBytes = 0x3000;
+    private static IpcListener current;
+    private readonly CancellationTokenSource closing = new();
 
-        /// <summary>
-        /// Notify this class that it should stop listening.
-        /// </summary>
-        public static void StopListening()
+    public static void StartListening() =>
+        current ??= Listen(Name, SdApplication.SoleInstance.OpenFileOnUiThread);
+
+    public static void StopListening()
+    {
+        current?.Dispose();
+        current = null;
+    }
+
+    internal static IpcListener Listen(string name, Func<string, Func<bool>, Task> dispatch)
+    {
+        try { return new IpcListener(name, dispatch); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            if (!listening)
-                return;
-            shouldStopListening = true;
+            // Another ordinary instance can already own the pipe.
+            return null;
         }
+    }
 
-        /// <summary>
-        /// Runs on its own thread.  Sets up to be able to listen, listens until it is told to stop, then shuts down and removes the mutex.
-        /// </summary>
-        /// <remarks>Precondition: mutex is non-null.</remarks>
-        private static void ListenThreadTop()
+    private IpcListener(string name, Func<string, Func<bool>, Task> dispatch)
+    {
+        var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        _ = ServeAsync(pipe, dispatch);
+    }
+
+    private async Task ServeAsync(NamedPipeServerStream pipe, Func<string, Func<bool>, Task> dispatch)
+    {
+        using (pipe)
         {
             try
             {
-                while (!shouldStopListening)
+                while (!closing.IsCancellationRequested)
                 {
-                    bool signalled = waitSemaphore.WaitOne(IPC_TIMEOUT);
-                    if (signalled)
+                    await pipe.WaitForConnectionAsync(closing.Token).ConfigureAwait(false);
+                    try
                     {
-                        // If we get here, there must have been a signal.
-                        string path;
-                        using (Semaphore accessSemaphore = new(1, 1, MEMORY_SEMAPHORE_NAME))
+                        using var limit = CancellationTokenSource.CreateLinkedTokenSource(closing.Token);
+                        limit.CancelAfter(TimeSpan.FromSeconds(3));
+                        byte[] header = new byte[20];
+                        await pipe.ReadExactlyAsync(header, limit.Token).ConfigureAwait(false);
+                        int length = BitConverter.ToInt32(header, 16);
+                        if (length is <= 0 or > MaxPathBytes) continue;
+                        byte[] bytes = new byte[length];
+                        await pipe.ReadExactlyAsync(bytes, limit.Token).ConfigureAwait(false);
+                        string ticket = IpcSender.Ticket(new Guid(header.AsSpan(0, 16)));
+                        var token = limit.Token;
+                        bool Claim()
                         {
-                            accessSemaphore.WaitOne();
-                            try
-                            {
-                                using MemoryMappedViewStream s = memoryMappedFile.CreateViewStream();
-                                StreamReader sr = new(s);
-                                path = sr.ReadLine();
-                            }
-                            finally
-                            {
-                                // Don't let an exception prevent us releasing the access semaphore.
-                                accessSemaphore.Release();
-                            }
+                            if (token.IsCancellationRequested || !EventWaitHandle.TryOpenExisting(ticket, out var gate)) return false;
+                            using (gate) return gate.WaitOne(0);
                         }
-                        // The mutex doesn't need to be released.  A different process will release the mutex when communicating with this one.
-                        ReceiveFileOpen(path);
+                        await dispatch(Encoding.UTF8.GetString(bytes), Claim).WaitAsync(token).ConfigureAwait(false);
+                        await pipe.WriteAsync(new byte[] { 1 }, token).ConfigureAwait(false);
                     }
+                    catch (Exception ex)
+                    {
+                        if (ex is not OperationCanceledException) DiagnosticLog.Write("File hand-off failed: " + ex.Message);
+                    }
+                    finally { pipe.Disconnect(); }
                 }
-
-                // If we get here, we should stop.
             }
-            catch (Exception)
-            {
-                // TODO: How to log or tell the user that there's a problem here?
-            }
-            finally
-            {
-                // Whether caused by legitimate exit or by an exception, release our resources.
-                // As a side effect, this *should* cause an exceptional condition here to make it look like no open server is running and hence cause other SDs to open files locally - causing an irritating case of multiple windows but no lost opens.
-                Cleanup();
-            }
-        }
-
-        private static void Cleanup()
-        {
-            waitSemaphore.Close();
-            memoryMappedFile.Dispose();
-            listening = false;
-        }
-
-        private static void ReceiveFileOpen(string path)
-        {
-            SdApplication.SoleInstance.OpenFileOnUiThread(path);
+            catch (OperationCanceledException) when (closing.IsCancellationRequested) { }
+            catch (Exception ex) { DiagnosticLog.Write("File listener stopped: " + ex.Message); }
         }
     }
+
+    public void Dispose() => closing.Cancel();
 }

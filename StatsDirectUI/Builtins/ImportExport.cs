@@ -5,9 +5,7 @@ using System.Windows.Forms;
 using StatsDirect.Data;
 using StatsDirect.Templates;
 using StatsDirect.UI;
-using System.Globalization;
-using System.Collections.Generic;
-using StatsDirect.CsvParser;
+using StatsDirect.Utilities;
 
 namespace StatsDirect.Builtins
 {
@@ -58,88 +56,51 @@ namespace StatsDirect.Builtins
 
         private static StepOutput FileImportAscii(string path)
         {
-            // If the file contains Tabs read as tab-delimited; otherwise, read as Excel comma-delimited.
-            bool isTabDelimited = SniffForTabs(path);
-
-            using StreamReader sr = File.OpenText(path);
-            DataFrame outputFrame = isTabDelimited ? ImportTabSeparated(sr) : ImportCommaSeparated(sr);
-            ParameterBag outputParameters = new();
-            outputParameters.AddOutput("output", outputFrame);
-            return new StepOutput(outputParameters);
-        }
-
-        private static bool SniffForTabs(string path)
-        {
-            using StreamReader sr = File.OpenText(path);
-            string firstLine = sr.ReadLine();
-            if (null == firstLine)
-                return false;
-
-            return firstLine.Contains('\t');
-        }
-
-        private static DataFrame ImportTabSeparated(StreamReader sr)
-        {
-            string currentLine = sr.ReadLine();
-            if (null == currentLine)
-                return null;
-
-            string delimiter = "\t";
-            if (currentLine[^1..] != delimiter)
-                currentLine += delimiter;
-            DataFrame outputFrame = new();
-            int row = 0;
-            do
+            try
             {
-                int lastSplitPosition = 0;
-                for (int col = 0; col <= 256; col++)
-                {
-                    int splitPosition = currentLine.IndexOf(delimiter, lastSplitPosition, StringComparison.Ordinal);
-                    if (splitPosition < 0)
-                        break;
-                    int splitLength = splitPosition - lastSplitPosition;
-                    string rawField = currentLine.Substring(lastSplitPosition, splitLength);
-                    // Trim leading and trailing "..." if both are present
-                    if (rawField.StartsWith(@"""") && rawField.EndsWith(@""""))
-                        rawField = rawField[1..^1].Replace("\"\"", "\"");
-                    if (outputFrame.VariableCount <= col)
-                        outputFrame.Variables.Add(new StringVariable());
-                    (outputFrame.Variables[col] as StringVariable).SetData(row, rawField);
-                    lastSplitPosition += splitLength + 1;
-                }
-                if (sr.EndOfStream)
-                    break;
-                currentLine = sr.ReadLine();
-                if (null == currentLine)
-                    break;
-
-                if (currentLine.Length > 0 && currentLine[^1..] != delimiter)
-                    currentLine += delimiter;
-                row += 1;
-            } while (true);
-            return outputFrame;
-        }
-
-        private static DataFrame ImportCommaSeparated(StreamReader sr)
-        {
-            List<List<string>> rows = CsvReader.Read(sr);
-
-            int longestRowCount = 0;
-            foreach (List<string> row in rows)
-                if (row.Count > longestRowCount)
-                    longestRowCount = row.Count;
-
-            DataFrame outputFrame = new();
-            for (int colIndex = 0; colIndex < longestRowCount; colIndex++)
-                outputFrame.Variables.Add(new StringVariable(rows.Count, null));
-
-            for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
-            {
-                List<string> row = rows[rowIndex];
-                for (int colIndex = 0; colIndex < row.Count; colIndex++)
-                    (outputFrame.Variables[colIndex] as StringVariable).SetData(rowIndex, row[colIndex]);
+                DataFrame frame = ReadWorksheet(path, DelimitedData.Choose);
+                ParameterBag output = new();
+                output.AddOutput("output", frame);
+                return new StepOutput(output);
             }
-            return outputFrame;
+            catch (OperationCanceledException) { throw new TemplateOperationCancelledException(); }
+        }
+
+        internal static DataFrame ReadWorksheet(string path, DelimitedData.SelectSeparator choose = null)
+        {
+            using var input = File.OpenRead(path);
+            using var reader = DelimitedData.Open(input, Path.GetExtension(path).ToLowerInvariant(), choose, out _);
+            int columns = reader.FieldCount, rows = reader.RowCount;
+            if (columns > 16384 || rows > 1048576)
+                throw new IOException("The table exceeds the worksheet limit of 1,048,576 rows or 16,384 columns.");
+            if ((long)rows * columns * IntPtr.Size > GC.GetGCMemoryInfo().TotalAvailableMemoryBytes)
+                throw new IOException("This table needs more memory than is available. Import a smaller table.");
+            // The reader has already measured the file. Allocate once per column
+            // instead of copying every earlier row on each StringVariable.SetData.
+            DataFrame frame = new();
+            var fields = new StringVariable[columns];
+            for (int c = 0; c < columns; c++)
+            {
+                fields[c] = new StringVariable(rows, null);
+                frame.Variables.Add(fields[c]);
+            }
+            int r = 0;
+            while (reader.Read())
+            {
+                // RowCount can omit blank lines which Read still returns.
+                if (r >= 1048576) throw new IOException("The table exceeds the worksheet row limit.");
+                if (r == rows)
+                {
+                    rows = Math.Min(1048576, Math.Max(4, 2 * rows));
+                    foreach (var field in fields) field.EnsureLength(rows);
+                }
+                for (int c = 0; c < columns; c++)
+                    fields[c].Data[r] = reader.GetString(c) ?? string.Empty;
+                r++;
+            }
+            if (r != rows)
+                foreach (var field in fields) field.Data = field.Data[..r];
+            return frame;
         }
 
         public static StepOutput FileExportWorksheet(ITemplateHost host, ParameterBag parameters)
@@ -149,63 +110,47 @@ namespace StatsDirect.Builtins
                 saveFileDialog.Title = "Export Data";
                 saveFileDialog.Filter = "Comma delimited (*.csv)|*.csv|Tab delimited (*.tab)|*.tab";
                 DataFrame data = parameters["data"].AsDataFrame;
-                string source = data.Name;
-                saveFileDialog.FileName = source.Contains('.') ? source[..^4] + ".csv" : source + ".csv";
+                saveFileDialog.FileName = Path.GetFileNameWithoutExtension(data.Name) + ".csv";
                 saveFileDialog.OverwritePrompt = true;
-                DialogResult result = saveFileDialog.ShowDialog(SdApplication.SoleInstance.DialogOwner);
-                if (DialogResult.OK == result)
+                if (saveFileDialog.ShowDialog(SdApplication.SoleInstance.DialogOwner) == DialogResult.OK)
                 {
-                    bool useTabDelimiter = saveFileDialog.FileName[^3..].ToLower(CultureInfo.InvariantCulture) == "tab";
-                    using StreamWriter sw = File.CreateText(saveFileDialog.FileName);
                     using IProgressBar progress = host.StartProgress("Exporting Worksheet", true);
-
-                    //  Titles
-                    string delimiter = useTabDelimiter ? "\t" : ",";
-                    bool first = true;
-                    for (int c = 0; c < data.VariableCount; c++)
-                    {
-                        StringVariable v = data.Variables[c] as StringVariable;
-                        if (first)
-                            first = false;
-                        else
-                            sw.Write(delimiter);
-                        sw.Write(ToCsvCell(v.Title));
-                    }
-                    sw.WriteLine();
-
-                    //  Data
-                    int rows = data.MaxRows;
-                    for (int r = 0; r < data.MaxRows; r++)
-                    {
-                        first = true;
-                        for (int c = 0; c < data.VariableCount; c++)
-                        {
-                            StringVariable v = data.Variables[c] as StringVariable;
-                            if (first)
-                                first = false;
-                            else
-                                sw.Write(delimiter);
-                            string buf = v.Length > r ? v.Data[r] : string.Empty;
-                            sw.Write(ToCsvCell(buf));
-                        }
-                        sw.WriteLine();
-                        if (progress.Update(r / (double)rows))
-                            break;
-                    }
+                    WriteWorksheet(saveFileDialog.FileName, data, progress);
                 }
             }
             return StepOutput.Empty();
         }
 
-        /// <param name="contents"></param>
-        /// <returns>A representation of contents in Excel-CSV format, i.e. quoted and with quotes double-quoted if there are CSV metacharacters (comma, double-quote, newline) in the contents.</returns>
-        private static string ToCsvCell(string contents)
+        internal static void WriteWorksheet(string destination, DataFrame data, IProgressBar progress)
         {
-            string s = contents.Trim();
-            if (s.Contains('"') || s.Contains(',') || s.Contains(Environment.NewLine))
-                return "\"" + s.Replace("\"", "\"\"") + "\"";
-            else
-                return s;
+            char delimiter = Path.GetExtension(destination).ToLowerInvariant() is ".tab" or ".tsv" ? '\t' : ',';
+            int rows = data.MaxRows;
+            DocumentWrite.Save(destination, temp =>
+            {
+                using var output = new StreamWriter(temp);
+                for (int r = -1; r < rows; r++)
+                {
+                    if (progress.Update((r + 1d) / (rows + 1d))) throw new TemplateOperationCancelledException();
+                    for (int c = 0; c < data.VariableCount; c++)
+                    {
+                        if (c > 0) output.Write(delimiter);
+                        var variable = (StringVariable)data.Variables[c];
+                        string value = r < 0 ? variable.Title : r < variable.Length ? variable.Data[r] : null;
+                        if (string.IsNullOrEmpty(value)) continue;
+                        if (value.Contains(delimiter) || value.Contains('"') || value.Contains('\r') || value.Contains('\n') ||
+                            value.Contains(';') || char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]))
+                        {
+                            output.Write('"');
+                            output.Write(value.Replace("\"", "\"\""));
+                            output.Write('"');
+                        }
+                        else output.Write(value);
+                    }
+                    output.WriteLine();
+                }
+                output.Flush();
+                if (progress.Update(1)) throw new TemplateOperationCancelledException();
+            });
         }
     }
 }

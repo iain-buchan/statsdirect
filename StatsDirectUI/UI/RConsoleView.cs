@@ -33,6 +33,8 @@ internal sealed partial class RConsoleView : UserControl
     internal WebView2 Browser { get; private set; } = new() { Dock = DockStyle.Fill };
     private TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly SemaphoreSlim startingR = new(1, 1);
+    private readonly CancellationTokenSource endingR = new();
+    private Task<string?>? checkingR;
     private readonly List<JsonElement> history = new();
     private readonly List<string> commandHistory = new();
     private readonly Dictionary<string, JsonElement> plots = new();
@@ -54,6 +56,7 @@ internal sealed partial class RConsoleView : UserControl
     private bool sessionEventDrainPending, transcriptOmitted;
     internal IRSession? Session { get; private set; }
     internal Task Ready => ready.Task;
+    internal bool FindUnavailable => closing || Ready.IsFaulted || Ready.IsCanceled || Ready.IsCompletedSuccessfully && !pageReady;
     internal string NativeState { get; private set; } = "ready";
     internal IReadOnlyList<JsonElement> History => history;
     internal string Transcript => transcript.ToString();
@@ -185,6 +188,26 @@ internal sealed partial class RConsoleView : UserControl
         catch (Exception error) when (error is TimeoutException or IOException or InvalidOperationException or ObjectDisposedException) { }
     }
 
+    internal bool NeedsExitPreparation => !closing && !endingR.IsCancellationRequested && (Session != null || startingR.CurrentCount == 0);
+
+    // FormClosed exits the process before WinForms disposes the MDI children. Quiesce
+    // the session first, but only after every document has accepted application exit.
+    internal async Task PrepareForApplicationExitAsync()
+    {
+        endingR.Cancel();
+        if (checkingR != null)
+        {
+            try { await checkingR; }
+            catch (OperationCanceledException) when (endingR.IsCancellationRequested) { }
+        }
+        var session = Session;
+        if (session == null) return;
+        session.Event -= OnSessionEvent;
+        // Dispose closes the worker input with a two-second grace period, or kills
+        // the fallback Rscript tree immediately. Keep those waits off the UI thread.
+        await Task.Run(session.Dispose).WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
     internal async Task StartAsync()
     {
         await Ready;
@@ -192,6 +215,7 @@ internal sealed partial class RConsoleView : UserControl
         try
         {
             ObjectDisposedException.ThrowIf(closing, this);
+            endingR.Token.ThrowIfCancellationRequested();
             bool newSession = Session == null;
             if (Session == null)
             {
@@ -201,7 +225,14 @@ internal sealed partial class RConsoleView : UserControl
                 // the worker does not take, older or 32-bit, runs each command through its Rscript instead, as the window did before the
                 // console, with a notice; with no R at all the Set up R dialog offers the current R
                 // (STATSDIRECT_R_CONSOLE_MINIMUM is the checks' hook: a minimum above any installed R exercises the Rscript fallback)
-                string minimum = Environment.GetEnvironmentVariable("STATSDIRECT_R_CONSOLE_MINIMUM") ?? RConsoleSession.CompiledRSeries(helper) ?? RInstallation.MinimumSeries;
+                string? minimum = Environment.GetEnvironmentVariable("STATSDIRECT_R_CONSOLE_MINIMUM");
+                if (minimum == null)
+                {
+                    checkingR = RConsoleSession.CompiledRSeriesAsync(helper, endingR.Token);
+                    try { minimum = await checkingR ?? RInstallation.MinimumSeries; }
+                    finally { checkingR = null; }
+                }
+                endingR.Token.ThrowIfCancellationRequested();
                 RVersion? version = ConsoleRVersion(minimum), any = RController.PreferredRVersion();
                 while (any == null)
                 {
@@ -223,6 +254,7 @@ internal sealed partial class RConsoleView : UserControl
                     {
                         // The worker could not start with this R, or Windows could not run the worker at all: rather than leave the window without R,
                         // each command runs through this R's Rscript, the notice says why, and Restart R tries the console again
+                        endingR.Token.ThrowIfCancellationRequested();
                         Session.Event -= OnSessionEvent; Session.Dispose();
                         Session = new RScriptSession(Path.Combine(version.BinPath, "Rscript.exe"), version.VersionString, WorkingDirectory,
                             "The interactive console could not start (" + error.Message.TrimEnd('.') + "). Restart R tries it again.");
@@ -230,6 +262,7 @@ internal sealed partial class RConsoleView : UserControl
                     }
                 }
             }
+            endingR.Token.ThrowIfCancellationRequested();
             await Session.StartAsync();
             // The first prompt and startup notice should be ready when Start
             // returns, including the synchronous Rscript fallback start.
@@ -241,12 +274,14 @@ internal sealed partial class RConsoleView : UserControl
     internal async Task SubmitAsync(string source, string origin = "console")
     {
         await StartAsync();
+        endingR.Token.ThrowIfCancellationRequested();
         await Session!.SubmitAsync(source, origin);
     }
     internal Task InterruptAsync() => Session?.InterruptAsync() ?? Task.CompletedTask;
     internal async Task RestartAsync()
     {
         await GetScriptAsync();
+        endingR.Token.ThrowIfCancellationRequested();
         // From the Rscript fallback, Restart R chooses the session afresh: the console when it can start now, which an R installed meanwhile allows
         if (Session is RScriptSession runner)
         {
@@ -338,7 +373,11 @@ internal sealed partial class RConsoleView : UserControl
                 case "copyPlot": await CopyPlotAsync(Text("plotId"), item.GetProperty("revision").GetInt64()); break;
             }
         }
-        catch (Exception ex) { ReportNotice(ex.Message); Session?.PublishState(); if (Session == null) SendOfflineState(); }
+        catch (Exception ex)
+        {
+            if (closing || endingR.IsCancellationRequested) return;
+            ReportNotice(ex.Message); Session?.PublishState(); if (Session == null) SendOfflineState();
+        }
     }
 
     private void UpdateScript(string value)
@@ -714,6 +753,11 @@ internal sealed partial class RConsoleView : UserControl
         if (!(revision.HasValue ? plots.TryGetValue(id + ":" + revision.Value, out var plot) : latestPlots.TryGetValue(id, out plot))) throw new InvalidOperationException("That R chart is no longer available.");
         return plot;
     }
+    // The named files belong to the user. All chart actions operate on the
+    // immutable private copy held by this session, never a later replacement.
+    private bool IsSessionChart(string path) => Session != null &&
+        string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), Session.OutputDirectory, StringComparison.OrdinalIgnoreCase);
+
     private JsonElement FindPlot(string id, long? revision)
     {
         var plot = PlotMetadata(id, revision);
@@ -725,7 +769,7 @@ internal sealed partial class RConsoleView : UserControl
         var metadata = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(plot.GetRawText())!;
         string path = plot.TryGetProperty("previewPath", out var previewPath) ? previewPath.GetString()! : plot.GetProperty("path").GetString()!;
         var info = new FileInfo(path);
-        if (!info.Exists || info.Length > 20 * 1024 * 1024) throw new InvalidOperationException("The chart file is no longer available for copying.");
+        if (!IsSessionChart(path) || !info.Exists || info.Length > 20 * 1024 * 1024) throw new InvalidOperationException("The chart file is no longer available for copying.");
         metadata["preview"] = JsonSerializer.SerializeToElement("data:" + mime + ";base64," + Convert.ToBase64String(File.ReadAllBytes(path)));
         return JsonSerializer.SerializeToElement(metadata);
     }
@@ -733,9 +777,8 @@ internal sealed partial class RConsoleView : UserControl
     {
         var plot = PlotMetadata(id, revision);
         string path = Path.GetFullPath(plot.GetProperty("path").GetString()!);
-        string relative = Path.GetRelativePath(Path.GetFullPath(WorkingDirectory), path);
         bool retained = PlotOpener == null && chartWindows.TryGetValue(id + ":" + plot.GetProperty("revision").GetInt64(), out var existing) && !existing.IsDisposed;
-        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) || !retained && !File.Exists(path)) throw new InvalidOperationException("The chart is outside this R session's output folder or has been removed.");
+        if (!IsSessionChart(path) || !retained && !File.Exists(path)) throw new InvalidOperationException("The chart is outside this R session's output folder or has been removed.");
         if (PlotOpener is { } opener) { opener(path); return; }
         string mime = plot.GetProperty("mime").GetString()!;
         if (mime == "image/svg+xml" || mime == "image/png" && path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
@@ -772,6 +815,7 @@ internal sealed partial class RConsoleView : UserControl
                 queuedFallbackOutput.Clear();
                 queuedFallbackOutputCharacters = 0;
             }
+            endingR.Cancel();
             sessionEventTimer.Dispose();
             CloseChartWindows();
             chartContextMenu?.Dispose();

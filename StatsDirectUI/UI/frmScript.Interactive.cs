@@ -215,6 +215,9 @@ public partial class frmScript
     /// script and a hash of its data, or null when it has none; and whether the user chose not to replace a data file.</summary>
     private sealed record WrittenRScript(string Notice, string DataFile, byte[] Hash, bool Cancelled);
 
+    private bool ConfirmRecovery(string message) => MessageBox.Show(this, message, "Interrupted R save",
+        MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+
     /// <summary>
     /// Opened again, a script saved with its worksheet data works on a copy of its own, made now, as a session works on its import:
     /// the script in the editor reads the copy.  The script holds its data file through the import's own reader, or through the
@@ -228,6 +231,7 @@ public partial class frmScript
     /// </summary>
     private string AdoptSavedWorksheetData(string scriptPath, string text)
     {
+        ScriptDataTransaction.Recover(scriptPath, ConfirmRecovery);
         if (WorksheetImportFolder != null) return text;
         string dataFile = DataFileBeside(scriptPath);
         if (!WorksheetRImport.HoldsDataFile(text, dataFile)) return text;
@@ -293,14 +297,15 @@ public partial class frmScript
     private WrittenRScript WriteRScript(string destination, string source, bool replacing)
     {
         string full = System.IO.Path.GetFullPath(destination);
+        ScriptDataTransaction.Recover(full, ConfirmRecovery);
         string folder = System.IO.Path.GetDirectoryName(full);
         // Working files have short names of their own, so that a long script name does not make theirs too long for Windows.
         string token = "statsdirect-" + Guid.NewGuid().ToString("N");
         string temporary = System.IO.Path.Combine(folder, token + ".tmp");
         string temporaryCsv = System.IO.Path.Combine(folder, token + ".worksheet-data.tmp");
-        string notice = null, companion = null, previous = null, dataFile = null;
-        byte[] hash = null;
-        bool copyData = false, placed = false;
+        string notice = null, companion = null, dataFile = null;
+        byte[] hash = null, expectedData = null;
+        bool copyData = false;
         try
         {
             string own = OwnData;
@@ -319,6 +324,8 @@ public partial class frmScript
                     copyData = !SameFile(dataFile, companion) && !HoldsData(companion, hash);
                     if (copyData && File.Exists(companion))
                     {
+                        // The confirmation is for these bytes, not a later version put there while the dialog was open.
+                        expectedData = DataHash(companion);
                         if (File.GetAttributes(companion).HasFlag(FileAttributes.ReadOnly))
                             throw new UnauthorizedAccessException("The worksheet data file " + companion + " is read-only, so the script is not saved over it.");
                         bool written = knownDataFile is { } mine && SameFile(mine.Path, companion) && HoldsData(companion, mine.Hash);
@@ -349,43 +356,14 @@ public partial class frmScript
             }
 
             File.WriteAllText(temporary, source, new UTF8Encoding(false));
-            try
-            {
-                if (copyData)
-                {
-                    if (File.Exists(companion))
-                    {
-                        previous = System.IO.Path.Combine(folder, token + ".previous.worksheet-data.csv");
-                        File.Move(companion, previous);
-                    }
-                    File.Move(temporaryCsv, companion);
-                    placed = true;
-                }
-                File.Move(temporary, destination, true);
-            }
-            catch
-            {
-                if (copyData)
-                    try
-                    {
-                        if (placed) File.Delete(companion);
-                        if (previous != null) File.Move(previous, companion);
-                    }
-                    catch (IOException) { }
-                    catch (UnauthorizedAccessException) { }
-                    finally { previous = null; }   // put back, or left beside it, under its working name, when it could not be
-                throw;
-            }
+            if (copyData) ScriptDataTransaction.Commit(full, temporary, temporaryCsv, expectedData);
+            else File.Move(temporary, destination, true);
             return new WrittenRScript(notice, companion, companion == null ? null : hash, false);
         }
         finally
         {
             if (File.Exists(temporary)) File.Delete(temporary);
             if (File.Exists(temporaryCsv)) File.Delete(temporaryCsv);
-            if (previous != null)
-                try { File.Delete(previous); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -459,7 +437,7 @@ public partial class frmScript
         if (parentClosing) return;
         PendingInteractiveClose = null;
         // The close is certain now, no other window can veto it: R ends its session and removes its temporary folder before the window goes.
-        // (When the main window closes, the window's disposal asks the worker to stop in the same way.)
+        // (The main window stops all R sessions together once every document has accepted the close.)
         if (accepted && !IsDisposed)
         {
             await InteractiveConsole.ShutdownAsync();

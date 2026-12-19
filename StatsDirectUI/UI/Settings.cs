@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Security;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -81,18 +82,56 @@ namespace StatsDirect.UI.Properties
         private Dictionary<string, Task<bool>> recentFileChecks;
         private long recentFileChecksBegan;
 
+        private static readonly JsonSerializerOptions options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        private static readonly JsonDocumentOptions readOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+        private JsonObject baseline;
+        private bool unreadable;
+
+        private JsonObject Snapshot() => JsonSerializer.SerializeToNode(this, options).AsObject();
+
         public void Save()
         {
-            JsonSerializerOptions options = new()
+            if (unreadable)
+                throw new IOException("The saved preferences could not be read at startup. They have been left unchanged.");
+            string path = SDConfiguration.SettingsPath;
+            JsonObject local = Snapshot();
+            using var gate = UserRecord.Lock(path);
+            JsonObject merged = (JsonObject)local.DeepClone();
+            // A second window may have saved since this one opened. Only our own
+            // changes win over the latest values. Keep our own baseline after a
+            // save too, so a later change here cannot undo the earlier merge.
+            if (baseline != null)
             {
-                DictionaryKeyPolicy = JsonNamingPolicy.CamelCase,
-                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-            };
-            Directory.CreateDirectory(SDConfiguration.MyStatsDirectFolder); // A profile without the folder yet, as on a test runner, gets it here rather than failing.
-            using (FileStream settingsStream = File.Create(SDConfiguration.SettingsPath))
-            {
-                JsonSerializer.Serialize(settingsStream, this, options);
+                try
+                {
+                    using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                    if (input.Length > MAX_SETTINGS_FILE_LENGTH) throw new IOException("The preferences file is too large.");
+                    merged = JsonNode.Parse(input, documentOptions: readOptions) as JsonObject
+                        ?? throw new IOException("The saved preferences have an unexpected format.");
+                    foreach (var pair in local)
+                    {
+                        if (merged.ContainsKey(pair.Key) && JsonNode.DeepEquals(pair.Value, baseline[pair.Key])) continue;
+                        if (pair.Key == "recentFileList" && !JsonNode.DeepEquals(merged[pair.Key], baseline[pair.Key]))
+                            merged[pair.Key] = MergeRecentFiles(baseline, local, merged);
+                        else
+                            merged[pair.Key] = pair.Value?.DeepClone();
+                    }
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // This is the first save in the profile.
+                }
             }
+            DocumentWrite.Save(path, temporary =>
+            {
+                using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    JsonSerializer.Serialize(output, merged);
+                using var input = File.OpenRead(temporary);
+                if (input.Length > MAX_SETTINGS_FILE_LENGTH) throw new IOException("The preferences file is too large.");
+                using var checkedJson = JsonDocument.Parse(input);
+                if (checkedJson.RootElement.ValueKind != JsonValueKind.Object) throw new IOException("Could not verify the preferences.");
+            });
+            baseline = local;
         }
 
         /// <summary>
@@ -110,7 +149,7 @@ namespace StatsDirect.UI.Properties
             }
             catch (Exception)
             {
-                // Preferences that cannot be read never stop StatsDirect starting: it starts with the defaults, as it always has
+                Default = new Settings { unreadable = true };
             }
         }
 
@@ -123,14 +162,20 @@ namespace StatsDirect.UI.Properties
         /// </summary>
         internal static Settings Load(string path, IReadOnlyList<Rectangle> workingAreas, bool settleRecentFiles = true)
         {
-            Settings settings = new();
+            Settings settings = new() { unreadable = true };
             JsonDocument document;
             try
             {
                 using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 if (stream.Length > MAX_SETTINGS_FILE_LENGTH)
                     return settings;
-                document = JsonDocument.Parse(stream, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+                document = JsonDocument.Parse(stream, readOptions);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                settings.unreadable = false;
+                settings.baseline = settings.Snapshot();
+                return settings;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException or SecurityException)
             {
@@ -142,6 +187,8 @@ namespace StatsDirect.UI.Properties
                 {
                     settings.Read(document.RootElement, workingAreas);
                     settings.WasLoaded = true;
+                    settings.unreadable = false;
+                    settings.baseline = settings.Snapshot();
                 }
             }
             if (settleRecentFiles)
@@ -242,6 +289,31 @@ namespace StatsDirect.UI.Properties
                 titleBarIsVisible |= visibleTitleBar.Height > 10 && visibleTitleBar.Width > 40;
             }
             return titleBarIsVisible && 2 * Math.Min(visible, area) >= area;
+        }
+
+        // Recent files run from oldest to newest. Keep the latest window's order,
+        // subtract local removals and append only local additions or moves. A
+        // stale list must never put back an entry the other window removed.
+        private static JsonNode MergeRecentFiles(JsonObject original, JsonObject local, JsonObject latest)
+        {
+            static List<string> Paths(JsonObject source) => new(RecentFiles(JsonSerializer.SerializeToElement(source)) ?? []);
+            var before = Paths(original);
+            var changes = Paths(local);
+            var result = Paths(latest);
+            result.RemoveAll(path => before.Contains(path) && !changes.Contains(path));
+            int last = -1;
+            foreach (string path in changes)
+            {
+                int index = before.IndexOf(path);
+                if (index > last) { last = index; continue; } // unchanged prefix
+                last = before.Count; // the rest were opened here more recently
+                if (index >= 0 && !result.Contains(path)) continue;
+                result.Remove(path);
+                result.Add(path);
+            }
+            while (result.Count > MAX_RECENT_FILES)
+                result.RemoveAt(result[0] == SDConfiguration.MyTestFilePath ? 1 : 0);
+            return JsonSerializer.SerializeToNode(result);
         }
 
         /// <summary>

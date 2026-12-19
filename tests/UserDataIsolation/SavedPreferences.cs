@@ -409,6 +409,39 @@ internal static partial class Program
         ChartPreferences.InitSharedValues();
         Check(ChartPreferences.DefaultTitleFont.Equals(new FontDescriptor("Georgia", 1, 20)) && (int)ChartPreferences.MarkerTypes[9].MarkerShape == 2 &&
             ChartPreferences.MarkerTypes[9].MarkerSize == 14, "preferences the start-up loads reach the chart defaults");
+        Settings firstWriter = Settings.Load(profileSettings, Laptop), secondWriter = Settings.Load(profileSettings, Laptop);
+        firstWriter.PDecimalPlaces = 5;
+        secondWriter.DisplayDecimalPlaces = 8;
+        firstWriter.Save();
+        secondWriter.Save();
+        firstWriter.BoxAxes = true;
+        firstWriter.Save();
+        Check(Settings.Load(profileSettings, Laptop) is { PDecimalPlaces: 5, DisplayDecimalPlaces: 8, BoxAxes: true },
+            "two instances preserve disjoint changes, including on a later save");
+        firstWriter.RecentFileList = new[] { files[3], files[1] };
+        secondWriter.RecentFileList = new[] { files[3], files[2] };
+        firstWriter.Save();
+        secondWriter.Save();
+        Check(Settings.Load(profileSettings, Laptop).RecentFileList.SequenceEqual(new[] { files[3], files[1], files[2] }),
+            "concurrent recent-file additions survive in save order");
+        firstWriter.RecentFileList = new[] { files[1] };
+        firstWriter.Save();
+        secondWriter.RecentFileList = new[] { files[3], files[2], files[4] };
+        secondWriter.Save();
+        Check(Settings.Load(profileSettings, Laptop).RecentFileList.SequenceEqual(new[] { files[1], files[2], files[4] }),
+            "another local addition cannot revive a path removed by the first instance");
+        byte[] savedBeforeFailure = File.ReadAllBytes(profileSettings);
+        firstWriter.DefaultConfidenceInterval = double.NaN;
+        try { firstWriter.Save(); throw new Exception("invalid numeric preference serialized"); }
+        catch (ArgumentException) { }
+        Check(savedBeforeFailure.SequenceEqual(File.ReadAllBytes(profileSettings)), "serialization failure retains every byte of the old preferences");
+        Settings unavailable;
+        using (var fileLock = File.Open(profileSettings, FileMode.Open, FileAccess.Read, FileShare.None))
+            unavailable = Settings.Load(profileSettings, Laptop);
+        try { unavailable.Save(); throw new Exception("unreadable preferences were replaced"); }
+        catch (IOException) { }
+        Check(savedBeforeFailure.SequenceEqual(File.ReadAllBytes(profileSettings)), "locked startup cannot overwrite preferences after the lock is released");
+
         File.Delete(profileSettings);
         Settings.LoadSaved();
         Check(Settings.Default is { WasLoaded: false } && IsDefault(Settings.Default) && !File.Exists(profileSettings),

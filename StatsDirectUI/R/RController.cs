@@ -80,17 +80,35 @@ namespace StatsDirect.R
             return preferred;
         }
 
-        /// <param name="scriptBody"></param>
-        /// <param name="reportScriptBody">A version of the script body that contains everything necessary to run the script, as plain text for the HTML report renderer.</param>
-        /// <param name="host"></param>
-        /// <returns> <code>true</code> if the script appears to have been run successfully, <code>false</code> otherwise.</returns>
-        public static Process RunScriptAndQuit(ITemplateHost host, string scriptBody, out string reportScriptBody)
+        // The template and R agree on fixed names, so all four files must live in one
+        // private exchange directory until the result parser has embedded the graphics.
+        internal sealed class TemplateRun : IDisposable
+        {
+            private readonly string folder = RHousekeeping.CreateFolder(RHousekeeping.DataFolderPrefix);
+            private readonly RTempFolder temporary = new();
+
+            public Process Start(string scriptBody, out string reportScriptBody) =>
+                StartTemplate(folder, temporary, scriptBody, out reportScriptBody);
+
+            public ParameterBag Results(int exitCode)
+            {
+                if (exitCode != 0)
+                    throw new InvalidOperationException(GetErrorText(folder) ?? "R did not complete successfully and did not save an error message");
+                return FilesToParameterBag(folder);
+            }
+
+            public void Dispose()
+            {
+                temporary.Dispose();
+                RHousekeeping.DeleteFolder(folder);
+            }
+        }
+
+        private static Process StartTemplate(string folder, RTempFolder temporary, string scriptBody, out string reportScriptBody)
         {
             string rFolder = SDConfiguration.MyStatsDirectRFolder;
-            // Just in case this is the first time the user has run an R script.  TODO: Is there a more sensible place for this?
-            if (!Directory.Exists(rFolder))
-                Directory.CreateDirectory(rFolder);
-            string scriptPath = Path.Combine(rFolder, RSCRIPT_NAME);
+            Directory.CreateDirectory(rFolder);
+            string scriptPath = Path.Combine(folder, RSCRIPT_NAME);
 
             // We get a right mix of terminations at this point; we need Windows newlines in order to match the rest of the file format and meet the requirement to be openable in Notepad.
             string repairedScriptBody = scriptBody
@@ -102,17 +120,13 @@ namespace StatsDirect.R
             {
                 tw.Write(SCRIPT_HEAD, rFolder.Replace(@"\", @"\\"));
                 tw.WriteLine();
+                tw.WriteLine("setwd(" + RConvert.RQuote(folder) + ")");
                 tw.Write(STATSDIRECT_HEAD, ERROR_FILE_NAME);
                 tw.WriteLine();
                 tw.WriteLine(repairedScriptBody);
                 tw.WriteLine("quit()");
             }
 
-            string errorFilePath = Path.Combine(rFolder, ERROR_FILE_NAME);
-            if (File.Exists(errorFilePath))
-                File.Delete(errorFilePath);
-
-            // TODO: Probably don't do this per-script in the future.
             RVersion preferredVersion = PreferredRVersion();
             while (null == preferredVersion)
             {
@@ -124,7 +138,7 @@ namespace StatsDirect.R
             ProcessStartInfo startInfo = new()
             {
                 FileName = Path.Combine(preferredVersion.BinPath, RSCRIPT_EXE_NAME),
-                WorkingDirectory = rFolder,
+                WorkingDirectory = folder,
                 Arguments = $"--vanilla --encoding=UTF-8 \"{scriptPath}\"",
                 CreateNoWindow = true,
                 UseShellExecute = false
@@ -142,12 +156,8 @@ namespace StatsDirect.R
             else if (existingLayers.IndexOf(highDpiAwareLayer, StringComparison.OrdinalIgnoreCase) < 0)
                 startInfo.Environment[compatLayerVariable] = existingLayers + " " + highDpiAwareLayer;
 
-            // R's own temporary folder lies inside this one, which goes when R ends, or when StatsDirect closes if R is still running.
-            RTempFolder temp = new();
-            temp.Give(startInfo);
-            Process process = Process.Start(startInfo);
-            if (process != null) temp.DisposeWhenExited(process);
-            return process;
+            temporary.Give(startInfo);
+            return Process.Start(startInfo) ?? throw new IOException("Rscript could not start.");
         }
 
         /// <summary>
@@ -187,10 +197,9 @@ namespace StatsDirect.R
                 Directory.CreateDirectory(rFolder);
             HousekeepOnce(rFolder);
             // The run's files and charts go when StatsDirect closes; until then the script window links to the charts.
-            RHousekeeping.Own(runId.ToString("N"));
-            // A random identity stays unique across concurrent runs, app restarts and processes whose Windows IDs are reused.
-            string scriptPath = Path.Combine(rFolder, "continue-" + runId.ToString("N") + ".r");
-            string sourcePath = Path.Combine(rFolder, "script-" + runId.ToString("N") + ".r");
+            string runFolder = RHousekeeping.CreateFolder(RHousekeeping.DataFolderPrefix);
+            string scriptPath = Path.Combine(runFolder, "continue-" + runId.ToString("N") + ".r");
+            string sourcePath = Path.Combine(runFolder, "script-" + runId.ToString("N") + ".r");
             string repairedScriptBody = scriptBody.Replace("\r", string.Empty).Replace("\n", "\r\n");
             if (echo)
             {
@@ -215,7 +224,7 @@ namespace StatsDirect.R
                         n <<- n + 1
                         args <- mget(as.character(names(as.list(match.call())[-1L])), envir = environment(), inherits = FALSE)
                         if (!"filename" %in% names(args))
-                          args$filename <- file.path(userdir, sprintf("Rplot-{{runId:N}}-%d-%%03d.svg", n))
+                          args$filename <- file.path({{RConvert.RQuote(runFolder)}}, sprintf("Rplot-{{runId:N}}-%d-%%03d.svg", n))
                         do.call(grDevices::svg, args)
                       }
                       formals(device) <- formals(grDevices::svg)
@@ -338,8 +347,7 @@ namespace StatsDirect.R
                     UseShellExecute = false
                 };
                 start.Environment["R_PROFILE_USER"] = profile;
-                var process = Process.Start(start) ?? throw new InvalidOperationException("R could not be started.");
-                WorksheetRLauncher.HandOver(folder, process);
+                WorksheetRLauncher.HandOver(folder, start);
             }
             catch
             {
@@ -377,9 +385,8 @@ namespace StatsDirect.R
             return f.UserThinksRIsInstalled;
         }
 
-        internal static ParameterBag FilesToParameterBag()
+        private static ParameterBag FilesToParameterBag(string rFolder)
         {
-            string rFolder = SDConfiguration.MyStatsDirectRFolder;
             string resultsPath = Path.Combine(rFolder, RESULTS_FILE_NAME);
             using Stream s = File.OpenRead(resultsPath);
             AntlrInputStream input = new(s);
@@ -470,9 +477,8 @@ namespace StatsDirect.R
         /// Returns the most recent error text from R.
         /// </summary>
         /// <returns>The most recent error text, or null if no error text could be retrieved</returns>
-        public static string GetErrorText()
+        private static string GetErrorText(string rFolder)
         {
-            string rFolder = SDConfiguration.MyStatsDirectRFolder;
             string errorFilePath = Path.Combine(rFolder, ERROR_FILE_NAME);
             if (!File.Exists(errorFilePath))
                 return null;

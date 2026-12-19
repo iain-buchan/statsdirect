@@ -21,7 +21,7 @@ internal static partial class Program
         Check(output.Contains("done") && !output.Contains("(stopped)"), "a run that is not stopped returns what R printed, not marked stopped");
         // R session data is temporary (Iain's ruling of 19 December 2026): R's own temporary folder lies inside one StatsDirect gives the run,
         // which goes when the run ends, a stopped run's too, though R ended by force cannot remove its own
-        string[] RTempFolders() => Directory.GetDirectories(Path.GetTempPath(), "StatsDirect-R-temp-*");
+        string[] RTempFolders() => Directory.GetDirectories(Path.Combine(Path.GetTempPath(), "StatsDirect.work.v1"), "StatsDirect-R-temp-*");
         string[] tempBefore = RTempFolders();
         output = RController.RunScriptCapturingOutput("cat(normalizePath(tempdir(), winslash = '/'), '\\n')\n", version, CancellationToken.None);
         Check(Regex.IsMatch(output, "StatsDirect-R-temp-[0-9a-f]{32}/Rtmp", RegexOptions.IgnoreCase) && !RTempFolders().Except(tempBefore).Any(),
@@ -53,7 +53,7 @@ internal static partial class Program
               && File.ReadAllText(profile).Contains("Script 1_ Paired t test.R") && File.ReadAllText(otherProfile).Contains("Script 2_ Paired t test.R"),
               "each R started for Open in R has a start-up file of its own, in a folder of its own, and a second does not change the first");
         foreach (string written in new[] { profile, otherProfile })
-            Directory.Delete(Path.GetDirectoryName(written)!, true);
+            WorkspaceCall("Release", Path.GetDirectoryName(written)!);
         // the profile runs before R attaches its default packages: a script using the stats package must still run from it (Iain's R
         // window said it could not find t.test); R run headlessly on the profile shows the script as a session and its result
         string folder = Path.Combine(TemporaryRoot, "statsdirect-rscript-checks", "open-in-r");
@@ -90,7 +90,7 @@ internal static partial class Program
             Check(inLocaleC.Contains("p 0.07418") && !inLocaleC.Contains("invalid input"),
                   "R started on the profile in the C locale still runs a script whose comment holds characters that locale lacks: " + inLocaleC.Trim());
         }
-        Directory.Delete(Path.GetDirectoryName(statsProfile)!, true);
+        WorkspaceCall("Release", Path.GetDirectoryName(statsProfile)!);
         // ...and with an R folder whose name the C locale lacks (Codex's second review): the start-up file writes the folder with escapes,
         // so R still reads it, makes the program's library there and works in it.
         string unicodeFolder = Path.Combine(TemporaryRoot, "statsdirect-rscript-checks", "profile-\u017D\u75C5", "R");
@@ -111,6 +111,6 @@ internal static partial class Program
             Check(inUnicode.ExitCode == 0 && unicodeOutput.Contains("p 0.07418") && unicodeOutput.Contains("wd TRUE") && Directory.Exists(Path.Combine(unicodeFolder, "Lib")),
                   "R started on the profile in the C locale, with an R folder whose name that locale lacks, works in that folder and runs the script: " + unicodeOutput.Trim());
         }
-        Directory.Delete(Path.GetDirectoryName(unicodeProfile)!, true);
+        WorkspaceCall("Release", Path.GetDirectoryName(unicodeProfile)!);
     }
 }

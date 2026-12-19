@@ -155,9 +155,26 @@ namespace StatsDirect.R
         /// <summary>
         /// Return unquoted in such a way that it is guaranteed to be an acceptable string to the R parser.  This surrounds the string with double-quotes and escapes any \ or " in the string with a backslash (doubling the quote, as was done before, is not valid R).
         /// </summary>
-        private static string RQuote(string unquoted)
+        internal static string RQuote(string unquoted)
         {
-            return "\"" + unquoted.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+            var quoted = new StringBuilder(unquoted.Length + 2).Append('"');
+            foreach (char c in unquoted)
+            {
+                switch (c)
+                {
+                    case '\0': throw new ArgumentException("R strings cannot contain an embedded zero.");
+                    case '\\': quoted.Append(@"\\"); break;
+                    case '"': quoted.Append("\\\""); break;
+                    case '\r': quoted.Append(@"\r"); break;
+                    case '\n': quoted.Append(@"\n"); break;
+                    case '\t': quoted.Append(@"\t"); break;
+                    default:
+                        if (char.IsControl(c)) quoted.Append(@"\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                        else quoted.Append(c);
+                        break;
+                }
+            }
+            return quoted.Append('"').ToString();
         }
 
         private class ToRVariableVisitor : IVariableVisitor
@@ -289,9 +306,7 @@ namespace StatsDirect.R
 
         public static void ToR(StringBuilder sb, DateTime value)
         {
-            sb.Append("as.Date(\"");
-            sb.Append(value.ToString("yyyy-MM-dd hh:mm:ss"));
-            sb.Append(")");
+            sb.Append("as.Date(").Append(RQuote(value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))).Append(')');
         }
 
         public static void ToR(StringBuilder sb, int value)
@@ -299,12 +314,7 @@ namespace StatsDirect.R
             sb.Append(value.ToString(CultureInfo.InvariantCulture));
         }
 
-        public static void ToR(StringBuilder sb, string value)
-        {
-            sb.Append('"');
-            sb.Append(value.Replace("\"", "\\\""));
-            sb.Append('"');
-        }
+        public static void ToR(StringBuilder sb, string value) => sb.Append(RQuote(value));
 
         public static void ToR(StringBuilder sb, bool value)
         {

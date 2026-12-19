@@ -103,10 +103,13 @@ internal static partial class Program
             var version = RController.PreferredRVersion();
             string[] directOutput = await Task.WhenAll(directScripts.Select(source => Task.Run(() => RController.RunScriptCapturingOutput(source, version, CancellationToken.None, false))));
             string[] ids = manifests.Select(path => Regex.Match(File.ReadAllText(path), @"Rplot-([0-9a-f]{32})-", RegexOptions.IgnoreCase).Groups[1].Value).ToArray();
-            Check(ids.All(id => id.Length == 32) && ids.Distinct().Count() == 2 && ids.All(id => File.Exists(Path.Combine(folder, "Rplot-" + id + "-1-001.svg")))
+            string[] batch = ids.Select(id => Directory.EnumerateFiles(Path.Combine(Path.GetTempPath(), "StatsDirect.work.v1"),
+                "Rplot-" + id + "-1-001.svg", SearchOption.AllDirectories).Single()).ToArray();
+            Check(ids.All(id => id.Length == 32) && ids.Distinct().Count() == 2 && batch.Select(Path.GetDirectoryName).Distinct().Count() == 2
+                && ids.All(id => !File.Exists(Path.Combine(folder, "Rplot-" + id + "-1-001.svg")))
                 && directOutput.All(output => output.Contains("SHELL_TEST_DEVICE") && !output.Contains("(R stopped with exit code")),
-                "the public batch API retains independent SVG files without a window-supplied identity");
-            foreach (string id in ids) Svg(Path.Combine(folder, "Rplot-" + id + "-1-001.svg"));
+                "the public batch API retains independent SVGs outside the working folder without a window-supplied identity");
+            foreach (string path in batch) Svg(path);
 
             int failed = await Start(first, "error", "plot(1:3,main='Page before error')\nplot(3:1,main='Another page before error')\nstop('expected failure after plotting')\n");
             await CompleteRCommand(first, failed, expectedError: true); Automatic(first, 2);
@@ -157,10 +160,6 @@ internal static partial class Program
         finally
         {
             File.WriteAllText(release, "go"); first.Dispose(); second.Dispose();
-            foreach (string manifest in manifests.Where(File.Exists))
-                foreach (Match match in Regex.Matches(File.ReadAllText(manifest), @"Rplot-([0-9a-f]{32})-", RegexOptions.IgnoreCase))
-                    foreach (string file in Directory.GetFiles(folder, "Rplot-" + match.Groups[1].Value + "-*"))
-                        if (new[] { ".svg", ".pdf" }.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase)) File.Delete(file);
             foreach (string file in synthetic) File.Delete(file);
             foreach (var pair in legacy)
                 if (!File.Exists(pair.Key) || !File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value.Bytes) || File.GetLastWriteTimeUtc(pair.Key) != pair.Value.Modified)

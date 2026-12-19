@@ -1,48 +1,46 @@
-﻿using System.IO;
-using System.IO.MemoryMappedFiles;
+﻿using System;
+using System.IO;
+using System.IO.Pipes;
+using System.Text;
 using System.Threading;
 
-namespace StatsDirect.UI
+namespace StatsDirect.UI;
+
+internal static class IpcSender
 {
-    static class IpcSender
+    internal static string Ticket(Guid id) => "StatsDirect.FileOpen." + id.ToString("N");
+
+    public static bool TryToTellAnotherStatsDirectToOpen(string path) => Send(IpcListener.Name, path);
+
+    internal static bool Send(string pipeName, string path, int timeoutMilliseconds = 2000)
     {
-        /// <summary>
-        /// If another StatsDirect is open, this tells it to open the specified file and returns true.  If none is open, we have to open the file; return false;
-        /// </summary>
-        public static bool TryToTellAnotherStatsDirectToOpen(string path)
+        // The running application's current folder may differ from the launcher's.
+        // Resolve relative names here. A malformed path stays with the normal local error UI.
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        try { path = Path.GetFullPath(path); }
+        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        { return false; }
+        byte[] bytes = Encoding.UTF8.GetBytes(path);
+        if (bytes.Length is 0 or > IpcListener.MaxPathBytes) return false;
+        // The ticket is consumed exactly once. If a connection breaks or the
+        // UI is busy, reclaim it for local opening. A late UI post then cannot
+        // open the same file a second time, even if the acknowledgement was lost.
+        Guid id = Guid.NewGuid();
+        using var ticket = new EventWaitHandle(true, EventResetMode.AutoReset, Ticket(id));
+        try
         {
-            // If the path length is too long to handle (assuming worse than worst-case UTF-8 byte encoding and lengths), handle it locally.
-            // See http://en.wikipedia.org/wiki/UTF-8 for the divide-by-six; this is a very paranoid assumption as no such code points were ever allocated.
-            if (path.Length > IpcListener.MAXIMUM_PATH_LENGTH / 6 - 20)
-                return false;
-
-            using Semaphore semaphore = new(1, 1, IpcListener.WAIT_SEMAPHORE_NAME, out bool wasCreated);
-            // If the semaphore was created new, there can't be another process at the far end.
-            if (wasCreated)
-                return false;
-
-            // Otherwise, something's there.  Either we're very unlucky and have hit another probe like this one, or a StatsDirect process is waiting to handle the call.
-            using (MemoryMappedFile memoryMappedFile = MemoryMappedFile.OpenExisting(IpcListener.MEMORY_FILE_NAME))
-            {
-                using Semaphore accessSemaphore = new(1, 1, IpcListener.MEMORY_SEMAPHORE_NAME);
-                accessSemaphore.WaitOne();
-                try
-                {
-                    using MemoryMappedViewStream s = memoryMappedFile.CreateViewStream();
-                    StreamWriter sw = new(s);
-                    sw.WriteLine(path);
-                    sw.WriteLine(); // Just to ensure there's extra space available
-                    sw.Flush();
-                }
-                finally
-                {
-                    // Don't let an exception prevent us releasing the access semaphore.
-                    accessSemaphore.Release();
-                }
-            }
-            semaphore.Release();
-
-            return true;
+            using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            using var limit = new CancellationTokenSource(timeoutMilliseconds);
+            pipe.Connect(Math.Min(500, timeoutMilliseconds));
+            byte[] packet = new byte[20 + bytes.Length];
+            id.TryWriteBytes(packet);
+            BitConverter.TryWriteBytes(packet.AsSpan(16), bytes.Length);
+            bytes.CopyTo(packet, 20);
+            pipe.WriteAsync(packet, limit.Token).AsTask().GetAwaiter().GetResult();
+            pipe.ReadExactlyAsync(new byte[1], limit.Token).AsTask().GetAwaiter().GetResult();
         }
+        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException) { }
+        return !ticket.WaitOne(0);
     }
 }

@@ -17,6 +17,12 @@ internal static partial class Program
     static async Task<JsonNode> JS(LearningView view,string code)=>JsonNode.Parse(await view.Browser.CoreWebView2.ExecuteScriptAsync(code));
     [STAThread] static int Main()
     {
+        if (Environment.GetEnvironmentVariable("STATSDIRECT_SYNTHETIC_R_DATA") == "wait" &&
+            Environment.GetCommandLineArgs().ElementAtOrDefault(1) == "--vanilla")
+        {
+            Thread.Sleep(30000);
+            return 1;
+        }
         ApplicationConfiguration.Initialize();Directory.CreateDirectory(root);Directory.CreateDirectory(artifacts);
         // an exception that escapes to the UI thread is a defect: printed and failed here, not shown in WinForms' Continue/Quit dialog
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -41,7 +47,15 @@ internal static partial class Program
         {
             try
             {
-                if (mode == "filtered-replay")
+                if (mode == "reliability-desktop") { await TestDesktopReliability(main); TestDocumentRecovery(); }
+                else if (mode == "file-integrity")
+                {
+                    main.EnsureStartupDocument();
+                    await Task.Delay(100);
+                    await TestFileInterop(main, (frmSpreadsheetGear)main.ActiveMdiChild);
+                    CheckWorksheetLocaleNumberAcquisition();
+                }
+                else if (mode == "filtered-replay")
                 {
                     await TestFilteredReplay(main);
                     await TestSavedRunRereads(main);
@@ -84,6 +98,8 @@ internal static partial class Program
     }
     static async Task Run(frmMain main)
     {
+        await TestDesktopReliability(main);
+        TestDocumentRecovery();
         main.EnsureStartupDocument();await Task.Delay(100);
         Check(main.MdiChildren.Length==1&&main.ActiveMdiChild is frmSpreadsheetGear,"ordinary startup opens one blank worksheet without a chooser");
         main.EnsureStartupDocument();Check(main.MdiChildren.Length==1,"startup preserves an already-open document");

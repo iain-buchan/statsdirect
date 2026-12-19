@@ -24,6 +24,8 @@ internal static partial class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is ["--version"]) { Thread.Sleep(30_000); Console.WriteLine("4.6"); return 0; }
+        bool testingExit = args is ["--real-r-close"];
         Directory.CreateDirectory(artifacts);
         ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -38,6 +40,7 @@ internal static partial class Program
         // Exercise the real document host without startup, settings writes, IPC or update dialogs.
         foreach (var pair in new[] { ("Load", "frmMain_Load"), ("Shown", "frmMain_Shown"), ("FormClosing", "frmMain_FormClosing"), ("FormClosed", "frmMain_FormClosed") })
         {
+            if (testingExit && pair.Item1 is "FormClosing" or "FormClosed") continue;
             var evt = typeof(frmMain).GetEvent(pair.Item1)!;
             evt.RemoveEventHandler(main, typeof(frmMain).GetMethod(pair.Item2, Members)!.CreateDelegate(evt.EventHandlerType!, main));
         }
@@ -49,7 +52,9 @@ internal static partial class Program
         {
             try
             {
-                if (args.Contains("--page-menus", StringComparer.Ordinal)) await CheckMenusOverPage(main, await NewConsole(main), requireAlt: true);
+                if (testingExit) { await CloseBusyRWindow(main); return; }
+                if (args.Contains("--r-isolation", StringComparer.Ordinal)) await CheckRIsolation(main);
+                else if (args.Contains("--page-menus", StringComparer.Ordinal)) await CheckMenusOverPage(main, await NewConsole(main), requireAlt: true);
                 else if (args.Contains("--stress-output", StringComparer.Ordinal)) await CheckHeavyOutput(main, lines: 200_000);
                 else if (args.Contains("--heavy-output", StringComparer.Ordinal)) await CheckHeavyOutput(main);
                 else if (args.Contains("--rscript-followups", StringComparer.Ordinal))
@@ -65,6 +70,7 @@ internal static partial class Program
             catch (Exception error) { failure = error.ToString(); Console.WriteLine("FAIL " + failure); }
             finally
             {
+                if (testingExit) Environment.Exit(1); // A successful main-window close has already exited with zero.
                 foreach (var host in hosts) await SaveEvidence(host);
                 foreach (var child in main.MdiChildren) { child.GetType().GetProperty("Dirty", Members)!.SetValue(child, false); child.Dispose(); }
                 main.Close();
@@ -177,5 +183,6 @@ internal static partial class Program
         await CheckUnrunnableWorkerFallback(main);
         await CheckHeavyOutput(main);
         await CheckClosingAndSaving(main);
+        await CheckRIsolation(main);
     }
 }

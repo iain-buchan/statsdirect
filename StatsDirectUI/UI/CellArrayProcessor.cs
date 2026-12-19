@@ -58,13 +58,14 @@ namespace StatsDirect.UI
                                 frame = ProcessCellArrayCategoryCombineAllColumns(cellSelection, mode, 0, new string[0, cellSelection.TotalColumns], originGroup);
                                 break;
                             }
-                            if (!PreprocessCellArrayGroupsOrText(cellSelection, rowLengthHint, isRefill, titleWasInData, out int topRow, out string[,] hold))
+                            bool export = mode == DataAcquisitionMode.Text && SdApplication.SoleInstance.Operation?.Name == "ExportWorksheet";
+                            if (!PreprocessCellArrayGroupsOrText(cellSelection, rowLengthHint, isRefill, titleWasInData, out int topRow, out string[,] hold, export))
                                 return null;
 
                             if (DataAcquisitionMode.CategoryReplaceMissing == mode)
                                 PreprocessCellArrayCategoryReplaceMissing(topRow, hold);
                             if (DataAcquisitionMode.Text == mode)
-                                frame = ProcessCellArrayText(cellSelection, mode, topRow, hold, originGroup);
+                                frame = ProcessCellArrayText(cellSelection, mode, topRow, hold, originGroup, export);
                             else if (mode == DataAcquisitionMode.CategoryCombineAllColumns)
                                 frame = ProcessCellArrayCategoryCombineAllColumns(cellSelection, mode, topRow, hold, originGroup);
                             else
@@ -156,7 +157,7 @@ namespace StatsDirect.UI
                         break;
                     }
                     // A badly grouped number is still evidence this is a numeric column.
-                    hasNumber |= issue == WorksheetNumberIssue.InvalidGrouping;
+                    hasNumber |= issue is WorksheetNumberIssue.InvalidGrouping or WorksheetNumberIssue.OutOfRange;
                     hasSeparatorLabel |= issue == WorksheetNumberIssue.SeparatorText;
                 }
                 if (isTextual || !hasNumber && hasSeparatorLabel)
@@ -309,7 +310,7 @@ namespace StatsDirect.UI
         /// <param name="topRow"></param>
         /// <param name="hold"></param>
         /// <returns>False if the user cancelled in response to a question (implying selection should not proceed), true otherwise.</returns>
-        private static bool PreprocessCellArrayGroupsOrText(CellSelection cellSelection, int rowLengthHint, bool isRefill, bool titleWasInData, out int topRow, out string[,] hold)
+        private static bool PreprocessCellArrayGroupsOrText(CellSelection cellSelection, int rowLengthHint, bool isRefill, bool titleWasInData, out int topRow, out string[,] hold, bool export)
         {
             // code text categories as numbers
 
@@ -412,7 +413,7 @@ namespace StatsDirect.UI
                 for (int i = 0; i < ccs.NonHiddenRowCount; i++)
                 {
                     string t = columnArray[i];
-                    string bufr = null == t ? string.Empty : t.Trim();
+                    string bufr = null == t ? string.Empty : export ? t : t.Trim();
                     hold[rx++, c] = bufr;
                 }
                 // Fill in blanks for any rows that have been filtered out
@@ -476,7 +477,7 @@ namespace StatsDirect.UI
                 // Eliminate MISSING values by copying, then truncating the array
                 int size = 0;
                 foreach (double v in values)
-                    if (v != Constant.MISSING && v != Constant.MISSING * 10.0)
+                    if (!RunRecord.Missing(v))
                         variable.Data[size++] = v;
 
                 if (size < 1)
@@ -494,7 +495,7 @@ namespace StatsDirect.UI
             return frame;
         }
 
-        private static DataFrame ProcessCellArrayText(CellSelection cellSelection, DataAcquisitionMode mode, int topRow, string[,] hold, int originGroup)
+        private static DataFrame ProcessCellArrayText(CellSelection cellSelection, DataAcquisitionMode mode, int topRow, string[,] hold, int originGroup, bool export)
         {
             DataFrame frame = new();
             for (int c = 0; c < cellSelection.TotalColumns; c++)
@@ -507,7 +508,7 @@ namespace StatsDirect.UI
 
                 string title = 0 == topRow
                                    ? ccs.GetColumnTitle()
-                                   : ccs.GetFirstCellText().Trim();
+                                   : export ? ccs.GetFirstCellText() : ccs.GetFirstCellText().Trim();
                 if (totRows > topRow || !string.IsNullOrEmpty(title))
                 {
                     StringVariable variable = new(totRows - topRow, title);
@@ -713,7 +714,7 @@ namespace StatsDirect.UI
             // Matched columns have no count hint yet; only genuine text can be their selected header.
             bool hasTitle = isRefill ? titleWasInData : (rowLengthHint == 0 || selected.Length == rowLengthHint + 1)
                 && first.Length > 0 && selected[0] == Constant.MISSING
-                && read.IssueAt(0) != WorksheetNumberIssue.InvalidGrouping && !IsMissingRowText(first);
+                && read.IssueAt(0) is not (WorksheetNumberIssue.InvalidGrouping or WorksheetNumberIssue.OutOfRange) && !IsMissingRowText(first);
             int offset = hasTitle && selected.Length > 0 && column.FirstSelectedRowIsVisible() ? 1 : 0;
             double[] values = new double[selected.Length - offset];
             string[] dataTexts = includeTexts ? new string[values.Length] : null;
@@ -850,7 +851,7 @@ namespace StatsDirect.UI
                         textual = true;
                         break;
                     }
-                    hasNumber |= issue == WorksheetNumberIssue.InvalidGrouping;
+                    hasNumber |= issue is WorksheetNumberIssue.InvalidGrouping or WorksheetNumberIssue.OutOfRange;
                     hasSeparatorLabel |= issue == WorksheetNumberIssue.SeparatorText;
                 }
                 textual |= !hasNumber && hasSeparatorLabel;
@@ -916,7 +917,7 @@ namespace StatsDirect.UI
             return frame;
         }
 
-        private static bool IsMissingRowText(string text) => text == "*" || text == "."
+        internal static bool IsMissingRowText(string text) => text == "*" || text == "."
             || text.Equals("MISSING", StringComparison.OrdinalIgnoreCase)
             || text.Equals(Formatting.MISSINGLABEL, StringComparison.OrdinalIgnoreCase)
             || text.Equals("NA", StringComparison.OrdinalIgnoreCase)
@@ -1126,7 +1127,7 @@ namespace StatsDirect.UI
         {
             double number = WorksheetNumber.Parse(cell, out var issue);
             // A badly grouped number is still a number here, as it is for the title of a numeric selection.
-            if (cell is DateTime || issue == WorksheetNumberIssue.InvalidGrouping
+            if (cell is DateTime || issue is WorksheetNumberIssue.InvalidGrouping or WorksheetNumberIssue.OutOfRange
                 || number != Constant.MISSING && number != Constant.MISSING * 10D && !double.IsNaN(number))
                 return CellValueKind.Number;
             // Text is a date where the date selections read it as one (frmSpreadsheetGear.ToCellDateValue).

@@ -26,9 +26,8 @@ namespace StatsDirect.UI
 
         void ctlUpdateStatsDirectCheck1_NewerVersionAvailable(object sender, EventArgs e)
         {
-            // This arrives on a thread-pool thread, usually within a second of start-up, while the main window is still being built
-            // on the UI thread. The dialog is shown once the main window is on the screen and pumping messages; showing it from
-            // here put a form on the wrong thread.
+            // Already on the UI thread, possibly before the main window was shown.
+            if (IsDisposed || Disposing) return;
             StartPosition = FormStartPosition.CenterScreen;
             SdApplication.SoleInstance.ShowWhenMainWindowShown(this, SdApplication.SoleInstance.UpdateCheckClosed);
         }

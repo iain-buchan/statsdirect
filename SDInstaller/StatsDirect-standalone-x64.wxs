@@ -44,7 +44,8 @@
          upgrade or repair; it never starts Excel, and while Excel is running leaves the retirement to StatsDirect's next start-up. -->
     <CustomAction Id="RetireOldSetups" Directory="INSTALLLOCATION" ExeCommand="&quot;[ProgramFiles64Folder]dotnet\dotnet.exe&quot; &quot;[INSTALLLOCATION]StatsDirectRetire.dll&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
-      <RemoveExistingProducts Before="InstallInitialize"></RemoveExistingProducts>
+      <!-- Retire the previous MSI inside the transaction so a failed upgrade rolls it back. -->
+      <RemoveExistingProducts After="InstallInitialize" />
       <Custom Action="RetireOldSetups" Before="InstallFinalize" Condition="NOT REMOVE~=&quot;ALL&quot;" />
     </InstallExecuteSequence>
 

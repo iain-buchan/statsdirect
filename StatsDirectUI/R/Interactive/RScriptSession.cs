@@ -57,7 +57,7 @@ public sealed class RScriptSession : IRSession
         this.reason = reason;
         outputEncoding = OutputEncoding(rVersion);
         // The session's files go when its window closes, or when StatsDirect closes if they could not go then.
-        RHousekeeping.Own(sessionId);
+        OutputDirectory = RHousekeeping.CreateFolder(RHousekeeping.DataFolderPrefix);
     }
 
     /// <summary>The temporary folders of the commands' R lie inside this one, which goes when the session ends, a stopped command's included.</summary>
@@ -115,7 +115,7 @@ public sealed class RScriptSession : IRSession
         ValidateText(source, 8 * 1024 * 1024 - 5);
         Run run;
         long current;
-        IReadOnlyDictionary<string, ROutputFiles.FileStamp> before;
+        ROutputFiles.Before before;
         lock (sync)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -123,12 +123,12 @@ public sealed class RScriptSession : IRSession
             current = generation;
             run = active = new(++nextCommand);
             state = "busy"; currentPrompt = "";
-            before = ROutputFiles.Snapshot(workingDirectory);
+            before = ROutputFiles.Begin(workingDirectory, OutputDirectory, source);
         }
         Emit(current, "commandAccepted", new() { ["commandId"] = run.Id, ["origin"] = origin });
         Emit(current, "inputEcho", new() { ["commandId"] = run.Id, ["text"] = source, ["prompt"] = "> ", ["origin"] = origin });
         Emit(current, "state", new() { ["state"] = "busy", ["prompt"] = "" });
-        string script = Path.Combine(workingDirectory, $"console-{sessionId}-{current}-run-{run.Id}.r");
+        string script = Path.Combine(OutputDirectory, $"console-{sessionId}-{current}-run-{run.Id}.r");
         // An ASCII separator unique to this run survives both the UTF-8 and older Windows code pages.
         string messageMarker = "\u001e" + Guid.NewGuid().ToString("N") + "\u001f";
         Process? child = null;
@@ -225,7 +225,7 @@ public sealed class RScriptSession : IRSession
         await run.Finished.Task;
     }
 
-    private async Task RunAsync(Run run, Process child, long current, IReadOnlyDictionary<string, ROutputFiles.FileStamp> before, string script, string messageMarker)
+    private async Task RunAsync(Run run, Process child, long current, ROutputFiles.Before before, string script, string messageMarker)
     {
         // Process.Dispose leaves readers that were read directly open until they are finalized, so they are disposed here by name.
         StreamReader? output = null, errors = null;
@@ -243,10 +243,10 @@ public sealed class RScriptSession : IRSession
             // the moment before this is read, leaves the result R gave.
             string status = killed && exitCode == -1 ? "interrupted" : exitCode == 0 ? "ok" : "error";
             if (status == "error") Emit(current, "notice", new() { ["text"] = $"(R stopped with exit code {exitCode})" });
-            await ReadDevicePlotsAsync(run.Id, current);
-            foreach (var (type, fields) in await ROutputFiles.ChangedAsync(workingDirectory, before, sessionId, current, () => Interlocked.Increment(ref nextFilePlot), () => { lock (sync) return current == generation && !disposed; }))
+            var budget = new ROutputFiles.PreviewBudget();
+            await ReadDevicePlotsAsync(run.Id, current, budget);
+            foreach (var (type, fields) in await ROutputFiles.ChangedAsync(workingDirectory, OutputDirectory, before, run.Id, budget, sessionId, current, () => Interlocked.Increment(ref nextFilePlot), () => { lock (sync) return current == generation && !disposed; }))
             {
-                if (type == "plot") fields["commandId"] = run.Id;
                 Emit(current, type, fields);
             }
             try { File.Delete(script); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
@@ -325,13 +325,13 @@ public sealed class RScriptSession : IRSession
 
     /// <summary>The run's automatic charts, console-&lt;session&gt;-&lt;generation&gt;-run-&lt;n&gt;-device-&lt;d&gt;-&lt;page&gt;.svg, as cards in device then
     /// page order.  R closed every device as it ended, so the files are complete; a page never drawn on is left as an empty file and is not shown.</summary>
-    private async Task ReadDevicePlotsAsync(uint commandId, long current)
+    private async Task ReadDevicePlotsAsync(uint commandId, long current, ROutputFiles.PreviewBudget budget)
     {
         string prefix = $"console-{sessionId}-{current}-run-{commandId}-device-";
         var pages = new List<(int Device, int Page, string Path)>();
         try
         {
-            foreach (string path in Directory.EnumerateFiles(workingDirectory, prefix + "*.svg"))
+            foreach (string path in Directory.EnumerateFiles(OutputDirectory, prefix + "*.svg"))
             {
                 var match = Regex.Match(Path.GetFileName(path), @"^" + Regex.Escape(prefix) + @"(\d+)-(\d+)\.svg$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
                 if (match.Success) pages.Add((int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture), path));
@@ -346,10 +346,8 @@ public sealed class RScriptSession : IRSession
             {
                 long length = new FileInfo(path).Length;
                 if (length == 0) continue;
-                string? preview = null;
-                if (length <= 20 * 1024 * 1024)
-                    preview = "data:image/svg+xml;base64," + Convert.ToBase64String(await File.ReadAllBytesAsync(path));
-                else Emit(current, "notice", new() { ["text"] = "This chart exceeds the preview limit. Use Open chart to view its original SVG." });
+                string? preview = await budget.ReadAsync(path, "image/svg+xml");
+                if (preview == null) Emit(current, "notice", new() { ["text"] = "This chart exceeds the preview limit. Use Open chart to view its original SVG." });
                 shown++;
                 Emit(current, "plot", new() { ["commandId"] = commandId, ["plotId"] = $"{sessionId}-{current}-run-{commandId}-device-{device}-{page}", ["revision"] = 1, ["mime"] = "image/svg+xml", ["preview"] = preview, ["uri"] = new Uri(path).AbsoluteUri, ["path"] = path, ["label"] = "R plot " + shown });
             }
@@ -374,6 +372,7 @@ public sealed class RScriptSession : IRSession
           libdir <- file.path({{folder}}, 'Lib')
           dir.create(libdir, recursive=TRUE, showWarnings=FALSE)
           .libPaths(c(libdir, .libPaths()))
+          {{RNamedCharts.Hooks(workingDirectory, OutputDirectory, native: false)}}
           # Keep default R messages in the same pipe as the ordinary output.
           # An explicitly diverted message stream and a caller's handlers still take priority.
           if (exists('globalCallingHandlers', envir=baseenv(), inherits=FALSE)) {
@@ -392,7 +391,7 @@ public sealed class RScriptSession : IRSession
           device <- function() {
             n <<- n + 1L
             args <- mget(as.character(names(as.list(match.call())[-1L])), envir=environment(), inherits=FALSE)
-            if (!'filename' %in% names(args)) args$filename <- file.path({{folder}}, sprintf({{pattern}}, n))
+            if (!'filename' %in% names(args)) args$filename <- file.path({{Q(OutputDirectory)}}, sprintf({{pattern}}, n))
             do.call(grDevices::svg, args)
             invisible(NULL)
           }
@@ -452,19 +451,9 @@ public sealed class RScriptSession : IRSession
             Kill(run.Process);
             run.Finished.Task.Wait(2000);
         }
-        RemoveSessionFiles();
+        RHousekeeping.DeleteFolder(OutputDirectory);
         temp.Dispose();
     }
 
-    /// <summary>The session's own files in the R folder, the run scripts, device pages, file copies and previews: written for its cards, and of
-    /// no use once the window is closed.  The chart windows hold their own copies.</summary>
-    private void RemoveSessionFiles()
-    {
-        try
-        {
-            foreach (string path in Directory.EnumerateFiles(workingDirectory, $"console-{sessionId}-*"))
-                try { File.Delete(path); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-    }
+    public string OutputDirectory { get; }
 }

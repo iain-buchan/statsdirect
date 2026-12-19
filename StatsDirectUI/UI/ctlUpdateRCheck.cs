@@ -12,6 +12,7 @@ namespace StatsDirect.UI
         public ctlUpdateRCheck()
         {
             InitializeComponent();
+            Disposed += (_, _) => StopCheck();
         }
 
         public void StopCheck()
@@ -22,6 +23,7 @@ namespace StatsDirect.UI
 
         public void StartCheck()
         {
+            StopCheck();
             UseWaitCursor = true;
             checker = new RUpdateChecker();
             checker.StartCheck(UpdateStatus);
@@ -29,12 +31,10 @@ namespace StatsDirect.UI
 
         private void UpdateStatus(object sender, UpdateCheckerEventArgs e)
         {
-            if (lblStatus.InvokeRequired)
-                lblStatus.Invoke(new MethodInvoker(delegate { FixupUi(e); }));
-            else
-                FixupUi(e);
-            if (e.IsFinal && e.NewerVersionAvailable && null != NewerVersionAvailable)
-                NewerVersionAvailable.Invoke(this, EventArgs.Empty);
+            if (IsDisposed || Disposing || sender != checker) return;
+            FixupUi(e);
+            if (e.IsFinal && e.NewerVersionAvailable)
+                NewerVersionAvailable?.Invoke(this, EventArgs.Empty);
         }
 
         private void FixupUi(UpdateCheckerEventArgs e)

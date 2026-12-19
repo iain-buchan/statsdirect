@@ -37,7 +37,7 @@ internal sealed partial class LearningService
     {
         ValidateExport(body);
         if (format == "json") { LearningJson.Save(path, body["record"]); return; }
-        if (format == "txt") { await File.WriteAllTextAsync(path, body.S("text"), new UTF8Encoding(false)); return; }
+        if (format == "txt") { await DocumentWrite.SaveAsync(path, temp => File.WriteAllTextAsync(temp, body.S("text"), new UTF8Encoding(false))); return; }
         if (format is not ("html" or "pdf" or "docx")) throw new ArgumentException("Choose a supported learning-record format.");
         string html = body.S("html");
         if (html.Length == 0 || Encoding.UTF8.GetByteCount(html) > 15_000_000) throw new IOException("The formatted record is empty or too large.");

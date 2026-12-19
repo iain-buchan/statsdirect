@@ -21,6 +21,7 @@ internal sealed partial class RConsoleView
         internal string Preview { get; set; } = "";
         internal string? Status { get; set; }
         internal bool ReplayOmitted { get; set; }
+        internal bool UnattributedChart { get; set; }
         internal object Choice => new { commandId = CommandId, number = Number, origin = Origin, preview = Preview };
     }
 
@@ -54,6 +55,8 @@ internal sealed partial class RConsoleView
                 run.Preview = firstLine[..length].ToString() + (length < firstLine.Length ? "…" : "");
             }
         }
+        else if (type == "plot" && activeReportRun != null && !item.TryGetProperty("commandId", out _))
+            activeReportRun.UnattributedChart = true;
         else if (activeReportRun is { } stopped && (type == "exited" ||
                  type == "state" && item.GetProperty("state").ValueEquals("stopped"u8)))
             return FinishReportRun(item, stopped, "stopped");
@@ -145,7 +148,7 @@ internal sealed partial class RConsoleView
                 "stopped" => "<p>The R session stopped during this run.</p>",
                 _ => "<p>This R run ended with an error.</p>"
             });
-        if (transcript.RootElement.GetProperty("omitted").GetBoolean())
+        if (run.UnattributedChart || transcript.RootElement.GetProperty("omitted").GetBoolean())
             heading.Append("<p>Some output or charts from this run are unavailable in the console.</p>");
         return result.Insert(0, heading.ToString()).ToString();
     }

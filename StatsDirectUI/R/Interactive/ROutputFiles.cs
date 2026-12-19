@@ -37,57 +37,80 @@ internal static class ROutputFiles
         return files;
     }
 
-    /// <summary>The events for the files written or changed since <paramref name="before"/>, in the order the folder lists them: plot cards for
-    /// svg, png and pdf files and for jpeg, gif, bmp and tiff files decoded to a PNG preview, each with an immutable copy named
-    /// console-&lt;sessionId&gt;-&lt;generation&gt;-file-&lt;id&gt;&lt;ext&gt; so that a later overwrite never changes the card; notices for other files.
-    /// <paramref name="nextFilePlot"/> supplies each copy's id; <paramref name="live"/> says whether the session still wants this command's
-    /// files, so that no copies are made for a session that has moved on or closed.</summary>
-    internal static async Task<List<OutputEvent>> ChangedAsync(string workingDirectory, IReadOnlyDictionary<string, FileStamp> before, string sessionId, long generation, Func<long> nextFilePlot, Func<bool> live)
+    /// <summary>One budget across automatic and explicit file devices. Open still uses the private originals.</summary>
+    internal sealed class PreviewBudget
+    {
+        internal long Remaining { get; private set; } = 20 * 1024 * 1024;
+
+        internal async Task<string?> ReadAsync(string path, string mime)
+        {
+            long bytes = new FileInfo(path).Length;
+            if (bytes > Remaining) return null;
+            Remaining -= bytes;
+            return "data:" + mime + ";base64," + Convert.ToBase64String(await File.ReadAllBytesAsync(path));
+        }
+    }
+
+    internal sealed record Before(Dictionary<string, FileStamp> Files, long Position, string Source);
+    internal static Before Begin(string folder, string output, string source) => new(Snapshot(folder), RNamedCharts.Position(output), source);
+
+    private static IEnumerable<(string Path, string? Capture)> Changes(string working, string output, Before before)
+    {
+        var captured = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, copy) in RNamedCharts.Read(output, before.Position))
+        {
+            string path = Path.Combine(working, name);
+            captured.Add(path);
+            yield return (path, copy);
+        }
+        foreach (var (path, stamp) in Snapshot(working))
+            if (!captured.Contains(path) && (!before.Files.TryGetValue(path, out var earlier) || earlier != stamp))
+                yield return (path, null);
+    }
+
+    internal static async Task<List<OutputEvent>> ChangedAsync(string workingDirectory, string output, Before before, uint commandId,
+        PreviewBudget budget, string sessionId, long generation, Func<long> nextFilePlot, Func<bool> live)
     {
         var events = new List<OutputEvent>();
-        foreach (var (path, stamp) in Snapshot(workingDirectory))
+        foreach (var (path, capture) in Changes(workingDirectory, output, before))
         {
-            if (before.TryGetValue(path, out var earlier) && earlier == stamp) continue;
             if (!live()) return events;
             string name = Path.GetFileName(path), extension = Path.GetExtension(path).ToLowerInvariant();
             bool decodeRaster = extension is ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".tif" or ".tiff";
             string? mime = extension switch { ".svg" => "image/svg+xml", ".png" => "image/png", ".pdf" => "application/pdf", _ => decodeRaster ? "image/png" : null };
-            // Cairo file devices commonly leave an empty file until dev.off flushes it.
-            // Wait for that completed file rather than appending a blank preview now.
-            if (mime != null && stamp.Length == 0) continue;
-            if (mime == null)
+            // Unverified files (for example writeLines producing an SVG) remain available
+            // for manual use. A name in source alone is never proof for Add output to report.
+            if (mime == null || capture == null && !before.Source.Contains(name, StringComparison.OrdinalIgnoreCase))
             {
-                events.Add(new("notice", new() { ["text"] = "File written: " + name, ["filePath"] = path, ["label"] = name }));
+                events.Add(new("notice", new() { ["text"] = "File in the R folder: " + name, ["filePath"] = path, ["label"] = name }));
                 continue;
             }
             try
             {
+                if (new FileInfo(capture ?? path).Length == 0) continue;
                 // The immutable asset, rather than the user's overwriteable filename,
                 // is the exact revision later opened/copied from this card.
                 long id = nextFilePlot();
-                string snapshot = Path.Combine(workingDirectory, $"console-{sessionId}-{generation}-file-{id}{extension}");
-                File.Copy(path, snapshot, overwrite: false);
+                string snapshot = Path.Combine(output, $"console-{sessionId}-{generation}-file-{id}{extension}");
+                if (capture != null) File.Move(capture, snapshot);
+                else File.Copy(path, snapshot, overwrite: false);
                 string? preview = null, previewPath = null;
-                if (mime != "application/pdf" && stamp.Length <= 20 * 1024 * 1024)
+                if (mime != "application/pdf" && new FileInfo(snapshot).Length <= budget.Remaining)
                 {
-                    byte[] bytes;
                     if (decodeRaster)
                     {
                         // Match the previous output pane: decode the original pixels,
                         // retain its original file and publish PNG for browser/clipboard use.
-                        bytes = await Task.Run(() =>
+                        previewPath = Path.Combine(output, $"console-{sessionId}-{generation}-file-{id}-preview.png");
+                        await Task.Run(() =>
                         {
                             using var image = System.Drawing.Image.FromFile(snapshot);
-                            using var png = new MemoryStream();
-                            image.Save(png, System.Drawing.Imaging.ImageFormat.Png);
-                            return png.ToArray();
+                            if ((long)image.Width * image.Height > 32_000_000)
+                                throw new ArgumentException("This image is too large to preview.");
+                            image.Save(previewPath, System.Drawing.Imaging.ImageFormat.Png);
                         });
-                        previewPath = Path.Combine(workingDirectory, $"console-{sessionId}-{generation}-file-{id}-preview.png");
-                        await File.WriteAllBytesAsync(previewPath, bytes);
                     }
-                    else bytes = await File.ReadAllBytesAsync(snapshot);
-                    if (bytes.Length <= 20 * 1024 * 1024)
-                        preview = "data:" + mime + ";base64," + Convert.ToBase64String(bytes);
+                    preview = await budget.ReadAsync(previewPath ?? snapshot, mime);
                 }
                 var fields = new Dictionary<string, object?>
                 {
@@ -96,6 +119,8 @@ internal static class ROutputFiles
                     ["uri"] = new Uri(snapshot).AbsoluteUri, ["originalPath"] = path, ["label"] = name
                 };
                 if (previewPath != null) fields["previewPath"] = previewPath;
+                if (capture != null) fields["commandId"] = commandId;
+                else events.Add(new("notice", new() { ["text"] = "The source of " + name + " is uncertain. It will not be added to the report." }));
                 events.Add(new("plot", fields));
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or System.Runtime.InteropServices.ExternalException or OutOfMemoryException)

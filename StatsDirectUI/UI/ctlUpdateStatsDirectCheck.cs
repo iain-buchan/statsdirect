@@ -15,6 +15,7 @@ namespace StatsDirect.UI
         public ctlUpdateStatsDirectCheck()
         {
             InitializeComponent();
+            Disposed += (_, _) => StopCheck();
         }
 
         private void button1_Click(object sender, EventArgs e)
@@ -33,6 +34,7 @@ namespace StatsDirect.UI
 
         public void StartCheck()
         {
+            StopCheck();
             UseWaitCursor = true;
             statsDirectChecker = new StatsDirectUpdateChecker();
             statsDirectChecker.StartCheck(UpdateStatsDirectStatus);
@@ -40,14 +42,10 @@ namespace StatsDirect.UI
 
         private void UpdateStatsDirectStatus(object sender, UpdateCheckerEventArgs e)
         {
-            if (e.IsFinal)
-                Utilities.DiagnosticLog.Write("checker status: final " + e.IsFinal + ", newer " + e.NewerVersionAvailable + ", InvokeRequired " + lblStatsDirectStatus.InvokeRequired + ", handle " + IsHandleCreated + ": " + e.Message);
-            if (lblStatsDirectStatus.InvokeRequired)
-                lblStatsDirectStatus.Invoke(new MethodInvoker(delegate { FixupUi(e); }));
-            else
-                FixupUi(e);
-            if (e.IsFinal && e.NewerVersionAvailable && null != NewerVersionAvailable)
-                NewerVersionAvailable.Invoke(this, EventArgs.Empty);
+            if (IsDisposed || Disposing || sender != statsDirectChecker) return;
+            FixupUi(e);
+            if (e.IsFinal && e.NewerVersionAvailable)
+                NewerVersionAvailable?.Invoke(this, EventArgs.Empty);
         }
 
         private void FixupUi(UpdateCheckerEventArgs e)

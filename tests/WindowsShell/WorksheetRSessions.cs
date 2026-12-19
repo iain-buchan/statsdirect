@@ -321,7 +321,7 @@ internal static partial class Program
     {
         var main = (frmMain)imported.MdiParent!;
         string source = (string)Get(RConsole(imported), "Script");
-        string transientFolder = Directory.EnumerateDirectories(Path.GetTempPath(), "StatsDirect-worksheet-r-*")
+        string transientFolder = Directory.EnumerateDirectories(Path.Combine(Path.GetTempPath(), "StatsDirect.work.v1"), "StatsDirect-worksheet-r-*")
             .Single(folder => source.Contains(Path.GetFileName(folder), StringComparison.Ordinal));
         string originalData = Path.Combine(transientFolder, "worksheet-data.csv");
         string scratch = Directory.CreateTempSubdirectory("StatsDirect-worksheet-save-").FullName;

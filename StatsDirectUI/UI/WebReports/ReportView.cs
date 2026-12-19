@@ -34,6 +34,9 @@ internal sealed class ReportView : UserControl
     internal event Action<string> ChartSaveRequested;
     internal int HelpContext { get; private set; }
     internal Task Ready => ready.Task;
+    private Exception browserFailure;
+    internal bool Unavailable => browserFailure != null || Disposing || IsDisposed;
+    internal TimeSpan RequestTimeout = TimeSpan.FromSeconds(45);
     internal long Revision { get; private set; }
 
     internal ReportView(string assetDirectory, string userDataDirectory = null)
@@ -90,6 +93,7 @@ internal sealed class ReportView : UserControl
 
     private void Fail(Exception ex)
     {
+        browserFailure = ex;
         ready.TrySetException(ex);
         foreach (var p in requests.Values) p.TrySetException(ex);
         requests.Clear();
@@ -167,14 +171,28 @@ internal sealed class ReportView : UserControl
 
     internal async Task<JsonElement> CallAsync(string method, object args = null)
     {
-        await Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        using var deadline = new System.Threading.CancellationTokenSource(RequestTimeout);
         string id = Guid.NewGuid().ToString("N");
         var result = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
-        requests.Add(id, result);
         try
         {
-            await Browser.CoreWebView2.ExecuteScriptAsync("WindowsReport.run(" + JsonSerializer.Serialize(new { id, method, args }) + ")");
-            return await result.Task.WaitAsync(TimeSpan.FromSeconds(45));
+            await Ready.WaitAsync(deadline.Token);
+            if (browserFailure != null) throw new IOException("The report display is unavailable.", browserFailure);
+            if (Disposing || IsDisposed) throw new ObjectDisposedException(nameof(ReportView));
+            requests.Add(id, result);
+            // The renderer can stop during dispatch. Its reply, ProcessFailed,
+            // disposal or a failed dispatch all settle the same bounded request.
+            Task dispatch = Browser.CoreWebView2.ExecuteScriptAsync("WindowsReport.run(" + JsonSerializer.Serialize(new { id, method, args }) + ")");
+            _ = dispatch.ContinueWith(t =>
+            {
+                if (t.IsFaulted) result.TrySetException(t.Exception.InnerExceptions);
+                else if (t.IsCanceled) result.TrySetCanceled();
+            }, TaskScheduler.Default);
+            return await result.Task.WaitAsync(deadline.Token);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            throw new TimeoutException("The report editor did not respond in time. Check the report before retrying.");
         }
         finally { requests.Remove(id); }
     }

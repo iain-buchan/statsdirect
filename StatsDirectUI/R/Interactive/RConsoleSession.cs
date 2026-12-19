@@ -42,7 +42,7 @@ public sealed class RConsoleSession : IRSession
     {
         public string? Status { get; set; }
         public Command? Parent { get; init; }
-        public IReadOnlyDictionary<string, ROutputFiles.FileStamp>? FilesBefore { get; init; }
+        public ROutputFiles.Before? FilesBefore { get; init; }
     }
 
     public event Action<JsonElement>? Event;
@@ -70,16 +70,36 @@ public sealed class RConsoleSession : IRSession
     }
 
     /// <summary>The oldest R series the worker takes, such as "4.2", which it reports to --version; null when it cannot say.</summary>
-    public static string? CompiledRSeries(string nativeHelper)
+    public static async Task<string?> CompiledRSeriesAsync(string nativeHelper, CancellationToken cancellation = default)
     {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
+            cancellation.ThrowIfCancellationRequested();
             using var query = Process.Start(new ProcessStartInfo(nativeHelper, "--version") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true });
             if (query == null) return null;
-            string series = query.StandardOutput.ReadToEnd().Trim();
-            return query.WaitForExit(10000) && query.ExitCode == 0 && Regex.IsMatch(series, @"^\d+\.\d+$") ? series : null;
+            try
+            {
+                // Bound both stdout and exit. Waiting for EOF before starting the clock could freeze the R window.
+                var output = new char[32];
+                int count = await query.StandardOutput.ReadBlockAsync(output.AsMemory(), timeout.Token).AsTask().WaitAsync(timeout.Token).ConfigureAwait(false);
+                if (count == output.Length) return null;
+                await query.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                string series = new string(output, 0, count).Trim();
+                return query.ExitCode == 0 && Regex.IsMatch(series, @"^\d+\.\d+$") ? series : null;
+            }
+            finally
+            {
+                if (!query.HasExited)
+                {
+                    query.Kill(entireProcessTree: true);
+                    await query.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+                }
+            }
         }
-        catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return null; }
+        catch (Exception error) when (error is IOException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or AggregateException) { return null; }
     }
 
     public RConsoleSession(string nativeHelper, string rHome, string workingDirectory)
@@ -88,7 +108,7 @@ public sealed class RConsoleSession : IRSession
         this.rHome = Path.GetFullPath(rHome);
         this.workingDirectory = Path.GetFullPath(workingDirectory);
         // The session's files go when its window closes, or when StatsDirect closes if they could not go then.
-        RHousekeeping.Own(sessionId);
+        OutputDirectory = RHousekeeping.CreateFolder(RHousekeeping.DataFolderPrefix);
     }
 
     /// <summary>R's own temporary folder lies inside this one, which goes when the session ends, even if R had to be stopped by force.</summary>
@@ -113,7 +133,7 @@ public sealed class RConsoleSession : IRSession
             // From the counter every session shares, so that this session outranks on the page any session it replaces.
             current = generation = RSessionGenerations.Next(); seq = 0; requestId = null; active = null;
             configured = false; state = "busy"; plotIndexLines = 0;
-            plotIndex = Path.Combine(workingDirectory, $"console-plots-{sessionId}-{current}.tsv");
+            plotIndex = Path.Combine(OutputDirectory, $"console-plots-{sessionId}-{current}.tsv");
             started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
         Emit(current, "session", new() { ["script"] = "", ["capabilities"] = new { plotMimes = new[] { "image/svg+xml", "image/png", "application/pdf" }, consoleInput = true, rawStdin = false, help = true, ai = false, openPlot = true, copyPlot = true, persistentWorkspace = true } });
@@ -169,7 +189,7 @@ public sealed class RConsoleSession : IRSession
             ObjectDisposedException.ThrowIf(disposed, this);
             if (state != "ready" || active != null) throw new InvalidOperationException("R is busy or is waiting for an answer. Finish or stop that command first.");
             current = generation;
-            command = active = new(++nextCommand, source, origin) { FilesBefore = ROutputFiles.Snapshot(workingDirectory) };
+            command = active = new(++nextCommand, source, origin) { FilesBefore = ROutputFiles.Begin(workingDirectory, OutputDirectory, source) };
             state = "busy"; requestId = null;
         }
         Emit(current, "commandAccepted", new() { ["commandId"] = command.Id, ["origin"] = origin });
@@ -355,12 +375,13 @@ public sealed class RConsoleSession : IRSession
             await InternalAsync("invisible(try(base::getOption('.statsdirect.console')$snapshot(), silent=TRUE))", "snapshot", previous, current);
             return;
         }
+        var budget = new ROutputFiles.PreviewBudget();
         if (previous?.Internal == "snapshot")
         {
-            await ReadPlotsAsync(current, previous.Parent!.Id);
+            await ReadPlotsAsync(current, previous.Parent!.Id, budget);
             previous = previous.Parent;
         }
-        if (previous is { Internal: null }) await ReadFilesAsync(previous, current);
+        if (previous is { Internal: null }) await ReadFilesAsync(previous, current, budget);
         lock (sync) { if (current != generation || disposed) return; active = null; state = "ready"; currentPrompt = prompt; }
         if (previous is { Internal: null })
             Emit(current, "commandFinished", new() { ["commandId"] = previous.Id, ["status"] = previous.Status ?? "error" });
@@ -378,7 +399,7 @@ public sealed class RConsoleSession : IRSession
     private string Bootstrap()
     {
         string Q(string value) => JsonSerializer.Serialize(value.Replace('\\', '/'));
-        string folder = Q(workingDirectory), index = Q(plotIndex), prefix = Q($"console-{sessionId}-{generation}");
+        string folder = Q(OutputDirectory), index = Q(plotIndex), prefix = Q($"console-{sessionId}-{generation}");
         // A small display-list snapshot keeps the active device open: abline()/title() still update the current plot.
         // Hooks capture a completed page before plot.new/grid.newpage starts the next one.
         return $$"""
@@ -387,7 +408,7 @@ public sealed class RConsoleSession : IRSession
           s$pages <- new.env(parent=emptyenv()); s$owned <- new.env(parent=emptyenv())
           s$folder <- {{folder}}; s$index <- {{index}}; s$prefix <- {{prefix}}
           # Preserve the package library used by the earlier StatsDirect R script runner.
-          libdir <- file.path(s$folder, 'Lib')
+          libdir <- file.path({{Q(workingDirectory)}}, 'Lib')
           dir.create(libdir, recursive=TRUE, showWarnings=FALSE)
           .libPaths(c(libdir, .libPaths()))
           s$snapshot <- function() {
@@ -446,6 +467,7 @@ public sealed class RConsoleSession : IRSession
             s$snapshot()
           }
           s$afterClose <- function(which) {
+            invisible(try(base::getOption('.statsdirect.files')$closed(which), silent=TRUE))
             if(s$capturing || length(which) != 1L || is.na(which) || which %in% grDevices::dev.list()) return(invisible(NULL))
             key <- as.character(as.integer(which))
             if(exists(key, s$pages, inherits=FALSE)) rm(list=key, envir=s$pages)
@@ -468,6 +490,7 @@ public sealed class RConsoleSession : IRSession
           formals(device) <- formals(grDevices::svg); options(device=device)
           # Keep frontend state outside the user's workspace: rm(list=ls(all.names=TRUE)) is safe.
           options(.statsdirect.console=s)
+          {{RNamedCharts.Hooks(workingDirectory, OutputDirectory, native: true)}}
           beforeClose <- quote(invisible(try(base::getOption('.statsdirect.console')$beforeClose(which), silent=TRUE)))
           afterClose <- quote(invisible(try(base::getOption('.statsdirect.console')$afterClose(which), silent=TRUE)))
           for(where in list(asNamespace('grDevices'), as.environment('package:grDevices')))
@@ -476,7 +499,7 @@ public sealed class RConsoleSession : IRSession
         """;
     }
 
-    private async Task ReadPlotsAsync(long current, uint commandId)
+    private async Task ReadPlotsAsync(long current, uint commandId, ROutputFiles.PreviewBudget budget)
     {
         string index; long consumed;
         lock (sync) { if (current != generation || disposed) return; index = plotIndex; consumed = plotIndexLines; }
@@ -488,11 +511,9 @@ public sealed class RConsoleSession : IRSession
             string[] parts = line.Split('\t');
             if (parts.Length != 3 || !long.TryParse(parts[0], out long serial) || !long.TryParse(parts[1], out long revision)) continue;
             string path = Path.GetFullPath(parts[2]);
-            if (!path.StartsWith(workingDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) continue;
-            string? preview = null;
-            if (new FileInfo(path).Length <= 20 * 1024 * 1024)
-                preview = "data:image/svg+xml;base64," + Convert.ToBase64String(await File.ReadAllBytesAsync(path));
-            else Emit(current, "notice", new() { ["text"] = "This chart exceeds the preview limit. Use Open chart to view its original SVG." });
+            if (!path.StartsWith(OutputDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) continue;
+            string? preview = await budget.ReadAsync(path, "image/svg+xml");
+            if (preview == null) Emit(current, "notice", new() { ["text"] = "This chart exceeds the preview limit. Use Open chart to view its original SVG." });
             Emit(current, "plot", new() { ["commandId"] = commandId, ["plotId"] = $"{sessionId}-{current}-{serial}", ["revision"] = revision, ["mime"] = "image/svg+xml", ["preview"] = preview, ["uri"] = new Uri(path).AbsoluteUri, ["path"] = path, ["label"] = "R plot " + serial });
         }
         lock (sync) { if (current == generation && !disposed) plotIndexLines = lines.Length; }
@@ -500,12 +521,11 @@ public sealed class RConsoleSession : IRSession
 
     // Named file-device charts and other written files are found by ROutputFiles, shared with the Rscript runner, separately from the
     // console's active-device snapshots: auto-device files can still be open/incomplete, and belong only to the snapshot mechanism.
-    private async Task ReadFilesAsync(Command command, long current)
+    private async Task ReadFilesAsync(Command command, long current, ROutputFiles.PreviewBudget budget)
     {
         if (command.FilesBefore == null) return;
-        foreach (var (type, fields) in await ROutputFiles.ChangedAsync(workingDirectory, command.FilesBefore, sessionId, current, () => ++nextFilePlot, () => { lock (sync) return current == generation && !disposed; }))
+        foreach (var (type, fields) in await ROutputFiles.ChangedAsync(workingDirectory, OutputDirectory, command.FilesBefore, command.Id, budget, sessionId, current, () => ++nextFilePlot, () => { lock (sync) return current == generation && !disposed; }))
         {
-            if (type == "plot") fields["commandId"] = command.Id;
             Emit(current, type, fields);
         }
     }
@@ -569,20 +589,9 @@ public sealed class RConsoleSession : IRSession
         }
         lock (sync) { disposed = true; generation++; requestId = null; }
         child?.Dispose(); process = null;
-        RemoveSessionFiles();
+        RHousekeeping.DeleteFolder(OutputDirectory);
         temp?.Dispose();
     }
 
-    /// <summary>The session's own files in the R folder, the plot snapshots, device pages, file copies, previews and plot indexes:
-    /// written for its cards, and of no use once the window is closed.  The chart windows hold their own copies.</summary>
-    private void RemoveSessionFiles()
-    {
-        try
-        {
-            foreach (string pattern in new[] { $"console-{sessionId}-*", $"console-plots-{sessionId}-*" })
-                foreach (string path in Directory.EnumerateFiles(workingDirectory, pattern))
-                    try { File.Delete(path); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-    }
+    public string OutputDirectory { get; }
 }
