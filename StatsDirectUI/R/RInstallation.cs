@@ -118,6 +118,8 @@ internal sealed class RInstallation : IDisposable
         var start = new ProcessStartInfo(Path.Combine(version.BinPath, "Rscript.exe"))
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add("--vanilla"); start.ArgumentList.Add("-e"); start.ArgumentList.Add("cat('STATSDIRECT_R_READY')");
+        using var temp = new RTempFolder();
+        temp.Give(start);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         //  A newly installed R can be slow to start the first time, so allow 30 seconds, as the Mac does.
         timeout.CancelAfter(TimeSpan.FromSeconds(30));

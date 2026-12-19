@@ -56,7 +56,12 @@ public sealed class RScriptSession : IRSession
         this.workingDirectory = Path.GetFullPath(workingDirectory);
         this.reason = reason;
         outputEncoding = OutputEncoding(rVersion);
+        // The session's files go when its window closes, or when StatsDirect closes if they could not go then.
+        RHousekeeping.Own(sessionId);
     }
+
+    /// <summary>The temporary folders of the commands' R lie inside this one, which goes when the session ends, a stopped command's included.</summary>
+    private readonly RTempFolder temp = new();
 
     public void PublishNotice(string text)
     {
@@ -152,6 +157,7 @@ public sealed class RScriptSession : IRSession
                 info.Environment[compatLayerVariable] = highDpiAwareLayer;
             else if (existingLayers.IndexOf(highDpiAwareLayer, StringComparison.OrdinalIgnoreCase) < 0)
                 info.Environment[compatLayerVariable] = existingLayers + " " + highDpiAwareLayer;
+            temp.Give(info);
             child = new Process { StartInfo = info };
             if (!child.Start()) throw new IOException("Rscript could not start.");
             bool killNow;
@@ -447,6 +453,7 @@ public sealed class RScriptSession : IRSession
             run.Finished.Task.Wait(2000);
         }
         RemoveSessionFiles();
+        temp.Dispose();
     }
 
     /// <summary>The session's own files in the R folder, the run scripts, device pages, file copies and previews: written for its cards, and of

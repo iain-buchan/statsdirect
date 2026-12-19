@@ -209,7 +209,7 @@ internal sealed partial class RConsoleView : UserControl
                         throw new OperationCanceledException("R was not installed. The script has been retained.");
                     version = ConsoleRVersion(minimum); any = RController.PreferredRVersion();
                 }
-                RController.HousekeepOnce(WorkingDirectory);   // the automatic chart files of earlier runs and sessions, a week old or more
+                RController.HousekeepOnce(WorkingDirectory);   // what earlier sessions left, unless StatsDirect's start has swept already
                 string setup = "More > Set up R installs R " + RInstallation.Version + " beside the R you have.";
                 Session = version != null
                     ? new RConsoleSession(helper, version.InstallPath, WorkingDirectory)

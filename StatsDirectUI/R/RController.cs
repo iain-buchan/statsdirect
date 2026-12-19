@@ -142,7 +142,12 @@ namespace StatsDirect.R
             else if (existingLayers.IndexOf(highDpiAwareLayer, StringComparison.OrdinalIgnoreCase) < 0)
                 startInfo.Environment[compatLayerVariable] = existingLayers + " " + highDpiAwareLayer;
 
-            return Process.Start(startInfo);
+            // R's own temporary folder lies inside this one, which goes when R ends, or when StatsDirect closes if R is still running.
+            RTempFolder temp = new();
+            temp.Give(startInfo);
+            Process process = Process.Start(startInfo);
+            if (process != null) temp.DisposeWhenExited(process);
+            return process;
         }
 
         /// <summary>
@@ -170,36 +175,9 @@ namespace StatsDirect.R
         public static string RunScriptCapturingOutput(string scriptBody, RVersion preferredVersion, System.Threading.CancellationToken stop = default, bool echo = false)
             => RunScriptCapturingOutput(scriptBody, preferredVersion, stop, echo, Guid.NewGuid());
 
-        private static bool housekept;
-        // The runner's automatic charts, and the console's snapshots, device pages, file copies, previews and plot indexes
-        private static readonly Regex AutomaticChart = new("^(?:Rplot-[0-9a-f]{32}-[0-9]+-[0-9]{3}\\.svg|console-(?:plots-)?[0-9a-f]{32}-.*\\.(?:svg|png|jpe?g|gif|bmp|tiff?|pdf|tsv))$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-        /// <summary>The housekeeping once per process, before the first run or session, for the runner and the console alike.</summary>
-        internal static void HousekeepOnce(string folder)
-        {
-            if (housekept) return;
-            housekept = true;
-            HousekeepAutomaticCharts(folder, DateTime.Now);
-        }
-
-        /// <summary>
-        /// Removes the automatic chart files of earlier runs, Rplot-&lt;run&gt;-&lt;device&gt;-&lt;page&gt;.svg, that are a week old or more from the R
-        /// folder: every run writes its own and nothing else removed them, and a run draws its charts again.  Files named by the user or
-        /// by R itself are not touched.  Once per process, before the first run.
-        /// </summary>
-        internal static void HousekeepAutomaticCharts(string folder, DateTime now)
-        {
-            if (!Directory.Exists(folder))
-                return;
-            foreach (string path in Directory.EnumerateFiles(folder))
-            {
-                if (!AutomaticChart.IsMatch(Path.GetFileName(path)))
-                    continue;
-                try { if (now - File.GetLastWriteTime(path) >= TimeSpan.FromDays(7)) File.Delete(path); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
-        }
+        /// <summary>The housekeeping once per process, before the first run or session, for the runner and the console alike: what earlier
+        /// sessions left, unless StatsDirect's start has swept already (<see cref="RHousekeeping"/>).</summary>
+        internal static void HousekeepOnce(string folder) => RHousekeeping.SweepOnce(folder);
 
         /// <summary>The script window supplies the run identity so it can recognise this run's automatic charts among concurrent runs.</summary>
         internal static string RunScriptCapturingOutput(string scriptBody, RVersion preferredVersion, System.Threading.CancellationToken stop, bool echo, Guid runId)
@@ -208,6 +186,8 @@ namespace StatsDirect.R
             if (!Directory.Exists(rFolder))
                 Directory.CreateDirectory(rFolder);
             HousekeepOnce(rFolder);
+            // The run's files and charts go when StatsDirect closes; until then the script window links to the charts.
+            RHousekeeping.Own(runId.ToString("N"));
             // A random identity stays unique across concurrent runs, app restarts and processes whose Windows IDs are reused.
             string scriptPath = Path.Combine(rFolder, "continue-" + runId.ToString("N") + ".r");
             string sourcePath = Path.Combine(rFolder, "script-" + runId.ToString("N") + ".r");
@@ -244,6 +224,8 @@ namespace StatsDirect.R
                     """);
                 tw.WriteLine(repairedScriptBody);
             }
+            // R's own temporary folder lies inside this one, which goes when the run ends, a stopped run's included.
+            using RTempFolder temp = new();
             try
             {
                 ProcessStartInfo startInfo = new()
@@ -258,6 +240,7 @@ namespace StatsDirect.R
                     StandardOutputEncoding = Encoding.UTF8,
                     StandardErrorEncoding = Encoding.UTF8
                 };
+                temp.Give(startInfo);
                 using Process p = Process.Start(startInfo);
                 // a stop kills R and waits for it to go, so that a run started next can write the script file afresh
                 using System.Threading.CancellationTokenRegistration stopping = stop.Register(() => { try { p.Kill(true); p.WaitForExit(3000); } catch (Exception) { } });

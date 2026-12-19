@@ -17,6 +17,12 @@ internal static partial class Program
         Set(host.View, "WorkingDirectory", Path.Combine(artifacts, "working-" + hosts.Count));
         await host.Start(); RememberWorker(host);
         await host.Run("closeVariable <- 7; cat('CLOSE_READY\\n')", "CLOSE_READY");
+        // R session data is temporary (Iain's ruling of 19 December 2026): R's own temporary folder lies inside one StatsDirect gives the
+        // session, which goes when the session ends
+        string rTemp = (string)Get(Get(host.Session, "temp")!, "Path")!;
+        await host.Run("cat('R_TEMP_INSIDE=', startsWith(normalizePath(tempdir(), winslash = '/'), normalizePath('" + rTemp.Replace('\\', '/') + "', winslash = '/')), '\\n', sep = '')", "R_TEMP_INSIDE=TRUE");
+        Check(Path.GetFileName(rTemp).StartsWith("StatsDirect-R-temp-", StringComparison.Ordinal) && Directory.Exists(rTemp),
+            "the native worker's R temporary folder lies inside a StatsDirect-R-temp folder of the temp folder");
         await SetBrowserSource(host, "# unsaved browser edit café α\ncloseVariable <- 9\n");
         int worker = ((Process)Get(host.Session, "process")!).Id;
 
@@ -56,6 +62,8 @@ internal static partial class Program
             "Yes in the real close banner saves the latest browser source before closing");
         await Wait(() => !IsAlive(worker), "The saved-and-closed R window left its native worker running.", 10000);
         Check(true, "closing after a successful R save terminates the owned native worker");
+        await Wait(() => !Directory.Exists(rTemp), "The closed R window left its R temporary folder behind.", 10000);
+        Check(true, "closing the R window removes its R temporary folder, R's own inside it");
 
         var blank = await NewConsole(main);
         Check(Get(blank.View, "Session") == null, "the blank close fixture has not started R");

@@ -186,6 +186,8 @@ namespace StatsDirect.UI
         {
             UpdateInstaller.DeleteOldDownloads();
             R.WorksheetRLauncher.DeleteLeftoverImports(atStart: true);
+            // R session data is temporary: what a crash or a forced close of an earlier StatsDirect left goes now, in the background.
+            R.RHousekeeping.AtStart(SDConfiguration.MyStatsDirectRFolder);
             Application.Run(MainWindow);
         }
 
@@ -248,6 +250,8 @@ namespace StatsDirect.UI
         internal void Shutdown()
         {
             R.WorksheetRLauncher.DeleteLeftoverImports();
+            // R session data is temporary: it goes when StatsDirect closes, except what the user saved.
+            R.RHousekeeping.AtClose(SDConfiguration.MyStatsDirectRFolder);
             if (pendingUpgrade == null)
                 return;
             try

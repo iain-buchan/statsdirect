@@ -87,7 +87,12 @@ public sealed class RConsoleSession : IRSession
         helper = Path.GetFullPath(nativeHelper);
         this.rHome = Path.GetFullPath(rHome);
         this.workingDirectory = Path.GetFullPath(workingDirectory);
+        // The session's files go when its window closes, or when StatsDirect closes if they could not go then.
+        RHousekeeping.Own(sessionId);
     }
+
+    /// <summary>R's own temporary folder lies inside this one, which goes when the session ends, even if R had to be stopped by force.</summary>
+    private RTempFolder? temp;
 
     public async Task StartAsync()
     {
@@ -123,6 +128,7 @@ public sealed class RConsoleSession : IRSession
         info.ArgumentList.Add("--working-directory"); info.ArgumentList.Add(workingDirectory);
         // R's Windows UTF-8 locale must be selected by R, not inherited as an unsupported Unix locale.
         info.Environment.Remove("LC_ALL"); info.Environment.Remove("LC_CTYPE");
+        (temp ??= new RTempFolder()).Give(info);
         var child = new Process { StartInfo = info };
         bool launched = false;
         try
@@ -558,11 +564,13 @@ public sealed class RConsoleSession : IRSession
         if (child is { HasExited: false })
         {
             try { child.StandardInput.Close(); } catch (Exception error) when (error is IOException or InvalidOperationException or ObjectDisposedException) { }
-            try { if (!child.WaitForExit(2000)) child.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            // A killed R is given a moment to go, so that its temporary folder can be removed with the session's files.
+            try { if (!child.WaitForExit(2000)) { child.Kill(entireProcessTree: true); child.WaitForExit(2000); } } catch (InvalidOperationException) { }
         }
         lock (sync) { disposed = true; generation++; requestId = null; }
         child?.Dispose(); process = null;
         RemoveSessionFiles();
+        temp?.Dispose();
     }
 
     /// <summary>The session's own files in the R folder, the plot snapshots, device pages, file copies, previews and plot indexes:
