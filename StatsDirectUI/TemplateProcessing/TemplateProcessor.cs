@@ -25,6 +25,8 @@ namespace StatsDirect.TemplateProcessing
 
         // The run of an operation under way: its outputs to the report (the text of an analysis, then its chart) make one item there
         private OperationRun currentRun;   // the run of the operation: the report keeps its record with each item the run puts there
+        private bool wroteResults;   // once the operation has put out a result, its own output may have moved the cells it read
+        private bool wroteFrame;     // once it has written a frame, the frames after it follow that one
 
         public TemplateProcessor(ITemplateHost host)
         {
@@ -41,6 +43,7 @@ namespace StatsDirect.TemplateProcessing
         {
             host.Operation = operation;
             currentRun = new OperationRun(operation, startingParameters);
+            wroteResults = wroteFrame = false;
             ParameterBag filledParameters = startingParameters ?? new ParameterBag();
 
             // Check preconditions; fail if any fail.
@@ -140,6 +143,7 @@ namespace StatsDirect.TemplateProcessing
         {
             if (null == parameters)
                 throw new ArgumentOutOfRangeException(nameof(parameters), "parameters must be a dictionary and cannot be null. Did a previous script step return null?");
+            CheckSources(parameters);
             IBuiltin builtin = BuiltinRegistry.SoleInstance.Builtin(step.FunctionName);
             if (null == builtin)
                 throw new Exception("No function '" + step.FunctionName + "' is supplied by the host.");
@@ -171,6 +175,8 @@ namespace StatsDirect.TemplateProcessing
 
         public StepOutput ExecuteInternal(ChartStep step, ParameterBag parameters)
         {
+            CheckSources(parameters);
+            wroteResults = true;
             ChartDefinition definition = new() { ChartType = step.ChartType };
             // Series: First X...
             string dataName = null;
@@ -314,11 +320,15 @@ namespace StatsDirect.TemplateProcessing
             DataFrame frame = parameters[step.ParameterName].AsDataFrame;
             if (null != frame)
             {
+                CheckSources(parameters);
                 PaneAndPosition preferredPaneAndPosition = null;
                 if (parameters.ContainsKey(STATSDIRECT_FRAME_PANE)
                     && null != parameters[STATSDIRECT_FRAME_PANE])
                     preferredPaneAndPosition = parameters[STATSDIRECT_FRAME_PANE].AsPaneAndPosition;
-                host.OutputFrame(frame, step.KeepSelection, step.IsFormulae, step.MissingIndicator, preferredPaneAndPosition, step.DefaultPlacement);
+                // The first frame of results goes beside the cells it was worked out from, on their own sheet, whichever sheet is in front
+                host.SourcePane = wroteFrame ? null : SourceCells.FirstSheet(parameters);
+                try { host.OutputFrame(frame, step.KeepSelection, step.IsFormulae, step.MissingIndicator, preferredPaneAndPosition, step.DefaultPlacement); }
+                finally { host.SourcePane = null; wroteResults = wroteFrame = true; }
             }
             return StepOutput.Empty();
         }
@@ -620,8 +630,27 @@ namespace StatsDirect.TemplateProcessing
             }
         }
 
+        /// <summary>
+        /// Refuses to work out or write results from worksheet cells that have changed since the operation read them: a value edited while
+        /// its prompts were open stays as the user left it, and nothing worked out from the old value is written beside it. The cells are
+        /// those of the sheet that was read, by identity, whichever sheet is in front. Once the operation has put out a result, its own
+        /// output may have moved those cells, so the check stops there.
+        /// </summary>
+        private void CheckSources(ParameterBag parameters)
+        {
+            if (wroteResults)
+                return;
+            foreach (SourceCells source in SourceCells.In(parameters))
+                if (!source.Unchanged())
+                    throw new TemplateOperationCancelledException(
+                        "The data in " + source.Where + " changed after StatsDirect read it, so the results would not match the worksheet. "
+                        + "Nothing was written, and your change is kept. Run the command again to use the current values.",
+                        "Data changed");
+        }
         public StepOutput ExecuteInternal(ReportStep reportStep, ParameterBag parameters)
         {
+            CheckSources(parameters);
+            wroteResults = true;
             ReportTemplateAndParameters filledTemplate = new(new ReportTemplate(reportStep.GetContent(), reportStep.MimeType), parameters);
 
             object /* Pane */ preferredPane = null;
@@ -644,6 +673,8 @@ namespace StatsDirect.TemplateProcessing
 
         public StepOutput ExecuteInternal(ScriptStep step, ParameterBag parameters)
         {
+            if (0 == loopPasses.Count)
+                CheckSources(parameters);   // within a loop, the check before the loop stands
             IScriptEngine scriptEngine = host.GetScriptEngine(step.Language);
             string entryPoint = step.EntryPoint;
             ScriptType scriptType = null == entryPoint ? ScriptType.Function : ScriptType.MultipleMethods;

@@ -20,6 +20,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
     internal ReportView LearningReport => view;
     private readonly Label status = new() { Dock = DockStyle.Bottom, AutoSize = true, Text = "Loading the report editor…" };   // sized by its text: a fixed height cut it off at a display scaling above 100%
     private bool allowClosing, saving, opening;
+    private WorkbookSource savedVersion; // the report file as this window opened or last saved it
     private static readonly System.Threading.SemaphoreSlim closePrompts = new(1, 1);
     internal Task<bool> PendingClose { get; private set; }
 
@@ -104,31 +105,52 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
     {
         await view.Ready;
         var operation = TemplateFactory.Operations[operationName];
-        return await view.AppendAsync(html, operation.FriendlyName, operationName, operation.HelpContext?.ChmId ?? 0, record, () =>
+        bool marked = false, wasDirty = false; long revision = 0;
+        return await UnlessRefused(view.AppendAsync(html, operation.FriendlyName, operationName, operation.HelpContext?.ChmId ?? 0, record, () =>
         {
             check();
             if (IsDisposed) throw new InvalidOperationException("The report closed before the calculation finished.");
             if (allowClosing) CancelParentClose();
+            (marked, wasDirty, revision) = (true, Dirty, view.Revision);
             Dirty = true;
             Activate();
             FocusResultEditor();
-        }, focusResult: true);
+        }, focusResult: true), () => (marked, wasDirty, revision));
     }
 
-    internal Task<string> AppendROutputAsync(string html) =>
-        view.AppendAsync(html, "R output", "", 0, beforeAppend: () =>
+    internal Task<string> AppendROutputAsync(string html)
+    {
+        bool marked = false, wasDirty = false; long revision = 0;
+        return UnlessRefused(view.AppendAsync(html, "R output", "", 0, beforeAppend: () =>
         {
             if (IsDisposed || Disposing) throw new InvalidOperationException("The destination report closed.");
             if (allowClosing) CancelParentClose();
+            (marked, wasDirty, revision) = (true, Dirty, view.Revision);
             Dirty = true;
             Activate();
             FocusResultEditor();
-        }, focusResult: true, namespaceCharts: true);
+        }, focusResult: true, namespaceCharts: true), () => (marked, wasDirty, revision));
+    }
+
+    // An append marks the report changed before the result is sent, so that closing meanwhile asks to save what is on its way. When the
+    // editor refuses the result before changing anything (a report full at 10,000 sections), and nothing else changed meanwhile, a report
+    // that had no unsaved changes has none (Codex's retest of f7995dbe). Any other failure leaves the report marked changed.
+    private async Task<string> UnlessRefused(Task<string> append, Func<(bool Marked, bool WasDirty, long Revision)> mark)
+    {
+        try { return await append; }
+        catch (ReportRefusedException)
+        {
+            var (marked, wasDirty, revision) = mark();
+            if (marked && !wasDirty && view.Revision == revision && !IsDisposed) Dirty = false;
+            throw;
+        }
+    }
 
     void IReport.AppendRenderable(IRenderable renderable, int helpContextId, Operation operation, object run)
     {
         string html = new HtmlRenderer(SdApplication.SoleInstance).Render(renderable);
         if (allowClosing) CancelParentClose();
+        bool wasDirty = Dirty; long revision = view.Revision;
         Dirty = true;
         string record = (run as OperationRun)?.Record;   // the record of the run, kept with the item for the R script of the result
         if (run != null && run == lastRun && lastItem != null)
@@ -140,9 +162,13 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         }
         else
         {
+            // A full report refuses this result (host.js says why). A batch of runs ends now, in the same call, before the run returns,
+            // so it neither clears the worksheet's selection nor asks for new data with nothing delivered (the Mac's finding, D2 repeat).
+            // Results still on their way count, for a quick second run (Codex's retest of ea420743).
+            if (view.SectionsWithPending >= ReportView.MaximumSections) ((MdiParent as frmMain) ?? System.Linq.Enumerable.FirstOrDefault(System.Linq.Enumerable.OfType<frmMain>(Application.OpenForms)))?.EndBatchRuns();
             lastRun = run;
-            var item = lastItem = view.AppendAsync(html, operation?.FriendlyName ?? "Analysis", operation?.Name ?? "", helpContextId, record,
-                beforeAppend: FocusResultEditor, focusResult: true);
+            var item = lastItem = UnlessRefused(view.AppendAsync(html, operation?.FriendlyName ?? "Analysis", operation?.Name ?? "", helpContextId, record,
+                beforeAppend: FocusResultEditor, focusResult: true), () => (true, wasDirty, revision));
             _ = Guard(() => item);
         }
     }
@@ -170,6 +196,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         };
         if (dialog.ShowDialog(this) != DialogResult.OK)
             return;
+        bool replaces = File.Exists(dialog.FileName);
         JsonElement image = await view.CallAsync("chartImage", new { format, scale = 2 });
         string data = image.ValueKind == JsonValueKind.String ? image.GetString() : null;
         if (string.IsNullOrEmpty(data))
@@ -179,10 +206,10 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
             int comma = data.IndexOf(',');
             if (!data.StartsWith("data:image/png;base64,", StringComparison.Ordinal) || comma < 0)
                 throw new InvalidOperationException("The picture is not a PNG.");
-            await File.WriteAllBytesAsync(dialog.FileName, Convert.FromBase64String(data[(comma + 1)..]));
+            await DocumentWrite.SaveAsync(dialog.FileName, temp => File.WriteAllBytesAsync(temp, Convert.FromBase64String(data[(comma + 1)..])), replaces);
         }
         else
-            await File.WriteAllTextAsync(dialog.FileName, data, new System.Text.UTF8Encoding(false));
+            await DocumentWrite.SaveAsync(dialog.FileName, temp => File.WriteAllTextAsync(temp, data, new System.Text.UTF8Encoding(false)), replaces);
         status.Text = "Chart saved as " + dialog.FileName;
     }
 
@@ -229,6 +256,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
     // Find on the toolbar: the bar at the top of the window, as the script window's, whose searches the view answers
     private readonly FindBar findBar;
     internal override void EditFind() => findBar.Open(false);
+    bool IFindTarget.FindUnavailable => view.Unavailable;
     string IFindTarget.SelectedText => null;
     void IFindTarget.FocusContent() => view.Browser.Focus();
     Task<bool> IFindTarget.FindNextAsync(string term, bool matchCase) => view.FindNextAsync(term, matchCase);
@@ -268,24 +296,37 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         {
             string destination = path;
             int formatIndex = 1;
-            if (choose || string.IsNullOrEmpty(destination))
+            while (true)
             {
-                // Ordinary Save (including the close prompt) retains the editable
-                // HTML report. Explicit Save As also offers Word and PDF copies.
-                using var dialog = CreateSaveReportDialog(choose);
-                if (dialog.ShowDialog(this) != DialogResult.OK) return false;
-                destination = dialog.FileName;
-                formatIndex = dialog.FilterIndex;
+                if (choose || string.IsNullOrEmpty(destination))
+                {
+                    // Ordinary Save (including the close prompt) retains the editable
+                    // HTML report. Explicit Save As also offers Word and PDF copies.
+                    using var dialog = CreateSaveReportDialog(choose);
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return false;
+                    destination = dialog.FileName;
+                    formatIndex = dialog.FilterIndex;
+                }
+                try { return await SaveReportFileAsync(destination, formatIndex); }
+                catch (WorkbookChangedException)
+                {
+                    // Another window or program saved the file since this window opened or saved it: these edits stay unsaved.
+                    if (SdApplication.SoleInstance.MsgboxX("The report on disk has changed or moved since this window opened or saved it, so saving here would overwrite those changes.\r\n\r\nSave a copy now?",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning, "Report changed", false) != DialogResult.Yes)
+                        return false;
+                    choose = true;
+                }
             }
-            return await SaveReportFileAsync(destination, formatIndex);
         }
         finally { saving = false; }
     }
 
-    private async Task<bool> SaveReportFileAsync(string destination, int formatIndex)
+    internal async Task<bool> SaveReportFileAsync(string destination, int formatIndex)
     {
         string format = formatIndex switch { 1 => "html", 2 => "docx", 3 => "pdf", _ => throw new ArgumentOutOfRangeException(nameof(formatIndex)) };
-        long revision = await view.SaveAsync(destination, Text, format);
+        // An HTML report replaces the file this window opened or last saved only while that file is still that version (D1).
+        var expected = format == "html" && savedVersion != null && !string.IsNullOrEmpty(path) && savedVersion.Matches(path, destination) ? savedVersion : null;
+        long revision = await view.SaveAsync(destination, Text, format, expected);
         if (format != "html")
         {
             // Exporting must not redirect Ctrl+S to a Word/PDF file or discard
@@ -294,6 +335,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
             return false;
         }
         Path = destination; Text = System.IO.Path.GetFileName(destination);
+        savedVersion = view.SavedVersion;
         SdApplication.SoleInstance.NoteRecentFile(destination, true);
         // A user may continue typing while export awaits image conversion.
         // Such edits must not be marked as saved by an earlier snapshot.
@@ -324,10 +366,11 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
     {
         if (!string.IsNullOrEmpty(path) && string.Equals(System.IO.Path.GetFullPath(path), System.IO.Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
             throw new IOException("Choose a separate .ipynb file so the editable HTML report is retained.");
+        bool replaces = File.Exists(destination);
         JsonElement snapshot = await view.NotebookSnapshotAsync(Text);
         string notebook = ReportNotebook.Write(snapshot, Text, FrameReader.Read, Application.ProductVersion);
-        string temporary = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(destination)), ".statsdirect-" + Guid.NewGuid().ToString("N") + ".ipynb");
-        try { await File.WriteAllTextAsync(temporary, notebook, new System.Text.UTF8Encoding(false)); File.Move(temporary, destination, true); }
+        string temporary = DocumentWrite.Temporary(destination);
+        try { await File.WriteAllTextAsync(temporary, notebook, new System.Text.UTF8Encoding(false)); DocumentWrite.Replace(temporary, destination, replaces); }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
         status.Text = "Exported notebook with report, analysis data and R code: " + destination;
     }
@@ -346,7 +389,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         return true;
     }
 
-    private async Task LoadHtmlAsync(string filename, bool isTempFile)
+    internal async Task LoadHtmlAsync(string filename, bool isTempFile)
     {
         if (opening || saving) return;
         opening = true;
@@ -354,16 +397,26 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         {
             string extension = System.IO.Path.GetExtension(filename).ToLowerInvariant();
             status.Text = "Opened report.";
+            WorkbookSource version = null;
             if (extension == ".rtf")
                 await view.OpenLegacyAsync(await Task.Run(() => LegacyReport.Read(filename)), System.IO.Path.GetFileNameWithoutExtension(filename));
             else
             {
-                string html = await File.ReadAllTextAsync(filename);
+                // Read once, so that the version kept for the check before saving is that of exactly the bytes shown.
+                byte[] bytes;
+                using (var input = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    bytes = new byte[input.Length];
+                    input.ReadExactly(bytes);
+                    version = new WorkbookSource(input, bytes);
+                }
+                string html = new StreamReader(new MemoryStream(bytes), System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true).ReadToEnd();
                 if (extension == ".txt") html = "<pre>" + System.Net.WebUtility.HtmlEncode(html) + "</pre>";
                 await view.OpenHtmlAsync(html, System.IO.Path.GetFileNameWithoutExtension(filename));
             }
             bool importedText = extension is ".txt" or ".rtf";
             Path = isTempFile || importedText ? null : filename; Text = System.IO.Path.GetFileName(filename);
+            savedVersion = Path == null ? null : version;
             Dirty = false;
         }
         finally { opening = false; }
@@ -375,7 +428,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         try
         {
             string[] warnings = await view.OpenNotebookAsync(plan.Entries);
-            Path = null;
+            Path = null; savedVersion = null;
             Text = plan.Title + " report";
             Dirty = true;
             status.Text = "Imported notebook. Save to retain an editable HTML report." +
@@ -396,11 +449,22 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         if (saving || opening) return false;
         // Fence pending editor messages, including the last keystroke, before
         // deciding whether a close/open operation needs a save prompt.
-        try { await view.CallAsync("snapshot"); } catch { if (!Dirty) return true; }
+        try { await view.CallAsync("snapshot"); }
+        catch (Exception ex)
+        {
+            if (Disposing || IsDisposed || view.Disposing || view.IsDisposed) return false;
+            // A browser that never started cannot contain an edit. After it was
+            // ready the last change may still be in transit, even when Dirty is false.
+            if (!Dirty && (view.Ready.IsFaulted || view.Ready.IsCanceled)) return true;
+            Dirty = true;
+            status.Text = "The latest edits could not be checked. " + ex.Message;
+        }
+        if (Disposing || IsDisposed || view.Disposing || view.IsDisposed) return false;
         if (!Dirty) return true;
         await closePrompts.WaitAsync();
         try
         {
+            if (Disposing || IsDisposed || view.Disposing || view.IsDisposed) return false;
             // the same question, in the program's message banner, as a workbook or a script asks on closing
             DialogResult answer = AskToSaveChanges();
             return answer == DialogResult.No || (answer == DialogResult.Yes && await SaveReportAsync(false));
@@ -422,7 +486,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         bool accepted = await PendingClose;
         if (parentClosing) return; // frmMain awaits and retries the whole close.
         PendingClose = null;
-        if (accepted) Close();
+        if (accepted && !Disposing && !IsDisposed) Close();
     }
 
     private async Task<bool> ConfirmCloseAsync()
@@ -430,6 +494,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         try
         {
             bool accepted = await ConfirmDiscardAsync();
+            if (Disposing || IsDisposed) return false;
             allowClosing = accepted; dirtyButSafeToClose = accepted;
             if (!accepted) SdApplication.SoleInstance.NoteASubformCloseIsCancelled();
             return accepted;

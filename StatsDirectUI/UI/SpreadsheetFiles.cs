@@ -15,16 +15,16 @@ internal static class SpreadsheetFiles
 {
     internal static bool CanOpen(string extension) => extension is ".xls" or ".xlsx" or ".xlsm" or ".xlsb" or ".xlt" or ".xltx" or ".xltm" or ".csv" or ".tsv" or ".tab";
     internal static bool Imported(string extension) => extension is ".csv" or ".tsv" or ".tab" or ".xlsb" or ".xlt" or ".xltx" or ".xltm";
-    internal static IWorkbook Open(IWorkbookSet set, string path)
+    internal static IWorkbook Open(IWorkbookSet set, string path) => Open(set, path, null);
+    internal static IWorkbook Open(IWorkbookSet set, string path, DelimitedData.SelectSeparator choose)
     {
         string extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension is not (".csv" or ".tsv" or ".tab" or ".xlsb")) return set.Workbooks.Open(path);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-        using var input = File.OpenRead(path);
+        using var input = StableCopy.Open(path);
         bool csv = extension != ".xlsb";
-        using var reader = csv ? ExcelReaderFactory.CreateCsvReader(input, new ExcelReaderConfiguration
-        { AutodetectSeparators = extension is ".tab" or ".tsv" ? ['\t'] : [',', ';'], TrimWhiteSpace = false,
-            FallbackEncoding = Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.ANSICodePage, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback) }) : ExcelReaderFactory.CreateReader(input);
+        char separator = default;
+        using var reader = csv ? DelimitedData.Open(input, extension, choose, out separator) : ExcelReaderFactory.CreateReader(input);
         var book = set.Workbooks.Add();
         try
         {
@@ -38,7 +38,7 @@ internal static class SpreadsheetFiles
                 while (reader.Read())
                 {
                     if (row >= 1048576) throw new InvalidDataException("The table exceeds Excel's row limit.");
-                    for (int c = 0; c < reader.FieldCount; c++) SetLiteral(sheet, row, c, csv ? CsvValue(reader.GetString(c)) : reader.GetValue(c));
+                    for (int c = 0; c < reader.FieldCount; c++) SetLiteral(sheet, row, c, csv ? CsvValue(reader.GetString(c), separator) : reader.GetValue(c));
                     row++;
                 }
             } while (reader.NextResult());
@@ -60,10 +60,16 @@ internal static class SpreadsheetFiles
             default: cells.SetNumber(row, column, Convert.ToDouble(value, CultureInfo.InvariantCulture)); break;
         }
     }
-    private static object CsvValue(string value)
+    private static object CsvValue(string value, char separator)
     {
         if (string.IsNullOrEmpty(value)) return null;
         if (Regex.IsMatch(value, @"^[+-]?\d{16,}$")) return value; // Excel's numeric precision cannot preserve long identifiers.
+        // In a semicolon file a decimal comma can be part of a number.
+        // Leave ambiguous grouped numbers to the usual worksheet locale rules.
+        if (separator == ';' && value.Contains(',') && Regex.IsMatch(value, @"^[+-]?(?:0|[1-9]\d*),\d+(?:[eE][+-]?\d+)?$")
+            && (CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator == "," || !Regex.IsMatch(value, @"^[+-]?\d{1,3},\d{3}$"))
+            && double.TryParse(value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double decimalValue)
+            && double.IsFinite(decimalValue)) return decimalValue;
         // Keep identifiers, surrounding whitespace and formula-like text literal.
         if (value == value.Trim() && !Regex.IsMatch(value, @"^[+-]?0\d") && Regex.IsMatch(value, @"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$") &&
             double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number)) return number;

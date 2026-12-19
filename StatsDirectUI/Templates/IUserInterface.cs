@@ -91,5 +91,11 @@ namespace StatsDirect.Templates
         void OutputFrame(DataFrame frame, bool keepSelection, bool isFormulae, string missingIndicator, PaneAndPosition preferredOutputLocation, RelativePosition defaultPosition);
 
         Operation Operation { get; set; }
+
+        /// <summary>
+        /// While an operation puts out its first frame of results: the sheet it read its data from, by identity, offered first as their
+        /// destination whichever sheet is in front; null otherwise.
+        /// </summary>
+        Pane SourcePane { get => null; set { } }
     }
 }

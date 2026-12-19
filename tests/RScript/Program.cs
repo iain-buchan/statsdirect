@@ -50,8 +50,15 @@ internal static partial class Program
     {
         try
         {
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "lease-owner") { HoldWorkspace(); return 0; }
             CheckTemporaryCleanupIsolation();
             _ = typeof(StatsDirect.R.RScriptWriter).Assembly.GetType("StatsDirect.UI.SdApplication").GetProperty("SoleInstance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);   // the application object, whose making registers the engine's functions, as the program does at its start
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "r-isolation")
+            {
+                CheckRIsolation();
+                Console.WriteLine($"PASS {checks} template and R export checks");
+                return 0;
+            }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "stop")
             {
                 CheckStop();
@@ -202,6 +209,7 @@ internal static partial class Program
             CheckRecipesAgainstHelp();
             CheckStop();
             CheckLoessChart();
+            CheckRIsolation();
             CheckMethodComparisonCharts();
             CheckInverseRecipes();
             CheckFollowOn();
@@ -367,7 +375,8 @@ internal sealed class Host : ITemplateHost, IProgressBar
     public string RoundU(double amount) => amount.ToString("R", CultureInfo.InvariantCulture);
     public IProgressBar StartProgress(string operationDescription, bool provideProgress, bool display = true) => this;
     public void Finish() { }
-    public bool Update(double fractionComplete) => false;
+    public Func<bool> CancelProgress { get; init; }
+    public bool Update(double fractionComplete) => CancelProgress?.Invoke() == true;
     public void Dispose() { }
 }
 

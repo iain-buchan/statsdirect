@@ -9,6 +9,9 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using WorkbookView = SpreadsheetGear.Windows.Forms.WorkbookView;
 
 namespace StatsDirect.R;
 
@@ -24,6 +27,7 @@ internal static class RDataFiles
         internal readonly Dictionary<int, Dictionary<string, string>> PreciseDates = new();
         internal readonly HashSet<int> AmbiguousDates = new();
         internal readonly Dictionary<(int Row, int Column), string> OriginalDates = new();
+        internal readonly HashSet<(int Row, int Column)> NaLevelCells = new(); // members of a factor's NA level, shown as empty cells
     }
     internal sealed class Metadata : Dictionary<IWorksheet, Table> { }
     internal static bool IsRData(string extension) => extension is ".rds" or ".rdata" or ".rda";
@@ -35,10 +39,10 @@ internal static class RDataFiles
         return r == null ? throw new OperationCanceledException("R is required to open or save an R data file.") : Path.Combine(r.BinPath, "Rscript.exe");
     }
 
-    internal static IWorkbook Read(IWorkbookSet set, string path, string executable, out Metadata metadata)
+    internal static IWorkbook Read(IWorkbookSet set, string path, string executable, out Metadata metadata, WorkbookView view = null)
     {
         using var exchange = new Exchange();
-        Run(executable, "read", Path.GetFullPath(path), exchange.Folder);
+        Run(view, executable, "read", Path.GetFullPath(path), exchange.Folder);
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(exchange.Folder, "manifest.json")));
         var book = set.Workbooks.Add(); metadata = new();
         try
@@ -71,10 +75,11 @@ internal static class RDataFiles
                         for (int i = 0; i < count; i++)
                         {
                             int r = first+i;
-                            values[i,0] = kinds[r] switch { 0 => null, 1 => numbers[r], 5 => text[r] == "TRUE", _ => text[r] };
+                            values[i,0] = kinds[r] switch { 0 or 6 => null, 1 => numbers[r], 5 => text[r] == "TRUE", _ => text[r] };
+                            if (kinds[r] == 6) table.NaLevelCells.Add((r,c));
                             if (raw != null && !double.IsNaN(raw[r]))
                             {
-                                string exact = raw[r].ToString("R", Invariant);
+                                string exact = ExactText(raw[r]);
                                 table.OriginalDates[(r,c)] = exact;
                                 if (dates.TryGetValue(text[r], out string previous) && previous != exact) table.AmbiguousDates.Add(c);
                                 dates[text[r]] = exact;
@@ -98,7 +103,7 @@ internal static class RDataFiles
     }
     internal static string LastWarnings { get; private set; } = "";
 
-    internal static void Write(IWorkbook book, IWorksheet current, string path, Metadata metadata, string executable)
+    internal static void Write(IWorkbook book, IWorksheet current, string path, Metadata metadata, string executable, WorkbookView view = null)
     {
         bool single = Path.GetExtension(path).Equals(".rds", StringComparison.OrdinalIgnoreCase);
         using var exchange = new Exchange();
@@ -119,6 +124,7 @@ internal static class RDataFiles
             bool unchanged = original != null && Fingerprint(sheet, rows, columns) == original.Fingerprint;
             if (!unchanged && original?.RowNames is { Length: > 0 }) throw new InvalidDataException("This R table has explicit row names. To avoid assigning them to the wrong rows after editing or sorting, save the edited data as Excel, or export a copy with automatic row names.");
             if (!unchanged && original?.AmbiguousDates.Count > 0) throw new InvalidDataException("This R table has timestamps that look identical but differ beyond displayed precision. Save the edited data as Excel, or edit these values in R to preserve their exact timestamps.");
+            if (!unchanged && original?.NaLevelCells.Count > 0) throw new InvalidDataException("This R table has values in a factor's NA level, which look the same as missing values here. Save the edited data as Excel, or edit these values in R to keep them apart.");
             string objectName = original?.Schema["object"].GetValue<string>() ?? sheet.Name;
             string stem = objectName; int suffix = 1; while (!objectNames.Add(objectName)) objectName = stem + "_" + ++suffix;
             WriteLines(Path.Combine(exchange.Folder, $"names-{t}.txt"), names);
@@ -137,7 +143,10 @@ internal static class RDataFiles
                     numbers[r] = value is double number ? number : double.NaN;
                     raw[r] = "";
                     if (original != null && unchanged)
-                    { if (original.OriginalDates.TryGetValue((r,c), out string exact)) raw[r] = exact; }
+                    {
+                        if (original.OriginalDates.TryGetValue((r,c), out string exact)) raw[r] = exact;
+                        if (original.NaLevelCells.Contains((r,c))) missing[r] = 2; // a member of the factor's NA level, not a missing value
+                    }
                     else if (original != null && original.PreciseDates.TryGetValue(c, out var precise) && precise.TryGetValue(text[r], out string exact)) raw[r] = exact;
                 }
                 WriteLines(prefix + ".txt", text); File.WriteAllBytes(prefix + ".missing", missing);
@@ -148,8 +157,8 @@ internal static class RDataFiles
             WriteLines(Path.Combine(exchange.Folder, $"rows-{t}.txt"), original?.RowNames ?? []);
         }
         File.WriteAllLines(Path.Combine(exchange.Folder, "manifest.csv"), manifest, new UTF8Encoding(false));
-        string target = Path.GetFullPath(path), temp = Path.Combine(Path.GetDirectoryName(target), ".statsdirect-" + Guid.NewGuid().ToString("N") + Path.GetExtension(target));
-        try { Run(executable, "write", exchange.Folder, temp, single ? "rds" : "rdata"); File.Move(temp, target, true); }
+        string target = Path.GetFullPath(path), temp = DocumentWrite.Temporary(target);
+        try { Run(view, executable, "write", exchange.Folder, temp, single ? "rds" : "rdata"); DocumentWrite.Replace(temp, target); }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
@@ -165,6 +174,20 @@ internal static class RDataFiles
         return result;
     }
     private static string InferType(object[] values) => values.All(v => v == null || v is double) ? "double" : values.All(v => v == null || v is bool) ? "logical" : "character";
+    // The exact value of a date or time, as R reads it back exactly: hexadecimal. R's decimal reader can be one unit out in the last
+    // place (R 4.6.2 on Windows misread 2 of 20,000 shortest round-trip strings, one of them a time with microseconds), so an unedited
+    // table would not come back identical. Infinities stay as before.
+    internal static string ExactText(double value)
+    {
+        if (!double.IsFinite(value)) return value.ToString("R", Invariant);
+        long bits = BitConverter.DoubleToInt64Bits(value);
+        int exponent = (int)((bits >> 52) & 0x7FF);
+        long fraction = bits & 0xFFFFFFFFFFFFFL;
+        string sign = bits < 0 ? "-" : "";
+        if (exponent == 0) return fraction == 0 ? sign + "0x0p+0" : sign + "0x0." + fraction.ToString("x13", Invariant) + "p-1022";
+        return sign + "0x1." + fraction.ToString("x13", Invariant) + "p" + (exponent - 1023).ToString("+0;-0", Invariant);
+    }
+
     private static string Fingerprint(IWorksheet sheet, int rows, int columns)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -194,23 +217,63 @@ internal static class RDataFiles
         return Enumerable.Range(0,count).Select(_ => reader.ReadDouble()).ToArray();
     }
     private static void WriteDoubles(string path, double[] values) { using var writer = new BinaryWriter(File.Create(path)); foreach (double value in values) writer.Write(value); }
-    private static void Run(string executable, params string[] arguments)
+    private static void Run(WorkbookView view, string executable, params string[] arguments)
+    {
+        // No SpreadsheetGear calls on the worker. The exchange is a snapshot and the modal wait
+        // prevents edits while the caller is between the read and write halves of its operation.
+        view?.ReleaseLock();
+        try
+        {
+            ExternalWait.Run(token => ConvertAsync(executable, arguments, token),
+                arguments[0] == "read" ? "Opening R data…" : "Saving R data…", TimeSpan.FromMinutes(5));
+        }
+        finally { view?.GetLock(); }
+    }
+
+    private static async Task<int> ConvertAsync(string executable, string[] arguments, CancellationToken token)
     {
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
-        start.ArgumentList.Add("--vanilla"); start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "R", "data-files.R"));
+        start.ArgumentList.Add("--vanilla");
+        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "R", "data-files.R"));
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var temp = new RTempFolder();
         temp.Give(start);
+        token.ThrowIfCancellationRequested();
         using var process = Process.Start(start) ?? throw new IOException("R could not be started.");
-        var error = process.StandardError.ReadToEndAsync(); var output = process.StandardOutput.ReadToEndAsync();
-        if (!process.WaitForExit(300_000)) { process.Kill(true); process.WaitForExit(); throw new IOException("R data-file conversion took too long. The original file has not been changed."); }
-        string details = error.GetAwaiter().GetResult(); output.GetAwaiter().GetResult();
-        if (process.ExitCode != 0) throw new InvalidDataException("R could not convert this data file. " + details.Trim());
+        var error = DrainAsync(process.StandardError, 8192, token);
+        var output = DrainAsync(process.StandardOutput, 0, token);
+        try
+        {
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+            await Task.WhenAll(error, output).WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (process.ExitCode != 0) throw new InvalidDataException("R could not convert this data file. " + (await error).Trim());
+            return process.ExitCode;
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) when (process.HasExited) { }
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+        }
     }
+
+    private static async Task<string> DrainAsync(StreamReader stream, int limit, CancellationToken token)
+    {
+        var kept = new StringBuilder();
+        char[] buffer = new char[4096];
+        int count;
+        while ((count = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) > 0)
+            if (kept.Length < limit) kept.Append(buffer, 0, Math.Min(count, limit - kept.Length));
+        return kept.ToString();
+    }
+
     private sealed class Exchange : IDisposable
     {
-        internal string Folder { get; } = Path.Combine(Path.GetTempPath(), RHousekeeping.DataFolderPrefix + Guid.NewGuid().ToString("N"));
-        internal Exchange() => Directory.CreateDirectory(Folder);
-        public void Dispose() { try { Directory.Delete(Folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+        internal string Folder { get; } = RHousekeeping.CreateFolder(RHousekeeping.DataFolderPrefix);
+        public void Dispose() => RHousekeeping.DeleteFolder(Folder);
     }
 }

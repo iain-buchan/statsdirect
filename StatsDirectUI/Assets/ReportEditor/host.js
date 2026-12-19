@@ -4,10 +4,20 @@
  * identified by its result id; the editor replaces, extends and reorders the
  * blocks for this host (StatsDirectReportEditor.replace/replaceEntries/extend). */
 const entries=[],undo=[],redo=[];
+// The most sections a report holds: what is added can always be saved and opened again (ReportNotebook and ReportNotebookImport agree).
+// Counts in messages have a thousands separator (10,000), as on the Mac and in StatsDirect's other report messages
+const MAXIMUM_ENTRIES=10000,sectionCount=n=>n.toLocaleString('en-GB');
+const FULL='This report holds '+sectionCount(MAXIMUM_ENTRIES)+' sections, the most StatsDirect can save and open again. Save it and start a new report for further results.';
+// Undo that would bring back more deleted sections than the report has room for (Codex's retest of dc510bdd)
+const undoRefused=n=>'Nothing was undone: bringing back '+(n===1?'the deleted section':sectionCount(n)+' deleted sections')+' would take this report to '+sectionCount(entries.length+n)+' sections, more than the '+sectionCount(MAXIMUM_ENTRIES)+' StatsDirect can save and open again.';
+// A defence for saving: a report of more sections than StatsDirect opens is never written (Codex's retest of dc510bdd)
+function savable(){if(entries.length>MAXIMUM_ENTRIES)throw Error('This report has '+sectionCount(entries.length)+' sections, more than the '+sectionCount(MAXIMUM_ENTRIES)+' StatsDirect can open again, so it was not saved. Delete sections, then save it again.');}
 let revision=0,editing=true;
 const encode=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const post=m=>chrome.webview.postMessage(m);
-const changed=()=>{revision++;post({action:'changed',revision});};
+// Each change tells C# the number of sections too, as a load does (render), so that it knows a full report without asking (batch runs)
+// A section C# asked for is marked appended, so that C# stops counting it as on its way (ReportView.SectionsWithPending)
+const changed=(appended=false)=>{revision++;post({action:'changed',revision,sections:entries.length,appended});};
 // Help is a numeric context on Windows, kept with the entry: the block carries no data-help, so a saved report gets no help link (the
 // shared exporter writes one from a help path, as the Mac has). The entry's name is the block's accessible label.
 const entryHTML=e=>`<article class="report-entry" id="result-${e.id}" data-result-id="${e.id}" aria-label="${encode(e.title)}">${e.html}</article>`;
@@ -60,10 +70,14 @@ window.statsDirectReportHost={post(m){
     case 'editBody':edits([{id:m.resultID,html:m.html}],m.typing);break;
     case 'editBodies':edits(m.edits,false,m.remove??[]);break;
     case 'context':{const result=entryOf(m.resultId);contextTarget={resultId:m.resultId??null,helpContextId:result?.helpContextId??0,operation:result?.operation??'',hasRecord:isRecord(result?.record),chart:!!m.picture,chartKind:m.chartKind??null,hasSelection:!!m.hasSelection,editable:!!m.editable,picture:!!m.picture,pictureWidth:m.pictureWidth??null};break;}
-    case 'addText':append({id:crypto.randomUUID(),title:'Text',operation:'',helpContextId:0,html:'<p>Enter your text here.</p>'});StatsDirectReportEditor.setEditing(true);changed();break;
+    // A full report adds nothing and says why; it is not marked changed (Codex's retest of f7995dbe)
+    case 'addText':if(entries.length>=MAXIMUM_ENTRIES){post({action:'transferNotice',text:FULL});break;}append({id:crypto.randomUUID(),title:'Text',operation:'',helpContextId:0,html:'<p>Enter your text here.</p>'});StatsDirectReportEditor.setEditing(true);changed();break;
     case 'undoText':case 'redoText':{
-      const back=m.action==='undoText',t=(back?undo:redo).pop();if(!t)break;
-      (back?redo:undo).push(t);
+      // Refused before anything changes: an Undo whose deleted sections no longer fit leaves the report, its history, revision and
+      // unsaved state as they were, and says why. Redo never adds a section.
+      const back=m.action==='undoText',t=(back?undo:redo).at(-1);if(!t)break;
+      if(back&&entries.length+t.deletions.length>MAXIMUM_ENTRIES){post({action:'transferNotice',text:undoRefused(t.deletions.length)});break;}
+      (back?undo:redo).pop();(back?redo:undo).push(t);
       const restored=[];
       if(back)for(const d of t.deletions){const at=Math.min(d.index,entries.length),e=structuredClone(d.entry);entries.splice(at,0,e);restored.push({id:e.id,html:entryHTML(e)});}
       else for(const d of t.deletions)discardEntry(d.entry.id);
@@ -74,7 +88,7 @@ window.statsDirectReportHost={post(m){
     case 'clipboard':case 'transferNotice':post(m);break;
   }
 }};
-function render(){document.getElementById('results').replaceChildren();StatsDirectReportEditor.replaceEntries(entries.map(e=>({id:e.id,html:entryHTML(e)})),order());history();}
+function render(){document.getElementById('results').replaceChildren();StatsDirectReportEditor.replaceEntries(entries.map(e=>({id:e.id,html:entryHTML(e)})),order());history();post({action:'sections',count:entries.length});}
 function snapshot(){for(const e of entries){const block=document.getElementById('result-'+e.id);if(block)e.html=StatsDirectReportEditor.serialize(block);}return {version:1,entries:structuredClone(entries),revision};}
 // The result the selection or focus is in, for F1 and the ribbon's Help: told to C# as it changes
 const resultAt=node=>{const el=node?.nodeType===1?node:node?.parentElement;return el?.closest?.('.report-entry')?.dataset.resultId??null;};
@@ -87,6 +101,8 @@ window.WindowsReport={async run(request){
   try {let value;
     switch(request.method){
       case 'append':{
+        // Refused before anything changes: the host keeps an unchanged report unchanged (unchanged:true in the reply)
+        if(entries.length>=MAXIMUM_ENTRIES)throw Object.assign(Error(FULL),{unchanged:true});
         const {focusResult,namespaceCharts,...entry}=request.args;
         if(!isRecord(entry.record))delete entry.record;
         if(namespaceCharts && /<svg\b/i.test(entry.html)){
@@ -95,7 +111,7 @@ window.WindowsReport={async run(request){
           StatsDirectReportEditor.namespaceSvgIDs(fragment.content);
           entry.html=fragment.innerHTML;
         }
-        append(entry,focusResult);changed();value=true;break;
+        append(entry,focusResult);changed(true);value=true;break;
       }
       case 'extend':extend(request.args.id,request.args.html,request.args.record);changed();value=true;break;
       case 'record':{const e=entryOf(request.args.id);if(!e)throw Error('No such result.');value={title:e.title,operation:e.operation,record:isRecord(e.record)?e.record:null};break;}
@@ -116,7 +132,7 @@ window.WindowsReport={async run(request){
       case 'chartImage':value=await StatsDirectReportEditor.chartImage(request.args.format,request.args.scale);break;
       case 'snapshot':value=snapshot();break;
       case 'notebook':{
-        const state=snapshot(),portable=await StatsDirectReportExport.notebook({title:request.args.title});
+        savable();const state=snapshot(),portable=await StatsDirectReportExport.notebook({title:request.args.title});
         if(state.revision!==revision)throw Error('The report changed while the notebook was being prepared. Please export again.');
         if(portable.entries.length!==state.entries.length)throw Error('The report sections could not be exported.');
         state.entries.forEach((entry,index)=>Object.assign(entry,portable.entries[index]));
@@ -138,14 +154,15 @@ window.WindowsReport={async run(request){
       case 'command':StatsDirectReportEditor.command(request.args.name,request.args.value);value=true;break;
       case 'load':{
         const incoming=request.args.entries??[{id:crypto.randomUUID(),title:request.args.title,operation:'',helpContextId:0,html:request.args.html}];
-        if(!Array.isArray(incoming)||incoming.length>1000)throw Error('Invalid report entries.');
+        if(!Array.isArray(incoming))throw Error('Invalid report entries.');
+        if(incoming.length>MAXIMUM_ENTRIES)throw Error('This report has '+sectionCount(incoming.length)+' sections, more than the '+sectionCount(MAXIMUM_ENTRIES)+' StatsDirect can open. The file is unchanged: open it in a web browser to read or copy it.');
         const clean=[],importWarnings=[];
         // No imported markup enters the editor until EVERY section is sanitized.
         for(const e of incoming){const converted=JSON.parse(await StatsDirectReportImport.convert({html:e.html,pictures:request.args.pictures??[],legacy:request.args.legacy===true}));importWarnings.push(...converted.warnings);const entry={id:crypto.randomUUID(),title:String(e.title??'Report'),operation:String(e.operation??''),helpContextId:Number.isSafeInteger(e.helpContextId)?e.helpContextId:0,html:converted.html};if(isRecord(e.record))entry.record=e.record;clean.push(entry);}
         entries.splice(0,entries.length,...clean);undo.length=redo.length=0;render();StatsDirectReportEditor.setEditing(true);revision=0;value={...snapshot(),importWarnings:[...new Set(importWarnings)]};break;
       }
       case 'export':{
-        const state=snapshot();value=await StatsDirectReportExport.capture({format:request.args.format,title:request.args.title});
+        if(request.args.format==='html')savable();const state=snapshot();value=await StatsDirectReportExport.capture({format:request.args.format,title:request.args.title});
         if(request.args.format==='html'){
           // The editable entry metadata must contain the same resolved styles
           // as the visible export. Raw editor classes may depend on stylesheets
@@ -167,5 +184,5 @@ window.WindowsReport={async run(request){
     }
     window.WindowsReportToolbar?.refresh();
     post({action:'reply',id:request.id,value:value??null});
-  }catch(error){post({action:'reply',id:request.id,error:String(error.message??error)});}
+  }catch(error){post({action:'reply',id:request.id,error:String(error.message??error),unchanged:error?.unchanged===true});}
 }};

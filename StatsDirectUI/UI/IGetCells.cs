@@ -36,6 +36,11 @@ namespace StatsDirect.UI
             return rows.ToArray();
         }
 
+        /// <summary>
+        /// The cells of the active sheet in this column and these rows as they are now, with the sheet itself, so that an operation can
+        /// tell before it writes its results whether they have changed since it read them. Null where that cannot be told.
+        /// </summary>
+        SourceCells Source(int column, int firstRow, int lastRow) => null;
         string GetCellText(int gridRow, int gridColumn);
         /// <summary>
         /// Obtain a raw array of display strings, ensuring that even a single cell is wrapped in a 2-D array for subsequent processing.

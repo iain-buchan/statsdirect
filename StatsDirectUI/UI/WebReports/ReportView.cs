@@ -13,6 +13,9 @@ using System.Windows.Forms;
 
 namespace StatsDirect.UI.WebReports;
 
+/// <summary>The report editor refused a request before changing anything, such as a result for a report that is full.</summary>
+internal sealed class ReportRefusedException(string message) : InvalidOperationException(message);
+
 /// <summary>The browser boundary; it has no access to the engine or arbitrary native objects.</summary>
 internal sealed class ReportView : UserControl
 {
@@ -34,7 +37,20 @@ internal sealed class ReportView : UserControl
     internal event Action<string> ChartSaveRequested;
     internal int HelpContext { get; private set; }
     internal Task Ready => ready.Task;
+    private Exception browserFailure;
+    internal bool Unavailable => browserFailure != null || Disposing || IsDisposed;
+    internal TimeSpan RequestTimeout = TimeSpan.FromSeconds(45);
     internal long Revision { get; private set; }
+    /// <summary>The most sections a report holds, as host.js's MAXIMUM_ENTRIES: the most StatsDirect can save and open again.</summary>
+    internal const int MaximumSections = 10000;
+    /// <summary>The number of sections, as the page last said with a change or a load, so that a full report is known without asking it.</summary>
+    internal int Sections { get; private set; }
+    // Sections asked for and not yet in the page: counted from the call until the page's change for them, or until the call fails, so
+    // that a full report is known while a result is still on its way, and a section is not counted twice once it is in (Codex's retest
+    // of ea420743: a quick second run of a batch).
+    private int sectionsOnTheWay;
+    internal int SectionsWithPending => Sections + sectionsOnTheWay;
+    private void SectionArrivedOrFailed() { if (sectionsOnTheWay > 0) sectionsOnTheWay--; }
 
     internal ReportView(string assetDirectory, string userDataDirectory = null)
     {
@@ -90,6 +106,7 @@ internal sealed class ReportView : UserControl
 
     private void Fail(Exception ex)
     {
+        browserFailure = ex;
         ready.TrySetException(ex);
         foreach (var p in requests.Values) p.TrySetException(ex);
         requests.Clear();
@@ -119,10 +136,17 @@ internal sealed class ReportView : UserControl
                 case "ready": ready.TrySetResult(); break;
                 case "reply":
                     if (!requests.Remove(m.GetProperty("id").GetString(), out var request)) break;
-                    if (m.TryGetProperty("error", out var error)) request.TrySetException(new InvalidOperationException(error.GetString()));
+                    if (m.TryGetProperty("error", out var error))
+                        request.TrySetException(m.TryGetProperty("unchanged", out var unchanged) && unchanged.ValueKind == JsonValueKind.True
+                            ? new ReportRefusedException(error.GetString()) : new InvalidOperationException(error.GetString()));
                     else request.TrySetResult(m.GetProperty("value").Clone());
                     break;
-                case "changed": Revision = m.GetProperty("revision").GetInt64(); Changed?.Invoke(); break;
+                case "changed":
+                    Revision = m.GetProperty("revision").GetInt64();
+                    if (m.TryGetProperty("sections", out var sections)) Sections = sections.GetInt32();
+                    if (m.TryGetProperty("appended", out var appended) && appended.ValueKind == JsonValueKind.True) SectionArrivedOrFailed();
+                    Changed?.Invoke(); break;
+                case "sections": Sections = m.GetProperty("count").GetInt32(); break;
                 case "context": HelpContext = m.GetProperty("context").GetInt32(); break;
                 case "help": TopicRequested?.Invoke(m.GetProperty("context").GetInt32()); break;
                 case "transferNotice": Notice?.Invoke(m.GetProperty("text").GetString()); break;
@@ -165,16 +189,34 @@ internal sealed class ReportView : UserControl
 
     private static string Json(string s) => System.Text.Json.JsonSerializer.Serialize(s);
 
-    internal async Task<JsonElement> CallAsync(string method, object args = null)
+    // Opening a report converts and lays out each section, about 4 ms each for small ones on a current PC: a report of 10,000 sections
+    // takes about 40 seconds. Its time limit grows with the sections, so that a report that can be saved also opens on a slower PC.
+    internal TimeSpan LoadTimeout(int sections) => RequestTimeout + TimeSpan.FromMilliseconds(15.0 * Math.Max(0, sections));
+
+    internal async Task<JsonElement> CallAsync(string method, object args = null, TimeSpan? timeout = null)
     {
-        await Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        using var deadline = new System.Threading.CancellationTokenSource(timeout ?? RequestTimeout);
         string id = Guid.NewGuid().ToString("N");
         var result = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
-        requests.Add(id, result);
         try
         {
-            await Browser.CoreWebView2.ExecuteScriptAsync("WindowsReport.run(" + JsonSerializer.Serialize(new { id, method, args }) + ")");
-            return await result.Task.WaitAsync(TimeSpan.FromSeconds(45));
+            await Ready.WaitAsync(deadline.Token);
+            if (browserFailure != null) throw new IOException("The report display is unavailable.", browserFailure);
+            if (Disposing || IsDisposed) throw new ObjectDisposedException(nameof(ReportView));
+            requests.Add(id, result);
+            // The renderer can stop during dispatch. Its reply, ProcessFailed,
+            // disposal or a failed dispatch all settle the same bounded request.
+            Task dispatch = Browser.CoreWebView2.ExecuteScriptAsync("WindowsReport.run(" + JsonSerializer.Serialize(new { id, method, args }) + ")");
+            _ = dispatch.ContinueWith(t =>
+            {
+                if (t.IsFaulted) result.TrySetException(t.Exception.InnerExceptions);
+                else if (t.IsCanceled) result.TrySetCanceled();
+            }, TaskScheduler.Default);
+            return await result.Task.WaitAsync(deadline.Token);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            throw new TimeoutException("The report editor did not respond in time. Check the report before retrying.");
         }
         finally { requests.Remove(id); }
     }
@@ -185,13 +227,18 @@ internal sealed class ReportView : UserControl
     {
         async Task<string> AppendAfter(Task prior)
         {
-            await prior;
-            await Ready.WaitAsync(TimeSpan.FromSeconds(45));
-            beforeAppend?.Invoke();
-            string id = Guid.NewGuid().ToString("D");
-            await CallAsync("append", new { id, html, title, operation, helpContextId, record = Record(record), focusResult, namespaceCharts });
-            return id;
+            try
+            {
+                await prior;
+                await Ready.WaitAsync(TimeSpan.FromSeconds(45));
+                beforeAppend?.Invoke();
+                string id = Guid.NewGuid().ToString("D");
+                await CallAsync("append", new { id, html, title, operation, helpContextId, record = Record(record), focusResult, namespaceCharts });
+                return id;
+            }
+            catch { SectionArrivedOrFailed(); throw; }   // refused or failed before the page added it: no longer on its way
         }
+        sectionsOnTheWay++;
         Task<string> appended = AppendAfter(mutations);
         // A cancelled consent check must reject this append without poisoning later edits.
         mutations = appended.ContinueWith(_ => { }, TaskScheduler.Default);
@@ -253,7 +300,8 @@ internal sealed class ReportView : UserControl
         {
             using var doc = JsonDocument.Parse(metadata.Groups[1].Value);
             if (doc.RootElement.GetProperty("version").GetInt32() != 1) throw new InvalidDataException("Unsupported saved report version.");
-            await CallAsync("load", new { entries = doc.RootElement.GetProperty("entries").Clone() });
+            JsonElement entries = doc.RootElement.GetProperty("entries").Clone();
+            await CallAsync("load", new { entries }, LoadTimeout(entries.ValueKind == JsonValueKind.Array ? entries.GetArrayLength() : 0));
         }
         else await CallAsync("load", new { html, title });
         Revision = 0;
@@ -264,7 +312,7 @@ internal sealed class ReportView : UserControl
         async Task<string[]> LoadAfter(Task prior)
         {
             await prior;
-            var result = await CallAsync("loadNotebook", new { entries });
+            var result = await CallAsync("loadNotebook", new { entries }, LoadTimeout(entries.ValueKind == JsonValueKind.Array ? entries.GetArrayLength() : 0));
             Revision = 0;
             return result.GetProperty("importWarnings").EnumerateArray().Select(w => w.GetString()).ToArray();
         }
@@ -283,29 +331,40 @@ internal sealed class ReportView : UserControl
             Notice?.Invoke(string.Join(" ", warnings.EnumerateArray().Select(w => w.GetString())));
     }
 
-    internal async Task<long> SaveAsync(string filename, string title, string format)
+    // The version of the HTML report file written by the last save, for the check before the next one.
+    internal WorkbookSource SavedVersion { get; private set; }
+
+    internal async Task<long> SaveAsync(string filename, string title, string format, WorkbookSource expected = null)
     {
+        bool replaces = File.Exists(filename); // settled before the report is prepared, which can take a while
         await mutations;
         byte[] data;
         if (format == "pdf")
         {
             await CallAsync("snapshot");
-            string tempPdf = TemporaryName(filename);
-            try
+            // Printed to a stream and written by StatsDirect, as the other exports are, so that a file replaced keeps exactly its access
+            // rules: a file the viewer's own process creates can carry rules of its own (Codex, from CI run 50507224167: an explicit
+            // Administrators grant added to a PDF whose rules were mixed).
+            byte[] pdf;
+            using (Stream printed = await Browser.CoreWebView2.PrintToPdfStreamAsync(null))
             {
-                if (!await Browser.CoreWebView2.PrintToPdfAsync(tempPdf)) throw new IOException("The report could not be printed to PDF.");
-                File.Move(tempPdf, filename, true);
+                if (printed == null) throw new IOException("The report could not be printed to PDF.");
+                using var copy = new MemoryStream();
+                await printed.CopyToAsync(copy);
+                pdf = copy.ToArray();
             }
-            finally { if (File.Exists(tempPdf)) File.Delete(tempPdf); }
+            if (pdf.Length == 0) throw new IOException("The report could not be printed to PDF.");
+            await Task.Run(() => DocumentWrite.Save(filename, temp => File.WriteAllBytes(temp, pdf), replaces));
             return Revision;
         }
         var exported = await CallAsync("export", new { format, title });
         string content = exported.GetProperty("content").GetString();
         data = format == "docx" ? Convert.FromBase64String(content) : Encoding.UTF8.GetBytes(content);
         if (format == "html" && data.Length > 30_000_000) throw new IOException("This report is too large to save and reopen as one HTML file (30 MB limit).");
-        string temp = TemporaryName(filename);
-        try { await File.WriteAllBytesAsync(temp, data); File.Move(temp, filename, true); }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+        // Written in full beside the file before it replaces it. An HTML report is not written over a version that another window
+        // or program saved after `expected` (Codex's audit, D1).
+        if (format == "html") SavedVersion = await Task.Run(() => DocumentWrite.SaveWorkbook(filename, temp => File.WriteAllBytes(temp, data), expected, replaces));
+        else await Task.Run(() => DocumentWrite.Save(filename, temp => File.WriteAllBytes(temp, data), replaces));
         return exported.GetProperty("revision").GetInt64();
     }
 
@@ -314,8 +373,6 @@ internal sealed class ReportView : UserControl
         await mutations;
         return await CallAsync("notebook", new { title });
     }
-
-    private static string TemporaryName(string filename) => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(filename)), ".statsdirect-" + Guid.NewGuid().ToString("N") + System.IO.Path.GetExtension(filename));
 
     internal async Task ClipboardCommandAsync(string command)
     {

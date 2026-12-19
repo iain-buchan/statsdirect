@@ -1,13 +1,11 @@
 #nullable enable
 using StatsDirect.Configuration;
 using StatsDirect.UI;
+using StatsDirect.Utilities;
 using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Threading.Tasks;
 
 namespace StatsDirect.R;
@@ -19,16 +17,7 @@ internal static class WorksheetRLauncher
     private const string ProfileName = "profile.r";
     // The start-up file R is given through R_PROFILE_USER, in a folder of its own (also the R script window's RGui start-up file).
     internal const string StartupFileName = ProfileName;
-    // The process that still needs a folder's files: the StatsDirect whose R window holds the data, or the RGui that R+ started.
-    private const string OwnerName = "owner";
-
-    internal static string CreateImportFolder()
-    {
-        string folder = Directory.CreateTempSubdirectory(ImportFolderPrefix).FullName;
-        using (var self = Process.GetCurrentProcess())
-            WriteOwner(folder, self);
-        return folder;
-    }
+    internal static string CreateImportFolder() => TemporaryWorkspace.Create(ImportFolderPrefix);
 
     internal static RVersion? FindRGui()
     {
@@ -66,11 +55,10 @@ internal static class WorksheetRLauncher
             if (script != null && importFolder != null)
                 start.Environment["R_PROFILE_USER"] = WriteStartupFiles(script, importFolder);
 
-            var process = Process.Start(start) ?? throw new InvalidOperationException("R could not be started.");
             if (importFolder != null)
-                HandOver(importFolder, process);
+                HandOver(importFolder, start);
             else
-                process.Dispose();
+                Process.Start(start)?.Dispose();
         }
         catch
         {
@@ -146,132 +134,31 @@ internal static class WorksheetRLauncher
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
     }
 
-    /// <summary>The folder's files now belong to the R that was started on them: they stay while it runs, whether or not this StatsDirect
-    /// is still running, and go when it ends.</summary>
-    internal static void HandOver(string folder, Process process)
+    // RGui may outlive the application. Transfer the lease before allowing cleanup on exit.
+    internal static void HandOver(string folder, ProcessStartInfo start)
     {
-        try { WriteOwner(folder, process); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception) { }
+        var process = TemporaryWorkspace.StartExternal(folder, start);
         _ = DeleteImportAfterExitAsync(process, folder);
     }
 
-    private static async Task DeleteImportAfterExitAsync(Process process, string importFolder)
+    private static async Task DeleteImportAfterExitAsync(Process process, string folder)
     {
-        using (process)
-            await process.WaitForExitAsync().ConfigureAwait(false);
-        DeleteImportFolder(importFolder);
+        try
+        {
+            using (process) await process.WaitForExitAsync().ConfigureAwait(false);
+            TemporaryWorkspace.ReclaimTransferred(folder);
+        }
+        catch (Exception e) when (e is InvalidOperationException or Win32Exception) { /* retry at next start */ }
     }
 
-    /// <summary>
-    /// RULES.md 6.2: copies of worksheet data left over (an R window open when StatsDirect closed, or a crash) are removed when
-    /// StatsDirect closes and when it next starts.  A folder another running StatsDirect or an RGui still needs is not left over.
-    /// </summary>
     internal static void DeleteLeftoverImports(bool atStart = false)
     {
-        try
-        {
-            foreach (string folder in Directory.GetDirectories(Path.GetTempPath(), ImportFolderPrefix + "*"))
-                if (!InUse(folder) && !(atStart && OwnedByThisProcess(folder)))
-                    DeleteImportFolder(folder);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-    }
-
-    // The owner record is written whole and then moved into place, so that a reader never sees part of it; a reader of the old one
-    // shares deletion, so the move can replace it, and a few retries cover another process opening it at that moment.
-    private static void WriteOwner(string folder, Process process)
-    {
-        string text = process.Id.ToString(CultureInfo.InvariantCulture) + " "
-            + process.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture);
-        string owner = Path.Combine(folder, OwnerName), written = owner + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        File.WriteAllText(written, text);
-        for (int attempt = 1; ; attempt++)
-        {
-            try { File.Move(written, owner, true); return; }
-            catch (Exception e) when (attempt < 20 && e is IOException or UnauthorizedAccessException) { System.Threading.Thread.Sleep(25); }
-            catch { try { File.Delete(written); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } throw; }
-        }
-    }
-
-    /// <summary>
-    /// Whether another running process may still need the folder's files: the StatsDirect whose R window holds its data, or the RGui
-    /// that R+ started on it.  This StatsDirect's own folders are left over when it closes.  A folder with no owner is being made by
-    /// another StatsDirect at this moment, or was left by a build that wrote none, which only its age tells apart.
-    /// </summary>
-    // Whether this very process made the folder: at start-up none is left over, though a script opened from the command line has one
-    // already (the independent review of 0b9c2282).
-    private static bool OwnedByThisProcess(string folder)
-    {
-        try
-        {
-            string[] parts = File.ReadAllText(Path.Combine(folder, OwnerName)).Split(' ');
-            using var self = Process.GetCurrentProcess();
-            return parts.Length == 2 && int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out int id) && id == Environment.ProcessId
-                && long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out long started)
-                && Math.Abs(self.StartTime.ToUniversalTime().Ticks - started) < TimeSpan.TicksPerSecond;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception) { return false; }
-    }
-
-    internal static bool InUse(string folder)
-    {
-        string text;
-        try
-        {
-            using var stream = new FileStream(Path.Combine(folder, OwnerName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream);
-            text = reader.ReadToEnd();
-        }
-        catch (FileNotFoundException)
-        {
-            try { return Directory.GetCreationTimeUtc(folder) > DateTime.UtcNow.AddMinutes(-10); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
-        }
-        catch (DirectoryNotFoundException) { return false; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
-
-        string[] parts = text.Split(' ');
-        if (parts.Length != 2 || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out int id)
-            || !long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out long started))
-            return false;
-        if (id == Environment.ProcessId) return false;
-        try
-        {
-            using var process = Process.GetProcessById(id);
-            // The same process, not a later one given the same id.  A process this user cannot ask its start time is another user's or
-            // the system's, so it holds the id of a finished owner, unless it is itself a StatsDirect or an RGui (one run as administrator).
-            try { return Math.Abs(process.StartTime.ToUniversalTime().Ticks - started) < TimeSpan.TicksPerSecond; }
-            catch (Exception e) when (e is InvalidOperationException or Win32Exception or NotSupportedException)
-            {
-                try { return process.ProcessName.Equals("StatsDirect", StringComparison.OrdinalIgnoreCase) || process.ProcessName.Equals("Rgui", StringComparison.OrdinalIgnoreCase); }
-                catch (Exception f) when (f is InvalidOperationException or Win32Exception or NotSupportedException) { return true; }
-            }
-        }
-        catch (ArgumentException) { return false; }   // no such process is running
-        catch (InvalidOperationException) { return false; }
+        if (atStart) TemporaryWorkspace.Sweep(ImportFolderPrefix);
+        else TemporaryWorkspace.ReleaseOwned(ImportFolderPrefix);
     }
 
     internal static void DeleteImportFolder(string? folder)
     {
-        if (folder == null) return;
-        string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-        string temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
-        if (!string.Equals(Path.GetDirectoryName(path), temp, StringComparison.OrdinalIgnoreCase) ||
-            !Path.GetFileName(path).StartsWith(ImportFolderPrefix, StringComparison.Ordinal))
-            return;
-
-        var files = new List<string> { WorksheetRData.CsvFileName, ImportScriptName, ProfileName, OwnerName };
-        try { files.AddRange(Directory.GetFiles(path, OwnerName + ".*.tmp").Select(file => Path.GetFileName(file))); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        foreach (string file in files)
-        {
-            try { File.Delete(Path.Combine(path, file)); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-        try { Directory.Delete(path); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        if (folder != null) TemporaryWorkspace.Release(folder);
     }
 }

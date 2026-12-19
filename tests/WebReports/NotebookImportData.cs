@@ -86,7 +86,7 @@ internal static partial class Program
             .All(cell => cell["metadata"]!["statsdirect"]!["digest"]?.GetValue<string>()?.Length == 64),
             "each note the export writes carries the digest of its text, by which an unchanged note is told from an edited one");
         var thousand = new JsonArray();
-        for (int index = 0; index < 1000; index++) thousand.Add(new JsonObject
+        for (int index = 0; index < 10000; index++) thousand.Add(new JsonObject
         {
             ["id"] = "plain-" + index, ["title"] = "Note " + index, ["operation"] = "", ["html"] = "<p>Note " + index + "</p>", ["record"] = null,
             ["cells"] = new JsonArray(new JsonObject { ["source"] = "<p>Note " + index + "</p>" })
@@ -95,8 +95,8 @@ internal static partial class Program
         JsonObject thousandNotebook = JsonNode.Parse(ReportNotebook.Write(JsonSerializer.SerializeToElement(thousandSnapshot), "Thousand", null!, "5.2.9-check"))!.AsObject();
         int thousandSections = 0; string thousandRefusal = "";
         try { thousandSections = Read(thousandNotebook).Entries.GetArrayLength(); } catch (InvalidOperationException ex) { thousandRefusal = ex.Message; }
-        if (thousandRefusal.Length > 0) Console.WriteLine("      the notebook of 1,000 sections was refused: " + thousandRefusal);
-        Check(thousandSections == 1000, "a report of 1,000 sections, as many as the export allows, opens again: the exporter's notes do not count against the section limit");
+        if (thousandRefusal.Length > 0) Console.WriteLine("      the notebook of 10,000 sections was refused: " + thousandRefusal);
+        Check(thousandSections == 10000, "a notebook of a report of 10,000 sections, as many as a report holds and the export allows, opens again: its saved entries and the exporter's notes are within the limits");
         Check(plan.Script.Contains("answer <- 99\nprint(answer)") && !plan.Script.Contains("OLD EXECUTED OUTPUT") && !plan.Script.Contains("Add your analysis here"),
             "import opens current code sources without evaluating them or substituting stale code and outputs");
         Check(restoredSources.Contains("OLD EXECUTED OUTPUT") &&
@@ -241,20 +241,20 @@ internal static partial class Program
         Refuses(invalidSource, "cell source arrays containing non-text items are refused", "must contain only strings");
         JsonObject tooManyCells = notebook.DeepClone().AsObject();
         var manyCells = new JsonArray();
-        for (int index = 0; index < 20001; index++) manyCells.Add(new JsonObject
+        for (int index = 0; index < 40001; index++) manyCells.Add(new JsonObject
         {
             ["id"] = "note-" + index, ["cell_type"] = "markdown", ["metadata"] = new JsonObject(), ["source"] = "note"
         });
         tooManyCells["cells"] = manyCells;
-        Refuses(tooManyCells, "notebook cell limits are checked before any import side effects", "20,000 cells");
+        Refuses(tooManyCells, "notebook cell limits are checked before any import side effects", "40,000 cells");
         JsonObject tooManySections = notebook.DeepClone().AsObject();
         var sectionCells = new JsonArray();
-        for (int index = 0; index < 1001; index++) sectionCells.Add(new JsonObject
+        for (int index = 0; index < 10001; index++) sectionCells.Add(new JsonObject
         {
             ["id"] = "section-" + index, ["cell_type"] = "markdown", ["metadata"] = new JsonObject(), ["source"] = "Notebook note " + index
         });
         tooManySections["cells"] = sectionCells;
-        Refuses(tooManySections, "report-section limits are validated before either app host starts creating documents", "1,000 sections");
+        Refuses(tooManySections, "report-section limits are validated before either app host starts creating documents", "10,000 sections");
         object[] expansionValues = Enumerable.Range(0, 256).Select(index => (object)(index + new string('x', 1536))).ToArray();
         JsonObject expansionPointer = pointer.DeepClone().AsObject();
         expansionPointer["columns"]![0]!["rows"] = new JsonArray(2, expansionValues.Length + 1);

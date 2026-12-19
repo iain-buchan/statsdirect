@@ -409,6 +409,85 @@ internal static partial class Program
         ChartPreferences.InitSharedValues();
         Check(ChartPreferences.DefaultTitleFont.Equals(new FontDescriptor("Georgia", 1, 20)) && (int)ChartPreferences.MarkerTypes[9].MarkerShape == 2 &&
             ChartPreferences.MarkerTypes[9].MarkerSize == 14, "preferences the start-up loads reach the chart defaults");
+        Settings firstWriter = Settings.Load(profileSettings, Laptop), secondWriter = Settings.Load(profileSettings, Laptop);
+        firstWriter.PDecimalPlaces = 5;
+        secondWriter.DisplayDecimalPlaces = 8;
+        firstWriter.Save();
+        secondWriter.Save();
+        firstWriter.BoxAxes = true;
+        firstWriter.Save();
+        Check(Settings.Load(profileSettings, Laptop) is { PDecimalPlaces: 5, DisplayDecimalPlaces: 8, BoxAxes: true },
+            "two instances preserve disjoint changes, including on a later save");
+        firstWriter.RecentFileList = new[] { files[3], files[1] };
+        secondWriter.RecentFileList = new[] { files[3], files[2] };
+        firstWriter.Save();
+        secondWriter.Save();
+        Check(Settings.Load(profileSettings, Laptop).RecentFileList.SequenceEqual(new[] { files[3], files[1], files[2] }),
+            "concurrent recent-file additions survive in save order");
+        firstWriter.RecentFileList = new[] { files[1] };
+        firstWriter.Save();
+        secondWriter.RecentFileList = new[] { files[3], files[2], files[4] };
+        secondWriter.Save();
+        Check(Settings.Load(profileSettings, Laptop).RecentFileList.SequenceEqual(new[] { files[1], files[2], files[4] }),
+            "another local addition cannot revive a path removed by the first instance");
+        byte[] savedBeforeFailure = File.ReadAllBytes(profileSettings);
+        firstWriter.DefaultConfidenceInterval = double.NaN;
+        try { firstWriter.Save(); throw new Exception("invalid numeric preference serialized"); }
+        catch (ArgumentException) { }
+        Check(savedBeforeFailure.SequenceEqual(File.ReadAllBytes(profileSettings)), "serialization failure retains every byte of the old preferences");
+        Settings unavailable;
+        using (var fileLock = File.Open(profileSettings, FileMode.Open, FileAccess.Read, FileShare.None))
+            unavailable = Settings.Load(profileSettings, Laptop);
+        try { unavailable.Save(); throw new Exception("unreadable preferences were replaced"); }
+        catch (IOException) { }
+        Check(savedBeforeFailure.SequenceEqual(File.ReadAllBytes(profileSettings)), "locked startup cannot overwrite preferences after the lock is released");
+        // A damaged file gives the defaults; the first save sets it aside and writes the preferences afresh.
+        string damagedText = "{\"pDecimalPlaces\": 6, \"displayDec";
+        File.WriteAllText(profileSettings, damagedText);
+        Settings afterDamage = Settings.Load(profileSettings, Laptop);
+        afterDamage.PDecimalPlaces = 5;
+        afterDamage.Save();
+        string[] setAside = Directory.GetFiles(Path.GetDirectoryName(profileSettings)!, Path.GetFileNameWithoutExtension(profileSettings) + ".damaged-*");
+        Check(Settings.Load(profileSettings, Laptop) is { WasLoaded: true, PDecimalPlaces: 5 } && setAside.Length == 1 && File.ReadAllText(setAside[0]) == damagedText,
+            "a damaged preferences file is set aside and the preferences save again");
+        foreach (string file in setAside) File.Delete(file);
+        // Damage that parses: a name or a string that is not valid Unicode, found at startup or left by another writer before a save
+        // (Codex's review of 8135a7eb, R2). The original bytes are kept and the new value saves.
+        static byte[] Utf8(string text) => System.Text.Encoding.UTF8.GetBytes(text);
+        (string Label, byte[] Bytes)[] undecodable =
+        [
+            ("an escaped lone surrogate in a string", Utf8("{\"defaultWorkbookFont\":\"\\uD800\"}")),
+            ("byte FF in a string", [.. Utf8("{\"defaultWorkbookFont\":\"A"), 0xFF, .. Utf8("\"}")]),
+            ("byte FF in a name", [.. Utf8("{\"p"), 0xFF, .. Utf8("\":1,\"pDecimalPlaces\":5}")]),
+        ];
+        string settingsFolder = Path.GetDirectoryName(profileSettings)!, asidePattern = Path.GetFileNameWithoutExtension(profileSettings) + ".damaged-*";
+        foreach (bool atStartup in new[] { true, false })
+            foreach (var (label, bytes) in undecodable)
+            {
+                File.WriteAllText(profileSettings, "{\"pDecimalPlaces\": 3}");
+                if (atStartup) File.WriteAllBytes(profileSettings, bytes);
+                Settings writer = Settings.Load(profileSettings, Laptop);
+                if (!atStartup) File.WriteAllBytes(profileSettings, bytes);
+                writer.PDecimalPlaces = 6;
+                writer.Save();
+                string[] aside = Directory.GetFiles(settingsFolder, asidePattern);
+                Check(aside.Length == 1 && File.ReadAllBytes(aside[0]).SequenceEqual(bytes) && Settings.Load(profileSettings, Laptop) is { WasLoaded: true, PDecimalPlaces: 6 },
+                    $"preferences with {label} are set aside {(atStartup ? "when found at startup" : "when another writer left them before a save")}, and the new value saves");
+                foreach (string file in aside) File.Delete(file);
+            }
+        // A backup already holding the name keeps it; the damaged file takes the next free name (R3).
+        File.WriteAllText(profileSettings, damagedText);
+        Settings collides = Settings.Load(profileSettings, Laptop);
+        collides.PDecimalPlaces = 6;
+        string[] older = Enumerable.Range(0, 3).Select(s => Path.Combine(settingsFolder, Path.GetFileNameWithoutExtension(profileSettings) + ".damaged-"
+            + DateTime.UtcNow.AddSeconds(s).ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + Path.GetExtension(profileSettings))).ToArray();
+        foreach (string file in older) File.WriteAllText(file, "older");
+        collides.Save();
+        string[] backups = Directory.GetFiles(settingsFolder, asidePattern);
+        Check(older.All(file => File.ReadAllText(file) == "older") && backups.Length == 4 && backups.Count(file => File.ReadAllText(file) == damagedText) == 1
+            && Settings.Load(profileSettings, Laptop) is { PDecimalPlaces: 6 }, "a backup already holding the name keeps it, and the damaged file takes the next free name");
+        foreach (string file in backups) File.Delete(file);
+
         File.Delete(profileSettings);
         Settings.LoadSaved();
         Check(Settings.Default is { WasLoaded: false } && IsDefault(Settings.Default) && !File.Exists(profileSettings),

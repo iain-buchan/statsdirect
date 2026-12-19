@@ -25,8 +25,7 @@ internal sealed partial class RConsoleView
         long originalGeneration = generation;
         if (!plot.TryGetProperty("path", out var pathValue)) throw new InvalidOperationException("This chart has no saved vector file.");
         string path = Path.GetFullPath(pathValue.GetString());
-        string relative = Path.GetRelativePath(WorkingDirectory, path);
-        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        if (!IsSessionChart(path))
             throw new InvalidOperationException("This chart is outside this R session's output folder.");
         string source = plot.TryGetProperty("preview", out var preview) ? preview.GetString() : plot.GetProperty("uri").GetString();
         const string svgPrefix = "data:image/svg+xml;base64,";

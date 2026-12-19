@@ -2,6 +2,45 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.7] 2026-12-19
+
+### Fixed
+- LOESS fitted values, residuals and standard errors stay on their own rows when some rows have missing values.
+- A command no longer writes results worked out from cells that changed while its prompts were open: it says so, and your change is kept.
+- Results are offered beside the data on its own sheet, even when another sheet was brought forward while the prompts were open.
+- In a workbook that calculates manually, analyses, R data files and AI Assist use formula results brought up to date as F9 does; the workbook still calculates manually.
+- A workbook or script that cannot be saved stays open with its changes, also when StatsDirect is closing, and a file is written in full before it replaces the old one.
+- Saving a workbook that changed on disk after it was opened offers to save a copy instead of overwriting those changes, and opening a workbook that is already open switches to its window.
+- Saving a report that changed on disk since it was opened or saved offers to save a copy instead of overwriting those changes.
+- A file saved over keeps its permissions, so a file that only you may open stays that way.
+- A file that Windows does not let you replace is left unchanged, with a message to use Save As, and your changes stay open.
+- A file that someone else saves under the new name you chose, while StatsDirect is still saving, is kept.
+- A file that Excel has open can be opened in StatsDirect.
+- An R data file holding objects that the worksheet cannot keep opens for saving under another name, so the original stays intact.
+- R data files keep a factor's NA level in its place, and values in that level stay apart from missing values.
+- An R data file saved without changes keeps its dates and times exactly, to the last digit.
+- Opening and saving R data files can be cancelled and no longer stop the window responding.
+- Saving an R script with its data can no longer leave the script reading the wrong data after a crash.
+- Cancelling a CSV or TAB export keeps the existing file, and large text files import much faster.
+- A text file with both commas and semicolons asks which one separates the columns.
+- A number too large to read is reported with its cell, and text sent to R keeps its backslashes and control characters.
+- Opening files from Explorer while StatsDirect is running opens each file once, in your own StatsDirect.
+- Two copies of StatsDirect running at once no longer undo each other's changes to preferences, and a damaged preferences file is set aside so that preferences save again.
+- Opening the learning record in a second window no longer makes the next save in the first a conflict.
+- When the learning record cannot be saved, the save status says so, and says whether a separate copy was saved.
+- Learning edits that could not be saved survive a restart of the learning page, and the message about the failure goes once a save succeeds.
+- ChatGPT: a very long answer or a stalled connection ends with a clear message, Stop also works while ChatGPT is signing in or starting, and a stopped question sends nothing more.
+- AI Assist keeps a question you type while a question about a report is being sent.
+- A report snapshot that stalls ends instead of waiting indefinitely, and Find and Replace is unavailable where there is nothing to search.
+- A report of more than 1,000 sections opens again, and large reports open much faster; a report now holds up to 10,000.
+- A full report refuses a further result, or Add Text, without being marked as changed.
+- An upgrade that fails part way leaves the previous version installed.
+
+### Changed
+- StatsDirect keeps its temporary files, including R's session files and charts, in private folders that it removes once no running StatsDirect uses them; it no longer deletes files in your R folder by their names.
+- R charts are added to a report only when the current R session made them.
+- Converting a StatsDirect 2 worksheet uses a private folder and no longer writes beside your files.
+
 ##[v5.4.6] 2026-12-19
 
 ### Changed

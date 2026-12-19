@@ -92,6 +92,103 @@ internal static partial class Program
         await TestRecipientKeys();
         await TestRecipientAtSend();
         await TestRecipientUnderWorkspacePolicy();
+        await TestChatGPTBoundaries();
+    }
+    private static async Task TestChatGPTBoundaries()
+    {
+        foreach (string phase in new[] { "account", "thread", "pipe", "turn", "late-ack" })
+        {
+            var provider = new MockProvider("cancel-" + phase) { Saved = Ada };
+            using var tutor = provider.Start();
+            await tutor.RefreshAccountAsync();
+            int reads = provider.Requests("account/read");
+            provider.Set("stall", phase);
+            using var stop = new CancellationTokenSource();
+            bool writing = false;
+            var reply = tutor.ConverseAsync(new string('π', 30000), Message("Check cancellation"), new JsonArray(), true,
+                null, (_, _) => Task.FromResult<JsonNode>(new JsonObject()), stop.Token,
+                recipient: tutor.Account.Recipient, sent: () => writing = true);
+            await Wait(() => phase switch
+            {
+                "account" => provider.Requests("account/read") > reads,
+                "thread" => provider.Requests("thread/start") == 1,
+                "pipe" => writing,
+                "late-ack" => File.Exists(Path.Combine(Path.GetDirectoryName(provider.Trace), "turn-accepted")),
+                _ => provider.Questions == 1
+            }, "the component reached " + phase);
+            if (phase == "pipe") await Task.Delay(150);
+            stop.Cancel();
+            bool cancelled = false;
+            try { await reply.WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (OperationCanceledException) { cancelled = true; }
+            Check(cancelled && provider.Questions == (phase is "turn" or "late-ack" ? 1 : 0),
+                "Stop finishes promptly during " + phase + " without completing a withheld question");
+            provider.Set("stall", null);
+            await tutor.RefreshAccountAsync();
+            await AskAs(tutor, tutor.Account.Recipient, "New question after Stop");
+            Check(provider.Questions == (phase is "turn" or "late-ack" ? 2 : 1), "only the new question follows Stop during " + phase);
+            if (phase == "late-ack") Check(provider.Launches == 2, "Stop retires the component that began a turn without returning its ID");
+        }
+        await TestQueuedReportResponse();
+        foreach (object length in new object[] { 1000000, 1000001, "unterminated" })
+        {
+            var provider = new MockProvider("length-" + length) { Saved = Ada };
+            using var tutor = provider.Start();
+            await tutor.RefreshAccountAsync();
+            provider.Set("longAnswer", length);
+            string failure = null;
+            try { await AskAs(tutor, tutor.Account.Recipient, "Check reply length").WaitAsync(TimeSpan.FromSeconds(10)); }
+            catch (IOException ex) { failure = ex.Message; }
+            Check(length is 1000000 ? failure == null : failure?.Contains("shorter answer") == true,
+                "a bounded reply succeeds and an oversized reply explains the limit " + length);
+            provider.Set("longAnswer", null);
+            await tutor.RefreshAccountAsync();
+            await AskAs(tutor, tutor.Account.Recipient, "Short follow-up");
+            Check(provider.Questions == 2, "a smaller question works after the reply size check");
+        }
+    }
+
+    // Hold only the tool response. The question and the read both ran, but Stop
+    // must still prevent the queued answer leaving for the component.
+    private static async Task TestQueuedReportResponse()
+    {
+        foreach (bool cancel in new[] { false, true })
+        {
+            const string tool = "statsdirect_read_report_results", marker = "REPORT_AWAITING_DELIVERY";
+            var provider = new MockProvider("queued-report-" + cancel) { Saved = Ada };
+            using var tutor = provider.Start();
+            await tutor.RefreshAccountAsync();
+            using var stop = new CancellationTokenSource();
+            var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var gate = (SemaphoreSlim)Field(tutor, "writer");
+            async Task<JsonNode> Read(string name, JsonObject arguments)
+            {
+                if (name != tool || arguments.Count != 0) throw new InvalidOperationException("Unexpected request");
+                await gate.WaitAsync(stop.Token);
+                held.TrySetResult();
+                return new JsonObject { ["result"] = marker };
+            }
+            var reply = tutor.ConverseAsync("", Message("TRE_WORKSHEET_REPORT_INTERPRET"),
+                new JsonArray(new JsonObject { ["name"] = tool }), false, null, Read, stop.Token,
+                worksheet: true, recipient: tutor.Account.Recipient);
+            await held.Task.WaitAsync(TimeSpan.FromSeconds(6));
+            try
+            {
+                if (cancel)
+                {
+                    stop.Cancel();
+                    bool stopped = false;
+                    try { await reply.WaitAsync(TimeSpan.FromSeconds(2)); }
+                    catch (OperationCanceledException) { stopped = true; }
+                    Check(stopped, "Stop does not wait for a queued report result");
+                }
+            }
+            finally { gate.Release(); }
+            if (!cancel) await reply.WaitAsync(TimeSpan.FromSeconds(6));
+            await AskAs(tutor, tutor.Account.Recipient, "Question after a report").WaitAsync(TimeSpan.FromSeconds(6));
+            Check(provider.Questions == 2 && provider.Lines.Count(line => line.Contains(marker)) == (cancel ? 0 : 1),
+                cancel ? "Stop prevents a queued report result reaching the component" : "the permitted report result reaches the component once");
+        }
     }
 
     private static Task<ChatGPTTutor.Reply> AskAs(ChatGPTTutor tutor, string recipient, string question, Func<string, JsonObject, Task<JsonNode>> call = null) =>

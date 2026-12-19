@@ -51,6 +51,9 @@ internal partial class frmSpreadsheetGear
         if (workbookView.ActiveWorksheet is not IWorksheet sheet || workbookView.RangeSelection is not IRange selected
             || selected.AreaCount != 1 || selected.RowCount == 1 && selected.ColumnCount == 1
             || selected.RowCount == sheet.Cells.RowCount) return null;
+        // Headings that are formulas are current, as in the reads (A3)
+        if (workbookView.ActiveWorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic)
+            workbookView.ActiveWorkbookSet.Calculate();
         bool wholeRows = selected.ColumnCount == sheet.Cells.ColumnCount;
         var used = sheet.UsedRange;
         int left = wholeRows ? used.Column : selected.Column, right = wholeRows ? used.Column + used.ColumnCount - 1 : selected.Column + selected.ColumnCount - 1;
@@ -102,6 +105,10 @@ internal partial class frmSpreadsheetGear
 
     internal JsonObject LearningRead(JsonObject options, Action<JsonObject> captureEvidence = null) => workbookView.WithLock(() =>
     {
+        // Formula cells send their current results: a workbook that calculates manually can hold results older than the cells they
+        // come from, or none, so it is calculated first, as F9 does. It keeps calculating manually.
+        if (workbookView.ActiveWorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic)
+            workbookView.ActiveWorkbookSet.Calculate();
         var book = workbookView.ActiveWorkbook;
         int sheetIndex = options.I("sheetIndex", workbookView.ActiveWorksheet.Index);
         if (sheetIndex < 0 || sheetIndex >= book.Worksheets.Count) throw new ArgumentException("Choose an available worksheet.");
@@ -185,7 +192,7 @@ internal partial class frmSpreadsheetGear
                 ["partial"] = !coversUsedRange, ["selectedRows"] = selectedRows });
         }
         var result = new JsonObject { ["documentId"] = Id(), ["columns"] = data, ["rowCount"] = count, ["firstRow"] = first, ["lastRow"] = last, ["sheetIndex"] = sheetIndex, ["sheet"] = sheet.Name, ["workbook"] = Text, ["range"] = sheet.Cells[first - 1, columns.Min(), last - 1, columns.Max()].Address,
-            ["complete"] = true, ["hasErrors"] = errors, ["hasStaleFormulas"] = workbookView.ActiveWorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic,
+            ["complete"] = true, ["hasErrors"] = errors, ["hasStaleFormulas"] = false /* calculated above */,
             ["headerRow"] = false, ["note"] = "Rows are literal worksheet rows; select firstRow 2 to exclude row-1 headings where appropriate." };
         // A real Copilot guessed which of two such columns was "After" (seen on the Mac).
         if (positions) result["columnTitles"] = PositionTitles;

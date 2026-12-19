@@ -99,27 +99,41 @@ namespace StatsDirect.TemplateProcessing
             sb.AppendLine(code);
             string modifiedCode = sb.ToString();
             using IProgressBar progress = host.StartProgress("Running R script", false);
-            Process p = RController.RunScriptAndQuit(host, modifiedCode, out string codeForEmit);
-            while (true)
+#if WINDOWS
+            using var run = new RController.TemplateRun();
+            using Process p = run.Start(modifiedCode, out string codeForEmit);
+#else
+            // The Mac controller already supplies a private folder and its own reader.
+            using Process p = RController.RunScriptAndQuit(host, modifiedCode, out string codeForEmit);
+#endif
+            var elapsed = Stopwatch.StartNew();
+            try
             {
-                bool exited = p.WaitForExit(50);
-                if (exited)
-                    break;
-                if (progress.Update(0))
+                while (!p.WaitForExit(50))
                 {
-                    p.Kill();
-                    throw new TemplateOperationCancelledException();
+                    if (progress.Update(0)) throw new TemplateOperationCancelledException();
+                    if (elapsed.Elapsed >= TimeSpan.FromMinutes(30))
+                        throw new TimeoutException("This R analysis took longer than 30 minutes and was stopped.");
                 }
             }
-            int exitCode = p.ExitCode;
-            if (0 != exitCode)
-                throw new Exception(RController.GetErrorText() ?? "R did not complete successfully and did not save an error message");
-            else
+            finally
             {
-                ParameterBag pb = RController.FilesToParameterBag();
-                pb.AddOutput("formattedRScript", codeForEmit);
-                return pb;
+                if (!p.HasExited)
+                {
+                    try { p.Kill(entireProcessTree: true); }
+                    catch (InvalidOperationException) when (p.HasExited) { }
+                    if (!p.WaitForExit(3000)) throw new TimeoutException("The R analysis did not stop. Its results were not used.");
+                }
             }
+#if WINDOWS
+            ParameterBag pb = run.Results(p.ExitCode);
+#else
+            if (p.ExitCode != 0)
+                throw new Exception(RController.GetErrorText() ?? "R did not complete successfully and did not save an error message");
+            ParameterBag pb = RController.FilesToParameterBag();
+#endif
+            pb.AddOutput("formattedRScript", codeForEmit);
+            return pb;
         }
 
         /// <summary>

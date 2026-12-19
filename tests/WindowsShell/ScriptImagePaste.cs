@@ -235,7 +235,7 @@ internal static partial class Program
                         Check(await Present() == (key == "y"), kind + (key == "z" ? " image paste is undone in one step" : " image paste can be redone"));
                     }
                     string savedPath = Path.Combine(folder, kind + ".html");
-                    await (Task)Call(view, "SaveAsync", savedPath, "Pasted image", "html");
+                    await (Task)Call(view, "SaveAsync", savedPath, "Pasted image", "html", null!);
                     string savedHtml = File.ReadAllText(savedPath);
                     Check(savedHtml.Contains(vector ? "<svg" : "data:image/png;base64,", StringComparison.OrdinalIgnoreCase)
                         && !savedHtml.Contains(new Uri(svgFile).AbsoluteUri) && !savedHtml.Contains(new Uri(pngFile).AbsoluteUri),
@@ -386,7 +386,7 @@ internal static partial class Program
         Check(await Pictures() == 1, kind + " copied report image Paste undoes in one step");
         await History("redo");
         string path = Path.Combine(folder, "report-copy-" + kind + ".html");
-        await (Task)Call(view, "SaveAsync", path, "Copied picture", "html");
+        await (Task)Call(view, "SaveAsync", path, "Copied picture", "html", null!);
         await (Task)Call(view, "OpenHtmlAsync", File.ReadAllText(path), "Reopened copied picture");
         Check(await Pictures() == 2, kind + " copied report pictures survive redo, HTML saving and reopening");
 

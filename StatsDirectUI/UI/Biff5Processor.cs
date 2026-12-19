@@ -3,7 +3,6 @@ using OpenMcdf;
 using SpreadsheetGear;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 
 namespace StatsDirect.UI
@@ -56,45 +55,28 @@ namespace StatsDirect.UI
         }
 
         /// <summary>
-        /// Take a Biff5 stream; return a Biff8 stream.  Uses temporary files, not thread-safe, not even process-safe.
-        /// TODO: Should create temp files for the conversion.
+        /// Convert a legacy clipboard workbook without reusing anyone else's files.
         /// </summary>
-        /// <param name="biff5Stream">A stream from which a Biff5 file can be read</param>
-        /// <returns>A MemoryStream to which the corresponding Biff8 file has been written</returns>
-        /// <remarks>Precondition</remarks>
         public static MemoryStream ConvertBiff5Or7ToBiff8(Stream biff5Stream)
         {
-            // Write the stream to a temp file, convert it using Excelcnv.exe, then read the output file back in as a stream and stick it back on the clipboard.
-            string tempPath = Path.GetTempPath();
-            string biff5FileName = Path.Combine(tempPath, "Biff5or7.xls");
-            using (FileStream biff5FileStream = File.OpenWrite(biff5FileName))
+            string converter = FindExcelCnv() ?? throw new IOException("Cannot find an installed Excel converter. Please ensure Microsoft Office is installed, including Office format conversion.");
+            using var conversion = new LegacyConversion();
+            string source = Path.Combine(conversion.Folder, "input.xls");
+            string result = Path.Combine(conversion.Folder, "converted.xlsx");
+            using (var input = new FileStream(source, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                biff5Stream.CopyTo(input);
+            conversion.Run(converter, "-oice", source, result);
+            using var converted = File.OpenRead(result);
+            IWorkbook book = Factory.GetWorkbookSet().Workbooks.OpenFromStream(converted);
+            var output = new MemoryStream();
+            try
             {
-                biff5Stream.CopyTo(biff5FileStream);
+                book.SaveToStream(output, FileFormat.Excel8);
+                output.Position = 0;
+                return output;
             }
-
-            string xlsxTempFileName = Path.Combine(tempPath, "xlsx.xlsx");
-            string excelCnvPath = FindExcelCnv();
-            if (null == excelCnvPath)
-                throw new Exception("Cannot find an installed Excel converter. Please ensure Microsoft Office is installed, and ensure the Office format conversion is ticked in the installer.");
-            string arguments = string.Join(" ", "-oice", Quote(biff5FileName), Quote(xlsxTempFileName));
-            ProcessStartInfo psi = new() { WorkingDirectory = tempPath, FileName = excelCnvPath, Arguments = arguments };
-            using (Process excelcnvProcess = Process.Start(psi))
-            {
-                excelcnvProcess.WaitForExit();
-                if (excelcnvProcess.ExitCode != 0)
-                    throw new Exception("Conversion of BIFF5 file failed; excelcnv.exe exited with a non-zero exit code. Please try pasting your data into Excel and see whether that succeeds.");
-            }
-            File.Delete(biff5FileName);
-
-            MemoryStream biff8Stream;
-            using (FileStream xlsxFileStream = File.OpenRead(xlsxTempFileName))
-            {
-                IWorkbook workbook = Factory.GetWorkbookSet().Workbooks.OpenFromStream(xlsxFileStream);
-                biff8Stream = new MemoryStream();
-                workbook.SaveToStream(biff8Stream, FileFormat.Excel8);
-            }
-            File.Delete(xlsxTempFileName);
-            return biff8Stream;
+            catch { output.Dispose(); throw; }
+            finally { book.Close(); }
         }
 
         /// <returns>The path to an installed excelcnv.exe, or null if none can be found</returns>
@@ -128,11 +110,6 @@ namespace StatsDirect.UI
             string officePath = Path.GetDirectoryName(excelPath);
             string excelCnvPath = Path.Combine(officePath, "excelcnv.exe");
             return File.Exists(excelCnvPath) ? excelCnvPath : null;
-        }
-
-        private static string Quote(string path)
-        {
-            return "\"" + path + "\"";
         }
 
         private static string GetStringValueOrNull(RegistryKey root, string[] subkeyNames, string valueName)

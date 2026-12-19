@@ -10,6 +10,7 @@ namespace StatsDirect.UI
     /// </summary>
     internal interface IFindTarget
     {
+        bool FindUnavailable => false;
         Task<bool> FindNextAsync(string term, bool matchCase);
         Task<bool> ReplaceSelectionAsync(string term, string replacement, bool matchCase);
         Task<int> ReplaceAllAsync(string term, string replacement, bool matchCase);
@@ -28,6 +29,7 @@ namespace StatsDirect.UI
         private readonly TextBox txtFind = new(), txtReplace = new();
         private readonly CheckBox chkMatchCase;
         private readonly Label lblStatus;
+        private readonly Button close = new() { Text = "Close", AutoSize = true };
 
         /// <summary>Whether the bar is open: Visible answers for the window as a whole, which may not be showing.</summary>
         public bool Shown { get; private set; }
@@ -41,17 +43,18 @@ namespace StatsDirect.UI
             Padding beside = new(3, 6, 3, 3);   // labels and the check box sit level with the boxes and buttons
             chkMatchCase = new CheckBox { Text = "Match case", AutoSize = true, Margin = beside };
             lblStatus = new Label { AutoSize = true, ForeColor = System.Drawing.SystemColors.GrayText, Margin = beside };
-            Button Button(string text, Func<Task> click) { Button b = new() { Text = text, AutoSize = true }; b.Click += async (_, _) => await click(); return b; }
+            Button Button(string text, Func<Task> click) { Button b = new() { Text = text, AutoSize = true }; b.Click += async (_, _) => await RunAsync(click); return b; }
             FlowLayoutPanel row = new() { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(4, 2, 4, 2) };
             row.Controls.AddRange(new Control[]
             {
                 new Label { Text = "Find", AutoSize = true, Margin = beside }, txtFind, chkMatchCase, Button("Find next", FindNext),
                 new Label { Text = "Replace with", AutoSize = true, Margin = beside }, txtReplace, Button("Replace", Replace), Button("Replace all", ReplaceAll),
-                lblStatus, Button("Close", () => { Close(); return Task.CompletedTask; }),
+                lblStatus, close,
             });
+            close.Click += (_, _) => Close();
             Controls.Add(row);
-            txtFind.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await FindNext(); } else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; Close(); } };
-            txtReplace.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await Replace(); } else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; Close(); } };
+            txtFind.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await RunAsync(FindNext); } else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; Close(); } };
+            txtReplace.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await RunAsync(Replace); } else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; Close(); } };
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -65,6 +68,7 @@ namespace StatsDirect.UI
         {
             Visible = true;
             Shown = true;
+            if (!UpdateAvailability()) return;
             lblStatus.Text = "";
             string selected = target.SelectedText;
             if (!string.IsNullOrEmpty(selected))
@@ -78,6 +82,37 @@ namespace StatsDirect.UI
             Visible = false;
             Shown = false;
             target.FocusContent();
+        }
+
+        private bool busy;
+
+        private bool UpdateAvailability()
+        {
+            bool available = !target.FindUnavailable;
+            foreach (Control control in Controls[0].Controls)
+                if (control != close && control is Button or TextBox)
+                    control.Enabled = available;
+            if (!available) lblStatus.Text = "Find is unavailable until the document display is restored.";
+            return available;
+        }
+
+        // Both keyboard and button events return void to WinForms. A failed or closed
+        // WebView must not send an async exception to the application's fatal handler.
+        private async Task RunAsync(Func<Task> command)
+        {
+            if (busy || IsDisposed || Disposing) return;
+            try
+            {
+                busy = true;
+                if (!UpdateAvailability()) return;
+                await command().WaitAsync(TimeSpan.FromSeconds(15));
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed && !Disposing && UpdateAvailability())
+                    lblStatus.Text = "Find or replace could not finish. Check the document before retrying. " + ex.Message;
+            }
+            finally { busy = false; }
         }
 
         private async Task FindNext()

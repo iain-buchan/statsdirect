@@ -899,7 +899,7 @@ namespace StatsDirect.UI
 
         private void VisitSpecialFrame(SpecialParameter parameter, TableLayoutPanel tlp)
         {
-            ctlPickAWindow ctl = new(OutputType.Frame, parameter) { Tag = parameter };
+            ctlPickAWindow ctl = new(OutputType.Frame, parameter) { Tag = parameter, SourcePane = SourceCells.FirstSheet(Context) };
             AddAppropriateEventHandlersTo(ctl);
             tlp.Controls.Add(ctl);
             tlp.SetColumnSpan(ctl, 2);

@@ -149,13 +149,14 @@ namespace StatsDirect.UI
         private void frmScript_FormClosing(object sender, FormClosingEventArgs e)
         {
             if (IsInteractiveR) { ClosingInteractiveR(e); return; }
+            // If saving throws, DoOrWarn shows the error. The close must still be vetoed.
+            bool alreadyCancelled = e.Cancel;
+            e.Cancel = true;
             DoOrWarn(() =>
             {
-                if (!AllowClose())
-                {
-                    e.Cancel = true;
+                if (!AllowClose() || alreadyCancelled)
                     return;
-                }
+                e.Cancel = false;
                 SdApplication.SoleInstance.NoteFormClosing(this, e);
                 // A window closed by itself goes at once (#806).  When the main window closes, a later window can still refuse, so
                 // this one stays in place until the close is certain.
@@ -165,6 +166,7 @@ namespace StatsDirect.UI
                     MdiParent = null;
                 }
             }, "Couldn't close form");
+            if (e.Cancel) SdApplication.SoleInstance.NoteASubformCloseIsCancelled();
 
         }
 
@@ -253,29 +255,35 @@ namespace StatsDirect.UI
         private void SaveToolStripMenuItem_Click(object sender, EventArgs e)
         {
             if (IsInteractiveR) { _ = GuardInteractiveAsync(async () => await SaveInteractiveAsync(false)); return; }
-            if (null == currentFile)
+            if (string.IsNullOrEmpty(currentFile))
             {
                 SaveAsToolStripMenuItem_Click(this, e);
                 return;
             }
-            string strExt = System.IO.Path.GetExtension(currentFile);
-            if (null != strExt)
-                strExt = strExt.ToUpper(CultureInfo.InvariantCulture);
-            if (".RTF".Equals(strExt))
-                rtbDoc.SaveFile(currentFile);
-            else
-            {
-                // to save as plain text
-                using (StreamWriter txtWriter = new(currentFile))
-                {
-                    txtWriter.Write(rtbDoc.Text);
-                }
-                rtbDoc.SelectionStart = 0;
-                rtbDoc.SelectionLength = 0;
-                rtbDoc.Modified = false;
-            }
+            if (!WriteScript(currentFile)) return;
             Path = currentFile;
             Dirty = false;
+        }
+
+        private bool WriteScript(string destination)
+        {
+            try
+            {
+                DocumentWrite.Save(destination, temp =>
+                {
+                    if (System.IO.Path.GetExtension(destination).Equals(".rtf", StringComparison.OrdinalIgnoreCase))
+                        rtbDoc.SaveFile(temp, RichTextBoxStreamType.RichText);
+                    else
+                        File.WriteAllText(temp, rtbDoc.Text);
+                });
+                rtbDoc.Modified = false;
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                SdApplication.SoleInstance.FriendlyError("Couldn't save script", ex, false);
+                return false;
+            }
         }
 
         private void SaveAsToolStripMenuItem_Click(object sender, EventArgs e)
@@ -289,22 +297,7 @@ namespace StatsDirect.UI
             if (SaveFileDialog1.ShowDialog(SdApplication.SoleInstance.DialogOwner) != DialogResult.OK) return;
             if (SaveFileDialog1.FileName.Length == 0)
                 return;
-            string strExt = System.IO.Path.GetExtension(SaveFileDialog1.FileName);
-            if (null != strExt)
-                strExt = strExt.ToUpper(CultureInfo.InvariantCulture);
-            if (".RTF".Equals(strExt))
-            {
-                rtbDoc.SaveFile(SaveFileDialog1.FileName, RichTextBoxStreamType.RichText);
-            }
-            else
-            {
-                using (StreamWriter txtWriter = new(SaveFileDialog1.FileName))
-                {
-                    txtWriter.Write(rtbDoc.Text);
-                }
-                rtbDoc.SelectionStart = 0;
-                rtbDoc.SelectionLength = 0;
-            }
+            if (!WriteScript(SaveFileDialog1.FileName)) return;
             currentFile = SaveFileDialog1.FileName;
             rtbDoc.Modified = false;
             Path = currentFile;
@@ -400,6 +393,7 @@ namespace StatsDirect.UI
 
         internal override void EditFind() => ShowFindBar(false);
 
+        bool IFindTarget.FindUnavailable => IsInteractiveR && InteractiveConsole.FindUnavailable;
         string IFindTarget.SelectedText => IsInteractiveR ? InteractiveConsole.SelectedText : rtbDoc.SelectionLength > 0 && !rtbDoc.SelectedText.Contains('\n') ? rtbDoc.SelectedText : null;
 
         void IFindTarget.FocusContent() { if (IsInteractiveR) InteractiveConsole.FocusInput(); else rtbDoc.Focus(); }

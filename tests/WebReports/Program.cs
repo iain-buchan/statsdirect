@@ -35,9 +35,11 @@ internal static partial class Program
             else if (args.Contains("--notebook-only")) { await CheckNotebook(); await CheckNotebookImport(); }
             else if (args.Contains("--context-menu-only")) { await CheckRealContextMenu(); await CheckMenuLifetime(form); }
             else if (args.Contains("--conversation-only")) { await CheckConversation(); }
+            else if (args.Contains("--large-report-only")) { await CheckLargeReport(); }
             else
             {
                 if (!args.Contains("--svg-import-only")) { await CheckLegacyReports(); await Run(); await InteroperabilityChecks(); await CheckToolbar(); await CheckChartAlignment(); await CheckNotebook(); await CheckNotebookImport(); }
+                if (!args.Contains("--svg-import-only")) await CheckLargeReport();
                 await CheckSvgImportIsolation();
                 await CheckImportedUrlAttributes();
                 await CheckReportSanitizerParity();

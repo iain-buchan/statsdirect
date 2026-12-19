@@ -104,14 +104,22 @@
     <script language="R">
   <![CDATA[
 degree <- as.numeric(degree)
-m<-loess(model,span=span,degree=degree)
+m<-loess(model,span=span,degree=degree,na.action=stats::na.omit)
 p<-predict(m,se=T)
 
-# loess leaves out any row with a missing value, so its results are shorter than the worksheet columns when data are missing.
-# 'used' marks the rows that were fitted, and padded() puts a result back on the worksheet's rows with NA where a row was left out.
-used <- complete.cases(data.frame(outcome, predictors))
-if (sum(used) != m$n) used <- rep(TRUE, m$n) # the formula dropped other rows as well: leave the results as they are
-padded <- function(v) { out <- rep(NA_real_, length(used)); out[used] <- v; out }
+# Use the rows omitted by the fitted model. The edited formula can omit a selected
+# predictor or introduce missing observations of its own through a transformation.
+omitted <- as.integer(m$na.action)
+used <- rep(TRUE, nrow(outcome))
+if (length(omitted)) used[omitted] <- FALSE
+if (length(used) != nrow(outcome) || sum(used) != m$n)
+  stop("Cannot match the LOESS fit to the original worksheet rows.")
+padded <- function(v) {
+  if (length(v) != sum(used)) stop("Cannot match LOESS output to the fitted observations.")
+  out <- rep(NA_real_, length(used))
+  out[used] <- v
+  out
+}
 
 shouldPlot <- ncol(predictors) == 1 # Plots are only valid if there is a single predictor
 if (shouldPlot) {

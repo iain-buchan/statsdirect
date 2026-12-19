@@ -99,6 +99,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
  switch(q.method){
  case 'initialize':result({});break;
  case 'account/read': {
+   if (accounts && control().stall === 'account') { setTimeout(()=>readSavedAccount(q.id),2500); break; }
    if(accounts){readSavedAccount(q.id);break;}
    result(loggedIn?{account:{type:'chatgpt',email:'mock@example.invalid',planType:'test'},userId:'mock-user',
      workspaceRouting:missingCachedWorkspace?undefined:{chatgptAccountId:wrongCachedWorkspace?otherWorkspace:workspacePin??'mock-workspace'}}:{account:null});
@@ -143,16 +144,35 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
    sendAllowance();
    break;}
  case 'thread/start':{
+   if (accounts && control().stall === 'thread') break;
+   if (accounts && control().stall === 'pipe') {
+     process.stdin.pause();
+     setTimeout(()=>process.stdin.resume(),15000);
+   }
    const id='thread-'+(++sequence);threadTools.set(id,p.dynamicTools??[]);
    if(accounts&&control().missingAtStart){
      out({id:q.id,error:{code:-32603,message:'MODEL_ACCOUNT_PRIVATE',data:{codexErrorInfo:'modelNotFound'}}});break;
    }
    result({thread:{id},model:(accounts?control().replyModel:null)??p.model??'mock-no-network'});break;}
  case 'turn/start':{
+   if (accounts && control().stall === 'turn') break;
+   if (accounts && control().stall === 'late-ack') {
+     const id='turn-'+(++sequence);
+     writeFileSync(join(accounts,'turn-accepted'),id);
+     setTimeout(()=>result({turn:{id}}),10000);
+     break;
+   }
    const id='turn-'+(++sequence);result({turn:{id}});const text=p.input[0].text;
    const request=JSON.parse(text.slice(text.indexOf('\n')+1));
    const lastQuestion=request.conversation.at(-1).text.replace(/^\[Lesson context: [^\n]*\]\n/,'');
    const reply=async()=>{
+     if (accounts && control().longAnswer) {
+       const size = control().longAnswer;
+       if (size === 'unterminated') { process.stdout.write('x'.repeat(8000001)); return; }
+       out({method:'item/agentMessage/delta',params:{threadId:p.threadId,turnId:id,itemId:'reply',delta:'x'.repeat(size)}});
+       out({method:'turn/completed',params:{threadId:p.threadId,turn:{id,status:'completed'}}});
+       return;
+     }
      const failure=accounts?control().turnFailure:null;
      if(failure){
        out({method:'turn/completed',params:{threadId:p.threadId,turn:{id,status:'failed',

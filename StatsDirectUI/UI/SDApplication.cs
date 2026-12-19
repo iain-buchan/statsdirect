@@ -129,7 +129,7 @@ namespace StatsDirect.UI
                     return;
                 }
             }
-            MainWindow.BeginInvoke(new Action(() => ShowOrQueueDialog(f, postDisplayAction)));
+            PostDialog(f, postDisplayAction);
         }
 
         /// <summary>
@@ -146,7 +146,15 @@ namespace StatsDirect.UI
             }
             Utilities.DiagnosticLog.Write("MainWindowIsShown: instance " + GetHashCode() + ", waiting dialogs " + waiting.Length);
             foreach (DialogAndAction dialog in waiting)
-                MainWindow.BeginInvoke(new Action(() => ShowOrQueueDialog(dialog.Form, dialog.PostCloseAction)));
+                PostDialog(dialog.Form, dialog.PostCloseAction);
+        }
+
+        private void PostDialog(Form form, Action<Form, DialogResult> after)
+        {
+            var owner = MainWindow;
+            if (owner == null || owner.Disposing || owner.IsDisposed || form.IsDisposed) return;
+            try { owner.BeginInvoke(new Action(() => ShowOrQueueDialog(form, after))); }
+            catch (InvalidOperationException ex) { DiagnosticLog.Write("Skipped closing dialog owner: " + ex); }
         }
 
         internal bool OpenFile()
@@ -199,49 +207,36 @@ namespace StatsDirect.UI
         /// <param name="postDisplayAction"></param>
         private void ShowDialogOnUiThread(Form f, Action<Form, DialogResult> postDisplayAction)
         {
-            if (null != MainWindow)
-                if (MainWindow.InvokeRequired)
-                {
-                    MainWindow.Invoke(new Action(() => { DialogResult result = f.ShowDialog(MainWindow);
-                        postDisplayAction?.Invoke(f, result);
-                        f.Dispose(); }));
-                }
-                else
-                {
-                    DialogResult result;
-                    try
-                    {
-                        result = f.ShowDialog(MainWindow);
-                    }
-                    catch (Exception ex)
-                    {
-                        Utilities.DiagnosticLog.Write("ShowDialogOnUiThread: " + f.GetType().Name + " threw " + ex);
-                        throw;
-                    }
-                    postDisplayAction?.Invoke(f, result);
-                    f.Dispose();
-                }
-            else
+            DialogAndAction next = new(f, postDisplayAction);
+            while (next != null)
             {
-                // If there's no main window at present, we'd expect to be on the UI thread.  TODO: Prove this assumption.
-                DialogResult result = f.ShowDialog();
-                postDisplayAction?.Invoke(f, result);
-                f.Dispose();
-            }
-
-            // If there's another dialog ready to go, dequeue and show it.  Yes, this uses tail-recursion; the compiler can choose to optimise it away, or we can rely on the fact that this is a rare operation and hence the stack won't get deep.
-            DialogAndAction newDialog = null;
-            lock(queuedDialogs)
-            {
-                showingDialogThatCouldBeQueued = false;
-                if (queuedDialogs.Count > 0)
+                var current = next;
+                var owner = MainWindow;
+                void Show()
                 {
-                    newDialog = queuedDialogs.Dequeue();
-                    showingDialogThatCouldBeQueued = true;
+                    using var dialog = current.Form;
+                    if (dialog.IsDisposed || dialog.Disposing || owner is { IsDisposed: true } or { Disposing: true }) return;
+                    DialogResult result = owner == null ? dialog.ShowDialog() : dialog.ShowDialog(owner);
+                    current.PostCloseAction?.Invoke(dialog, result);
+                }
+                try
+                {
+                    if (owner?.InvokeRequired == true) owner.Invoke((Action)Show);
+                    else Show();
+                }
+                catch (Exception ex)
+                {
+                    DiagnosticLog.Write("Cannot show or complete " + current.Form.GetType().Name + ": " + ex);
+                }
+                finally
+                {
+                    lock (queuedDialogs)
+                    {
+                        next = queuedDialogs.Count > 0 ? queuedDialogs.Dequeue() : null;
+                        showingDialogThatCouldBeQueued = next != null;
+                    }
                 }
             }
-            if (null != newDialog)
-                ShowDialogOnUiThread(newDialog.Form, newDialog.PostCloseAction);
         }
 
         /// <summary>
@@ -721,6 +716,14 @@ namespace StatsDirect.UI
                 grid = SelectGridWindow(preferredOutputLocation.Pane, ref writePosition);
                 honouredOutputLocation = preferredOutputLocation;
             }
+            else if (keepSelection && null != SourcePane && !SourcePane.Equals(ActiveGrid?.Window?.SelectedPane)
+                && SelectGridWindow(SourcePane, ref writePosition) is IGrid source)
+            {
+                // The first frame of results goes beside the cells the operation read, on their own sheet, even when another sheet was
+                // brought forward while its prompts were open; the frames after it follow it as below.
+                grid = source;
+                writePosition = defaultPosition != RelativePosition.ReplaceSelection ? RelativePosition.AfterSelection : defaultPosition;
+            }
             else if (keepSelection && null != ActiveGrid)
             {
                 grid = (IGrid)ActiveGrid.Window;
@@ -1190,6 +1193,9 @@ namespace StatsDirect.UI
 
         public Operation Operation { get; set; }
 
+        /// <summary>While an operation puts out its first frame of results, the sheet it read its data from; null otherwise.</summary>
+        public Pane SourcePane { get; set; }
+
         internal void ShowCurrentHelp()
         {
             ShowHelp(MainWindow);
@@ -1366,7 +1372,7 @@ namespace StatsDirect.UI
         {
             try
             {
-                using Stream boxStream = File.OpenWrite(Path.Combine(SDConfiguration.MyStatsDirectFolder, "Blackbox.txt"));
+                using Stream boxStream = File.Create(Path.Combine(SDConfiguration.MyStatsDirectFolder, "Blackbox.txt"));
                 using TextWriter boxWriter = new StreamWriter(boxStream, Encoding.UTF8);
                 boxWriter.WriteLine("StatsDirect exception log generated at {0} local time ({1} UTC)", DateTime.Now, DateTime.UtcNow);
                 boxWriter.WriteLine();
@@ -1427,11 +1433,26 @@ namespace StatsDirect.UI
 
         public Form ActiveMdiChild => MainWindow.ActiveMdiChild;
 
-        internal void OpenFileOnUiThread(string path)
+        internal System.Threading.Tasks.Task OpenFileOnUiThread(string path, Func<bool> claim)
         {
-            if (null != MainWindow)
-                if (MainWindow.InvokeRequired)
-                    MainWindow.Invoke(new Action(() => OpenFile(path, false)));
+            var done = new System.Threading.Tasks.TaskCompletionSource(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+            var owner = MainWindow;
+            if (owner == null || owner.IsDisposed || owner.Disposing) return System.Threading.Tasks.Task.CompletedTask;
+            owner.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    bool accepted = !owner.IsDisposed && !owner.Disposing && claim();
+                    done.TrySetResult();
+                    if (accepted) OpenFile(path, false);
+                }
+                catch (Exception ex)
+                {
+                    done.TrySetResult();
+                    FriendlyError("Could not open the requested file.", ex, false);
+                }
+            }));
+            return done.Task;
         }
 
         private class SdProgressBarHolder : IProgressBar

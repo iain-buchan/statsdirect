@@ -1,3 +1,4 @@
+using StatsDirect.Utilities;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -38,6 +39,7 @@ namespace StatsDirect.UI
         private const string NoAnswer = "The installer's address did not answer in time.";
         private const string TooLong = "The installer download took too long. Please try again.";
 
+        private const string Prefix = "StatsDirect-update-";
         private readonly string directory;
         private bool started;
 
@@ -78,7 +80,7 @@ namespace StatsDirect.UI
         {
             ArgumentNullException.ThrowIfNull(offer);
             limits ??= UpdateDownloadLimits.Default;
-            var installer = new UpdateInstaller(Directory.CreateTempSubdirectory("StatsDirect-update-").FullName);
+            var installer = new UpdateInstaller(TemporaryWorkspace.Create(Prefix));
             try
             {
                 string partial = installer.FilePath + ".partial";
@@ -269,32 +271,14 @@ namespace StatsDirect.UI
             return await client.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, silence.Token).ConfigureAwait(false);
         }
 
-        /// <summary>
-        /// Removes the downloads of earlier updates from the temp folder (a download is kept for the installer it started):
-        /// best effort, a folder whose file is still in use is left.
-        /// </summary>
-        internal static void DeleteOldDownloads()
-        {
-            try
-            {
-                foreach (string oldDirectory in Directory.GetDirectories(Path.GetTempPath(), "StatsDirect-update-*"))
-                {
-                    try
-                    {
-                        Directory.Delete(oldDirectory, true);
-                    }
-                    catch (IOException) { }
-                    catch (UnauthorizedAccessException) { }
-                }
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
+        // Only abandoned, marked workspaces can be reclaimed. A second application may
+        // still be waiting for its documents to close before starting a verified download.
+        internal static void DeleteOldDownloads() => TemporaryWorkspace.Sweep(Prefix);
 
         internal void Start()
         {
             // Open the local EXE, not its URL: no browser is left covering the installer.
-            using Process process = Process.Start(new ProcessStartInfo(FilePath)
+            using Process process = TemporaryWorkspace.StartExternal(directory, new ProcessStartInfo(FilePath)
             {
                 UseShellExecute = true,
                 WorkingDirectory = directory,
@@ -309,14 +293,7 @@ namespace StatsDirect.UI
             // downloads in the user's temp folder; remove only our own files on failure/cancellation.
             if (started)
                 return;
-            try
-            {
-                File.Delete(FilePath + ".partial");
-                File.Delete(FilePath);
-                Directory.Delete(directory);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TemporaryWorkspace.Release(directory);
         }
     }
 }

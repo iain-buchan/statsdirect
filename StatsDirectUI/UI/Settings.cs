@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Security;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -81,18 +82,135 @@ namespace StatsDirect.UI.Properties
         private Dictionary<string, Task<bool>> recentFileChecks;
         private long recentFileChecksBegan;
 
+        private static readonly JsonSerializerOptions options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        private static readonly JsonDocumentOptions readOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+        private JsonObject baseline;
+        private bool unreadable;
+
+        /// <summary>The preferences file could not be read at startup, so it is left as it was.</summary>
+        internal sealed class UnavailableException() : IOException("The saved preferences could not be read at startup. They have been left unchanged.");
+
+        private JsonObject Snapshot() => JsonSerializer.SerializeToNode(this, options).AsObject();
+
+        // A damaged file gives the defaults. Its first save renames it, never replaces it, then writes afresh.
+        private static Settings Damaged(Settings settings)
+        {
+            settings.unreadable = false;
+            settings.baseline = settings.Snapshot();
+            return settings;
+        }
+
+        // Renamed, never replaced: a copy set aside earlier in the same second keeps its name, and this one takes the next free one.
+        private static void SetAside(string path)
+        {
+            var invariant = System.Globalization.CultureInfo.InvariantCulture;
+            string stem = Path.Combine(Path.GetDirectoryName(path), Path.GetFileNameWithoutExtension(path) + ".damaged-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", invariant));
+            for (int n = 1; ; n++)
+            {
+                string aside = stem + (n == 1 ? "" : "-" + n.ToString(invariant)) + Path.GetExtension(path);
+                try
+                {
+                    File.Move(path, aside);
+                    return;
+                }
+                catch (IOException) when (n < 100 && File.Exists(aside)) { }
+            }
+        }
+
+        // JSON that parses can still hold a name or a string that is not valid Unicode, which fails only when it is read: damage too.
+        private static bool Decodes(JsonElement element)
+        {
+            try
+            {
+                switch (element.ValueKind)
+                {
+                    case JsonValueKind.Object:
+                        foreach (var property in element.EnumerateObject())
+                        {
+                            _ = property.Name;
+                            if (!Decodes(property.Value)) return false;
+                        }
+                        return true;
+                    case JsonValueKind.Array:
+                        foreach (var item in element.EnumerateArray())
+                            if (!Decodes(item)) return false;
+                        return true;
+                    case JsonValueKind.String:
+                        _ = element.GetString();
+                        return true;
+                    default:
+                        return true;
+                }
+            }
+            catch (InvalidOperationException) { return false; }
+        }
+
         public void Save()
         {
-            JsonSerializerOptions options = new()
+            if (unreadable)
+                throw new UnavailableException();
+            string path = SDConfiguration.SettingsPath;
+            JsonObject local = Snapshot();
+            using var gate = UserRecord.Lock(path);
+            JsonObject merged = (JsonObject)local.DeepClone();
+            // A second window may have saved since this one opened. Only our own
+            // changes win over the latest values. Keep our own baseline after a
+            // save too, so a later change here cannot undo the earlier merge.
+            if (baseline != null)
             {
-                DictionaryKeyPolicy = JsonNamingPolicy.CamelCase,
-                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-            };
-            Directory.CreateDirectory(SDConfiguration.MyStatsDirectFolder); // A profile without the folder yet, as on a test runner, gets it here rather than failing.
-            using (FileStream settingsStream = File.Create(SDConfiguration.SettingsPath))
-            {
-                JsonSerializer.Serialize(settingsStream, this, options);
+                JsonObject latest = null;
+                bool damaged = false;
+                try
+                {
+                    using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                    if (input.Length > MAX_SETTINGS_FILE_LENGTH) damaged = true;
+                    else
+                    {
+                        try
+                        {
+                            bool usable;
+                            using (var check = JsonDocument.Parse(input, readOptions))
+                                usable = check.RootElement.ValueKind == JsonValueKind.Object && Decodes(check.RootElement);
+                            input.Position = 0;
+                            if (usable)
+                            {
+                                latest = JsonNode.Parse(input, documentOptions: readOptions) as JsonObject;
+                                _ = latest?.Count; // builds the properties, which can fail on a repeated name
+                            }
+                        }
+                        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException) { latest = null; }
+                        damaged = latest == null;
+                    }
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // This is the first save in the profile.
+                }
+                if (damaged) SetAside(path);
+                else if (latest != null)
+                {
+                    merged = latest;
+                    foreach (var pair in local)
+                    {
+                        if (merged.ContainsKey(pair.Key) && JsonNode.DeepEquals(pair.Value, baseline[pair.Key])) continue;
+                        if (pair.Key == "recentFileList" && !JsonNode.DeepEquals(merged[pair.Key], baseline[pair.Key]))
+                            merged[pair.Key] = MergeRecentFiles(baseline, local, merged);
+                        else
+                            merged[pair.Key] = pair.Value?.DeepClone();
+                    }
+                }
             }
+            DocumentWrite.Save(path, temporary =>
+            {
+                // The staged file may already exist, holding the preferences file's own access rules (R5)
+                using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+                    JsonSerializer.Serialize(output, merged);
+                using var input = File.OpenRead(temporary);
+                if (input.Length > MAX_SETTINGS_FILE_LENGTH) throw new IOException("The preferences file is too large.");
+                using var checkedJson = JsonDocument.Parse(input);
+                if (checkedJson.RootElement.ValueKind != JsonValueKind.Object) throw new IOException("Could not verify the preferences.");
+            });
+            baseline = local;
         }
 
         /// <summary>
@@ -110,7 +228,7 @@ namespace StatsDirect.UI.Properties
             }
             catch (Exception)
             {
-                // Preferences that cannot be read never stop StatsDirect starting: it starts with the defaults, as it always has
+                Default = new Settings { unreadable = true };
             }
         }
 
@@ -123,26 +241,41 @@ namespace StatsDirect.UI.Properties
         /// </summary>
         internal static Settings Load(string path, IReadOnlyList<Rectangle> workingAreas, bool settleRecentFiles = true)
         {
-            Settings settings = new();
+            Settings settings = new() { unreadable = true };
             JsonDocument document;
             try
             {
                 using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 if (stream.Length > MAX_SETTINGS_FILE_LENGTH)
-                    return settings;
-                document = JsonDocument.Parse(stream, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+                    return Damaged(settings);
+                document = JsonDocument.Parse(stream, readOptions);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException or SecurityException)
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                settings.unreadable = false;
+                settings.baseline = settings.Snapshot();
+                return settings;
+            }
+            catch (JsonException)
+            {
+                return Damaged(settings);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or SecurityException)
             {
                 return settings;
             }
             using (document)
             {
-                if (JsonValueKind.Object == document.RootElement.ValueKind)
+                if (JsonValueKind.Object != document.RootElement.ValueKind || !Decodes(document.RootElement))
+                    return Damaged(settings);
+                try { settings.Read(document.RootElement, workingAreas); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    settings.Read(document.RootElement, workingAreas);
-                    settings.WasLoaded = true;
+                    return Damaged(new Settings()); // fresh defaults, never a part-read mixture
                 }
+                settings.WasLoaded = true;
+                settings.unreadable = false;
+                settings.baseline = settings.Snapshot();
             }
             if (settleRecentFiles)
                 settings.SettleRecentFiles();
@@ -242,6 +375,31 @@ namespace StatsDirect.UI.Properties
                 titleBarIsVisible |= visibleTitleBar.Height > 10 && visibleTitleBar.Width > 40;
             }
             return titleBarIsVisible && 2 * Math.Min(visible, area) >= area;
+        }
+
+        // Recent files run from oldest to newest. Keep the latest window's order,
+        // subtract local removals and append only local additions or moves. A
+        // stale list must never put back an entry the other window removed.
+        private static JsonNode MergeRecentFiles(JsonObject original, JsonObject local, JsonObject latest)
+        {
+            static List<string> Paths(JsonObject source) => new(RecentFiles(JsonSerializer.SerializeToElement(source)) ?? []);
+            var before = Paths(original);
+            var changes = Paths(local);
+            var result = Paths(latest);
+            result.RemoveAll(path => before.Contains(path) && !changes.Contains(path));
+            int last = -1;
+            foreach (string path in changes)
+            {
+                int index = before.IndexOf(path);
+                if (index > last) { last = index; continue; } // unchanged prefix
+                last = before.Count; // the rest were opened here more recently
+                if (index >= 0 && !result.Contains(path)) continue;
+                result.Remove(path);
+                result.Add(path);
+            }
+            while (result.Count > MAX_RECENT_FILES)
+                result.RemoveAt(result[0] == SDConfiguration.MyTestFilePath ? 1 : 0);
+            return JsonSerializer.SerializeToNode(result);
         }
 
         /// <summary>

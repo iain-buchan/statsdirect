@@ -788,7 +788,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         bool sent = false;
         if (isClarificationReply && service.Tutor.DataSharingDisabled) { UpdateControls(); return; }
         if (WorksheetMode && RefreshWorksheetContents()) Render();
-        string question = reportPermission?.Question?.S("text") ?? choiceAnswer ?? Composer.Text.Trim();
+        string typedAtSend = Composer.Text, question = reportPermission?.Question?.S("text") ?? choiceAnswer ?? typedAtSend.Trim();
         if (question.Length == 0) { status.Text = "Enter a question."; return; }
         if (ReviewExampleSharing()) return;
         // The selection at Send bounds the reads of this question (SelectionBounds).
@@ -987,7 +987,17 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (reportPermission?.Question != null)
                 userMessage[ChatGPTTutor.LocalReportPermissionAcknowledgement] = true;
             current.Messages.Add(userMessage); asked = userMessage;
-            if (choiceAnswer == null) { Composer.Clear(); current.Draft = ""; }
+            if (choiceAnswer == null)
+            {
+                // Only the question sent leaves the question box, and only while the box (or the conversation's draft) holds exactly what
+                // the box held at Send: a newer draft typed while the context was gathered or a report was read stays, a line break or
+                // spaces typed after the question included, as does the draft of another conversation on view.
+                if (typedAtSend.Trim() == question)
+                {
+                    if (chat == current && Composer.Text == typedAtSend) Composer.Clear();
+                    if (current.Draft == typedAtSend) current.Draft = "";
+                }
+            }
             partial = ""; Render();
             status.Text = WorksheetMode ? "" : guidanceOnly ? "Sending your question…" : approved.Length == 0
                 ? "Sending the question and conversation only…" : "Sending the confirmed context…";

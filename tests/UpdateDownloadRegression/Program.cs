@@ -8,6 +8,12 @@ using StatsDirect.UI;
 internal static class Program
 {
     private static int passed;
+    private static string[] UpdateDirectories()
+    {
+        string root = StatsDirect.Utilities.TemporaryWorkspace.Root;
+        return Directory.Exists(root) ? Directory.GetDirectories(root, "StatsDirect-update-*") : Array.Empty<string>();
+    }
+
     // The transfer checks use made-up bytes, which no publisher signed; they pass this in place of the updater's own check.
     private static readonly Action<string> NoCheck = _ => { };
 
@@ -202,6 +208,12 @@ internal static class Program
 
     private static void RunManifests()
     {
+        // Inspect source only. No MSI is built or executed by this test.
+        var source = System.Xml.Linq.XDocument.Load(Path.Combine(AppContext.BaseDirectory, "Upgrade.wxs"));
+        var wix = source.Root.Name.Namespace;
+        var removal = source.Descendants(wix + "InstallExecuteSequence").Single().Elements(wix + "RemoveExistingProducts").Single();
+        Check((string)removal.Attribute("After") == "InstallInitialize" && removal.Attribute("Before") == null,
+            "major upgrades schedule removal inside the rollback transaction");
         UpdateOffer release = UpdateOffer.Create(new Version(5, 3, 17), 304535768, Digest.ToUpperInvariant());
         Check(release.Version == new Version(5, 3, 17) && release.Size == 304535768 && release.Sha256 == Digest && release.Url.AbsoluteUri == Address
                 && UpdateOffer.InstallerAddress(new Version(5, 3, 17)) == Address,
@@ -501,6 +513,15 @@ internal static class Program
         using (UpdateInstaller installer = await UpdateInstaller.DownloadAsync(client, offer, progress, CancellationToken.None, NoCheck))
         {
             savedPath = installer.FilePath;
+            string lookAlike = Directory.CreateTempSubdirectory("StatsDirect-update-research-").FullName;
+            try
+            {
+                string notes = Path.Combine(lookAlike, "keep.txt");
+                File.WriteAllText(notes, "keep");
+                UpdateInstaller.DeleteOldDownloads();
+                Check(File.Exists(savedPath) && File.Exists(notes), "another startup keeps a pending transfer and an unrelated similarly named directory");
+            }
+            finally { if (Directory.Exists(lookAlike)) Directory.Delete(lookAlike, true); }
             Check(File.ReadAllBytes(savedPath).SequenceEqual(bytes), "Complete binary preserved byte for byte");
             Check(!File.Exists(savedPath + ".partial") && Path.GetFileName(savedPath) == "StatsDirectSetup.exe", "Only a completed installer is offered for launch");
             string zone = File.ReadAllText(savedPath + ":Zone.Identifier");
@@ -628,7 +649,7 @@ internal static class Program
         // closes for an update only when the dialog gives one: so nothing is closed and nothing is started.  The user is told why,
         // and where to download the installer by hand.
         string told = null;
-        int before = Directory.GetDirectories(Path.GetTempPath(), "StatsDirect-update-*").Length;
+        int before = UpdateDirectories().Length;
         byte[] unsigned = [(byte)'M', (byte)'Z', 0, 0];
         using (var dialog = new frmDownloadUpdate(async (progress, token) =>
         {
@@ -638,7 +659,7 @@ internal static class Program
             Check(dialog.ShowDialog() == DialogResult.Cancel && dialog.Installer == null && told != null
                     && told.StartsWith("The update could not be downloaded. StatsDirect will stay open.", StringComparison.Ordinal)
                     && told.Contains("not signed by StatsDirect Limited") && told.EndsWith("download the installer from https://www.statsdirect.com/download.aspx.", StringComparison.Ordinal)
-                    && Directory.GetDirectories(Path.GetTempPath(), "StatsDirect-update-*").Length == before,
+                    && UpdateDirectories().Length == before,
                 "A download whose file fails the updater's check gives the dialog no installer and keeps nothing; the user is told why, and where to download it by hand");
 
         bool cancelled = false;
@@ -847,7 +868,7 @@ internal static class Program
         using var between = new CancellationTokenSource();
         var failing = new Routes().On(offer.Url, _ => { between.Cancel(); return new HttpResponseMessage(HttpStatusCode.Forbidden); }).On(mirror, _ => Ok(new ByteArrayContent(bytes)));
         var announced = new RecordedProgress();
-        var before = Directory.GetDirectories(Path.GetTempPath(), "StatsDirect-update-*").ToHashSet();
+        var before = UpdateDirectories().ToHashSet();
         string outcome = "completed";
         using (var client = new HttpClient(failing))
         {
@@ -856,7 +877,7 @@ internal static class Program
             catch (Exception ex) when (ex is HttpRequestException or IOException) { outcome = "failed: " + ex.Message; }
         }
         Check(outcome == "cancelled" && failing.Requested.SequenceEqual([offer.Url]) && announced.Values.Where(p => p.Source != null).Select(p => p.Source).SequenceEqual(["github.com"])
-                && !Directory.GetDirectories(Path.GetTempPath(), "StatsDirect-update-*").Except(before).Any(),
+                && !UpdateDirectories().Except(before).Any(),
             $"A cancellation as the release's address fails ends the download as cancelled, not as failed, and the mirror is neither asked nor announced ({outcome})");
 
         // While the mirror is sending.
@@ -932,7 +953,7 @@ internal static class Program
     // A check of where the file comes from fails, for the reason given, and keeps nothing.
     private static async Task NoGate(string name, Routes network, UpdateOffer offer, From source, string because)
     {
-        var before = Directory.GetDirectories(Path.GetTempPath(), "StatsDirect-update-*").ToHashSet();
+        var before = UpdateDirectories().ToHashSet();
         string reason = null;
         try
         {
@@ -944,7 +965,7 @@ internal static class Program
         }
         if (reason != null && !reason.Contains(because, StringComparison.Ordinal))
             throw new Exception($"FAIL: {name}: failed for another reason: {reason}");
-        Check(reason != null && !Directory.GetDirectories(Path.GetTempPath(), "StatsDirect-update-*").Except(before).Any(), name);
+        Check(reason != null && !UpdateDirectories().Except(before).Any(), name);
     }
 
     // ---- The check of the file ----
@@ -1094,7 +1115,7 @@ internal static class Program
     private static async Task Reject(string name, HttpClient client, UpdateOffer offer, string because, CancellationToken token = default, Action<string> verify = null,
         UpdateDownloadLimits limits = null)
     {
-        var before = Directory.GetDirectories(Path.GetTempPath(), "StatsDirect-update-*").ToHashSet();
+        var before = UpdateDirectories().ToHashSet();
         bool rejected = false;
         string reason = null;
         using (client)
@@ -1109,7 +1130,7 @@ internal static class Program
         }
         if (!rejected && reason != null)
             throw new Exception($"FAIL: {name}: refused for another reason: {reason}");
-        Check(rejected && !Directory.GetDirectories(Path.GetTempPath(), "StatsDirect-update-*").Except(before).Any(),
+        Check(rejected && !UpdateDirectories().Except(before).Any(),
             name + ": no installer or partial files retained");
     }
 

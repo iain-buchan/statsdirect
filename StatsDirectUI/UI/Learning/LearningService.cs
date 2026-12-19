@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -10,6 +11,10 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace StatsDirect.UI.Learning;
+
+// The learning record changed in another window, so these changes were saved in a separate recovery copy instead (host contract 3:
+// saveFailed with copy true).
+internal sealed class LearningRecordConflictException(string message) : IOException(message);
 
 internal sealed partial class LearningService : IDisposable
 {
@@ -91,8 +96,7 @@ internal sealed partial class LearningService : IDisposable
                 string readyGeneration = view.Generation;
                 try
                 {
-                    string path = Path.Combine(Storage, "portfolio.json");
-                    var state = view.Restoring ? State?.DeepClone() : closedSnapshot?.DeepClone() ?? (File.Exists(path) ? LearningJson.Read(path, 10_000_000) : null);
+                    var state = view.Restoring ? State?.DeepClone() : closedSnapshot?.DeepClone() ?? ReadPortfolio();
                     if (state != null && (state is not JsonObject || state.I("schemaVersion") != 2)) throw new InvalidDataException("The saved learning record has an unsupported format. It has not been overwritten.");
                     LoadRContexts(state); closedSnapshot = null;
                     if (state is JsonObject record) record.Remove("rContexts");
@@ -118,7 +122,15 @@ internal sealed partial class LearningService : IDisposable
                 }
                 break;
             case "save":
-                SaveState(body["state"]);
+                try { SaveState(body["state"]); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    // The main record was not saved: both labels say so, and whether a separate copy was saved, and the page shows the
+                    // reason sent with it (host contract 3). The reason travels with its revision and no separate notice follows, so a newer
+                    // save's success is never followed by an older save's reason. Nothing is acknowledged and a recovery copy grants nothing.
+                    await view.CallAsync("saveFailed", new JsonObject { ["revision"] = body["revision"]?.DeepClone(), ["copy"] = ex is LearningRecordConflictException, ["message"] = ex.Message });
+                    break;
+                }
                 view.AcknowledgeReply(State);
                 await view.CallAsync("saved", body["revision"]?.DeepClone()); break;
             case "aiOptions":
@@ -170,6 +182,32 @@ internal sealed partial class LearningService : IDisposable
             default: await view.CallAsync("notice", JsonValue.Create("The learning page asked for an action this StatsDirect does not implement: " + body.S("action"))); break;
         }
     }
+    private string PortfolioPath => Path.Combine(Storage, "portfolio.json");
+    private string loadedRevision, conflictPath, conflictPortfolioId;
+
+    private string ReadPortfolioText()
+    {
+        try
+        {
+            using var stream = new FileStream(PortfolioPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length > 10_000_000) throw new IOException("The learning record is too large to open.");
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+    }
+
+    private static string Revision(string text) => text == null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+    private JsonNode ReadPortfolio()
+    {
+        string text = ReadPortfolioText();
+        loadedRevision = Revision(text);
+        conflictPath = null;
+        if (text == null) return null;
+        return JsonNode.Parse(text) ?? throw new IOException("The saved learning record is empty.");
+    }
+
     internal void SaveState(JsonNode state)
     {
         if (!canSave || state is not JsonObject || state.I("schemaVersion") != 2 || state.S("id").Length == 0) throw new InvalidDataException("The learning record is not ready to save. Export a copy before closing.");
@@ -178,7 +216,49 @@ internal sealed partial class LearningService : IDisposable
         // cannot inherit the previous learner's approved document snapshots.
         if (replayPortfolioId != saved.S("id")) { rContexts = new(); replayPortfolioId = saved.S("id"); }
         saved["rContexts"] = rContexts.DeepClone();
-        LearningJson.Save(Path.Combine(Storage, "portfolio.json"), saved); State = saved;
+        // The record is kept for this session before anything is written, so that a replacement browser, or the window opened again,
+        // restores the latest edits even when the write fails (D4). The disk revision moves, the page hears "saved" and a sharing
+        // consent is granted only once the write has succeeded (the callers act only when SaveState returns).
+        State = saved; closedSnapshot = saved;
+        using var gate = UserRecord.Lock(PortfolioPath);
+        // Never merge histories or approved replay material across sessions.
+        // Keep one recoverable local branch per conflicting session. Reporting a
+        // conflict by throwing also prevents a "saved" acknowledgement to the page.
+        string stored = ReadPortfolioText();
+        if (Revision(stored) != loadedRevision)
+        {
+            if (conflictPath == null || conflictPortfolioId != saved.S("id"))
+            {
+                conflictPath = Path.Combine(Storage, "portfolio-conflict-" + Guid.NewGuid().ToString("N") + ".json");
+                conflictPortfolioId = saved.S("id");
+            }
+            LearningJson.Save(conflictPath, saved);
+            closedSnapshot = null;   // the separate copy holds these edits; the window opened again shows the main record
+            throw new LearningRecordConflictException("The learning record changed in another window. Your changes were saved separately in " +
+                Path.GetFileName(conflictPath) + " in the local Learning folder. Export your record before closing.");
+        }
+        // Opening or restoring a record changes nothing but its updatedAt: the same record is not written again, so that another
+        // window's next save of it is not taken for a conflict (D4).
+        if (!SameApartFromUpdatedAt(stored, saved))
+        {
+            LearningJson.Save(PortfolioPath, saved);
+            loadedRevision = Revision(saved.ToJsonString());
+        }
+        closedSnapshot = null;
+    }
+
+    private static bool SameApartFromUpdatedAt(string stored, JsonObject saved)
+    {
+        if (stored == null) return false;
+        try
+        {
+            if (JsonNode.Parse(stored) is not JsonObject before) return false;
+            var after = (JsonObject)saved.DeepClone();
+            before.Remove("updatedAt");
+            after.Remove("updatedAt");
+            return JsonNode.DeepEquals(before, after);
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException) { return false; }
     }
     internal bool SaveCurrent() { if (State == null) return false; SaveState(State); return true; }
     internal void ImportPack(params string[] paths)

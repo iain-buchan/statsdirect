@@ -628,6 +628,10 @@ namespace StatsDirect.UI
 #endif
         }
 
+        /// <summary>Ends "Start another run": a full report refused the result of this run, so the batch ends here rather than clearing the
+        /// worksheet's selection and asking for new data with nothing delivered (the Mac's finding in Codex's retest of the report limit).</summary>
+        internal void EndBatchRuns() => ClearBatchMode();
+
         private void ClearBatchMode()
         {
             chkBatchMode.Checked = false;
@@ -704,6 +708,14 @@ namespace StatsDirect.UI
         {
             using (new WaitCursor())
             {
+                if (!isTempFile)
+                    foreach (var child in MdiChildren)
+                        if (child is frmSpreadsheetGear grid && grid.HasSource(filename))
+                        {
+                            if (grid.WindowState == FormWindowState.Minimized) grid.WindowState = FormWindowState.Normal;
+                            grid.Activate();
+                            return grid;
+                        }
                 StatsDirectForm newGrid = CreateGrid(nameToDisplay);
                 bool opened = false;
                 try
@@ -802,15 +814,19 @@ namespace StatsDirect.UI
             {
                 // The user was told the script's worksheet data file could not be read, and chose to leave the script closed.
             }
-            catch (IOException ex)
+            catch (OperationCanceledException) { /* Declined recovery. Leave the script and the recent-file list alone. */ }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 SdApplication.SoleInstance.FriendlyError("Couldn't open script", ex, true);
                 SdApplication.SoleInstance.NoteRecentFile(filename, false);
             }
-            if (!opened)
+            finally
             {
-                newScriptWindow.Close();
-                SdApplication.SoleInstance.NoteFormClosing(newScriptWindow, new FormClosingEventArgs(CloseReason.None, false));
+                if (!opened)
+                {
+                    newScriptWindow.Close();
+                    SdApplication.SoleInstance.NoteFormClosing(newScriptWindow, new FormClosingEventArgs(CloseReason.None, false));
+                }
             }
             return opened ? newScriptWindow : null;
         }
@@ -1016,6 +1032,11 @@ namespace StatsDirect.UI
                 WindowInformation activeInfo = ActiveWindowInformation();
                 activeInfo?.Window.SaveContents();
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A file that could not be written or replaced, such as a file Windows does not let you replace: its message says what to do
+                SdApplication.SoleInstance.FriendlyError("The file was not saved.", ex, false);
+            }
             catch (Exception ex)
             {
                 SdApplication.SoleInstance.FriendlyError("Save failed due to an internal error", ex, false);
@@ -1032,20 +1053,54 @@ namespace StatsDirect.UI
         }
 
         private bool awaitingWebReportsClose;
+        private bool endingRWindows;
         // A further close is queued: the questions were answered (or needed no answer, as a clean R window that is still starting) and
         // the main window asks its children again.  Until then the close is still pending.
         private bool closeRetryQueued;
         /// <summary>A close is waiting for a report's or an R window's question.  It ends in a further close, or in <see cref="CloseCancelled"/>.</summary>
-        internal bool CloseIsPending => awaitingWebReportsClose || closeRetryQueued;
+        internal bool CloseIsPending => awaitingWebReportsClose || endingRWindows || closeRetryQueued;
         /// <summary>Raised when a close that had to wait for a report's or an R window's question has left the main window open.</summary>
         internal event Action CloseCancelled;
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if (endingRWindows) { e.Cancel = true; return; }
             base.OnFormClosing(e);
+            if (!e.Cancel)
+            {
+                var views = MdiChildren.OfType<frmScript>().Select(child => child.InteractiveConsole)
+                    .Where(view => view?.NeedsExitPreparation == true).ToArray();
+                if (views.Length > 0)
+                {
+                    e.Cancel = true;
+                    endingRWindows = true;
+                    Enabled = false;
+                    EndRWindowsAndClose(views);
+                    return;
+                }
+            }
             // Once the user has accepted the close and placement has been saved, hide
             // the full-size frame before WinForms tears down its MDI children.
             if (!e.Cancel && e.CloseReason == CloseReason.UserClosing)
                 Hide();
+        }
+
+        private async void EndRWindowsAndClose(RConsoleView[] views)
+        {
+            try
+            {
+                await System.Threading.Tasks.Task.WhenAll(views.Select(view => view.PrepareForApplicationExitAsync()));
+            }
+            catch (Exception ex) { EatException(ex); }
+            finally
+            {
+                endingRWindows = false;
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    Enabled = true;
+                    closeRetryQueued = true;
+                    BeginInvoke(new Action(RetryClose));
+                }
+            }
         }
 
         private async void frmMain_FormClosing(object sender, FormClosingEventArgs e)
@@ -1171,7 +1226,8 @@ namespace StatsDirect.UI
         private void SaveApplicationState()
         {
             SaveWindowState();
-            Settings.Default.Save();
+            try { Settings.Default.Save(); }
+            catch (Settings.UnavailableException) { /* Unreadable at startup, so the saved file is left as it was. */ }
         }
 
         private void frmMain_Load(object sender, EventArgs e)
@@ -1524,80 +1580,16 @@ namespace StatsDirect.UI
 
         private bool ConvertSdwAndOpen(string sdwPath, string sd2Path)
         {
-            SdApplication.TemplateHost.StartProgress("Converting file", false);
-            string originalSdwPath = sdwPath;
-
-            IProgressBar progress = SdApplication.TemplateHost.StartProgress("Converting", false);
-
-            try
-            {
-                // Name our converted file and try to create one to see if we can (and hence if we believe SD2 will be able to).
-                // Assume the filename ends with ".sdw".  The converted file will be "~fromsd2.xls".
-                string convertedPath = sdwPath.Substring(0, sdwPath.Length - 4) + "~fromsd2.xls";
-                // If we can convert the file in situ, do so.  If not (because we can't write the new file), copy to a temporary location which we expect to be writable, then convert.
-                bool canWrite;
-                try
-                {
-                    // Try to open and then close the converted file; this will throw an exception if we can't.
-                    using (Stream s = File.Create(convertedPath))
-                    {
-                    }
-                    // Now that it's created, try to delete it; again this will throw an exception if we can't.
-                    File.Delete(convertedPath);
-
-                    // If we get here, we can create and delete the converted file (and it is presently deleted).  Assume SD2 will also be able to create it.
-                    canWrite = true;
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    // If we get here, we couldn't create or delete the converted file.  Assume SD2 will also be unable to do so.
-                    canWrite = false;
-                }
-                if (!canWrite)
-                {
-                    // Copy the file to %TEMP% (which should always be writable or else the user will already have considerable other problems) and convert from there.
-                    string copiedSdwPath = Path.Combine(Environment.GetEnvironmentVariable("TEMP"), Path.GetFileName(sdwPath));
-                    File.Copy(sdwPath, copiedSdwPath);
-                    sdwPath = copiedSdwPath;
-                    convertedPath = sdwPath.Substring(0, sdwPath.Length - 4) + "~fromsd2.xls";
-                }
-
-                string arguments = "/FileConvert \"" + sdwPath + "\"";
-                ProcessStartInfo startInfo = new() { UseShellExecute = false, FileName = sd2Path, Arguments = arguments, WindowStyle = ProcessWindowStyle.Minimized, CreateNoWindow = true };
-                Process p = Process.Start(startInfo);
-                while (true)
-                {
-                    bool exited = p.WaitForExit(50);
-                    if (exited)
-                        break;
-                    if (progress.Update(0))
-                    {
-                        p.Kill();
-                        throw new TemplateOperationCancelledException();
-                    }
-                }
-                int exitCode = p.ExitCode;
-                if (0 != exitCode)
-                    throw new Exception("The .sdw file was not converted successfully");
-                else
-                {
-                    if (!File.Exists(convertedPath))
-                        throw new Exception("The converted file does not exist");
-
-                    // If we get here, the file should exist
-                    CreateGrid(convertedPath, true, Path.GetFileNameWithoutExtension(convertedPath).Replace("~fromsd2", string.Empty));
-                    File.Delete(convertedPath);
-                    // If we couldn't write, we copied the file for conversion.  Delete that copied file.
-                    // As a paranoia check, NEVER delete the original - the code should never get here if the two were the same, but even so.
-                    if (!canWrite && !originalSdwPath.Equals(sdwPath))
-                        File.Delete(sdwPath);
-                    return true;
-                }
-            }
-            finally
-            {
-                progress.Finish();
-            }
+            // StatsDirect 2 always writes beside its input. Never probe or delete a
+            // ~fromsd2.xls file in the user's folder, even on a failed launch.
+            using var conversion = new LegacyConversion();
+            string copy = Path.Combine(conversion.Folder, "source.sdw");
+            string converted = Path.Combine(conversion.Folder, "source~fromsd2.xls");
+            File.Copy(sdwPath, copy);
+            try { conversion.Run(sd2Path, "/FileConvert", copy); }
+            catch (OperationCanceledException) { return false; }
+            if (!File.Exists(converted)) throw new IOException("The converter did not produce a workbook.");
+            return CreateGrid(converted, true, Path.GetFileNameWithoutExtension(sdwPath)) != null;
         }
 
         private bool PromptUserToInstallOrUpgradeSd2(bool isUpgrade)
@@ -3213,7 +3205,8 @@ namespace StatsDirect.UI
                 EnsureBuiltInMenuItemsCanShowHelp(mnuMain);
 
                 // We're now ready to accept files from other StatsDirect instances.
-                IpcListener.StartListening();
+                try { IpcListener.StartListening(); }
+                catch (Exception ex) { EatException(ex); } // IPC is optional, the workspace and queued notices are not.
 
                 // Open directly into the workspace. A file supplied at launch already has its document;
                 // normal launches get a blank worksheet. Legacy calculator-only shortcuts stay pane-only.
@@ -3641,6 +3634,11 @@ namespace StatsDirect.UI
                 WindowInformation lastClickedTab = TabStripLastClickedTab();
                 lastClickedTab?.Window.SaveContents();
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A file that could not be written or replaced, such as a file Windows does not let you replace: its message says what to do
+                SdApplication.SoleInstance.FriendlyError("The file was not saved.", ex, false);
+            }
             catch (Exception ex)
             {
                 SdApplication.SoleInstance.FriendlyError("Save failed due to an internal error", ex, false);
@@ -3653,6 +3651,11 @@ namespace StatsDirect.UI
             {
                 WindowInformation lastClickedTab = TabStripLastClickedTab();
                 lastClickedTab?.Window.SaveAsContents();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A file that could not be written or replaced, such as a file Windows does not let you replace: its message says what to do
+                SdApplication.SoleInstance.FriendlyError("The file was not saved.", ex, false);
             }
             catch (Exception ex)
             {

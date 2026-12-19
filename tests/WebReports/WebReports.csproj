@@ -10,6 +10,7 @@
     <PackageReference Include="RtfPipe" Version="2.0.7677.4303" />
     <Reference Include="StatsDirect"><HintPath>$(StatsDirectBin)/StatsDirect.dll</HintPath></Reference>
     <Compile Include="../../StatsDirectUI/UI/WebReports/*.cs" Link="Production/%(Filename)%(Extension)" />
+    <Compile Include="../../StatsDirectUI/UI/DocumentWrite.cs" Link="Production/DocumentWrite.cs" />
     <Content Include="../../StatsDirectUI/Assets/ReportEditor/**" Link="ReportEditor/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../StatsDirectUI/Assets/Tutor/conversation.*" Link="Tutor/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../StatsDirectUI/Assets/Learn/katex/**" Link="Tutor/katex/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

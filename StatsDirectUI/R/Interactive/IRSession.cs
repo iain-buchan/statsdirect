@@ -29,6 +29,9 @@ public interface IRSession : IDisposable
     /// <summary>The R this session runs, for the window to show: "R 4.6.2", or "R 4.1.3 through Rscript".</summary>
     string RDescription { get; }
 
+    /// <summary>Private to this session, separate from the working directory of the user's scripts.</summary>
+    string OutputDirectory { get; }
+
     Task StartAsync();
     Task SubmitAsync(string source, string origin = "console");
     Task ReplyAsync(long requestId, string text);

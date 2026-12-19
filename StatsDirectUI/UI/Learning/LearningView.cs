@@ -21,7 +21,7 @@ internal sealed class LearningView : StatsDirectForm
     internal TaskCompletionSource Ready { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal string Generation { get; private set; } = Guid.NewGuid().ToString("N");
     /// <summary>The Learning host contract this host implements (Learning/Shared/Learning/HOST-CONTRACT.md); the build and the ready handler refuse a page that declares another.</summary>
-    internal const int HostContract = 2;
+    internal const int HostContract = 3;
     internal bool NeedsRecovery { get; private set; }
     internal bool Restoring { get; private set; }
     internal JsonObject ReplyEvent { get; private set; }
@@ -135,7 +135,15 @@ internal sealed class LearningView : StatsDirectForm
         return envelope["value"]?.DeepClone();
     }
     internal void Loaded() { Restoring = false; notice.Text = "Learning record stored on this PC"; Ready.TrySetResult(); }
-    internal override bool SaveContents() => service.SaveCurrent();
+    internal override bool SaveContents()
+    {
+        try { return service.SaveCurrent(); }
+        catch (Exception ex)
+        {
+            SdApplication.SoleInstance.FriendlyError("Could not update the learning record.", ex, false);
+            return false;
+        }
+    }
     internal override bool SaveAsContents() { _ = CallAsync("exportRecord"); return true; }
     internal override void EditCopy() => Browser.CoreWebView2?.ExecuteScriptAsync("document.execCommand('copy')");
     internal override void EditCut() => Browser.CoreWebView2?.ExecuteScriptAsync("document.execCommand('cut')");

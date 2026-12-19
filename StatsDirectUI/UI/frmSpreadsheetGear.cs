@@ -57,13 +57,14 @@ namespace StatsDirect.UI
 
         private void frmSpreadsheetGear_FormClosing(object sender, FormClosingEventArgs e)
         {
+            // If saving throws, DoOrWarn shows the error. The close must still be vetoed.
+            bool alreadyCancelled = e.Cancel;
+            e.Cancel = true;
             DoOrWarn(() =>
             {
-                if (!AllowClose())
-                {
-                    e.Cancel = true;
+                if (!AllowClose() || alreadyCancelled)
                     return;
-                }
+                e.Cancel = false;
                 SdApplication.SoleInstance.NoteFormClosing(this, e);
                 // A window closed by itself goes at once (#806).  When the main window closes, a later window can still refuse, so
                 // this one stays in place until the close is certain.
@@ -73,6 +74,7 @@ namespace StatsDirect.UI
                     MdiParent = null;
                 }
             }, "Couldn't close form");
+            if (e.Cancel) SdApplication.SoleInstance.NoteASubformCloseIsCancelled();
         }
 
         private void frmSpreadsheetGear_Activated(object sender, EventArgs e)
@@ -119,19 +121,20 @@ namespace StatsDirect.UI
             if (System.IO.Path.GetExtension(path).Equals(".rds", StringComparison.OrdinalIgnoreCase) && workbookView.WithLock(() => workbookView.ActiveWorkbook.Worksheets.Count > 1))
                 return SaveAsContents();
 
-            // Known path, overwrite
-            return workbookView.WithLock(() =>
+            try { return SaveWorkbookAs(path); }
+            catch (WorkbookChangedException ex)
             {
-                if (RDataFiles.IsRData(System.IO.Path.GetExtension(path).ToLowerInvariant()))
-                {
-                    RDataFiles.Write(workbookView.ActiveWorkbook, workbookView.ActiveWorksheet, path, rDataMetadata, RDataFiles.Executable());
-                    Dirty = false; return true;
-                }
-                workbookView.ActiveWorkbook.Save();
-                Dirty = false;
-                return true;
-            });
+                if (SdApplication.SoleInstance.MsgboxX(ex.Message + "\r\n\r\nSave a copy now?", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning, "Workbook changed", false) != DialogResult.Yes)
+                    return false;
+                return SaveAsContents();
+            }
         }
+
+        private WorkbookSource savedVersion, protectedVersion;
+        private string protectedSource;
+        internal bool HasSource(string filename) =>
+            savedVersion?.Matches(path, filename) == true || protectedVersion?.Matches(protectedSource, filename) == true;
 
         internal override void ClearBatchMode()
         {
@@ -167,28 +170,49 @@ namespace StatsDirect.UI
 
         private bool SaveWorkbookAs(string destination)
         {
-            string extension = System.IO.Path.GetExtension(destination);
-            if (!string.IsNullOrEmpty(extension))
-                extension = extension.ToLower(CultureInfo.InvariantCulture);
+            string extension = System.IO.Path.GetExtension(destination).ToLowerInvariant();
+            if (protectedVersion?.Matches(protectedSource, destination) == true)
+                throw new IOException("This R file contains data or attributes that the grid cannot save. Choose a different file name.");
+            if (MdiParent?.MdiChildren.OfType<frmSpreadsheetGear>().Any(grid => grid != this && grid.HasSource(destination)) == true)
+                throw new IOException("That workbook is open in another window. Choose another file name.");
+
+            var expected = savedVersion?.Matches(path, destination) == true ? savedVersion : null;
+            bool replaces = File.Exists(destination);
             return workbookView.WithLock(() =>
             {
-                bool wholeDocument = true;
-                if (RDataFiles.IsRData(extension))
+                var book = workbookView.ActiveWorkbook;
+                if (RDataFiles.IsRData(extension) && book.WorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic)
+                    book.WorkbookSet.Calculate();   // formula cells go to R with their current results, as F9 gives them
+                var revision = LearningVersion;
+                bool wholeDocument = extension != ".rds" || book.Worksheets.Count == 1;
+                WorkbookSource written = DocumentWrite.SaveWorkbook(destination, temp =>
                 {
-                    RDataFiles.Write(workbookView.ActiveWorkbook, workbookView.ActiveWorksheet, destination, rDataMetadata, RDataFiles.Executable());
-                    wholeDocument = extension != ".rds" || workbookView.ActiveWorkbook.Worksheets.Count == 1;
-                }
-                else
-                {
-                    FileFormat format = extension switch { ".xlsx" => FileFormat.OpenXMLWorkbook, ".xlsm" => FileFormat.OpenXMLWorkbookMacroEnabled, ".xls" => FileFormat.Excel8, _ => throw new InvalidOperationException("Choose an Excel, RDS or RData filename.") };
-                    workbookView.ActiveWorkbook.SaveAs(destination, format);
-                }
+                    if (RDataFiles.IsRData(extension))
+                        RDataFiles.Write(book, workbookView.ActiveWorksheet, temp, rDataMetadata, RDataFiles.Executable(), workbookView);
+                    else
+                    {
+                        FileFormat format = extension switch
+                        {
+                            ".xlsx" => FileFormat.OpenXMLWorkbook,
+                            ".xlsm" => FileFormat.OpenXMLWorkbookMacroEnabled,
+                            ".xls" => FileFormat.Excel8,
+                            _ => throw new InvalidOperationException("Choose an Excel, RDS or RData filename.")
+                        };
+                        // The staged file may already exist, holding the document's own access rules (R5)
+                        using var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None);
+                        book.SaveToStream(stream, format);
+                    }
+                    if (LearningVersion != revision || workbookView.ActiveWorkbook != book)
+                        throw new IOException("The workbook changed during the save. Please save it again.");
+                }, expected, replaces);
+
                 if (wholeDocument)
                 {
                     bool wasExample = distributedExampleSheets != null;
                     distributedExampleSheets = null;
+                    savedVersion = written;
                     Path = destination;
-                    workbookView.ActiveWorkbook.FullName = destination;
+                    book.FullName = destination;
                     Dirty = false;
                     if (wasExample) WorkbookContentsChanged?.Invoke(this, EventArgs.Empty);
                 }
@@ -202,6 +226,10 @@ namespace StatsDirect.UI
         {
             string extension = System.IO.Path.GetExtension(filename).ToLowerInvariant();
             string rExecutable = RDataFiles.IsRData(extension) ? RDataFiles.Executable() : null;
+            bool track = !isTempFile && !SpreadsheetFiles.Imported(extension);
+            // Excel keeps a workbook it has open locked against writing, so read it without denying others write access.
+            using var original = track ? new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete) : null;
+            var openedVersion = track ? new WorkbookSource(original) : null;
             return workbookView.WithLock(() =>
             {
                 var old = workbookView.ActiveWorkbook;
@@ -221,9 +249,13 @@ namespace StatsDirect.UI
                     }
                     isBundledExample = wb != null;
                 }
-                wb ??= rExecutable != null ? RDataFiles.Read(workbookView.ActiveWorkbookSet, filename, rExecutable, out metadata) : SpreadsheetFiles.Open(workbookView.ActiveWorkbookSet, filename);
+                wb ??= rExecutable != null ? RDataFiles.Read(workbookView.ActiveWorkbookSet, filename, rExecutable, out metadata, workbookView) : SpreadsheetFiles.Open(workbookView.ActiveWorkbookSet, filename, DelimitedData.Choose);
                 rDataMetadata = metadata;
-                bool imported = SpreadsheetFiles.Imported(extension);
+                bool incomplete = rExecutable != null && RDataFiles.LastWarnings.Length > 0;
+                bool imported = SpreadsheetFiles.Imported(extension) || incomplete;
+                protectedSource = incomplete ? filename : null;
+                protectedVersion = incomplete ? openedVersion : null;
+                savedVersion = incomplete ? null : openedVersion;
                 Path = !isTempFile && !imported ? filename : null;
                 if (null != wb)
                 { workbookView.ActiveWorkbook = wb; old?.Close(); }
@@ -233,8 +265,8 @@ namespace StatsDirect.UI
                 if (imported) SetUnsavedName(System.IO.Path.GetFileName(filename));
                 if (isBundledExample)
                     distributedExampleSheets = wb.Worksheets.Cast<IWorksheet>().Select(sheet => sheet.Name).ToArray();
-                if (rExecutable != null && RDataFiles.LastWarnings.Length > 0)
-                    SdApplication.SoleInstance.MsgboxX("Opened the supported R tables. Skipped: " + RDataFiles.LastWarnings, MessageBoxButtons.OK, MessageBoxIcon.Information, "Open R data", true);
+                if (incomplete)
+                    SdApplication.SoleInstance.MsgboxX("Opened the supported R tables. Save your changes as a separate copy to keep the original R file intact.\r\n\r\nSkipped: " + RDataFiles.LastWarnings, MessageBoxButtons.OK, MessageBoxIcon.Information, "Open R data", true);
                 if (wb != null) WorkbookContentsChanged?.Invoke(this, EventArgs.Empty);
                 return null != wb;
             });
@@ -299,6 +331,7 @@ namespace StatsDirect.UI
         /// </summary>
         private DataFrame ReadColumns(IList<WorksheetOrigin> origins, bool expand)
         {
+            CalculateIfManual();
             CellSelection revisedCellSelection = new();
 
             foreach (WorksheetOrigin worksheetOrigin in origins)
@@ -830,6 +863,10 @@ namespace StatsDirect.UI
 
             CellSelectionResult cellSelectionResult = GetSelection(minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, shouldDefaultSelection);
             userCancelled = cellSelectionResult.UserCancelled;
+            // Titles and values the selection read before this calculation are read again (A2, A3)
+            if (!userCancelled && CalculateIfManual())
+                foreach (CellColumnSelection column in cellSelectionResult.CellSelection?.ColumnSelections ?? [])
+                    column.Recalculated();
             wasPivoted = cellSelectionResult.WasPivoted;
             CellSelection cellSelection = cellSelectionResult.CellSelection;
 
@@ -898,7 +935,7 @@ namespace StatsDirect.UI
         {
             object value = workbookView.ActiveWorksheet.Cells[row, column].Value;
             return WorksheetNumber.Parse(value, out var issue) == Constant.MISSING
-                && issue != WorksheetNumberIssue.InvalidGrouping;
+                && issue is not (WorksheetNumberIssue.InvalidGrouping or WorksheetNumberIssue.OutOfRange);
         });
 
         string IGetCells.GetCellText(int row, int column)
@@ -910,6 +947,102 @@ namespace StatsDirect.UI
             });
         }
 
+        /// <summary>
+        /// Brings formula results up to date before StatsDirect reads them for an analysis, R data or an assistant: a workbook that
+        /// calculates manually can hold results older than the cells they come from, or none, so it is calculated first, as F9 does. It
+        /// keeps calculating manually.
+        /// </summary>
+        internal bool CalculateIfManual() => workbookView.WithLock(() =>
+        {
+            IWorkbookSet set = workbookView.ActiveWorkbookSet;
+            if (set.Calculation == SpreadsheetGear.Calculation.Automatic) return false;
+            set.Calculate();
+            return true;
+        });
+
+        /// <summary>
+        /// The cells of the active sheet in this column and these rows, with that sheet itself: an operation checks them before it works
+        /// out and writes its results, and offers the sheet as the first place for them, whichever sheet is in front by then.
+        /// </summary>
+        public SourceCells Source(int column, int firstRow, int lastRow)
+        {
+            if (lastRow < firstRow)
+                return null;
+            WeakReference<frmSpreadsheetGear> window = new(this);
+            return workbookView.WithLock(() =>
+            {
+                IWorksheet sheet = workbookView.ActiveWorksheet;
+                WeakReference<IWorksheet> held = new(sheet);
+                IRange cells = sheet.Cells[firstRow, column, lastRow, column];
+                return new SourceCells(sheet.Name + "!" + cells.Address.Replace("$", ""), Stamp(cells),
+                    () => window.TryGetTarget(out frmSpreadsheetGear grid) && held.TryGetTarget(out IWorksheet same) ? grid.StampOf(same, column, firstRow, lastRow) : null,
+                    () => window.TryGetTarget(out frmSpreadsheetGear grid) && held.TryGetTarget(out IWorksheet same) ? grid.PaneOf(same) : null);
+            });
+        }
+
+        // The same cells of the same sheet now; null when the sheet has been deleted or its window closed
+        private byte[] StampOf(IWorksheet sheet, int column, int firstRow, int lastRow)
+        {
+            if (IsDisposed)
+                return null;
+            return workbookView.WithLock(() =>
+            {
+                if (!Holds(sheet))
+                    return null;
+                IWorkbookSet set = workbookView.ActiveWorkbookSet;
+                if (set.Calculation != SpreadsheetGear.Calculation.Automatic)
+                    set.Calculate();
+                return Stamp(sheet.Cells[firstRow, column, lastRow, column]);
+            });
+        }
+
+        // That sheet as the destinations list names it now; null when it has gone
+        private Pane PaneOf(IWorksheet sheet)
+        {
+            if (IsDisposed)
+                return null;
+            WindowInformation info = WindowInformation;
+            string prefix = Text;
+            return workbookView.WithLock(() => Holds(sheet) ? new Pane(prefix + " " + sheet.Name, info, sheet.Name) : null);
+        }
+
+        private bool Holds(IWorksheet sheet)
+        {
+            foreach (IWorksheet each in workbookView.ActiveWorkbook.Worksheets)
+                if (ReferenceEquals(each, sheet))
+                    return true;
+            return false;
+        }
+
+        // A digest of the values in these cells, each with its kind, in order
+        private static byte[] Stamp(IRange cells)
+        {
+            object value = cells.Value;
+            object[,] values = value as object[,] ?? new object[,] { { value } };
+            using System.Security.Cryptography.IncrementalHash hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            Span<byte> item = stackalloc byte[9];
+            foreach (object cell in values)
+            {
+                string text;
+                switch (cell)
+                {
+                    case null:
+                        item[0] = 0; hash.AppendData(item[..1]); continue;
+                    case double number:
+                        item[0] = 1; System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(item[1..], BitConverter.DoubleToInt64Bits(number)); hash.AppendData(item); continue;
+                    case bool truth:
+                        item[0] = truth ? (byte)2 : (byte)3; hash.AppendData(item[..1]); continue;
+                    case string words:
+                        item[0] = 4; text = words; break;
+                    default:
+                        item[0] = 5; text = cell.GetType().Name + ":" + Convert.ToString(cell, CultureInfo.InvariantCulture); break;
+                }
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(item[1..5], text.Length);
+                hash.AppendData(item[..5]);
+                hash.AppendData(System.Runtime.InteropServices.MemoryMarshal.AsBytes(text.AsSpan()));
+            }
+            return hash.GetHashAndReset();
+        }
         /// <summary>
         /// Obtain a raw array of objects from SpreadsheetGear, ensuring that even a single cell is wrapped in a 2-D array for subsequent processing.
         /// </summary>
@@ -1660,7 +1793,8 @@ namespace StatsDirect.UI
                     workbookView.ActiveWorkbookSet.DefaultFontSize = dlg.Font.SizeInPoints;
                 });
                 Properties.Settings.Default.DefaultWorkbookFont = Utilities.Utilities.SaveStringFromFont(dlg.Font);
-                Properties.Settings.Default.Save();
+                try { Properties.Settings.Default.Save(); }
+                catch (Exception ex) { SdApplication.SoleInstance.FriendlyError("The worksheet font changed, but the preference could not be saved.", ex, false); }
             }
         }
 
@@ -2123,6 +2257,8 @@ namespace StatsDirect.UI
                     MangleClipboardIfNecessary();
                     return base.Execute();
                 }
+                catch (OperationCanceledException) { return false; }
+                catch (Exception ex) when (ex is IOException or TimeoutException) { throw; }
                 catch (Exception)
                 {
                     throw new Exception("Cannot paste: the data on the clipboard is in a format that StatsDirect cannot interpret", rawPasteEx);

@@ -50,6 +50,10 @@ namespace StatsDirect.Data
         [XmlElement("workbook-path")]
         public string WorkbookPath { get; set; }
 
+        /// <summary>The cells as they were read, while the operation that read them runs; never saved.</summary>
+        [XmlIgnore, System.Text.Json.Serialization.JsonIgnore]
+        public StatsDirect.UI.SourceCells Source { get; set; }
+
         [XmlElement("worksheet-name")]
         public string WorksheetName { get; set; }
 

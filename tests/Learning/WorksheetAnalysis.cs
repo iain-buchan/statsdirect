@@ -1848,6 +1848,30 @@ internal static partial class Program
         Check(reply.B("available") && reply["first"].I("total") == 5,
             "Yes is remembered for that report: the next question reads it without asking again");
 
+        // D5: a draft typed while an allowed report question is on its way stays in the question box; only the question sent leaves it
+        const string newerDraft = "A newer question typed while the report was being read";
+        int beforeDraft = messages.Count;
+        pane.Composer.Text = readQuestion;
+        Task sendingRead = pane.SendAsync();
+        pane.Composer.Text = newerDraft;
+        await sendingRead;
+        await Wait(() => messages.Count == beforeDraft + 2 && messages.Last().S("role") == "assistant" && Field(pane, "pending") == null,
+            "the allowed report question receives its reply");
+        Check(messages[beforeDraft].S("text") == readQuestion && pane.Composer.Text == newerDraft,
+            "a draft typed while an allowed report question is on its way stays in the question box, and only the question sent goes");
+        // A line break and spaces typed after the question while it is sent are the start of a new draft, and stay (the Mac's retest)
+        string continued = readQuestion + "\r\n  ";
+        beforeDraft = messages.Count;
+        pane.Composer.Text = readQuestion;
+        sendingRead = pane.SendAsync();
+        pane.Composer.Text = continued;
+        await sendingRead;
+        await Wait(() => messages.Count == beforeDraft + 2 && messages.Last().S("role") == "assistant" && Field(pane, "pending") == null,
+            "the allowed report question receives its reply again");
+        Check(messages[beforeDraft].S("text") == readQuestion && pane.Composer.Text == continued,
+            "a line break and spaces typed after the question while it is sent stay in the question box");
+        pane.Composer.Clear();
+
         int turnsBeforePlainYes = WorksheetTurns(trace), beforePlainYes = messages.Count;
         pane.Composer.Text = "yes";
         await pane.SendAsync();

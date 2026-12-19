@@ -32,7 +32,7 @@ internal static partial class Program
             string text = JsonSerializer.Deserialize<string>(await browser.CoreWebView2.ExecuteScriptAsync("document.getElementById('results').innerText"))!;
             Check(!(bool)Field(report, "opening") && text.Contains("Legacy report: Café – £ 95% CI α"), "RTF content is displayed by the actual File Open workflow");
             Check(Get(report, "Path") == null && report.Text == Path.GetFileName(source), "RTF opens as a named imported report requiring Save As");
-            await (Task)Call(view, "SaveAsync", saved, "Converted legacy report", "html");
+            await (Task)Call(view, "SaveAsync", saved, "Converted legacy report", "html", null!);
             await (Task)Call(view, "OpenHtmlAsync", File.ReadAllText(saved), "Reopened legacy report");
             string reopened = JsonSerializer.Deserialize<string>(await browser.CoreWebView2.ExecuteScriptAsync("document.getElementById('results').innerText"))!;
             Check(reopened.Contains("Legacy report: Café – £ 95% CI α") && File.ReadAllBytes(source).SequenceEqual(original), "converted report saves and reopens as HTML while the original RTF stays unchanged");

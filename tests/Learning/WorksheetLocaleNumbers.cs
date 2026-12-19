@@ -30,6 +30,35 @@ internal static partial class Program
             foreach (var example in cases)
             {
                 CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(example.Culture);
+                WithWorksheet(workbook, sheet =>
+                {
+                    sheet.Cells["H20:H23"].NumberFormat = "@";
+                    sheet.Cells["H20"].Value = "Measurement";
+                    sheet.Cells["H21"].Value = "1";
+                    sheet.Cells["H23"].Value = "3";
+                    sheet.Cells["H22"].EntireRow.Hidden = false;
+                    return true;
+                });
+                foreach (var mode in new[] { DataAcquisitionMode.NumericSkipMissing, DataAcquisitionMode.NumericPreserveRows })
+                {
+                    foreach (string overflow in new[] { "1e999", "-1e999" })
+                    {
+                        WithWorksheet(workbook, sheet => { sheet.Cells["H22"].Value = overflow; return true; });
+                        bool named = false;
+                        try { Acquire(cells, mode, 19, 4); }
+                        catch (WorksheetNumberFormatException ex) { named = ex.Message.Contains("H22") && ex.Message.Contains("outside"); }
+                        Check(named, $"{example.Culture} {mode} names the overflowing cell for {overflow}");
+                    }
+                    foreach (string marker in new[] { "NaN", "*", ".", "MISSING", "NA", "N/A", "NULL" })
+                    {
+                        WithWorksheet(workbook, sheet => { sheet.Cells["H22"].Value = marker; return true; });
+                        var observed = ((DoubleVariable)Acquire(cells, mode, 19, 4).Variables[0]).Data;
+                        Check(observed.SequenceEqual(mode == DataAcquisitionMode.NumericSkipMissing
+                            ? new[] { 1d, 3d } : new[] { 1d, Constant.MISSING, 3d }), $"{example.Culture} {mode} handles {marker} consistently");
+                    }
+                }
+                Check(WorksheetNumber.Read("1e308", 0, 0) == 1e308 && WorksheetNumber.Read("-1e308", 0, 0) == -1e308,
+                    example.Culture + " keeps finite extremes");
                 Check(WorksheetNumber.Read(example.Decimal, 0, 0) == (example.Culture == "de-DE" ? 1.0 : 1.5)
                     && WorksheetNumber.Read(example.Grouped, 0, 0) == 1000
                     && WorksheetNumber.Read(example.Scientific, 0, 0) == -12345.675,
