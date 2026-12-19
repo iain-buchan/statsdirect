@@ -168,7 +168,7 @@ internal static class Program
         File.Move(mixed, denied);
         rules = Rules(denied);
         refusal = Save(Path.Combine(place, "Own rule.html"), "new");
-        if (mayChangeRules) Check(refusal == null && File.ReadAllText(denied) == "new" && Same(Rules(denied), rules) && Clean(local), "a file with a rule of its own is saved over and keeps it " + where + Why(refusal) + Moved(rules, Rules(denied)));
+        if (mayChangeRules) Check(refusal == null && File.ReadAllText(denied) == "new" && OwnRules(Rules(denied)) == OwnRules(rules) && OwnRules(rules) != "" && Clean(local), "a file with a rule of its own is saved over and keeps it " + where + Why(refusal) + Moved(rules, Rules(denied)));
         else Check(Told(refusal) && File.ReadAllText(denied) == "old" && Rules(denied) == rules && Clean(local), "a file with a rule of its own, which its new version cannot be given, is left as it is, saying to use Save As, " + where + Why(refusal));
 
         // moved from folders that let in other people, as a colleague's file may be: with no rules of its own, it follows its new folder
@@ -191,6 +191,9 @@ internal static class Program
 
     // The same rules, whatever Windows notes about how they were inherited (the AI flag).
     private static bool Same(string a, string b) => a.Replace("AI", "") == b.Replace("AI", "");
+
+    // A file's own rules: those not marked as its folder's (ID).
+    private static string OwnRules(string rules) => string.Concat(Regex.Matches(rules, @"\([^;]*;([^;]*);[^)]*\)").Where(rule => !rule.Groups[1].Value.Contains("ID")).Select(rule => rule.Value));
 
     private static string Moved(string before, string after) => Same(before, after) ? "" : " [" + before + " -> " + after + "]";
 
