@@ -199,6 +199,8 @@ internal static class RDataFiles
         var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
         start.ArgumentList.Add("--vanilla"); start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "R", "data-files.R"));
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var temp = new RTempFolder();
+        temp.Give(start);
         using var process = Process.Start(start) ?? throw new IOException("R could not be started.");
         var error = process.StandardError.ReadToEndAsync(); var output = process.StandardOutput.ReadToEndAsync();
         if (!process.WaitForExit(300_000)) { process.Kill(true); process.WaitForExit(); throw new IOException("R data-file conversion took too long. The original file has not been changed."); }
@@ -207,7 +209,7 @@ internal static class RDataFiles
     }
     private sealed class Exchange : IDisposable
     {
-        internal string Folder { get; } = Path.Combine(Path.GetTempPath(), "StatsDirect-R-data-" + Guid.NewGuid().ToString("N"));
+        internal string Folder { get; } = Path.Combine(Path.GetTempPath(), RHousekeeping.DataFolderPrefix + Guid.NewGuid().ToString("N"));
         internal Exchange() => Directory.CreateDirectory(Folder);
         public void Dispose() { try { Directory.Delete(Folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     }

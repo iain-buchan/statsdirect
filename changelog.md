@@ -2,6 +2,11 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.6] 2026-12-19
+
+### Changed
+- R session data is temporary: the R console's and R pane's own files, the charts of R script runs and R's temporary folders are removed when StatsDirect closes, and any left by a crash are removed when it next starts. Files you name from R, and saved reports and notebooks, are kept.
+
 ##[v5.4.5] 2026-12-19
 
 ### Fixed

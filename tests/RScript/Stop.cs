@@ -19,6 +19,16 @@ internal static partial class Program
         Check(watch.Elapsed < TimeSpan.FromSeconds(20) && output.Contains("(stopped)") && !output.Contains("after"), "a run stopped while R sleeps returns within seconds, marked stopped, without what would have followed");
         output = RController.RunScriptCapturingOutput("cat('done\\n')\n", version, CancellationToken.None);
         Check(output.Contains("done") && !output.Contains("(stopped)"), "a run that is not stopped returns what R printed, not marked stopped");
+        // R session data is temporary (Iain's ruling of 19 December 2026): R's own temporary folder lies inside one StatsDirect gives the run,
+        // which goes when the run ends, a stopped run's too, though R ended by force cannot remove its own
+        string[] RTempFolders() => Directory.GetDirectories(Path.GetTempPath(), "StatsDirect-R-temp-*");
+        string[] tempBefore = RTempFolders();
+        output = RController.RunScriptCapturingOutput("cat(normalizePath(tempdir(), winslash = '/'), '\\n')\n", version, CancellationToken.None);
+        Check(Regex.IsMatch(output, "StatsDirect-R-temp-[0-9a-f]{32}/Rtmp", RegexOptions.IgnoreCase) && !RTempFolders().Except(tempBefore).Any(),
+              "a run's R temporary folder lies inside a StatsDirect-R-temp folder, which goes when the run ends");
+        output = RController.RunScriptCapturingOutput("cat(normalizePath(tempdir(), winslash = '/'), '\\n')\nflush(stdout())\nSys.sleep(60)\n", version, new CancellationTokenSource(TimeSpan.FromSeconds(3)).Token);
+        Check(Regex.IsMatch(output, "StatsDirect-R-temp-[0-9a-f]{32}/Rtmp", RegexOptions.IgnoreCase) && output.Contains("(stopped)") && !RTempFolders().Except(tempBefore).Any(),
+              "a stopped run's R temporary folder goes too, though R was ended by force");
         // runs going at the same time, as several script windows run their scripts at once: each returns its own script's output (the
         // runs had shared two file names, so one could read another's script, or fail on the file the other R held)
         string[] parallel = Task.WhenAll(Enumerable.Range(1, 4).Select(i => Task.Run(() => RController.RunScriptCapturingOutput($"Sys.sleep(0.5)\ncat('run {i} says {i * 11}\\n')\n", version, CancellationToken.None, echo: i % 2 == 0)))).Result;
