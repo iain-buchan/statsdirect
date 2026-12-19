@@ -65,7 +65,7 @@ internal static class ScriptDataTransaction
                 string recovered = marker + ".recovered.csv";
                 if (File.Exists(recovered) || Hash(script) != current || Hash(data) != present || Hash(backup) != record.DataBefore) throw Unknown();
                 if (record.DataBefore == null) File.Move(data, recovered);
-                else File.Replace(backup, data, recovered);
+                else DocumentWrite.Exchange(backup, data, recovered);
             }
             else if (File.Exists(backup))
             {
@@ -104,7 +104,7 @@ internal static class ScriptDataTransaction
                     throw new IOException("The script or its data changed during the save. Save under a different name.");
                 }
                 if (hashes.DataBefore == null) File.Move(stagedData, data);
-                else File.Replace(stagedData, data, backup);
+                else DocumentWrite.Exchange(stagedData, data, backup);
                 try { DocumentWrite.Replace(stagedScript, script); }
                 catch
                 {

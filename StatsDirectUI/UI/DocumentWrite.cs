@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -13,10 +15,14 @@ namespace StatsDirect.UI;
 
 // Stage in the destination directory so the commit is a same-volume rename.
 // A failure anywhere before the rename leaves the previous document intact.
-// Windows does not let you delete or rename the file where it is, so a save cannot replace it safely (DocumentWrite.CheckReplaceable).
-internal sealed class DocumentNotReplaceableException(string path) : UnauthorizedAccessException(
-    "StatsDirect cannot save over " + Path.GetFileName(path) + ", because Windows does not let you delete or replace that file. "
-    + "The file is unchanged. Use Save As to save under another name or in another folder.");
+// A save that Windows does not let StatsDirect make safely: the file may not be deleted or renamed where it is
+// (DocumentWrite.CheckReplaceable), or the new version cannot be given the file's own access rules (DocumentWrite.Exchange).
+internal sealed class DocumentNotReplaceableException(string path, string reason = "Windows does not let you delete or replace that file")
+    : UnauthorizedAccessException("StatsDirect cannot save over " + Path.GetFileName(path) + ", because " + reason + ". "
+    + "The file is unchanged. Use Save As to save under another name or in another folder.")
+{
+    internal const string RulesLost = "Windows does not let you give the new version that file's own permissions";
+}
 
 internal static class DocumentWrite
 {
@@ -61,9 +67,9 @@ internal static class DocumentWrite
     {
         if (!File.Exists(destination)) return;
         CheckReplaceable(destination);
-        var current = new FileInfo(destination).GetAccessControl(AccessControlSections.Access);
+        FileSecurity current = Rules(destination);
+        if (current == null || !HasOwnRules(current)) return; // inherited rules only: the staged file inherits its folder's
         var own = current.GetAccessRules(includeExplicit: true, includeInherited: false, typeof(SecurityIdentifier));
-        if (own.Count == 0 && !current.AreAccessRulesProtected) return; // inherited rules only: the staged file inherits the same
         if (!current.AreAccessRulesProtected)
         {
             // Explicit rules beside inherited ones, such as a deny: the staged file inherits the folder's rules as the document does and
@@ -71,13 +77,25 @@ internal static class DocumentWrite
             using (new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
             var staging = new FileInfo(staged).GetAccessControl(AccessControlSections.Access);
             foreach (FileSystemAccessRule rule in own) staging.AddAccessRule(rule);
-            new FileInfo(staged).SetAccessControl(staging);
+            try { new FileInfo(staged).SetAccessControl(staging); }
+            catch (UnauthorizedAccessException)
+            {
+                Discard(staged);
+                throw new DocumentNotReplaceableException(destination, DocumentNotReplaceableException.RulesLost);
+            }
             return;
         }
         var rules = new FileSecurity();
         rules.SetAccessRuleProtection(current.AreAccessRulesProtected, preserveInheritance: false);
         foreach (FileSystemAccessRule rule in own) rules.AddAccessRule(rule);
-        using (new FileInfo(staged).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, rules)) { }
+        try { using (new FileInfo(staged).Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, rules)) { } }
+        catch (UnauthorizedAccessException)
+        {
+            // a folder may let you make files but not with rules of your choosing; one that does not let you make files says so itself
+            using (new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+            Discard(staged);
+            throw new DocumentNotReplaceableException(destination, DocumentNotReplaceableException.RulesLost);
+        }
     }
 
     // A document that Windows does not let you delete or rename where it is (Delete denied to you on the file, in a folder that does not
@@ -96,23 +114,90 @@ internal static class DocumentWrite
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFile(string name, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
 
-    // Puts a finished staged file in place of the document. An existing document is replaced by ReplaceFile, which keeps its
-    // access rules, attributes and creation time, so a document restricted to its owner stays restricted; if they cannot be
-    // kept, nothing is replaced. The document waits under a backup name meanwhile and is put back if the replacement stops part
-    // way. A new document is moved into place.
+    // Puts a finished staged file in place of the document. A new document is moved into place.
     internal static void Replace(string staged, string destination)
     {
         if (!File.Exists(destination)) { File.Move(staged, destination); return; }
         string backup = staged + ".previous";
-        try { File.Replace(staged, destination, backup, ignoreMetadataErrors: false); }
-        catch when (!File.Exists(destination) && File.Exists(backup))
-        {
-            File.Move(backup, destination);
-            throw;
-        }
-        try { File.Delete(backup); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        Exchange(staged, destination, backup);
+        Discard(backup);
     }
+
+    // Puts the staged file in place of an existing document, which is kept under the backup name. ReplaceFile keeps the document's
+    // access rules, attributes and creation time, so a document restricted to its owner stays restricted. If it stops part way the
+    // document is put back.
+    // Some shared folders let you change their files but not who may open them. There Windows cannot copy the rules, and ReplaceFile
+    // would refuse every save over a file, so the replacement goes on without the copy when the rules are settled already, and is
+    // refused, with nothing replaced, when the document has rules that the new version would lose.
+    internal static void Exchange(string staged, string destination, string backup)
+    {
+        bool settled = RulesSettled(staged, destination), mayChangeRules = MayChangeRules(staged);
+        if (!settled && !mayChangeRules) throw new DocumentNotReplaceableException(destination, DocumentNotReplaceableException.RulesLost);
+        try { File.Replace(staged, destination, backup, ignoreMetadataErrors: !mayChangeRules); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (!File.Exists(destination) && File.Exists(backup)) File.Move(backup, destination);
+            bool inUse = (ex.HResult & 0xFFFF) == 32; // ERROR_SHARING_VIOLATION
+            if (!settled || inUse || !MoveOver(staged, destination, backup)) throw;
+        }
+    }
+
+    // For a disk or share that does not have ReplaceFile, once the rules are settled: a rename over the document, which keeps a copy.
+    private static bool MoveOver(string staged, string destination, string backup)
+    {
+        if (File.GetAttributes(destination).HasFlag(FileAttributes.ReadOnly)) return false;
+        try
+        {
+            File.Copy(destination, backup);
+            File.Move(staged, destination, overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (File.Exists(staged)) Discard(backup); // the document was not replaced
+            return false;
+        }
+    }
+
+    // Whether Windows need not copy the document's access rules: the disk keeps none, the document has none of its own, so that both
+    // files have their folder's, or the staged file was given the same ones (Stage).
+    private static bool RulesSettled(string staged, string destination)
+    {
+        if (File.GetAttributes(destination).HasFlag(FileAttributes.Encrypted) && !File.GetAttributes(staged).HasFlag(FileAttributes.Encrypted)) return false;
+        FileSecurity document = Rules(destination);
+        if (document == null || !HasOwnRules(document)) return true;
+        FileSecurity replacement = Rules(staged);
+        return replacement != null && replacement.AreAccessRulesProtected == document.AreAccessRulesProtected && Own(replacement).SequenceEqual(Own(document));
+
+        static IEnumerable<(string, AccessControlType, FileSystemRights)> Own(FileSecurity rules) =>
+            rules.GetAccessRules(includeExplicit: true, includeInherited: false, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+                .Select(rule => (rule.IdentityReference.Value, rule.AccessControlType, rule.FileSystemRights));
+    }
+
+    private static bool HasOwnRules(FileSecurity rules) => rules.AreAccessRulesProtected
+        || rules.GetAccessRules(includeExplicit: true, includeInherited: false, typeof(SecurityIdentifier)).Count > 0;
+
+    // A file's access rules, or null where the disk or share keeps none: FAT32 and exFAT, as on most USB sticks and memory cards.
+    private static FileSecurity Rules(string file)
+    {
+        using (SafeFileHandle handle = CreateFile(file, 0, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero))
+            if (!handle.IsInvalid && GetVolumeInformationByHandleW(handle, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, out uint flags, IntPtr.Zero, 0)
+                && (flags & 0x00000008 /* FILE_PERSISTENT_ACLS */) == 0) return null;
+        try { return new FileInfo(file).GetAccessControl(AccessControlSections.Access); }
+        catch (UnauthorizedAccessException) { throw new DocumentNotReplaceableException(file, DocumentNotReplaceableException.RulesLost); }
+        catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException) { return null; }
+    }
+
+    // Whether Windows lets you change who may open the staged file, as ReplaceFile does to give it the document's rules.
+    private static bool MayChangeRules(string staged)
+    {
+        using SafeFileHandle probe = CreateFile(staged, 0x00040000 /* WRITE_DAC */, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
+        return !probe.IsInvalid || Marshal.GetLastWin32Error() != 5 /* ERROR_ACCESS_DENIED */;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetVolumeInformationByHandleW(SafeFileHandle file, IntPtr name, int nameSize, IntPtr serial, IntPtr longest, out uint flags,
+        IntPtr system, int systemSize);
 
     private static void Discard(string temp)
     {

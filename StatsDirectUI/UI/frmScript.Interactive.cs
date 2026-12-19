@@ -338,7 +338,8 @@ public partial class frmScript
                     }
                     if (copyData)
                     {
-                        CopyData(dataFile, temporaryCsv);
+                        DocumentWrite.Stage(temporaryCsv, companion); // and so are data restricted to their owner
+                        CopyData(dataFile, temporaryCsv, FileMode.Create);
                         // The data are those copied: the window's own copy as it now is, or the data file the window last wrote, which
                         // must still hold the same data.
                         byte[] copied = DataHash(temporaryCsv);
@@ -401,10 +402,10 @@ public partial class frmScript
         string.Equals(System.IO.Path.GetFullPath(a), System.IO.Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
 
     // A copy of a data file, which another program may have open, as Excel opens a CSV file.
-    private static void CopyData(string from, string to)
+    private static void CopyData(string from, string to, FileMode mode = FileMode.CreateNew)
     {
         using var input = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var output = new FileStream(to, FileMode.CreateNew, FileAccess.Write);
+        using var output = new FileStream(to, mode, FileAccess.Write);
         input.CopyTo(output);
     }
 

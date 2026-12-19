@@ -323,6 +323,7 @@ internal static partial class Program
             CloseTestDocument(grid);
             Allow(FileSystemRights.FullControl); // so that the test's folder can be removed
         }
+        await CheckSharedFolderSaves(main, folder);
         var stamp = WorkbookSource.Capture(workbook);
         File.WriteAllBytes(workbook, [1, 2, 3]);
         bool rejected = false;
@@ -333,6 +334,88 @@ internal static partial class Program
         catch (IOException) { }
         Check(File.ReadAllBytes(workbook).SequenceEqual(new byte[] { 1, 2, 3 }) && !Directory.EnumerateFiles(folder, ".statsdirect-*").Any(),
             "a failed staged write preserves the target and removes the incomplete copy");
+    }
+
+    // A folder whose files you may change but not who may open them, as an administrator may set up a shared drive: there a file's owner may
+    // not change its permissions either (OWNER RIGHTS). Windows cannot give a file's new version the same rules there, and need not, as both
+    // have their folder's. Every kind of document is saved over there. tests/SaveLocations tests the save code alone, also on a real
+    // share and on real FAT32 and exFAT disks.
+    private static async Task CheckSharedFolderSaves(frmMain main, string folder)
+    {
+        const string where = " in a folder that does not let you change permissions";
+        string shared = Directory.CreateDirectory(Path.Combine(folder, "Shared drive")).FullName;
+        var you = WindowsIdentity.GetCurrent().User!;
+        void Share(FileSystemRights rights, params SecurityIdentifier[] people)
+        {
+            var rules = new DirectorySecurity();
+            rules.SetAccessRuleProtection(true, false);
+            rules.AddAccessRule(new FileSystemAccessRule(you, FileSystemRights.FullControl, AccessControlType.Allow));
+            foreach (SecurityIdentifier who in people)
+                rules.AddAccessRule(new FileSystemAccessRule(who, rights, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.InheritOnly, AccessControlType.Allow));
+            new DirectoryInfo(shared).SetAccessControl(rules);
+        }
+        Share(FileSystemRights.Modify | FileSystemRights.Synchronize, you, new SecurityIdentifier("S-1-3-4"));
+        bool Clean(string place) => !Directory.EnumerateFiles(place, "*statsdirect-*").Any();
+        var report = (frmReportWebView)main.CreateReport();
+        try
+        {
+            var exportNotebook = typeof(frmReportWebView).GetMethod("ExportNotebookFileAsync", Members)!;
+            foreach ((int index, string extension) in new[] { (1, ".html"), (2, ".docx"), (3, ".pdf"), (0, ".ipynb") })
+            {
+                string file = Path.Combine(shared, "Report" + extension), refusal = null;
+                async Task Save()
+                {
+                    if (index == 0) await (Task)exportNotebook.Invoke(report, new object[] { file })!;
+                    else if (!await report.SaveReportFileAsync(file, index)) refusal = "not saved";
+                }
+                await Save();
+                string rules = Dacl(file);
+                byte[] first = File.ReadAllBytes(file);
+                await report.LearningReport.AppendAsync("<p>SHARED " + extension + "</p>", "Edit", "TUnpaired", 0);
+                try { await Save(); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { refusal = ex.Message; }
+                Check(refusal == null && !File.ReadAllBytes(file).SequenceEqual(first) && Dacl(file) == rules && Clean(shared),
+                    "a " + extension + " report is saved over" + where + ": " + (refusal ?? Dacl(file)));
+            }
+        }
+        finally { CloseTestDocument(report); }
+
+        string book = Path.Combine(shared, "Workbook.xlsx");
+        var grid = (frmSpreadsheetGear)main.CreateGrid();
+        var saveAs = typeof(frmSpreadsheetGear).GetMethod("SaveWorkbookAs", Members)!;
+        WithWorksheet((WorkbookView)Field(grid, "workbookView"), s => { s.Cells["A1"].Value = 1; return true; });
+        bool saved = (bool)saveAs.Invoke(grid, [book])!;
+        WithWorksheet((WorkbookView)Field(grid, "workbookView"), s => { s.Cells["A1"].Value = 2; return true; });
+        saved &= (bool)saveAs.Invoke(grid, [book])!;
+        var result = Factory.GetWorkbook(book);
+        Check(saved && result.Worksheets[0].Cells["A1"].Text == "2" && Clean(shared), "a workbook is saved over" + where);
+        result.Close();
+        CloseTestDocument(grid);
+
+        // A script and the worksheet data that it reads, saved by its window: in the shared folder, and, in an ordinary one, over data
+        // restricted to their owner, which stay restricted.
+        var write = typeof(frmScript).GetMethod("WriteRScript", Members)!;
+        foreach (string restricted in new[] { null, "protected", "mixed" })
+        {
+            string place = restricted == null ? shared : Directory.CreateDirectory(Path.Combine(folder, "Restricted data " + restricted)).FullName;
+            string import = Directory.CreateDirectory(Path.Combine(folder, "Import " + (restricted ?? "shared"))).FullName, own = Path.Combine(import, "worksheet-data.csv");
+            string script = Path.Combine(place, "With data.R"), data = frmScript.DataFileBeside(script), source = "d <- read.csv(\"" + own.Replace('\\', '/') + "\")\n";
+            var window = (frmScript)main.CreateScriptWindow();
+            window.WorksheetImportFolder = import;
+            File.WriteAllText(own, "a\n1\n");
+            write.Invoke(window, [script, source, false]);
+            string rules = restricted == null ? Dacl(data) : Restrict(data, restricted);
+            File.WriteAllText(own, "a\n2\n");
+            typeof(frmScript).GetField("ownDataHash", Members)!.SetValue(window, null); // the window's data are different now
+            string refusal = null;
+            try { write.Invoke(window, [script, source + "summary(d)\n", true]); }
+            catch (System.Reflection.TargetInvocationException ex) { refusal = ex.InnerException!.Message; }
+            Check(refusal == null && File.ReadAllText(data) == "a\n2\n" && File.ReadAllText(script).Contains("summary(d)") && Dacl(data) == rules && Clean(place),
+                (restricted == null ? "a script and its worksheet data are saved over" + where : "a script is saved over with its worksheet data, which keep their " + restricted + " access rules")
+                + ": " + (refusal ?? Dacl(data)));
+            CloseTestDocument(window);
+        }
+        Share(FileSystemRights.FullControl, you); // so that the test's folder can be removed
     }
 
     private static void CheckDelimitedFiles(string folder)

@@ -207,6 +207,22 @@ jobs:
             StatsDirectUI/bin/Release/net10.0-windows10.0.17763.0/sanity-check-results.txt
             StatsDirectUI/bin/Release/net10.0-windows10.0.17763.0/test-operations-results.txt
 
+  save-locations:
+    name: Saves on a shared drive, FAT32 and exFAT
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.x
+      # The runner is an administrator, so it can make a share and disks that a user's PC cannot.
+      - name: The save code on a real share and real disks
+        shell: pwsh
+        run: dotnet run --project tests/SaveLocations -c Release -- --all
+
   window-suites:
     name: Window-driven suites (advisory)
     if: needs.build-and-check.outputs.licensed == 'true'

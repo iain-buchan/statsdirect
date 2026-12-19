@@ -1,0 +1,16 @@
+C:\temp\sd-547\tests\SaveLocations\bin\Release\net10.0-windows\SaveLocations.exe
+C:\temp\sd-547\tests\SaveLocations\bin\Release\net10.0-windows\SaveLocations.deps.json
+C:\temp\sd-547\tests\SaveLocations\bin\Release\net10.0-windows\SaveLocations.runtimeconfig.json
+C:\temp\sd-547\tests\SaveLocations\bin\Release\net10.0-windows\SaveLocations.dll
+C:\temp\sd-547\tests\SaveLocations\bin\Release\net10.0-windows\SaveLocations.pdb
+C:\temp\sd-547\tests\SaveLocations\obj\Release\net10.0-windows\SaveLocations.GeneratedMSBuildEditorConfig.editorconfig
+C:\temp\sd-547\tests\SaveLocations\obj\Release\net10.0-windows\SaveLocations.AssemblyInfoInputs.cache
+C:\temp\sd-547\tests\SaveLocations\obj\Release\net10.0-windows\SaveLocations.AssemblyInfo.cs
+C:\temp\sd-547\tests\SaveLocations\obj\Release\net10.0-windows\SaveLocations.csproj.CoreCompileInputs.cache
+C:\temp\sd-547\tests\SaveLocations\obj\Release\net10.0-windows\SaveLocations.sourcelink.json
+C:\temp\sd-547\tests\SaveLocations\obj\Release\net10.0-windows\SaveLocations.dll
+C:\temp\sd-547\tests\SaveLocations\obj\Release\net10.0-windows\refint\SaveLocations.dll
+C:\temp\sd-547\tests\SaveLocations\obj\Release\net10.0-windows\SaveLocations.pdb
+C:\temp\sd-547\tests\SaveLocations\obj\Release\net10.0-windows\SaveLocations.genruntimeconfig.cache
+C:\temp\sd-547\tests\SaveLocations\obj\Release\net10.0-windows\ref\SaveLocations.dll
+C:\temp\sd-547\tests\SaveLocations\obj\Release\net10.0-windows\SaveLoca.247A1183.Up2Date
