@@ -712,7 +712,7 @@ internal static class WorksheetRImport
 
     private const string MissingValue = "%NA";
 
-    /// <summary>Writes the CSV into the folder and returns the R code that reads it into worksheet_data (sections 3 to 5).</summary>
+    /// <summary>Writes the CSV into the folder and returns the R code that reads it into worksheet_data, and for both forms into worksheet_columns too (sections 3 to 5).</summary>
     internal static string WriteScript(WorksheetRSource source, bool headers, WorksheetRDataFormat format, bool friendlyNames, string folder)
     {
         var sheet = source.Sheet;
@@ -758,6 +758,10 @@ internal static class WorksheetRImport
             .Append("\u201D, ").Append(source.AllAreas).Append(".\n")
             .Append("# Blank cells, missing-value markers and spreadsheet errors are NA.\n");
         if (anyDates) script.Append("# Dates without a time of day are R Date values; other dates and times are text.\n");
+        // 5.5 and 5.6: both forms, and what each is for.  An assistant that is shown the script reads these lines too.
+        if (format == WorksheetRDataFormat.Both)
+            script.Append("# worksheet_data is a data frame: its rows stay aligned (paired data, regression).\n")
+                .Append("# worksheet_columns is a list of the same columns as vectors, each without its missing values (independent samples).\n");
 
         string classes = RStrings(types.Select(type => type switch
         {
@@ -818,7 +822,12 @@ internal static class WorksheetRImport
         if (format == WorksheetRDataFormat.VectorList)
             script.Append("# Missing values are removed separately from each vector.\n")
                 .Append("worksheet_data <- lapply(worksheet_data, function(column) column[!is.na(column)])\n");
-        return script.Append("utils::str(worksheet_data)\n").ToString();
+        script.Append("utils::str(worksheet_data)\n");
+        // 5.6: a column with no missing value is the data frame's own column, which R shares and does not copy.
+        if (format == WorksheetRDataFormat.Both)
+            script.Append("worksheet_columns <- lapply(worksheet_data, function(column) if (anyNA(column)) column[!is.na(column)] else column)\n")
+                .Append("utils::str(worksheet_columns)\n");
+        return script.ToString();
     }
 
     private static bool IsDateKind(Kind kind) => kind is Kind.Date or Kind.DateTime or Kind.TimeOfDay or Kind.Duration;

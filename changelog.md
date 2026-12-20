@@ -2,16 +2,22 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.5.0] 2026-12-20
+##[v5.4.10] 2026-12-20
 
 ### Added
 - R sessions can be saved and opened again: File > Save R Session keeps the Script, the Console's output and charts, R's variables and the worksheet data in one file.
 - Opening a saved R session shows it as it was and runs nothing again.
 - A session that StatsDirect did not save on this computer asks before loading its R variables.
+- Worksheet data opened in R can arrive in both forms at once: worksheet_data, a data frame, and worksheet_columns, a list of vectors without missing values.
+- "Import as" remembers your last choice for worksheet data opened in R, and starts at both forms.
 
 ### Changed
 - Closing an R window, or quitting, asks whether to save its session when it holds commands you typed, a Script you changed or AI Assist code you ran.
 - An R window opened for AI Assist code or a tutor example is named "AI suggestion" or "Tutor example", so its tab and file names are shorter.
+- StatsDirect is built with the newest releases of DOMPurify (3.5.2) and emf-converter (5.0.19).
+
+### Fixed
+- Copy on R code in an AI reply also copies the worksheet values the code reads, so the code runs wherever it is pasted.
 
 ##[v5.4.9] 2026-12-20
 

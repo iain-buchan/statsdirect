@@ -32,7 +32,7 @@ know are ignored.
   "format": "statsdirect-r-session",
   "version": 1,
   "savedUtc": "2026-12-20T12:00:00Z",
-  "app": { "platform": "windows", "version": "5.5.0" },
+  "app": { "platform": "windows", "version": "5.4.10" },
   "title": "analysis",
   "r": { "version": "4.6.2", "packages": ["splines", "stats", "graphics", "grDevices", "utils", "datasets", "methods", "base"] },
   "script": "script.R",

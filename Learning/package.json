@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": { "build": "node build.mjs" },
   "devDependencies": {
-    "dompurify": "3.5.1",
+    "dompurify": "3.5.2",
     "esbuild": "0.28.2",
     "highlight.js": "11.13.0",
     "katex": "0.19.1",

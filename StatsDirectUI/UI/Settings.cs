@@ -54,6 +54,12 @@ namespace StatsDirect.UI.Properties
         public bool ShouldUseColour { get; set; } = true;
         public string DefaultWorkbookFont { get; set; } = "Calibri;0;11";
 
+        /// <summary>The "Import as" choice made the last time worksheet data was copied to R: "both", "data frame" or "list".</summary>
+        public string WorksheetRImportFormat { get; set; } = "both";
+
+        /// <summary>The names the "Import as" choice is saved under: those of the shared worksheet R examples.</summary>
+        internal static bool IsWorksheetRImportFormat(string name) => name is "both" or "data frame" or "list";
+
         [JsonIgnore]
         public string TemplateDirectory => "Template";
 
@@ -322,6 +328,7 @@ namespace StatsDirect.UI.Properties
 
             // The worksheet font and the chart options, in the forms their readers take
             DefaultWorkbookFont = ReadText(saved, nameof(DefaultWorkbookFont), DefaultWorkbookFont, IsUsableWorkbookFont);
+            WorksheetRImportFormat = ReadText(saved, nameof(WorksheetRImportFormat), WorksheetRImportFormat, IsWorksheetRImportFormat);
             Markers = ReadText(saved, nameof(Markers), Markers, markers => ChartPreferences.TryParseMarkerTypes(markers, out _));
             TitleFont = ReadText(saved, nameof(TitleFont), TitleFont, font => FontDescriptor.TryParse(font, out _));
             LabelFont = ReadText(saved, nameof(LabelFont), LabelFont, font => FontDescriptor.TryParse(font, out _));

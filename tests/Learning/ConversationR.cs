@@ -163,6 +163,26 @@ internal static partial class Program
             }
             finally { if (kept == null) Clipboard.Clear(); else Clipboard.SetText(kept); }
         }
+        // Code that reads worksheet values is copied with the values it reads, as the pane holds them for this conversation.
+        var replyWithData = (JsonObject)messages[1];
+        replyWithData["rData"] = ConversationRScript.Dataset(new JsonObject
+        {
+            ["datasetId"] = "0123456789abcdef0123456789abcdef", ["documentId"] = "StatsDirectForm:1", ["workbook"] = "Workbook", ["sheet"] = "Sheet",
+            ["range"] = "A2:A3", ["columns"] = new JsonArray(new JsonObject { ["index"] = 0, ["values"] = new JsonArray(7, 8) })
+        });
+        var realCopy = pane.CopyToClipboard;
+        try
+        {
+            const string reads = "x <- .statsdirect_data[[\"0123456789abcdef0123456789abcdef\"]]$column_0";
+            string onClipboard = null;
+            pane.CopyToClipboard = text => onClipboard = text;
+            pane.RequestCode("copy", reads, 1, 0);
+            Check(onClipboard == ConversationRScript.ForClipboard(messages, 1, reads) && onClipboard.Contains("c(7, 8)") && onClipboard.EndsWith("\n\n" + reads),
+                "Copy on code that reads worksheet values puts those values before the code");
+            pane.RequestCode("copyAll", "y <- 1", 1, -1);
+            Check(onClipboard == "y <- 1", "Copy on code that reads no worksheet values gives the code alone");
+        }
+        finally { pane.CopyToClipboard = realCopy; replyWithData.Remove("rData"); }
         Check(bothBlocks == "d <- before - after\n\nprint(t.test(before, after, paired = TRUE))\nprint(t.test(d, mu = 0))",
             "the code that Copy all R code gives is the reply's R blocks in order");
         string exportedBlock = ConversationRScript.Build(messages, 1, 1);
@@ -313,6 +333,27 @@ internal static partial class Program
         Check(currentSession.Contains(context.RData) && !currentSession.Contains("d <- before - after"),
             "the current-session action includes an earlier fixed workbook snapshot without re-executing the earlier reply");
         await RunConversationR(currentSession, "ai-session-workbook-snapshot", "cat('SESSION_WORKBOOK_CONTEXT_OK\\n')", "SESSION_WORKBOOK_CONTEXT_OK");
+        // Copy: code that reads worksheet values takes the fixed values with it, so that it runs wherever it is pasted.
+        string readsValues = ConversationRScript.Blocks(snapshotMessages[1].S("text"))[0];
+        string copiedCode = ConversationRScript.ForClipboard(snapshotMessages, 1, readsValues);
+        Check(copiedCode == "# Worksheet values read for this code (fixed snapshot)\n" + context.RData + "\n" + readsValues,
+            "Copy puts the fixed worksheet values that the code reads before the code");
+        await RunConversationR(copiedCode, "ai-copied-workbook-snapshot", "cat('COPIED_WORKBOOK_CONTEXT_OK\\n')", "COPIED_WORKBOOK_CONTEXT_OK");
+        Check(ConversationRScript.ForClipboard(snapshotMessages, 1, "d <- before - after") == "d <- before - after",
+            "Copy leaves code that reads no worksheet values as it is");
+        string otherData = ConversationRScript.Dataset(new JsonObject
+        {
+            ["datasetId"] = "0123456789abcdef0123456789abcdef", ["documentId"] = "StatsDirectForm:1", ["workbook"] = "Workbook", ["sheet"] = "Sheet",
+            ["range"] = "A2:A3", ["columns"] = new JsonArray(new JsonObject { ["index"] = 0, ["values"] = new JsonArray(7, 8) })
+        });
+        var twoSnapshots = new JsonArray(
+            new JsonObject { ["role"] = "assistant", ["rData"] = context.RData, ["text"] = "```r\n1\n```" },
+            new JsonObject { ["role"] = "assistant", ["rData"] = otherData + "\n" + context.RData, ["text"] = "```r\n2\n```" });
+        string named = ConversationRScript.ForClipboard(twoSnapshots, 1, "x <- .statsdirect_data[[\"0123456789abcdef0123456789abcdef\"]]$column_0");
+        Check(named.Contains(otherData) && !named.Contains(data.S("datasetId")), "Copy takes only the worksheet values that the code names");
+        string whole = ConversationRScript.ForClipboard(twoSnapshots, 1, "x <- .statsdirect_data[[1]]");
+        Check(whole.Contains(otherData) && whole.Split(context.RData.TrimEnd('\n')).Length == 2,
+            "code that reads the list another way takes every snapshot of the conversation, each once");
         var literal=new JsonObject{["datasetId"]="escaped",["columns"]=new JsonArray(new JsonObject{["index"]=3,["values"]=new JsonArray("quoted\"\\\ntext",null,"plain")},new JsonObject{["index"]=7,["values"]=new JsonArray(2,null,4)})};
         await RunConversationR(ConversationRScript.Dataset(literal),"ai-literal-data","stopifnot(identical(.statsdirect_data[['escaped']][['column_3']],c(\"quoted\\\"\\\\\\ntext\",NA,\"plain\")),identical(.statsdirect_data[['escaped']][['column_7']],c(2,NA,4)))\ncat('LITERAL_CONTEXT_OK\\n')","LITERAL_CONTEXT_OK");
         await TestSnapshotMetadata();
