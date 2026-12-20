@@ -119,7 +119,8 @@ Open Without Variables shows the Script and the Console and attaches the package
 
 A reader refuses the whole file, writing nothing, when:
 
-- it is not a ZIP archive, has no `session.json`, or its `format` is not `statsdirect-r-session` (`This file is not a StatsDirect R session.`);
+- it is not a ZIP archive, has no `session.json`, its `format` is not `statsdirect-r-session`, or its `version` is not a whole number
+  of 1 or more (`This file is not a StatsDirect R session.`); a `version` given as text, such as `"1"`, is not a number;
 - its `version` is above 1 (`This R session was saved by a newer StatsDirect.`);
 - any entry's name is absolute, has a `..` or `.` part, a backslash, a colon or a control character, a part ending in a dot or a
   space, or is longer than 240 characters (a folder's own entry, ending in `/`, is allowed and ignored);

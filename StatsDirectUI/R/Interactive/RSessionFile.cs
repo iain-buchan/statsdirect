@@ -145,6 +145,8 @@ internal static class RSessionFile
             try { return Read(zip, folder) with { Hash = hash }; }
             catch (InvalidDataException error) { throw new RSessionFileException("This R session file is damaged and was not opened.", error); }
             catch (JsonException error) { throw new RSessionFileException("This R session file is damaged and was not opened.", error); }
+            // A value of a kind the reader did not expect, anywhere in a file from elsewhere, is a damaged file and never an error of the program's
+            catch (InvalidOperationException error) { throw new RSessionFileException("This R session file is damaged and was not opened.", error); }
         }
     }
 
@@ -165,7 +167,9 @@ internal static class RSessionFile
         var root = manifest.RootElement;
         if (root.ValueKind != JsonValueKind.Object || Text(root, "format") != Format) throw new RSessionFileException(NotASession);
         // Only the format and its version decide: the application's own version differs between the platforms
-        if (!root.TryGetProperty("version", out var version) || !version.TryGetInt32(out int number) || number < 1) throw new RSessionFileException(NotASession);
+        // (a version that is not a number is not a session's: TryGetInt32 itself throws for anything but a number)
+        if (!root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int number) || number < 1)
+            throw new RSessionFileException(NotASession);
         if (number > Version) throw new RSessionFileException(NewerMessage);
 
         ZipArchiveEntry Named(string property, bool required)

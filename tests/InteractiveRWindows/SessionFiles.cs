@@ -60,7 +60,7 @@ internal static partial class Program
                 throw new InvalidOperationException(name + " was not refused as " + Text(file, "reason") + " with nothing written: " + message);
             refused++;
         }
-        Check(refused == 15, "each of the 15 shared test files a session reader must refuse is refused in its own words, with nothing written");
+        Check(refused == 16, "each of the 16 shared test files a session reader must refuse is refused in its own words, with nothing written");
 
         string valid = FreshFolder("session-read-valid");
         object content = ReadSessionFile(Path.Combine(fixtures, "valid.sdrsession"), valid);
@@ -108,7 +108,7 @@ internal static partial class Program
     }
 
     // Closes the window and answers the question it asks, if it asks one, in the application's own banner
-    static async Task<(bool Asked, string Question, string Buttons)> CloseAnswering(frmMain main, ConsoleHost host, string response, Action? close = null)
+    static async Task<(bool Asked, string Question, string Buttons)> CloseAnswering(frmMain main, ConsoleHost host, string response, Action? close = null, Action<string>? asking = null)
     {
         bool answered = false; string question = "", buttons = ""; Exception? failure = null;
         using var timer = new System.Windows.Forms.Timer { Interval = 20 };
@@ -123,17 +123,76 @@ internal static partial class Program
                 var button = shown.FirstOrDefault(b => (b.Text ?? "").Replace("&", "") == response)
                     ?? throw new InvalidOperationException("The close question has no answer " + response + ": " + question + " [" + buttons + "]");
                 answered = true;
+                asking?.Invoke(question);
                 button.PerformClick();
             }
             catch (Exception error) { failure = error; timer.Stop(); }
         };
         timer.Start();
         if (close != null) close(); else host.Document.Close();
-        await Wait(() => failure != null || host.Document.IsDisposed || answered && Get(host.Document, "PendingInteractiveClose") == null,
-            "The R close request did not finish after its question was answered.", 60000);
+        try
+        {
+            await Wait(() => failure != null || host.Document.IsDisposed || answered && Get(host.Document, "PendingInteractiveClose") == null,
+                "The R close request did not finish after its question was answered.", 60000);
+        }
+        catch (TimeoutException error)
+        {
+            throw new TimeoutException(error.Message + " (answered " + answered + ": " + question + " [" + buttons + "]; a question is showing: " + Get(main, "waitingForModalMessage")
+                + "; the window's close is pending: " + (Get(host.Document, "PendingInteractiveClose") != null) + "; the program's close is pending: " + Get(main, "CloseIsPending") + ")");
+        }
         timer.Stop();
         if (failure != null) throw failure;
         return (answered, question, buttons);
+    }
+
+    // The checks' own main window has no closing handlers (Program.Main), so quitting is checked in a program that keeps them, as
+    // CheckApplicationClose does: it exits with zero only by the main window's own close.
+    static async Task CheckQuitAsksAboutSession(string question)
+    {
+        string fixture = Directory.CreateDirectory(Path.Combine(artifacts, "session-quit-" + Guid.NewGuid().ToString("N"))).FullName;
+        var start = new ProcessStartInfo(TestHost, "--real-session-quit") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        start.Environment["STATSDIRECT_INTERACTIVE_R_ARTIFACTS"] = fixture;
+        start.Environment["WEBVIEW2_USER_DATA_FOLDER"] = Path.Combine(fixture, "webview");
+        using var child = Process.Start(start)!;
+        Task<string> output = child.StandardOutput.ReadToEndAsync();
+        try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(150)); }
+        catch (TimeoutException) { child.Kill(true); }
+        string said = (await output).Trim();
+        string Marker(string name) => File.Exists(Path.Combine(fixture, name)) ? File.ReadAllText(Path.Combine(fixture, name)) : "(none)";
+        Check(Marker("cancelled") == question && Marker("carried-on") == "AFTER_QUIT=9",
+            "quitting StatsDirect asks about an R session that holds work of the user's own; Cancel stops the quit, and R carries on (" + Marker("cancelled") + "; " + said + ")");
+        Check(child.ExitCode == 0 && Marker("asked-again") == question,
+            "quitting again asks again, and Don't Save lets StatsDirect close (exit " + child.ExitCode + "; " + Marker("asked-again") + "; " + said + ")");
+    }
+
+    // Runs in a program of its own (--real-session-quit), whose main window keeps its closing handlers and ends the program when it closes
+    private static async Task QuitWithSession(frmMain main)
+    {
+        const string question = "Save this R session? The Script, the Console's output and charts, and R's variables are kept only if you save the session.";
+        var host = await NewConsole(main);
+        int mark = host.Mark;
+        Call(host.Document, "ShowR", "quitValue <- 9\ncat('QUIT_CHECK=', quitValue, '\\n', sep = '')\n", "Session quit check", null, true);
+        await host.Finished(mark);
+        mark = host.Mark;
+        await InvokeAsync(host.Document, "RunAISuggestionAsync", "cat('AI_BEFORE_QUIT\\n')");
+        await host.Finished(mark);
+        if ((bool)Get(host.Document, "Dirty")!) throw new InvalidOperationException("The Script changed, so the quit would ask the older question.");
+
+        var quit = await CloseAnswering(main, host, "Cancel", () => main.Close());
+        await Wait(() => !(bool)Get(main, "CloseIsPending")!, "The cancelled quit did not settle.");
+        await Task.Delay(300);
+        if (!quit.Asked || quit.Question != question || main.IsDisposed || !main.Visible || host.Document.IsDisposed || !host.Document.Visible
+            || Get(host.Document, "PendingInteractiveClose") != null)
+            throw new InvalidOperationException("Cancel did not stop the quit and leave the R window as it was: asked " + quit.Asked + " " + quit.Question);
+        File.WriteAllText(Path.Combine(artifacts, "cancelled"), quit.Question);
+        await host.Run("cat('AFTER_QUIT=', quitValue, '\\n', sep = '')", "AFTER_QUIT=9");
+        File.WriteAllText(Path.Combine(artifacts, "carried-on"), "AFTER_QUIT=9");
+
+        // The Console command has added to the Script, which is still work of a session with no file: the same question, and Don't Save
+        // lets the main window close, which ends this program with zero.
+        await CloseAnswering(main, host, "Don't Save", () => main.Close(), asked => File.WriteAllText(Path.Combine(artifacts, "asked-again"), asked));
+        await Task.Delay(TimeSpan.FromSeconds(20));
+        throw new TimeoutException("The main window did not close after Don't Save.");
     }
 
     static (HashSet<string> Names, JsonElement Manifest, JsonElement[] Console, string Script) SavedSession(string path)
@@ -317,25 +376,8 @@ internal static partial class Program
         Check(afterRun.Asked && afterRun.Question == question && suggested.Output(mark).Contains("SUGGESTED=3", StringComparison.Ordinal),
             "once the user has run a script an assistant wrote, closing asks about the session, though the Script is unchanged");
 
-        // Quitting asks about such a session too, and Cancel stops the quit
-        var quitting = await NewConsole(main);
-        mark = quitting.Mark;
-        Call(quitting.Document, "ShowR", "quitValue <- 9\ncat('QUIT_CHECK=', quitValue, '\\n', sep = '')\n", "Session quit check", null, true);
-        await quitting.Finished(mark); RememberWorker(quitting);
-        mark = quitting.Mark;
-        await InvokeAsync(quitting.Document, "RunAISuggestionAsync", "cat('AI_BEFORE_QUIT\\n')");
-        await quitting.Finished(mark);
-        var others = main.MdiChildren.Where(child => child != quitting.Document).Select(child => child.Text).ToArray();
-        var quit = await CloseAnswering(main, quitting, "Cancel", () => main.Close());
-        await Task.Delay(300);
-        Check(quit.Asked && quit.Question == question && !main.IsDisposed && main.Visible && !quitting.Document.IsDisposed && quitting.Document.Visible,
-            "quitting StatsDirect asks about an R session that holds work of the user's own, and Cancel stops the quit (asked: " + quit.Question
-            + "; other windows: " + string.Join(", ", others) + ")");
-        mark = quitting.Mark;
-        await quitting.Run("cat('AFTER_QUIT=', quitValue, '\n', sep = '')", "AFTER_QUIT=9");
-        var afterQuit = await CloseAnswering(main, quitting, "Don't Save");
-        await Wait(() => quitting.Document.IsDisposed, "The window did not close after the cancelled quit.");
-        Check(afterQuit.Asked && afterQuit.Question == question, "after a cancelled quit the R session carries on, and closing its window asks again");
+        // Quitting asks about such a session too, and Cancel stops the quit: in a program of its own, with the main window's real closing
+        await CheckQuitAsksAboutSession(question);
 
         // A busy R is not interrupted
         var busy = await NewConsole(main);

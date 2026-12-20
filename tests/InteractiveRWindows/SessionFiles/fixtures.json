@@ -20,6 +20,11 @@
       "reason": "not-a-session"
     },
     {
+      "file": "refused-version-not-a-number.sdrsession",
+      "result": "refused",
+      "reason": "not-a-session"
+    },
+    {
       "file": "refused-no-manifest.sdrsession",
       "result": "refused",
       "reason": "not-a-session"

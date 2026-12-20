@@ -91,6 +91,7 @@ FILES = [
     ("valid-no-variables-no-data.sdrsession", "opens", entries(manifest(workspace=None, data=None, title="no variables"), leave_out=("workspace.RData", "script.worksheet-data.csv")), {}),
     ("refused-newer-version.sdrsession", "newer-version", entries(manifest(version=2)), {}),
     ("refused-not-a-session.sdrsession", "not-a-session", entries(manifest(format="another-format")), {}),
+    ("refused-version-not-a-number.sdrsession", "not-a-session", entries(manifest(version="1")), {}),
     ("refused-no-manifest.sdrsession", "not-a-session", entries(leave_out=("session.json",)), {}),
     ("refused-absolute-path.sdrsession", "unsafe-name", entries(extra=[("/tmp/absolute.txt", b"x")]), {}),
     ("refused-parent-folder.sdrsession", "unsafe-name", entries(extra=[("charts/../../outside.txt", b"x")]), {}),
