@@ -723,11 +723,12 @@ internal sealed partial class ScriptAIPane : IDisposable
         catch (Exception error) when (error is not OperationCanceledException) { return Current() ? lines : null; }
     }
     internal Task SendAsync(string choiceAnswer = null, bool isClarificationReply = false, string[] helpTopics = null,
-        string methodInvestigation = null, MethodAnswers methodAnswers = null) =>
-        SendQuestionAsync(choiceAnswer, isClarificationReply, helpTopics, methodInvestigation, methodAnswers);
+        string methodInvestigation = null, MethodAnswers methodAnswers = null, bool notTwoColumns = false) =>
+        SendQuestionAsync(choiceAnswer, isClarificationReply, helpTopics, methodInvestigation, methodAnswers, notTwoColumns: notTwoColumns);
 
     private async Task SendQuestionAsync(string choiceAnswer, bool isClarificationReply, string[] helpTopics = null,
-        string methodInvestigation = null, MethodAnswers methodAnswers = null, ReportPermission reportPermission = null)
+        string methodInvestigation = null, MethodAnswers methodAnswers = null, ReportPermission reportPermission = null,
+        bool notTwoColumns = false)
     {
         if (pending != null || chat == null || script?.IsDisposed != false) return;
         if (service.Tutor.State == AIConnectionState.Restoring)
@@ -852,9 +853,19 @@ internal sealed partial class ScriptAIPane : IDisposable
                 context.BoundBySelection(sendSelection, SelectionBounds.NamesSelection(current.ScopeQuestion));
             await context.CaptureReportsAsync(focusedResultId);
             var initial = guidanceOnly ? new JsonObject() : context.InitialContext();
+            // With the workbook shared the assistant has the selection's address. How many columns it spans is said outright:
+            // the Help's two comparisons are for two sets of measurements. Nothing is read from the cells for it.
+            if (worksheetMode && !guidanceOnly && approved.Contains(origin) && origin is frmSpreadsheetGear { IsDisposed: false } spanGrid
+                && spanGrid.SelectedColumnSpan() is int selectedColumns)
+                initial["selectedColumns"] = selectedColumns;
+            // An answer that StatsDirect handed over in place of its card for two sets of measurements says why, in the same
+            // words as the tools: the assistant without tools has no other way to know, and with the workbook unshared it is
+            // told nothing else of the selection.
+            if (worksheetMode && !guidanceOnly && notTwoColumns) initial["selectionNote"] = SelectionNotTwoColumns;
             var tools = context.Tools;
             WorksheetAnalysisTarget analysisTarget = null;
             WorksheetCommand[] analysisCommands = [];
+            string methodList = null;
             WorksheetAction stagedAnalysis = null;
             bool worksheetShared = worksheetMode && approved.Contains(origin);
             // The report in front is offered whenever the workbook is shared, by the user's own confirmation or by the
@@ -942,6 +953,9 @@ internal sealed partial class ScriptAIPane : IDisposable
                         ["offset"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0 }
                     }, "topic"));
                 var grid = (frmSpreadsheetGear)origin;
+                // Claude and Microsoft Copilot have no tool to look a method up: they are given StatsDirect's own list.
+                if (service.Tutor.UsesSnapshots && grid.MdiParent is frmMain menus)
+                    methodList = WorksheetCommandPicker.Catalogue(menus.WorksheetCommands());
                 if (workbookHasData && grid.MdiParent is frmMain main && ReferenceEquals(main.ActiveMdiChild, grid)
                     && !main.InOperation && !main.LearningCalculationRunning)
                 {
@@ -955,7 +969,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                             new() { ["query"] = new JsonObject { ["type"] = "string", ["maxLength"] = 120 } }, "query"));
                         tools.Add(WorksheetAnalysisToolDefinition());
                         tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetTTestChoiceTool,
-                            "Open the Help decision tree for a quantitative comparison. Omit design when the study design is unclear. Use paired for matched pairs and independent for two independent samples. The card considers the relevant counts and distributions locally. This tool shares no diagnostic data and runs no analysis.",
+                            "Open the Help decision tree for a quantitative comparison of two groups or two sets of measurements. It is not for more than two. Omit design when the study design is unclear. Use paired for matched pairs and independent for two independent samples. The card considers the relevant counts and distributions locally. This tool shares no diagnostic data and runs no analysis.",
                             new() { ["design"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("paired", "independent") } }));
                         if (!guidanceOnly)
                             tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetClarificationTool,
@@ -1114,6 +1128,10 @@ internal sealed partial class ScriptAIPane : IDisposable
                     string cardDesign = confirmedAnswers?.Value("design") ?? requestedDesign;
                     if (cardDesign is not (null or "paired" or "independent"))
                         return Task.FromResult(NotApplicable("No card was shown. The confirmed design needs a more specific question about repetitions or clusters."));
+                    // Nor is it shown for three or more columns of measurements: it compares two. The assistant is told only
+                    // that the selection is not the card's two columns.
+                    if (analysisTarget.Grid.CountSelectedMeasurementColumns() >= SeveralMeasurementColumns)
+                        return Task.FromResult(NotApplicable(TwoColumnsOnly("No card was shown: the card compares two columns of measurements")));
                     IntervalDecision interval = cardDesign == null ? null : new IntervalDecision(cardDesign == "paired");
                     stagedAnalysis = new WorksheetAction(interval?.Kind ?? "choose", CaptureCurrentGuidanceTarget(analysisTarget), Interval: interval);
                     return Task.FromResult<JsonNode>(new JsonObject
@@ -1136,6 +1154,17 @@ internal sealed partial class ScriptAIPane : IDisposable
                     var method = analysisCommands.FirstOrDefault(command => command.Id == methodId && command.CanRun);
                     if (method == null)
                         throw new ArgumentException("Find a method in the Analyse picker before proposing it.");
+                    // A method that compares two sets of measurements is not staged on three or more columns of them.
+                    // With data selection by group identifiers (Analysis Options) the columns are not one for each group.
+                    if (method.Operation is "TPaired" or "TUnpaired" or "ZUnpaired" or "Wilcoxon" or "MannWhitney" or "Smirnov" or "VarianceRatio"
+                        && !SdApplication.SoleInstance.Preferences.SelectGroupsByIdentifier
+                        && analysisTarget.Grid.CountSelectedMeasurementColumns() >= SeveralMeasurementColumns)
+                        return Task.FromResult<JsonNode>(new JsonObject
+                        {
+                            ["state"] = "selection_mismatch",
+                            ["operation"] = method.Operation,
+                            ["message"] = TwoColumnsOnly("Nothing was staged: this method compares two columns of measurements")
+                        });
                     try { stagedAnalysis = ConfirmWorksheetAnalysis(analysisTarget, method); }
                     catch (InvalidOperationException)
                     {
@@ -1217,7 +1246,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                 CallTool, request.Token, report: reportMode, guidanceOnly: guidanceOnly, worksheet: worksheetMode,
                 worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null, questionNote: questionLines,
                 recipient: recipient, sent: Dispatched, modelReported: model => answeringModel = model,
-                approvedContext: context, approvedReport: reportSnapshot, checkReport: CheckSnapshotReport);
+                approvedContext: context, approvedReport: reportSnapshot, checkReport: CheckSnapshotReport, methodList: methodList);
             context.Check();
             // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
             if (reportCard != null) AskToReadReport();

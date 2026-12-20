@@ -552,6 +552,9 @@ internal static partial class Program
             Check(scriptOnly.S("referenceContext").Contains("private_r_value") && scriptOnly["selectedData"] == null
                 && !fixture.Prompts.Last().Contains("312123") && !fixture.Prompts.Last().Contains("FIRST_KEY combined"),
                 "retaining the script excludes the dropped workbook and its quoted value");
+            EnsureWorksheetMethodMenus(main);
+            Check(!fixture.Bodies.Last().S("system").Contains(ChatGPTTutor.MethodListHeading, StringComparison.Ordinal),
+                "a Script AI question carries no list of StatsDirect's methods");
             service.ShowReportAI(report);
             await CheckDocumentHistory("Report", "PRIVATE_ANALYSIS_1183", "private_r_value");
 
@@ -562,6 +565,15 @@ internal static partial class Program
             await Ask("FIRST_KEY general question", "Worksheet");
             Check(!fixture.Prompts.Last().Contains("PRIVATE_CELL_") && !fixture.Prompts.Last().Contains("312123"),
                 "an unshared worksheet stays out of the request");
+            // Claude has no tool to look a method up: a worksheet question carries StatsDirect's own list, in the menus' words.
+            string methodList = fixture.Bodies.Last().S("system");
+            methodList = methodList[(methodList.IndexOf(ChatGPTTutor.MethodListHeading, StringComparison.Ordinal) + ChatGPTTutor.MethodListHeading.Length)..];
+            Check(fixture.Bodies.Last().S("system").Contains(ChatGPTTutor.MethodListHeading + "\nAnalysis › ", StringComparison.Ordinal)
+                && methodList.Contains("\nAnalysis › Analysis of Variance: One Way; Two Way; Replicate Two Way; Fully Nested; Latin Square; Crossover; Kruskal-Wallis; Friedman\n", StringComparison.Ordinal)
+                && methodList.Contains("\nAnalysis › Parametric: Paired t; Single Sample t; Unpaired t; ", StringComparison.Ordinal)
+                && methodList.Contains("Split Combined Groups", StringComparison.Ordinal) && methodList.Contains("\nGraphics: ", StringComparison.Ordinal)
+                && !methodList.Contains("...", StringComparison.Ordinal) && !methodList.Contains("PRIVATE_", StringComparison.Ordinal) && methodList.Length is > 3000 and < 9000,
+                "a worksheet question to Claude carries the list of StatsDirect's methods by menu, and nothing of the user's is in it");
             pane.ShareWorkbook.Checked = true;
             pane.Acknowledge.Checked = true;
             var cells = await Ask("FIRST_KEY describe the selected values", "Worksheet");

@@ -112,6 +112,118 @@ internal partial class frmSpreadsheetGear
         return new IndependentSampleDiagnostics(first.Summarize(), second.Summarize());
     }
 
+    /// <summary>
+    /// How many of the selected, visible columns hold a number in the selected rows that are in use. It is counted on this
+    /// computer and sent nowhere. The size and distribution card compares two sets of measurements: with three or more such
+    /// columns selected it does not apply (Iain, 20 December 2026: four selected columns of matched measurements were given
+    /// the paired t test). The count stops at <paramref name="limit"/>. Zero while the worksheet cannot be read.
+    /// </summary>
+    internal int CountSelectedMeasurementColumns(int limit = 32) => workbookView.WithLock(() =>
+    {
+        try { CheckWorksheetAnalysisReady(); }
+        catch (InvalidOperationException) { return 0; }
+        IRange selection = workbookView.RangeSelection, used = workbookView.ActiveWorksheet.UsedRange;
+        var counted = new HashSet<int>();
+        int count = 0;
+        for (int index = 0; index < selection.AreaCount && count < limit; index++)
+        {
+            IRange area = selection.Areas[index];
+            int first = Math.Max(area.Row, used.Row), last = Math.Min(area.Row + area.RowCount, used.Row + used.RowCount) - 1;
+            int left = Math.Max(area.Column, used.Column), right = Math.Min(area.Column + area.ColumnCount, used.Column + used.ColumnCount) - 1;
+            for (int column = left; first <= last && column <= right && count < limit; column++)
+                if (counted.Add(column) && !IsHiddenColumn(column) && HoldsNumber(column, first, last)) count++;
+        }
+        return count;
+    });
+
+    private bool HoldsNumber(int column, int first, int last)
+    {
+        const int batchSize = 8192;
+        IGetCells grid = this;
+        for (int start = first; start <= last; start += batchSize)
+        {
+            var read = grid.ReadNumericCells(column, start, Math.Min(last, start + batchSize - 1));
+            // A number written in a way that StatsDirect cannot read is still meant as a measurement.
+            if (read.Misplaced is { Count: > 0 }) return true;
+            for (int row = 0; row < read.VisibleRows; row++)
+                if (!RunRecord.Missing(read.Values[row])) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The number of columns that the selection spans, which its address alone gives, for the assistant: it is told the
+    /// address in any case. Null for whole rows, where the address names no columns.
+    /// </summary>
+    internal int? SelectedColumnSpan() => workbookView.WithLock(() =>
+    {
+        IRange selection = workbookView.RangeSelection;
+        var columns = new HashSet<int>();
+        for (int index = 0; index < selection.AreaCount; index++)
+        {
+            IRange area = selection.Areas[index];
+            if (area.ColumnCount >= workbookView.ActiveWorksheet.Cells.ColumnCount) return (int?)null;
+            for (int column = area.Column; column < area.Column + area.ColumnCount; column++) columns.Add(column);
+        }
+        return columns.Count;
+    });
+
+    /// <summary>
+    /// What stands out when one of the two selected columns may not hold measurements, beside one that does: no numbers
+    /// (group labels), a few repeated whole numbers (group codes), or the whole numbers in order (row numbers or
+    /// identifiers). StatsDirect's comparisons take a column of measurements for each group, so such a pair would be
+    /// compared as if both were measurements. It is worked out on this computer, shown on the size and distribution card
+    /// only, and sent nowhere. Null when the selection is not two columns or nothing stands out.
+    /// </summary>
+    internal string SelectedMeasurementLayoutCaution()
+    {
+        ColumnProfile first = new(), second = new();
+        try { ReadSelectedMeasurementRows("", (left, right) => { first.Add(left); second.Add(right); }); }
+        catch (InvalidOperationException) { return null; }
+        return first.Caution(1, second) ?? second.Caution(2, first);
+    }
+
+    private sealed class ColumnProfile
+    {
+        private const int MostCodes = 4, FewestForCodes = 6, MostDistinctKept = 7;
+        private readonly SortedSet<double> distinct = [];
+        private int count;
+        private bool whole = true, inOrder = true;
+        private double start, last;
+
+        internal void Add(double value)
+        {
+            if (RunRecord.Missing(value)) return;
+            if (count == 0) start = value;
+            else if (value != last + 1) inOrder = false;
+            last = value;
+            count++;
+            if (value != Math.Floor(value)) whole = false;
+            if (distinct.Count < MostDistinctKept) distinct.Add(value);
+        }
+
+        /// <summary>Not whole numbers, or more different values than a set of codes would have.</summary>
+        private bool LooksMeasured => count > 0 && (!whole || distinct.Count >= MostDistinctKept);
+
+        internal string Caution(int position, ColumnProfile other)
+        {
+            const string split = " This card compares two columns of measurements. To make a column for each group, use Split Combined Groups, under Organizing on the Data menu. Or type your question below.";
+            if (count == 0)
+                return other.count >= 3 ? $"Column {position} holds no numbers, so it may hold group labels and not measurements." + split : null;
+            // One value alone says nothing of groups.
+            if (whole && distinct.Count is >= 2 and <= MostCodes && count >= FewestForCodes && count >= 3 * distinct.Count && other.LooksMeasured)
+                return $"Column {position} holds only the values {List(distinct.Select(Whole).ToArray())}, so it may hold group codes and not measurements." + split;
+            if (whole && inOrder && count >= FewestForCodes && !(other.whole && other.inOrder))
+                return $"Column {position} holds the whole numbers {Whole(start)} to {Whole(last)} in order, so it may hold row numbers or identifiers and not measurements."
+                    + " This card compares two columns of measurements: select the two columns to compare.";
+            return null;
+        }
+
+        private static string Whole(double value) => value.ToString("0", System.Globalization.CultureInfo.CurrentCulture);
+
+        private static string List(string[] items) => items.Length == 1 ? items[0] : string.Join(", ", items[..^1]) + " and " + items[^1];
+    }
+
     private void ReadSelectedMeasurementRows(string selectionError, Action<double, double> collect) => workbookView.WithLock(() =>
     {
         CheckWorksheetAnalysisReady();

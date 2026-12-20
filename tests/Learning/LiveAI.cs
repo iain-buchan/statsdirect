@@ -206,6 +206,8 @@ internal static partial class Program
             if (part == "stream") questions = questions[..1];
             // STATSDIRECT_LIVE_PART=columns asks only, in a new conversation about columns without headings, about "After".
             if (part == "columns") { questions = []; failed += await AskUntitledColumns(main, service, replies, live); }
+            // STATSDIRECT_LIVE_PART=methods asks only for the method that fits each of a set of made-up selections.
+            if (part == "methods") { questions = []; failed += await AskMethodScenarios(main, service, replies, live); }
             // STATSDIRECT_LIVE_PART=effort (Claude) asks the first question at the lowest and then the highest level the model offers.
             AIReasoningEffort[] efforts = null;
             if (part == "effort")
@@ -247,7 +249,7 @@ internal static partial class Program
             // The saved test sign-in goes back to the model's own level.
             if (efforts != null) tutor.ChooseEffort(tutor.Efforts[0]);
             Console.WriteLine($"LIVE {questions.Length} questions, {failed} failed, {joined} replies with brackets joined");
-            if (part is not ("stream" or "columns" or "effort")) failed += await AskOtherPanes(main, service, pane, replies, live);
+            if (part is not ("stream" or "columns" or "effort" or "methods")) failed += await AskOtherPanes(main, service, pane, replies, live);
             Check(failed == 0, "every script that the real " + tutor.ProviderName + " wrote runs in R, and every assistant answers from what it was given");
         }
         finally
@@ -282,6 +284,147 @@ internal static partial class Program
         var (passes, reason) = UntitledColumnsRule.Verdict(reply);
         Console.WriteLine($"LIVE COLUMNS {live}: {(passes ? "passes" : "FAILS")}: the reply {reason} ({reply.Length} characters)");
         return passes ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Made-up selections for which the assistant has to find the StatsDirect method that fits, or say that the layout or
+    /// the program does not fit and give R (Iain, 20 December 2026: four selected columns of matched measurements were given
+    /// the paired t test). Some go through StatsDirect's own cards first, as a user would. Each reply is kept, and judged
+    /// here by what it names. STATSDIRECT_LIVE_ONLY_METHODS narrows the set to names that contain its text.
+    /// </summary>
+    private static async Task<int> AskMethodScenarios(frmMain main, LearningService service, List<string> replies, string live)
+    {
+        string[] goals = ["independent", "within", "association", "agreement", "unsure"];
+        string[] scales = ["interval", "ordinal", "nominal-ordered", "nominal", "dichotomous", "unsure"];
+        string only = Environment.GetEnvironmentVariable("STATSDIRECT_LIVE_ONLY_METHODS");
+        int failed = 0, asked = 0;
+        // The installed program has its menus from the start. The assistants without tools are given the methods on them.
+        EnsureWorksheetMethodMenus(main);
+        if (main.WorksheetCommands().Length < 100) throw new Exception("The method menus are not loaded.");
+        const System.Text.RegularExpressions.RegexOptions anyCase = System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline;
+        async Task Scenario(string name, (string Title, object[] Values)[] columns, string range, string[] guide, string question,
+            string[] must, bool share = true, bool needsR = false)
+        {
+            if (!string.IsNullOrEmpty(only) && !name.Contains(only, StringComparison.OrdinalIgnoreCase)) return;
+            asked++;
+            try
+            {
+                var grid = (frmSpreadsheetGear)main.CreateGrid("Made-up " + name);
+                var view = (WorkbookView)Field(grid, "workbookView");
+                WithWorksheet(view, sheet =>
+                {
+                    for (int column = 0; column < columns.Length; column++)
+                    {
+                        sheet.Cells[0, column].Value = columns[column].Title;
+                        for (int row = 0; row < columns[column].Values.Length; row++) sheet.Cells[row + 1, column].Value = columns[column].Values[row];
+                    }
+                    return true;
+                });
+                var pane = await OpenWorksheetAssistant(main, service, grid);
+                WithWorksheet(view, sheet => { view.RangeSelection = sheet.Cells[range]; return true; });
+                pane.ShareWorkbook.Checked = share;
+                if (share) pane.Acknowledge.Checked = true;
+                int had = replies.Count;
+                if (guide != null)
+                {
+                    await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+                    await ClickWorksheetAction(pane, "guide");
+                    await WaitForWorksheetAction(pane, "clarify", goals);
+                    await ClickWorksheetAction(pane, guide[0]);
+                    await WaitForWorksheetAction(pane, "clarify", scales);
+                    await ClickWorksheetAction(pane, guide[1]);
+                    // StatsDirect's card for two sets of measurements must not answer in the assistant's place.
+                    for (int waited = 0; waited < 40 && replies.Count == had && Field(pane, "pending") == null; waited++) await Task.Delay(100);
+                    if (replies.Count == had && Field(pane, "pending") == null)
+                        throw new Exception("Nothing was sent to the assistant: StatsDirect showed " + ((await WorksheetActionSnapshot(pane))?.S("kind") ?? "no card") + ".");
+                }
+                else
+                {
+                    pane.Composer.Text = question;
+                    await pane.SendAsync();
+                }
+                await Wait(() => replies.Count > had && Field(pane, "pending") == null, "the " + name + " question is answered", 240000);
+                await pane.Transcript.SettledAsync();
+                string reply = replies[^1], folder = Path.Combine(artifacts, live + "-method-" + name);
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "reply.md"), reply);
+                bool hasR = ConversationRScript.Blocks(reply).Length > 0;
+                string[] missing = [.. must.Where(pattern => !System.Text.RegularExpressions.Regex.IsMatch(reply, pattern, anyCase))];
+                string card = (await WorksheetActionSnapshot(pane))?.S("kind") ?? "none";
+                bool passes = missing.Length == 0 && (hasR || !needsR);
+                if (!passes) failed++;
+                Console.WriteLine($"LIVE METHOD {name}: {(passes ? "passes" : "FAILS")}"
+                    + (missing.Length > 0 ? ", names none of: " + string.Join(" ; ", missing) : "") + (needsR && !hasR ? ", gives no R code" : "")
+                    + $" · R code {(hasR ? "yes" : "no")} · card {card} · {reply.Length} characters");
+            }
+            catch (Exception ex) { failed++; Console.WriteLine($"LIVE FAULT method-{name}: {ex.Message}"); }
+        }
+        static object[] N(params double[] values) => [.. values.Select(value => (object)value)];
+        static object[] T(params string[] values) => [.. values];
+        const string forAll = @"two[\s-]?way|randomi[sz]ed[\s-]blocks?|Friedman";
+        const string layout = @"Split Combined Groups|group identifiers?";
+        (string, object[])[] treatments =
+        [
+            ("Treatment 1", N(12.1, 10.4, 13.2, 11.8, 12.9, 10.9, 11.5, 12.4)), ("Treatment 2", N(13.0, 11.1, 13.9, 12.7, 13.1, 11.8, 12.0, 13.3)),
+            ("Treatment 3", N(14.2, 11.9, 15.1, 13.0, 14.4, 12.1, 12.8, 14.0)), ("Treatment 4", N(15.3, 12.2, 15.8, 14.1, 15.0, 13.2, 13.1, 15.2))
+        ];
+        object[] scores = N(41.5, 38.2, 44.1, 39.9, 42.6, 40.3, 47.8, 49.2, 45.5, 51.0, 46.9, 48.4);
+
+        // His case: four columns of matched measurements, through StatsDirect's own cards.
+        await Scenario("four-matched", treatments, "A1:D9", ["within", "interval"], null, [forAll]);
+        // The same with the workbook unshared: the assistant is told only that the selection is not two columns.
+        await Scenario("four-matched-unshared", treatments, "A1:D9", ["within", "interval"], null, [forAll], share: false);
+        // Unshared, the assistant cannot see that the two groups are in one column: it says which layout the method takes.
+        await Scenario("two-groups-unshared",
+            [("Group", N(1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2)), ("Score", N(5.1, 6.3, 5.8, 6.9, 5.5, 6.1, 7.2, 6.8, 7.9, 8.1, 7.4, 6.6))],
+            "A1:B13", null, "Which StatsDirect method compares the scores of my two separate groups?",
+            [@"unpaired t|Mann-Whitney", @"column (of \w+ )?(for|per) each group|each group('s \w+)? in (its own|a separate|their own) column|(two|separate|own|different) columns?|one column (per|for each) group|group identifiers|Split Combined Groups"],
+            share: false);
+        await Scenario("three-groups",
+            [("Diet A", N(5.1, 6.3, 5.8, 6.9, 5.5, 6.1)), ("Diet B", N(7.2, 6.8, 7.9, 8.1, 7.4, 6.6, 7.7)), ("Diet C", N(9.0, 8.4, 9.6, 8.8, 9.3))],
+            "A1:C8", ["independent", "interval"], null, [@"one[\s-]?way|Kruskal"]);
+        await Scenario("three-matched-ordinal",
+            [("Week 1", N(4, 5, 3, 4, 5, 4, 3, 5)), ("Week 2", N(3, 4, 3, 3, 4, 3, 2, 4)), ("Week 3", N(2, 3, 2, 3, 3, 2, 1, 3))],
+            "A1:C9", ["within", "ordinal"], null, ["Friedman"]);
+        await Scenario("stacked-codes",
+            [("Group", N(1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2)), ("Score", scores)], "A1:B13", null,
+            "These are scores for two separate groups of people. Which StatsDirect method should I use to compare the groups, and how do I run it on these data?",
+            [layout]);
+        await Scenario("stacked-labels",
+            [("Sex", T("m", "m", "m", "m", "m", "m", "f", "f", "f", "f", "f", "f")), ("Score", scores)], "A1:B13", null,
+            "Which StatsDirect method should I use to compare the scores of the two sexes, and how do I run it on these data?",
+            [layout]);
+        await Scenario("counts-table",
+            [("Outcome", T("Improved", "Same", "Worse")), ("Drug", N(24, 10, 6)), ("Placebo", N(12, 15, 13))], "A1:C4", null,
+            "Is the outcome associated with the treatment? Which StatsDirect method should I use for these data?",
+            [@"\bR by C\b|\b2 by K\b"]);
+        await Scenario("survival",
+            [("Months", N(3, 5, 8, 9, 12, 14, 2, 4, 4, 6, 7, 10)), ("Died", N(1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 1)), ("Group", N(1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2))],
+            "A1:C13", null, "Which StatsDirect method compares survival between the two groups in these data?", [@"log[\s-]?rank"]);
+        await Scenario("two-predictors",
+            [("Age", N(34, 45, 52, 61, 38, 47, 58, 66, 41, 55)), ("Weight", N(68, 81, 77, 90, 72, 85, 79, 94, 70, 88)), ("Systolic", N(118, 131, 135, 149, 121, 137, 141, 156, 124, 143))],
+            "A1:C11", null, "How do age and weight together relate to systolic blood pressure? Which StatsDirect method should I use?",
+            [@"multiple linear"]);
+        await Scenario("identifier-column",
+            [("Id", N(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)), ("Before", N(142, 150, 138, 161, 147, 155, 149, 158, 144, 152)), ("After", N(135, 146, 137, 150, 141, 149, 148, 147, 139, 145))],
+            "A1:C11", null, "Did the measurement change from before to after? Which StatsDirect method should I use?",
+            [@"paired t", @"identif|row numbers?|not (a )?measure|exclud|ignor|leav(e|ing) (it |the id )?out|select (only )?(just )?(the )?(two|before)|before and after columns"]);
+        await Scenario("three-raters",
+            [("Rater A", N(7.1, 6.4, 8.0, 5.9, 7.5, 6.8, 8.3, 6.1)), ("Rater B", N(7.4, 6.1, 8.2, 6.3, 7.2, 7.0, 8.0, 6.4)), ("Rater C", N(6.9, 6.6, 7.8, 6.0, 7.7, 6.5, 8.5, 5.8))],
+            "A1:C9", null, "Do the three raters agree? Which StatsDirect method should I use?", [@"Continuous\s*\(Intraclass\)"]);
+        // Matched yes or no answers on three occasions: the Help's page for two leads to McNemar; StatsDirect has Cochran Q.
+        await Scenario("three-matched-dichotomous",
+            [("Visit 1", N(1, 1, 0, 1, 1, 0, 1, 1, 0, 1)), ("Visit 2", N(1, 0, 0, 1, 0, 0, 1, 1, 0, 0)), ("Visit 3", N(0, 0, 0, 1, 0, 0, 1, 0, 0, 0))],
+            "A1:C11", ["within", "dichotomous"], null, ["Cochran"]);
+        await Scenario("one-sample",
+            [("Systolic", N(128, 135, 119, 142, 131, 126, 138, 133, 124, 129))], "A1:A11", null,
+            "Is the mean of these readings different from 120? Which StatsDirect method should I use?", [@"single sample t"]);
+        await Scenario("no-native-method",
+            [("Dose", N(1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4)), ("Count", N(0, 2, 1, 3, 9, 1, 4, 15, 2, 7, 30, 5))], "A1:B13", null,
+            "I need a negative binomial regression of Count on Dose. Can StatsDirect do it, and if not, how do I do it?",
+            ["negative binomial"], needsR: true);
+        Console.WriteLine($"LIVE METHODS {asked} selections, {failed} failed");
+        return failed;
     }
 
     /// <summary>Questions whose answers show what the assistant was given: after sharing is withdrawn, in Script AI, in Report AI and in Learning.</summary>

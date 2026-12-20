@@ -263,6 +263,25 @@ internal sealed class WorksheetCommandPicker : ToolStripDropDown
         };
 
 
+    /// <summary>
+    /// StatsDirect's methods by menu, a line for each menu, in the menus' own words and order. An assistant that has no tool
+    /// to look a method up (Claude, Microsoft Copilot) is given this list to name methods from. It holds nothing of the user's.
+    /// </summary>
+    internal static string Catalogue(IEnumerable<WorksheetCommand> commands)
+    {
+        var menus = new List<(string Path, List<string> Names)>();
+        foreach (var command in commands)
+        {
+            // A menu's dots, which say that a dialog follows, are not part of a method's name.
+            string name = command.Name.TrimEnd('.', '…', ' ');
+            string path = string.Join(" › ", command.Groups.Select(group => group.TrimEnd('.', '…', ' ')));
+            int at = menus.FindIndex(menu => menu.Path == path);
+            if (at < 0) menus.Add((path, [name]));
+            else if (!menus[at].Names.Contains(name)) menus[at].Names.Add(name);
+        }
+        return string.Join("\n", menus.Select(menu => menu.Path + ": " + string.Join("; ", menu.Names)));
+    }
+
     internal static IEnumerable<WorksheetCommand> Search(WorksheetCommand[] source, string query)
     {
         string[] terms = Words(query);

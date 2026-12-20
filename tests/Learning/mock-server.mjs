@@ -402,6 +402,31 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
          answer='A blood pressure in mmHg is on an interval scale. Review the card below.';
        }
      }
+     // Three or more columns of measurements are selected: StatsDirect hands the answer to the assistant in place of its
+     // card for two sets. The fixture asks for that card and for a method for two, which are both refused, and then stages
+     // a method for them all. The test reads the tool results from the trace. StatsDirect for Mac's mock does the same.
+     const withinGoal='My investigation is a comparison of response of a group under different conditions.';
+     const independentGoal='My investigation is a comparison of two independent groups.';
+     if([intervalScale,withinGoal,independentGoal].includes(question) && confirmedDetails().includes(intervalScale)
+       && [withinGoal,independentGoal].some(goal=>confirmedDetails().includes(goal))
+       && !request.conversation.some(message=>message.role==='user' && message.text===clarificationStart)) {
+       const call=(tool,args)=>new Promise(resolve=>{
+         const rid='tool-'+(++sequence);
+         responses.set(rid,resolve);
+         out({id:rid,method:'item/tool/call',params:{threadId:p.threadId,turnId:id,callId:'call-'+sequence,tool,arguments:args}});
+       });
+       const matched=confirmedDetails().includes(withinGoal);
+       const find=async(query,operation)=>{
+         const found=await call('statsdirect_find_worksheet_methods',{query});
+         return (found.success?JSON.parse(found.contentItems[0].text).methods:[]).find(method=>method.operation===operation);
+       };
+       await call('statsdirect_choose_worksheet_t_test',{design:matched?'paired':'independent'});
+       const forTwo=await find(matched?'Paired t':'Unpaired t',matched?'TPaired':'TUnpaired');
+       if(forTwo) await call('statsdirect_propose_worksheet_analysis',{methodId:forTwo.id});
+       const forAll=await find(matched?'Two Way':'One Way',matched?'TwoWay':'OneWay');
+       if(forAll) await call('statsdirect_propose_worksheet_analysis',{methodId:forAll.id});
+       answer='More than two sets of measurements need a method for them all. Check the proposal below.';
+     }
      if([nominalScale,associationGoal,repeatedDesign,selectionRestart,selectionDesign,pairedCategories].includes(question)
        || (question===intervalScale && confirmedDetails().includes(associationGoal))) {
        const call=(tool,args)=>new Promise(resolve=>{

@@ -398,6 +398,7 @@ internal static partial class Program
 
             securityLevel = AISecurityLevel.Unrestricted;
             await CheckWorksheetClarification(main, pane, trace, chosen, ChooseRange);
+            await CheckSeveralColumnsOfMeasurements(main, pane, trace, ChooseRange);
             CheckWorksheetReadLeavesOutBlankEnd(main);
             await CheckExampleReportSharing(main, service, trace);
             await CheckWorksheetQuestionLines(main, service, grid, trace, level => securityLevel = level);
@@ -1118,6 +1119,230 @@ internal static partial class Program
             && offer.S("text").Contains("Browse methods", StringComparison.OrdinalIgnoreCase)
             && !offer.S("text").Contains("Compare two means", StringComparison.OrdinalIgnoreCase),
             "a populated workbook offers help choosing a method without singling out means");
+    }
+
+    /// <summary>
+    /// The Help's two comparisons and the size and distribution card are for two sets of measurements (Iain, 20 December 2026:
+    /// four selected columns of matched measurements were given the paired t test). With three or more columns of
+    /// measurements selected the answers go to the assistant, which is refused the card and a method for two and stages a
+    /// method for them all. A card that is already showing names the selection and offers no method for it.
+    /// </summary>
+    private static async Task CheckSeveralColumnsOfMeasurements(frmMain main, ScriptAIPane pane, string trace, Action<string> chooseRange)
+    {
+        string[] goals = ["independent", "within", "association", "agreement", "unsure"];
+        string[] scales = ["interval", "ordinal", "nominal-ordered", "nominal", "dichotomous", "unsure"];
+        const string withinGoal = "My investigation is a comparison of response of a group under different conditions.";
+        const string independentGoal = "My investigation is a comparison of two independent groups.";
+        const string intervalScale = "My outcome is measured on an interval or ratio scale.";
+        var grid = (frmSpreadsheetGear)Field(pane, "script");
+        var view = (WorkbookView)Field(grid, "workbookView");
+        // Made-up measurements under four conditions in columns E to H, beside the fixture's two columns.
+        double[][] made = [[6.1, 7.4, 5.9, 6.8, 7.0], [6.9, 8.8, 6.2, 7.1, 7.7], [7.3, 8.1, 6.6, 7.9, 8.4], [8.8, 9.6, 6.4, 9.2, 8.3]];
+        WithWorksheet(view, sheet =>
+        {
+            for (int column = 0; column < made.Length; column++)
+            {
+                sheet.Cells[0, 4 + column].Value = "Condition " + (column + 1);
+                for (int row = 0; row < made[column].Length; row++) sheet.Cells[row + 1, 4 + column].Value = made[column][row];
+            }
+            return true;
+        });
+        string Counted(string range) { chooseRange(range); return range + " " + grid.CountSelectedMeasurementColumns() + " of " + (grid.SelectedColumnSpan()?.ToString() ?? "all"); }
+        // Column C holds one cell of text. Earlier checks may have left numbers in other columns, which these ranges leave out.
+        string counted = string.Join("; ", new[] { "E1:H6", PairedSelection, "A1:C6", "E:G", "A1", "C1:C6", "A1:A6,E1:F6", "A1:B6,E1:H6" }.Select(Counted));
+        chooseRange("2:3");
+        Check(counted == "E1:H6 4 of 4; A1:B6 2 of 2; A1:C6 2 of 3; E:G 3 of 3; A1 0 of 1; C1:C6 0 of 1; A1:A6,E1:F6 3 of 3; A1:B6,E1:H6 6 of 6"
+            && grid.CountSelectedMeasurementColumns() >= 6 && grid.SelectedColumnSpan() == null,
+            "the selected columns that hold numbers are counted on the computer, in one range or several, and the span of the selection comes from its address (" + counted + ")");
+
+        int Turns() => WorksheetAnalysisDataTraffic(trace).Count(line => JsonNode.Parse(line).S("method") == "turn/start");
+        foreach (var (goalChoice, goalAnswer, range, columns, forTwo, forAll) in new[]
+        {
+            ("within", withinGoal, "E1:H6", 4, "TPaired", "TwoWay"),
+            ("independent", independentGoal, "E1:G6", 3, "TUnpaired", "OneWay")
+        })
+        {
+            pane.NewConversation();
+            chooseRange(range);
+            await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+            await ClickWorksheetAction(pane, "guide");
+            await WaitForWorksheetAction(pane, "clarify", goals);
+            await ClickWorksheetAction(pane, goalChoice);
+            await WaitForWorksheetAction(pane, "clarify", scales);
+            int before = Turns(), firstLine = WorksheetAnalysisDataTraffic(trace).Length;
+            var (request, tools) = await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "interval"),
+                "an interval or ratio scale with " + columns + " columns of measurements selected goes to the assistant");
+            string shown = await pane.Transcript.TextAsync();
+            Check(Turns() == before + 1 && request.A("conversation").Last().S("text") == intervalScale
+                && ConfirmedStudyDetails(request).Take(2).SequenceEqual([goalAnswer, intervalScale])
+                && JsonNode.Parse(request.S("referenceContext")).S("selectionNote").StartsWith("StatsDirect's card for two sets of measurements was not shown, because the current selection is not two columns.", StringComparison.Ordinal)
+                && !shown.Contains("It has checked your two selected columns", StringComparison.Ordinal)
+                && !shown.Contains("Select the two columns of measurements", StringComparison.Ordinal),
+                "with " + columns + " columns of measurements selected, " + goalChoice + " and an interval or ratio scale are handed to the assistant, and the card for two sets is not shown");
+            string[] states = tools.Select(tool => tool.S("state")).Where(state => !string.IsNullOrEmpty(state)).ToArray();
+            var declined = tools.First(tool => tool.S("state") == "not_applicable");
+            var mismatch = tools.First(tool => tool.S("state") == "selection_mismatch");
+            Check(states.SequenceEqual(["not_applicable", "selection_mismatch", "pending_review"])
+                && declined.S("message").StartsWith("No card was shown: the card compares two columns of measurements, and the current selection is not two columns.", StringComparison.Ordinal)
+                && mismatch.S("operation") == forTwo && mismatch.S("message").StartsWith("Nothing was staged: this method compares two columns of measurements", StringComparison.Ordinal)
+                && tools.Last(tool => tool.S("state") == "pending_review").S("operation") == forAll,
+                "the assistant is refused the card and " + forTwo + " for " + columns + " columns of measurements, and stages " + forAll + " for them all");
+            var staged = await WaitForWorksheetAction(pane, "confirm");
+            Check(!staged.S("text").Contains("Student t", StringComparison.OrdinalIgnoreCase) && !main.InOperation,
+                "the proposal that waits for the user is the method for all " + columns + " columns, and nothing has run");
+            string[] sent = WorksheetAnalysisDataTraffic(trace).Skip(firstLine).ToArray();
+            Check(sent.All(line => !line.Contains("selectedColumns", StringComparison.Ordinal) && !line.Contains(columns + " columns", StringComparison.Ordinal)
+                    && !line.Contains("Condition 1", StringComparison.Ordinal) && !line.Contains(PrivateCell, StringComparison.Ordinal)),
+                "with the workbook unshared the assistant is told only that the selection is not two columns: not how many, and nothing from the cells");
+        }
+
+        // The scale first, on the assistant's card, and the investigation on StatsDirect's own: the same hand-over.
+        pane.NewConversation();
+        chooseRange("E1:H6");
+        var scaleReply = await WorksheetReply(pane, "Which analysis should I use for this outcome?");
+        Check(scaleReply.B("scaleAccepted") && !LastWorksheetRequest(trace).S("referenceContext").Contains("selectionNote", StringComparison.Ordinal),
+            "the assistant asks for the scale with four columns selected, and a typed question carries no note about the selection");
+        await WaitForWorksheetAction(pane, "clarify", scales);
+        int beforeScale = Turns();
+        await ClickWorksheetAction(pane, "interval");
+        await WaitForWorksheetAction(pane, "clarify", goals);
+        Check(Turns() == beforeScale, "the investigation is still asked by StatsDirect itself");
+        var (goalRequest, goalTools) = await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "within"),
+            "the investigation, after an interval or ratio scale, with four columns of measurements selected goes to the assistant");
+        Check(goalRequest.A("conversation").Last().S("text") == withinGoal
+            && ConfirmedStudyDetails(goalRequest).Take(2).SequenceEqual([withinGoal, intervalScale])
+            && goalTools.Last(tool => tool.S("state") == "pending_review").S("operation") == "TwoWay"
+            && (await WaitForWorksheetAction(pane, "confirm")).S("token").Length > 0,
+            "answered in the other order, the two answers reach the assistant in the same way and the method for all four columns is staged");
+
+        // A card for two columns that is already showing: four columns selected afterwards are named, and no method is offered.
+        pane.NewConversation();
+        chooseRange(PairedSelection);
+        await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+        await ClickWorksheetAction(pane, "guide");
+        await WaitForWorksheetAction(pane, "clarify", goals);
+        await ClickWorksheetAction(pane, "within");
+        await WaitForWorksheetAction(pane, "clarify", scales);
+        await ClickWorksheetAction(pane, "interval");
+        await WaitForWorksheetEvidence(pane, "paired-interval", "5 complete pairs");
+        int beforeCard = Turns();
+        chooseRange("E1:H6");
+        const string named = "4 columns of measurements are selected. This card compares two sets of matched measurements: select the two columns to compare. To compare all 4, type your question below.";
+        var four = await WaitForWorksheetEvidence(pane, "paired-interval", named);
+        Check(!four.S("text").Contains("Local check found", StringComparison.Ordinal), "the card for two sets names a selection of four columns of measurements and shows no check of them");
+        foreach (string choice in new[] { "check", "normal", "non-normal", "large" })
+        {
+            await PostWorksheetAction(pane, (await WorksheetActionSnapshot(pane)).S("token"), choice);
+            var still = await WaitForWorksheetEvidence(pane, "paired-interval", named);
+            Check(still.S("kind") == "paired-interval" && Turns() == beforeCard && !main.InOperation,
+                "with four columns of measurements selected, " + choice + " on the card for two sets leaves the card as it is: no method for two is offered");
+        }
+        chooseRange(PairedSelection);
+        var two = await WaitForWorksheetEvidence(pane, "paired-interval", "5 complete pairs");
+        Check(!two.S("text").Contains("columns of measurements are selected", StringComparison.Ordinal),
+            "selecting the two columns again brings the card's check back");
+
+        // With data selection by group identifiers (Analysis Options) the selected columns are not one for each group, so a
+        // method for two groups is staged as before. The card still compares two columns, and is still refused.
+        var preferences = SdApplication.SoleInstance.Preferences;
+        preferences.SelectGroupsByIdentifier = true;
+        try
+        {
+            pane.NewConversation();
+            chooseRange("E1:G6");
+            await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+            await ClickWorksheetAction(pane, "guide");
+            await WaitForWorksheetAction(pane, "clarify", goals);
+            await ClickWorksheetAction(pane, "independent");
+            await WaitForWorksheetAction(pane, "clarify", scales);
+            var (_, identifierTools) = await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "interval"),
+                "with group identifiers in use, an interval or ratio scale with three columns selected goes to the assistant");
+            // The fixture's second proposal is refused only because the first is waiting for the user.
+            Check(identifierTools.Select(tool => tool.S("state")).Where(state => !string.IsNullOrEmpty(state))
+                    .SequenceEqual(["not_applicable", "pending_review", "failed"])
+                && identifierTools.First(tool => tool.S("state") == "pending_review").S("operation") == "TUnpaired",
+                "with data selection by group identifiers a method for two groups is staged on three selected columns");
+        }
+        finally { preferences.SelectGroupsByIdentifier = false; }
+
+        await CheckMeasurementLayoutCaution(pane, trace, chooseRange, view, goals, scales);
+        chooseRange("A1");
+    }
+
+    /// <summary>
+    /// The card for two columns of measurements says when one of them may hold group codes, group labels or row numbers.
+    /// It is worked out on the computer, stops no choice and is sent nowhere.
+    /// </summary>
+    private static async Task CheckMeasurementLayoutCaution(ScriptAIPane pane, string trace, Action<string> chooseRange,
+        WorkbookView view, string[] goals, string[] scales)
+    {
+        double[] values = [5.1, 4.8, 6.2, 5.9, 5.5, 7.1, 6.8, 7.7, 8.2, 7.4];
+        WithWorksheet(view, sheet =>
+        {
+            void Column(string name, string title, Func<int, object> cell)
+            {
+                var range = sheet.Cells[name + "1:" + name + "11"];
+                var filled = new object[11, 1];
+                filled[0, 0] = title;
+                for (int row = 0; row < 10; row++) filled[row + 1, 0] = cell(row);
+                range.Value = filled;
+            }
+            Column("M", "Group", row => row < 5 ? 1.0 : 2.0); Column("N", "Value", row => values[row]);
+            Column("P", "Sex", row => row % 2 == 0 ? "m" : "f"); Column("Q", "Value", row => values[row]);
+            Column("S", "Id", row => row + 1.0); Column("T", "Value", row => values[row]);
+            Column("V", "Value", row => values[row]); Column("W", "Arm", row => row % 3 + 1.0);
+            return true;
+        });
+        int Turns() => WorksheetAnalysisDataTraffic(trace).Count(line => JsonNode.Parse(line).S("method") == "turn/start");
+        const string tail = " This card compares two columns of measurements. To make a column for each group, use Split Combined Groups, under Organizing on the Data menu. Or type your question below.";
+        try
+        {
+            pane.NewConversation();
+            chooseRange("M1:N11");
+            int before = Turns(), lines = WorksheetAnalysisDataTraffic(trace).Length;
+            await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+            await ClickWorksheetAction(pane, "guide");
+            await WaitForWorksheetAction(pane, "clarify", goals);
+            await ClickWorksheetAction(pane, "independent");
+            await WaitForWorksheetAction(pane, "clarify", scales);
+            await ClickWorksheetAction(pane, "interval");
+            const string codes = "Column 1 holds only the values 1 and 2, so it may hold group codes and not measurements.";
+            var card = await WaitForWorksheetEvidence(pane, "independent-interval", codes + tail, "Both columns hold 10 observations");
+            await ClickWorksheetAction(pane, "check");
+            card = await WaitForWorksheetEvidence(pane, "independent-interval", codes + tail, "Column 1: n = 10", "Column 2: n = 10");
+            Check(card.A("choices").Select(choice => choice.GetValue<string>()).Contains("normal"),
+                "a column of group codes beside the measurements is named on the card for two groups, which still offers its choices");
+
+            chooseRange("P1:Q11");
+            await WaitForWorksheetEvidence(pane, "independent-interval",
+                "Column 1 holds no numbers, so it may hold group labels and not measurements." + tail, "Column 1: n = 0", "Column 2: n = 10");
+            chooseRange("S1:T11");
+            await WaitForWorksheetEvidence(pane, "independent-interval",
+                "Column 1 holds the whole numbers 1 to 10 in order, so it may hold row numbers or identifiers and not measurements. This card compares two columns of measurements: select the two columns to compare.");
+            chooseRange(PairedSelection);
+            var plain = await WaitForWorksheetEvidence(pane, "independent-interval", "Column 1: n = 5", "Column 2: n = 5");
+            Check(!plain.S("text").Contains("may hold", StringComparison.Ordinal), "two columns of measurements are given no such caution");
+
+            pane.NewConversation();
+            chooseRange("V1:W11");
+            await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+            await ClickWorksheetAction(pane, "guide");
+            await WaitForWorksheetAction(pane, "clarify", goals);
+            await ClickWorksheetAction(pane, "within");
+            await WaitForWorksheetAction(pane, "clarify", scales);
+            await ClickWorksheetAction(pane, "interval");
+            const string arms = "Column 2 holds only the values 1, 2 and 3, so it may hold group codes and not measurements.";
+            await WaitForWorksheetEvidence(pane, "paired-interval", arms + tail, "10 complete pairs");
+            await ClickWorksheetAction(pane, "normal");
+            var staged = await WaitForWorksheetAction(pane, "confirm");
+            Check(staged.S("text").Contains("Paired", StringComparison.OrdinalIgnoreCase) && Turns() == before
+                && WorksheetAnalysisDataTraffic(trace).Skip(lines).All(line => !line.Contains("may hold", StringComparison.Ordinal)),
+                "the caution stops no choice, and it and the cards' steps are StatsDirect's own: nothing is sent");
+        }
+        finally
+        {
+            WithWorksheet(view, sheet => { sheet.Cells["M1:W11"].ClearContents(); return true; });
+        }
     }
 
     private static async Task CheckWorksheetClarification(frmMain main, ScriptAIPane pane, string trace,
