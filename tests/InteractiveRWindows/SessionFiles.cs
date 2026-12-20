@@ -364,7 +364,7 @@ internal static partial class Program
 
         var suggested = await NewConsole(main);
         Set(suggested.Document, "AIWrittenScript", true);
-        Call(suggested.Document, "ShowR", "suggestedValue <- 3\ncat('SUGGESTED=', suggestedValue, '\\n', sep = '')\n", "AI suggestion — review before running", null, false);
+        Call(suggested.Document, "ShowR", "suggestedValue <- 3\ncat('SUGGESTED=', suggestedValue, '\\n', sep = '')\n", "AI suggestion", null, false);
         await suggested.TwoFrames();
         Check(Call(suggested.Document, "QuestionOnClose")!.ToString() == "None", "a script an assistant wrote, opened and not yet run, is nothing to ask about");
         mark = suggested.Mark;

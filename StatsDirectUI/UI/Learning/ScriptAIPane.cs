@@ -1349,7 +1349,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                     != DialogResult.Yes || disposed || !IsOpen || chat != current) return;
             }
             // an assistant's code: running it is work of the user's own, which closing the window asks about (frmScript.Session.cs)
-            service.OpenScript(code, "AI suggestion — review before running", false, reportOutput: WorksheetMode).AIWrittenScript = true;
+            service.OpenScript(code, "AI suggestion", false, reportOutput: WorksheetMode).AIWrittenScript = true;
         }
         catch (Exception ex) { if (!disposed) status.Text = ex.Message; }
     }

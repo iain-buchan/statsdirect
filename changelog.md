@@ -11,6 +11,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
 ### Changed
 - Closing an R window, or quitting, asks whether to save its session when it holds commands you typed, a Script you changed or AI Assist code you ran.
+- An R window opened for AI Assist code or a tutor example is named "AI suggestion" or "Tutor example", so its tab and file names are shorter.
 
 ##[v5.4.9] 2026-12-20
 
