@@ -76,6 +76,19 @@ internal static partial class Program
             return added[0];
         }
 
+        // RULES.md 1.6: the prompt opens with the "Import as" choice made the last time data was copied, and with both forms in a
+        // new profile.  A profile kept from an earlier run starts as a new one does.
+        var preferences = typeof(frmMain).Assembly.GetType("StatsDirect.UI.Properties.Settings", throwOnError: true)!;
+        object savedPreferences = preferences.GetProperty("Default", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(null)!;
+        string RememberedFormat() => (string)preferences.GetProperty("WorksheetRImportFormat")!.GetValue(savedPreferences)!;
+        preferences.GetProperty("WorksheetRImportFormat")!.SetValue(savedPreferences, "both");
+        var promptFormats = (Array)typeof(frmMain).Assembly.GetType("StatsDirect.UI.WorksheetRPrompt", throwOnError: true)!
+            .GetField("Formats", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        var acceptsFormat = preferences.GetMethod("IsWorksheetRImportFormat", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
+        Check(promptFormats.Length == 3 && promptFormats.Cast<object>().All(choice =>
+                (bool)acceptsFormat.Invoke(null, [choice.GetType().GetField("Item2")!.GetValue(choice)])!),
+            "each \"Import as\" choice is remembered under a name that the saved preferences accept");
+        rememberedWorksheetRFormat = 0;
         await Activate(embedded, "Open in StatsDirect R", "A1:B3", null);
         await Activate(external, "Open in external R", "A1:B3", null);
         Select("A1,B2");
@@ -103,7 +116,15 @@ internal static partial class Program
                       identical(names(worksheet_data), c("Before visit", "Group / label", "Outside selection")),
                       identical(worksheet_data[[1]], 15),
                       identical(worksheet_data[[2]], c('café, "quoted"%', "%NA")),
-                      identical(worksheet_data[[3]], c(30, 999)))
+                      identical(worksheet_data[[3]], c(30, 999)),
+                      !exists("worksheet_columns", .GlobalEnv, inherits = FALSE))
+            """;
+        // Both forms, the choice a new profile starts with: the data frame as before, and the list of vectors as worksheet_columns.
+        const string verifyBoth = verifyData + "\n" + """
+            stopifnot(is.list(worksheet_columns), !is.data.frame(worksheet_columns),
+                      identical(names(worksheet_columns), names(worksheet_data)),
+                      identical(worksheet_columns[[1]], 15),
+                      identical(worksheet_columns[[2]], c('café, "quoted"%', "%NA")))
             """;
         using var imported = await Activate(embedded, "Open in StatsDirect R", "A1:B3", "Selected");
         var importedConsole = RConsole(imported);
@@ -111,9 +132,10 @@ internal static partial class Program
         await CompleteRCommand(imported, 0);
         Check(((string)Get(importedConsole, "Script")).Contains("worksheet_data", StringComparison.Ordinal) && !toolbar.Visible,
             "R copies the data into the active console and retains its import script");
-        await VerifyWorksheetRValues(imported, verifyData,
-            "selecting whole columns A:B imports only A1:B3, preserving the shorter column's missing value and literal text");
-        await CheckSavedWorksheetR(imported, rscript, verifyData);
+        await VerifyWorksheetRValues(imported, verifyBoth,
+            "selecting whole columns A:B imports only A1:B3 in both forms: the data frame keeps the shorter column's missing value and literal text, and worksheet_columns leaves the missing value out");
+        Check(RememberedFormat() == "both", "copying data in both forms keeps that choice in the preferences");
+        await CheckSavedWorksheetR(imported, rscript, verifyBoth);
 
         grid.Activate();
         await Task.Delay(100);
@@ -137,6 +159,7 @@ internal static partial class Program
         await CompleteRCommand(vectors, 0);
         await VerifyWorksheetRValues(vectors, verifyVectors,
             "List of vectors keeps the named column order and types, drops internal and trailing blanks per column, and preserves literal %NA text");
+        Check(RememberedFormat() == "list", "copying data as a list of vectors keeps that choice in the preferences for the next time the prompt opens");
         await CheckSavedWorksheetR(vectors, rscript, verifyVectors);
 
         grid.Activate();
@@ -169,7 +192,9 @@ internal static partial class Program
         Select("A1:B3");
         if (hasRGui)
         {
-            await CheckWorksheetRGuiImport(grid, "SelectedCells", "DataFrame", verifyData);
+            await CheckWorksheetRGuiImport(grid, "SelectedCells", "DataFrame",
+                verifyData + "\nstopifnot(!exists(\"worksheet_columns\", .GlobalEnv, inherits = FALSE))");
+            await CheckWorksheetRGuiImport(grid, "SelectedCells", "Both", verifyBoth);
             await CheckWorksheetRGuiImport(grid, "EntireSheet", "VectorList", verifyVectors);
         }
         else Console.WriteLine("SKIP external worksheet R launch check because RGui is unavailable");
@@ -479,8 +504,11 @@ internal static partial class Program
             // Two windows, one script name (Codex's fourth review).  The second window opens a script that reads the other workbook's
             // data: the import part of the saved script (each check run in the console is added to a window's script, and the first
             // window's checks are for its own data), with its own data file.
-            const string importEnd = "utils::str(worksheet_data)\n", markerPrefix = "# StatsDirect worksheet data: ";
+            const string markerPrefix = "# StatsDirect worksheet data: ";
             string saved = File.ReadAllText(destination);
+            // The import ends with what R shows of the data: of worksheet_columns too, when both forms were copied.
+            string importEnd = saved.Contains("utils::str(worksheet_columns)\n", StringComparison.Ordinal)
+                ? "utils::str(worksheet_columns)\n" : "utils::str(worksheet_data)\n";
             int body = saved.IndexOf('\n') + 1, end = saved.IndexOf(importEnd, StringComparison.Ordinal);
             Check(body > 0 && end >= body && saved[..body].TrimEnd('\r', '\n') == markerPrefix + Path.GetFileName(firstData)
                     && saved.Contains(ImportReader(firstData), StringComparison.Ordinal),
@@ -832,6 +860,9 @@ internal static partial class Program
         }
     }
 
+    // The index of the "Import as" choice with which data was last copied: the prompt opens with it (RULES.md 1.6).
+    static int rememberedWorksheetRFormat;
+
     static async Task DriveWorksheetRPrompt(frmMain main, string title, string selectedAddress, string choice,
         bool vectorList, bool emptySelection, bool friendlyNames)
     {
@@ -867,10 +898,11 @@ internal static partial class Program
                 "No data is selected on opening and disables the headings checkbox");
             Check(names.Text == "Use R-friendly names" && !names.Checked && !names.Enabled,
                 title + " preserves worksheet names by default");
-            Check(!format.Enabled && format.SelectedIndex == 0 && format.AccessibleName == "Import as"
-                && format.Items.Cast<object>().Select(format.GetItemText)
-                    .SequenceEqual(new[] { "Data frame (keep rows aligned)", "List of vectors (independent samples)" }),
-                "No data disables the format selector, which defaults to Data frame and offers List of vectors");
+            Check(!format.Enabled && format.SelectedIndex == rememberedWorksheetRFormat && format.AccessibleName == "Import as"
+                && format.Items.Cast<object>().Select(format.GetItemText).SequenceEqual(new[]
+                    { "Both (data frame and list of vectors)", "Data frame (keep rows aligned)", "List of vectors (independent samples)" }),
+                "No data disables the format selector, which offers both forms, a data frame or a list of vectors, and opens with the choice made the last time data was copied ("
+                + (rememberedWorksheetRFormat == 0 ? "both forms" : rememberedWorksheetRFormat == 2 ? "the list of vectors" : "the data frame") + ")");
             var buttons = WorksheetRButtons(prompt).ToDictionary(button => button.DialogResult);
             Check(buttons.Keys.ToHashSet().SetEquals([DialogResult.OK, DialogResult.Cancel])
                 && ReferenceEquals(prompt.AcceptButton, buttons[DialogResult.OK]),
@@ -888,16 +920,19 @@ internal static partial class Program
                     "the headings checkbox automatically follows the chosen range and stays off for one cell");
                 Check(names.Enabled == headers.Checked && !names.Checked,
                     "R-friendly names is an optional choice available only when importing column headings");
-                Check(format.Enabled && format.SelectedIndex == 0, "a data choice enables the format selector with Data frame selected");
-                if (vectorList)
-                {
-                    format.SelectedIndex = 1;
-                    var hint = (Label)Field(prompt, "formatHint");
-                    Check(hint.Visible && hint.Text.Contains("Missing values", StringComparison.Ordinal)
-                        && client.Contains(hint.RectangleToScreen(hint.ClientRectangle)),
-                        "the list of vectors choice explains per-column missing-value removal inside the dialog");
-                    Check(PromptChoicesWhole(prompt), "with the hint shown, every choice keeps its full size inside the dialog");
-                }
+                Check(format.Enabled && format.SelectedIndex == rememberedWorksheetRFormat,
+                    "a data choice enables the format selector and leaves the remembered choice selected");
+                var hint = (Label)Field(prompt, "formatHint");
+                format.SelectedIndex = 1;
+                Check(!hint.Visible && Get(prompt, "ImportFormat").ToString() == "DataFrame", "the data frame choice shows no hint");
+                format.SelectedIndex = vectorList ? 2 : 0;
+                Check(hint.Visible && client.Contains(hint.RectangleToScreen(hint.ClientRectangle))
+                    && Get(prompt, "ImportFormat").ToString() == (vectorList ? "VectorList" : "Both") && hint.Text == (vectorList
+                        ? "Missing values are removed separately from each vector." : "Also gives worksheet_columns, the list of vectors without missing values."),
+                    vectorList ? "the list of vectors choice explains per-column missing-value removal inside the dialog"
+                        : "the choice of both forms names the list, worksheet_columns, inside the dialog");
+                Check(PromptChoicesWhole(prompt), "with the hint shown, every choice keeps its full size inside the dialog");
+                rememberedWorksheetRFormat = format.SelectedIndex;
                 if (friendlyNames)
                 {
                     Check(names.Enabled, "R-friendly names can be enabled for a worksheet data import");
@@ -963,9 +998,15 @@ internal static partial class Program
             prompt.Show(main);
             var selected = (RadioButton)prompt.Controls.Find("worksheetRSelected", true).Single();
             selected.Checked = true;
-            ((ComboBox)prompt.Controls.Find("worksheetRFormat", true).Single()).SelectedIndex = 1;
-            Check(selected.Text.Contains("XFB1000000:XFB1048576,\u2026 (48,577 rows \u00d7 5 columns)", StringComparison.Ordinal) && PromptChoicesWhole(prompt),
-                "a long range of several areas, with the list's hint shown, leaves every choice of the import prompt whole inside it");
+            var formats = (ComboBox)prompt.Controls.Find("worksheetRFormat", true).Single();
+            bool whole = true;
+            foreach (int hinted in new[] { 2, 0 })
+            {
+                formats.SelectedIndex = hinted;
+                whole &= ((Label)Field(prompt, "formatHint")).Visible && PromptChoicesWhole(prompt);
+            }
+            Check(selected.Text.Contains("XFB1000000:XFB1048576,\u2026 (48,577 rows \u00d7 5 columns)", StringComparison.Ordinal) && whole,
+                "a long range of several areas, with either hint shown, leaves every choice of the import prompt whole inside it");
             // Where the dialog cannot be as large as its choices (a small working area, or a large display scale), the choices scroll:
             // the range label stays whole, and Open and Cancel stay in view (Codex's second review).
             prompt.ClientSize = new Size(prompt.LogicalToDeviceUnits(260), prompt.LogicalToDeviceUnits(150));
@@ -1032,7 +1073,10 @@ internal static partial class Program
             while ((!File.Exists(receipt) || Directory.Exists(folder)) && DateTime.UtcNow < until)
                 await Task.Delay(50);
             Check(File.Exists(receipt) && File.ReadAllText(receipt).Trim() == "verified" && !Directory.Exists(folder),
-                "real external RGui receives the " + (formatName == "DataFrame" ? "selected-cell data frame" : "entire worksheet as a list of vectors")
+                "real external RGui receives the " + (formatName switch
+                    {
+                        "DataFrame" => "selected-cell data frame", "Both" => "selected cells in both forms", _ => "entire worksheet as a list of vectors"
+                    })
                 + (friendlyNames ? " with unique R-friendly names" : " with original names")
                 + (ownProfile ? ", runs the user's own R start-up file, and leaves R processes started from it unaffected" : "")
                 + " in its startup workspace and removes the temporary import on exit");

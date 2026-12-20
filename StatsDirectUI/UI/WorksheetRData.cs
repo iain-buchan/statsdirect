@@ -12,7 +12,8 @@ internal partial class frmSpreadsheetGear
 internal sealed record WorksheetRImportOptions(string SheetName, WorksheetRData EntireSheet,
     WorksheetRData SelectedCells, string SelectionUnavailableReason = null);
 
-internal enum WorksheetRDataFormat { DataFrame, VectorList }
+/// <summary>How the copied cells arrive in R (rules 5.2, 5.3 and 5.6): Both gives the data frame and, as worksheet_columns, the list.</summary>
+internal enum WorksheetRDataFormat { DataFrame, VectorList, Both }
 
 /// <summary>
 /// One data choice of the R import prompt: its cells in A1 notation as the prompt shows them, its size, whether its first row is

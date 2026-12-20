@@ -30,13 +30,15 @@ internal static class Program
         Console.WriteLine("FAIL " + description);
     }
 
-    private sealed record Run(string Name, string Folder, string Script, string Expected);
+    // Columns: the expression worksheet_columns must be identical() to (both forms, rule 5.6); null where it must not exist.
+    private sealed record Run(string Name, string Folder, string Script, string Expected, string Columns = null);
 
     // The cases also run as R+ starts them; the one whose user start-up file sets options(encoding = "latin1") is marked.
     private static readonly Dictionary<string, bool> RPlusCases = new()
     {
         ["Missing values in a text column"] = false,
         ["A list of vectors leaves out missing values separately"] = false,
+        ["Both forms of the same cells: the data frame, and the list as worksheet_columns"] = false,
         ["Text arrives exactly"] = true,
         ["Windows: control characters in the sheet name"] = false,
         ["Windows: very long headings with escapes"] = false,
@@ -54,7 +56,7 @@ internal static class Program
             }
             string examples = Environment.GetEnvironmentVariable("STATSDIRECT_WORKSHEET_R_EXAMPLES") ?? FindExamples();
             using var document = JsonDocument.Parse(File.ReadAllText(examples, Encoding.UTF8));
-            Check(document.RootElement.GetProperty("version").GetInt32() == 1, "the shared examples are version 1, which this test reads");
+            Check(document.RootElement.GetProperty("version").GetInt32() == 2, "the shared examples are version 2, which this test reads");
             string work = Directory.CreateTempSubdirectory("StatsDirect-worksheet-r-examples-").FullName;
             var runs = new List<Run>();
             int index = 0;
@@ -64,8 +66,8 @@ internal static class Program
                 string folder = Path.Combine(work, (index++).ToString(CultureInfo.InvariantCulture));
                 try
                 {
-                    if (RunCase(name, example, folder) is (string script, string expected))
-                        runs.Add(new Run(name, folder, script, expected));
+                    if (RunCase(name, example, folder) is (string script, string expected, var columns))
+                        runs.Add(new Run(name, folder, script, expected, columns));
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
@@ -310,9 +312,9 @@ internal static class Program
 
     private static readonly string[] SelectKinds = { "entire", "range", "columns", "rows", "areas", "all", "none" };
     private static readonly string[] ExpectKeys = { "entire", "selected", "entireEnabled", "selectedEnabled", "headingsEnabled", "headingsSuggested",
-        "comments", "r", "refusedNaming", "refusedMessage", "labelsOnly" };
+        "comments", "r", "columns", "refusedNaming", "refusedMessage", "labelsOnly" };
 
-    private static (string, string)? RunCase(string name, JsonElement example, string folder)
+    private static (string, string, string)? RunCase(string name, JsonElement example, string folder)
     {
         if (example.TryGetProperty("skip", out var skip) && skip.TryGetProperty("windows", out var reason))
         {
@@ -385,8 +387,10 @@ internal static class Program
             var choice = example.GetProperty("options");
             bool headers = choice.GetProperty("headings").ValueKind == JsonValueKind.Null ? data.SuggestHeaders : choice.GetProperty("headings").GetBoolean();
             string formatName = choice.GetProperty("format").GetString();
-            Check(formatName is "data frame" or "list", $"{name}: the format \"{formatName}\" is one this test knows");
-            var format = formatName == "list" ? WorksheetRDataFormat.VectorList : WorksheetRDataFormat.DataFrame;
+            Check(formatName is "data frame" or "list" or "both", $"{name}: the format \"{formatName}\" is one this test knows");
+            var format = formatName switch { "list" => WorksheetRDataFormat.VectorList, "both" => WorksheetRDataFormat.Both, _ => WorksheetRDataFormat.DataFrame };
+            Check(expect.TryGetProperty("columns", out var wantColumns) == (formatName == "both"),
+                $"{name}: worksheet_columns is expected with both forms and only then");
             bool friendly = choice.GetProperty("friendly").GetBoolean();
             string script;
             try
@@ -408,7 +412,8 @@ internal static class Program
             if (expect.TryGetProperty("comments", out var comments))
                 foreach (var line in comments.EnumerateArray())
                     Check(script.Split('\n').Contains(line.GetString()), $"{name}: the script has the comment \"{line.GetString()}\"");
-            return expect.GetProperty("r").ValueKind == JsonValueKind.Null ? null : (script, expect.GetProperty("r").GetString());
+            return expect.GetProperty("r").ValueKind == JsonValueKind.Null ? null
+                : (script, expect.GetProperty("r").GetString(), formatName == "both" ? wantColumns.GetString() : null);
         }
         finally
         {
@@ -506,7 +511,7 @@ internal static class Program
     // ------------------------------------------------------------------------------------------------------------------- R
 
     // One R process checks every case: each script runs in a clean global environment, and its worksheet_data must be identical()
-    // to the expected expression, evaluated with base R only.
+    // to the expected expression, evaluated with base R only.  So must worksheet_columns with both forms; otherwise it must not exist.
     private static void RunR(List<Run> runs, string work)
     {
         var runner = new StringBuilder("results <- character()\n");
@@ -514,12 +519,12 @@ internal static class Program
         {
             string script = Path.Combine(work, $"case-{i}.R"), expected = Path.Combine(work, $"case-{i}-expected.R");
             File.WriteAllText(script, runs[i].Script, new UTF8Encoding(false));
-            File.WriteAllText(expected, runs[i].Expected + "\n", new UTF8Encoding(false));
+            File.WriteAllText(expected, "list(" + runs[i].Expected + ",\n" + (runs[i].Columns ?? "NULL") + ")\n", new UTF8Encoding(false));
             runner.Append("local({\n")
                 .Append("  rm(list = ls(globalenv(), all.names = TRUE), envir = globalenv())\n")
                 .Append($"  out <- tryCatch({{ utils::capture.output(source({R(script)}, local = globalenv(), encoding = \"UTF-8\")); \"\" }}, error = function(e) conditionMessage(e))\n")
                 .Append($"  want <- eval(parse(file = {R(expected)}, encoding = \"UTF-8\")[[1]], baseenv())\n")
-                .Append("  got <- if (exists(\"worksheet_data\", envir = globalenv(), inherits = FALSE)) get(\"worksheet_data\", envir = globalenv()) else NULL\n")
+                .Append("  got <- lapply(c(\"worksheet_data\", \"worksheet_columns\"), function(name) if (exists(name, envir = globalenv(), inherits = FALSE)) get(name, envir = globalenv()) else NULL)\n")
                 .Append($"  cat(if (nzchar(out)) paste0(\"FAIL {i}: the script failed: \", out) else if (identical(got, want)) \"PASS {i}\" else paste0(\"FAIL {i}: got \", paste(utils::capture.output(dput(got)), collapse = \" \")), \"\\n\")\n")
                 .Append("})\n");
         }
@@ -554,10 +559,11 @@ internal static class Program
                 "options(statsdirect.own.profile = TRUE" + (latin1 ? ", encoding = \"latin1\"" : "") + ")\n");
             string profile = WorksheetRLauncher.WriteStartupFiles(run.Script, run.Folder);
             string expected = Path.Combine(work, $"rplus-{i}-expected.R"), check = Path.Combine(work, $"rplus-{i}-check.R");
-            File.WriteAllText(expected, run.Expected + "\n", new UTF8Encoding(false));
+            File.WriteAllText(expected, "list(" + run.Expected + ",\n" + (run.Columns ?? "NULL") + ")\n", new UTF8Encoding(false));
             File.WriteAllText(check,
                 $"want <- eval(parse(file = {R(expected)}, encoding = \"UTF-8\")[[1]], baseenv())\n"
-                + "ok <- exists(\"worksheet_data\", envir = globalenv(), inherits = FALSE) && identical(get(\"worksheet_data\", envir = globalenv()), want)\n"
+                + "got <- lapply(c(\"worksheet_data\", \"worksheet_columns\"), function(name) if (exists(name, envir = globalenv(), inherits = FALSE)) get(name, envir = globalenv()) else NULL)\n"
+                + "ok <- !is.null(got[[1]]) && identical(got, want)\n"
                 + "cat(\"RPLUS\", ok, nzchar(Sys.getenv(\"R_PROFILE_USER\")), isTRUE(getOption(\"statsdirect.own.profile\")), \"\\n\")\n",
                 new UTF8Encoding(false));
             var environment = new Dictionary<string, string>

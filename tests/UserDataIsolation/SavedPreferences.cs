@@ -243,11 +243,12 @@ internal static partial class Program
             MetaPlotCI = false, MetaPlotMethod = 5, PDecimalPlaces = 6, MetaCC = 0.01, MetaExact = false, DelayContinuityCorrection = true,
             CanDefaultConfidenceInterval = false, DefaultConfidenceInterval = 0.9, RecentFileList = new[] { files[0], files[1] },
             SelectGroupsByIdentifier = true, ShouldKeepData = true, DisplayDecimalPlaces = 9, ShouldUseColour = false, DefaultWorkbookFont = "Cambria;2;12",
+            WorksheetRImportFormat = "list",
             CalculatorTop = 10, CalculatorLeft = 20, CalculatorWidth = 300, CalculatorHeight = 400, CalculatorMaximized = true,
             Markers = CustomMarkerSettings, TitleFont = "Georgia;1;20pt", LabelFont = "Georgia;0;12pt",
             BoxAxes = true, BlackAndWhite = true, RequestScaleLimits = true, UseScientificNotationForSmallPValues = true
         };
-        Check(persisted.Length == 31 && Differences(chosen, new Settings()).Split(", ").Length == persisted.Length,
+        Check(persisted.Length == 32 && Differences(chosen, new Settings()).Split(", ").Length == persisted.Length,
             $"the round-trip fixture changes every one of the {persisted.Length} saved preferences");
         chosen.Save(); // the program's own writer, into the isolated profile
         Settings reread = Settings.Load(profileSettings, Laptop);
@@ -273,6 +274,7 @@ internal static partial class Program
             ("\"mainWindowState\": \"Maximized\"", s => s.MainWindowState == FormWindowState.Normal),
             ("\"metaExact\": \"false\"", s => s.MetaExact), ("\"metaExact\": 0", s => s.MetaExact), ("\"metaExact\": null", s => s.MetaExact),
             ("\"selectGroupsByIdentifier\": 1", s => !s.SelectGroupsByIdentifier), ("\"useScientificNotationForSmallPValues\": \"true\"", s => !s.UseScientificNotationForSmallPValues),
+            ("\"worksheetRImportFormat\": \"table\"", s => s.WorksheetRImportFormat == "both"), ("\"worksheetRImportFormat\": 2", s => s.WorksheetRImportFormat == "both"),
             ("\"defaultWorkbookFont\": \"Calibri;0;abc\"", s => s.DefaultWorkbookFont == "Calibri;0;11"), ("\"defaultWorkbookFont\": \"Calibri;0;0\"", s => s.DefaultWorkbookFont == "Calibri;0;11"),
             ("\"defaultWorkbookFont\": \"Calibri;0;500\"", s => s.DefaultWorkbookFont == "Calibri;0;11"), ("\"defaultWorkbookFont\": \"Calibri;0;11pt\"", s => s.DefaultWorkbookFont == "Calibri;0;11"),
             ("\"defaultWorkbookFont\": \";0;11\"", s => s.DefaultWorkbookFont == "Calibri;0;11"), ("\"defaultWorkbookFont\": \"Calibri;16;11\"", s => s.DefaultWorkbookFont == "Calibri;0;11"),
@@ -295,6 +297,8 @@ internal static partial class Program
         (string json, Func<Settings, bool> taken)[] usable =
         {
             ("\"pDecimalPlaces\": 3", s => s.PDecimalPlaces == 3), ("\"pDecimalPlaces\": 7", s => s.PDecimalPlaces == 7),
+            ("\"worksheetRImportFormat\": \"data frame\"", s => s.WorksheetRImportFormat == "data frame"),
+            ("\"worksheetRImportFormat\": \"list\"", s => s.WorksheetRImportFormat == "list"), ("\"worksheetRImportFormat\": \"both\"", s => s.WorksheetRImportFormat == "both"),
             ("\"displayDecimalPlaces\": 2", s => s.DisplayDecimalPlaces == 2), ("\"displayDecimalPlaces\": 12", s => s.DisplayDecimalPlaces == 12),
             ("\"metaPlotMethod\": 7", s => s.MetaPlotMethod == 7), ("\"metaCC\": 0.5", s => s.MetaCC == 0.5), ("\"metaCC\": 0.01", s => s.MetaCC == 0.01),
             ("\"defaultConfidenceInterval\": 0.8", s => s.DefaultConfidenceInterval == 0.8), ("\"defaultConfidenceInterval\": 0.99", s => s.DefaultConfidenceInterval == 0.99),
