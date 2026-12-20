@@ -933,6 +933,36 @@ namespace StatsDirect.UI
 
         private bool ModalDialogShowing() => null != MainWindow && ModalDialogShowing(MainWindow);
 
+        /// <summary>
+        /// A question with three answers in words of its own, returned as Yes, No and Cancel in their order: in the application's own
+        /// banner where that shows, and otherwise in a dialog.
+        /// </summary>
+        internal DialogResult Ask(string heading, string text, string first, string second, string cancel)
+        {
+            using (new DefaultCursor())
+            {
+                if (null == MainWindow || !MainWindow.Visible || MainWindow.WindowState == FormWindowState.Minimized || ModalDialogShowing())
+                    return AskInDialog(heading, text, first, second, cancel, 3);
+                // Cancel is the answer Enter gives, as in the question a window with unsaved changes asks (StatsDirectForm.AskToSaveChanges)
+                return MainWindow.ShowModalMessage(heading + " " + text, "StatsDirect", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Exclamation,
+                    MessageBoxDefaultButton.Button3, new[] { first, second, cancel });
+            }
+        }
+
+        /// <summary>The same question in a dialog of its own, whose buttons take answers of any length; preferred (1 to 3) is the answer Enter gives.</summary>
+        internal DialogResult AskInDialog(string heading, string text, string first, string second, string cancel, int preferred)
+        {
+            TaskDialogButton yes = new(first), no = new(second), stop = new(cancel);
+            var page = new TaskDialogPage
+            {
+                Caption = "StatsDirect", Heading = heading, Text = text, Icon = TaskDialogIcon.Warning, AllowCancel = true,
+                Buttons = { yes, no, stop }, DefaultButton = preferred == 1 ? yes : preferred == 2 ? no : stop
+            };
+            TaskDialogButton chosen = MainWindow is { IsDisposed: false, Visible: true }
+                ? TaskDialog.ShowDialog(MainWindow, page) : TaskDialog.ShowDialog(page);
+            return chosen == yes ? DialogResult.Yes : chosen == no ? DialogResult.No : DialogResult.Cancel;
+        }
+
         private static bool ModalDialogShowing(Form f)
         {
             // Approximate by detecting child forms of the main window and any MDI children.  Most are modal; this will therefore fail safe and occasionally show a dialog box when it could have presented in the main window.

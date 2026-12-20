@@ -55,6 +55,9 @@ internal sealed partial class RConsoleView : UserControl
     private bool addingOutputToReport;
     private bool sessionEventDrainPending, transcriptOmitted;
     internal IRSession? Session { get; private set; }
+    /// <summary>A command has begun, with where it came from: "console", "script" (the Script, run), "continueInR", "input" (an answer
+    /// to R) or "restored" (shown again from a saved session, not run).</summary>
+    internal event Action<string>? CommandEchoed;
     internal Task Ready => ready.Task;
     internal bool FindUnavailable => closing || Ready.IsFaulted || Ready.IsCanceled || Ready.IsCompletedSuccessfully && !pageReady;
     internal string NativeState { get; private set; } = "ready";
@@ -597,7 +600,11 @@ internal sealed partial class RConsoleView : UserControl
         if (type == "state") NativeState = item.GetProperty("state").GetString()!;
         if (type == "exited") NativeState = "stopped";
         if (AddOutputToReportRequested != null) item = TrackReportRun(item, type);
-        if (type == "inputEcho") RememberCommand(item);
+        if (type == "inputEcho")
+        {
+            RememberCommand(item);
+            CommandEchoed?.Invoke(item.TryGetProperty("origin", out var from) && from.ValueKind == JsonValueKind.String ? from.GetString()! : "console");
+        }
         if (type == "output" && item.TryGetProperty("outputOmitted", out var omitted) && omitted.ValueKind == JsonValueKind.True)
             transcriptOmitted = true;
         if (type == "plot")

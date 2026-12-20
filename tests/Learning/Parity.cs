@@ -93,5 +93,10 @@ internal static partial class Program
         CloseTestDocument(csharp);
     }
     static void CloseTestDocument(StatsDirectForm document)
-    { typeof(StatsDirectForm).GetProperty("Dirty",Members)!.SetValue(document,false); document.Close(); }
+    {
+        typeof(StatsDirectForm).GetProperty("Dirty",Members)!.SetValue(document,false);
+        // An R window in which an assistant's code ran asks about its session when it closes; a check's own window closes unasked
+        typeof(StatsDirectForm).GetField("dirtyButSafeToClose",Members)!.SetValue(document,true);
+        document.Close();
+    }
 }

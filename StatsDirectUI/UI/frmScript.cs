@@ -38,6 +38,7 @@ namespace StatsDirect.UI
         public frmScript()
         {
             InitializeComponent();
+            AddSessionMenuItems();
             cboLanguage.SelectedIndexChanged += (_, _) =>
             {
                 if (KeepRForWorksheetData()) return;
@@ -254,7 +255,7 @@ namespace StatsDirect.UI
 
         private void SaveToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            if (IsInteractiveR) { _ = GuardInteractiveAsync(async () => await SaveInteractiveAsync(false)); return; }
+            if (IsInteractiveR) { _ = GuardInteractiveAsync(async () => await SaveDocumentAsync()); return; }
             if (string.IsNullOrEmpty(currentFile))
             {
                 SaveAsToolStripMenuItem_Click(this, e);
@@ -890,7 +891,7 @@ namespace StatsDirect.UI
 
         internal override bool SaveContents()
         {
-            if (IsInteractiveR) { _ = GuardInteractiveAsync(async () => await SaveInteractiveAsync(false)); return false; }
+            if (IsInteractiveR) { _ = GuardInteractiveAsync(async () => await SaveDocumentAsync()); return false; }
             SaveToolStripMenuItem_Click(this, EventArgs.Empty);
             return !Dirty;
         }
