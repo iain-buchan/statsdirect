@@ -1348,7 +1348,8 @@ internal sealed partial class ScriptAIPane : IDisposable
                     "Check the data rows", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
                     != DialogResult.Yes || disposed || !IsOpen || chat != current) return;
             }
-            service.OpenScript(code, "AI suggestion — review before running", false, reportOutput: WorksheetMode);
+            // an assistant's code: running it is work of the user's own, which closing the window asks about (frmScript.Session.cs)
+            service.OpenScript(code, "AI suggestion", false, reportOutput: WorksheetMode).AIWrittenScript = true;
         }
         catch (Exception ex) { if (!disposed) status.Text = ex.Message; }
     }

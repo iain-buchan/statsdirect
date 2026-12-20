@@ -161,7 +161,8 @@ internal sealed partial class LearningService : IDisposable
                     string shown = null;
                     if (!beforeValid || body.TryGetPropertyValue("code", out var sent) && (sent is not JsonValue value || !value.TryGetValue(out shown)))
                         throw new InvalidOperationException(WebReports.CompletedCodeBlocks.Unmatched);
-                    OpenScript(LearningRScript(body.S("messageID"), body.S("lessonID"), body.I("blockIndex"), shown, before), "Tutor example — review before running", false);
+                    OpenScript(LearningRScript(body.S("messageID"), body.S("lessonID"), body.I("blockIndex"), shown, before), "Tutor example", false)
+                        .AIWrittenScript = true;   // an assistant's code: running it is work of the user's own (frmScript.Session.cs)
                 }
                 break;
             case "exampleCourse": ImportPack(Path.Combine(SDConfiguration.InstallationDirectory, "Learn", "provider-course-example.json")); await view.CallAsync("coursePack", PackInfo()); break;

@@ -58,6 +58,50 @@ public sealed class RConsoleSession : IRSession
         Emit(current, "notice", new() { ["text"] = text });
     }
 
+    private TaskCompletionSource<bool>? quiet;
+
+    public async Task<bool> RunQuietlyAsync(string source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ValidateText(source, 8 * 1024 * 1024 - 5);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Command command;
+        long current;
+        lock (sync)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (state != "ready" || active != null) throw new InvalidOperationException("R is busy or is waiting for an answer. Finish or stop that command first.");
+            current = generation; quiet = done;
+            command = active = new(++nextCommand, source, "internal", "quiet");
+            state = "busy"; requestId = null;
+        }
+        Emit(current, "state", new() { ["state"] = "busy", ["prompt"] = "" });
+        try { await SendAsync(1, command.Id, source, current); }
+        catch (Exception error) { TransportFailed(current, error); throw; }
+        return await done.Task;
+    }
+
+    // A quiet command that can no longer finish (R stopped, restarted or lost) has failed.
+    private void EndQuiet(bool succeeded)
+    {
+        TaskCompletionSource<bool>? done;
+        lock (sync) { done = quiet; quiet = null; }
+        done?.TrySetResult(succeeded);
+    }
+
+    public void PublishRestored(IReadOnlyList<RestoredRun> runs)
+    {
+        long current;
+        lock (sync)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (state != "ready" || active != null) throw new InvalidOperationException("R is busy or is waiting for an answer. Finish or stop that command first.");
+            current = generation;
+        }
+        RestoredOutput.Publish(runs, () => { lock (sync) return ++nextCommand; }, sessionId, current, (type, fields) => Emit(current, type, fields));
+        PublishState();
+    }
+
     public void PublishState()
     {
         lock (sync)
@@ -289,12 +333,14 @@ public sealed class RConsoleSession : IRSession
                 state = "stopped"; requestId = null;
                 started?.TrySetException(new IOException($"The native R helper exited ({child.ExitCode})."));
             }
+            EndQuiet(false);
             Emit(current, "exited", new() { ["exitCode"] = child.ExitCode });
             Emit(current, "state", new() { ["state"] = "stopped", ["prompt"] = "Restart R to continue." });
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             lock (sync) { if (current != generation || disposed) return; started?.TrySetException(error); state = "stopped"; }
+            EndQuiet(false);
             Emit(current, "notice", new() { ["text"] = "R console connection failed: " + error.Message });
             Emit(current, "exited", new() { ["error"] = error.Message });
         }
@@ -386,6 +432,7 @@ public sealed class RConsoleSession : IRSession
         if (previous is { Internal: null })
             Emit(current, "commandFinished", new() { ["commandId"] = previous.Id, ["status"] = previous.Status ?? "error" });
         Emit(current, "state", new() { ["state"] = "ready", ["prompt"] = prompt });
+        if (previous?.Internal == "quiet") EndQuiet(previous.Status == "ok");
         lock (sync) { if (current == generation && !disposed) started?.TrySetResult(); }
     }
 
@@ -540,6 +587,7 @@ public sealed class RConsoleSession : IRSession
     private void TransportFailed(long current, Exception error)
     {
         lock (sync) { if (current != generation || disposed) return; state = "stopped"; active = null; requestId = null; }
+        EndQuiet(false);
         Emit(current, "notice", new() { ["text"] = "The R connection failed. Restart R to continue. " + error.Message });
         Emit(current, "state", new() { ["state"] = "stopped", ["prompt"] = "Restart R to continue." });
     }
@@ -560,6 +608,7 @@ public sealed class RConsoleSession : IRSession
     {
         Process? child; long current;
         lock (sync) { child = process; current = generation; requestId = null; }
+        EndQuiet(false);
         if (child == null) return;
         try
         {
@@ -588,6 +637,7 @@ public sealed class RConsoleSession : IRSession
             try { if (!child.WaitForExit(2000)) { child.Kill(entireProcessTree: true); child.WaitForExit(2000); } } catch (InvalidOperationException) { }
         }
         lock (sync) { disposed = true; generation++; requestId = null; }
+        EndQuiet(false);
         child?.Dispose(); process = null;
         RHousekeeping.DeleteFolder(OutputDirectory);
         temp?.Dispose();

@@ -153,8 +153,9 @@ internal static class WorksheetRLauncher
 
     internal static void DeleteLeftoverImports(bool atStart = false)
     {
-        if (atStart) TemporaryWorkspace.Sweep(ImportFolderPrefix);
-        else TemporaryWorkspace.ReleaseOwned(ImportFolderPrefix);
+        // with them, the folders an R session file was opened into or saved from (frmScript.Session.cs)
+        if (atStart) { TemporaryWorkspace.Sweep(ImportFolderPrefix); TemporaryWorkspace.Sweep(UI.frmScript.SessionFolderPrefix); }
+        else { TemporaryWorkspace.ReleaseOwned(ImportFolderPrefix); TemporaryWorkspace.ReleaseOwned(UI.frmScript.SessionFolderPrefix); }
     }
 
     internal static void DeleteImportFolder(string? folder)

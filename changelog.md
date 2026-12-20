@@ -2,6 +2,17 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.5.0] 2026-12-20
+
+### Added
+- R sessions can be saved and opened again: File > Save R Session keeps the Script, the Console's output and charts, R's variables and the worksheet data in one file.
+- Opening a saved R session shows it as it was and runs nothing again.
+- A session that StatsDirect did not save on this computer asks before loading its R variables.
+
+### Changed
+- Closing an R window, or quitting, asks whether to save its session when it holds commands you typed, a Script you changed or AI Assist code you ran.
+- An R window opened for AI Assist code or a tutor example is named "AI suggestion" or "Tutor example", so its tab and file names are shorter.
+
 ##[v5.4.9] 2026-12-20
 
 ### Changed

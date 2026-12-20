@@ -29,11 +29,13 @@ public partial class frmScript
             {
                 if (mirroringRSource || IsDisposed) return;
                 mirroringRSource = true;
-                try { rtbDoc.Text = view.Script; rtbDoc.Modified = true; Dirty = true; }
+                try { rtbDoc.Text = view.Script; rtbDoc.Modified = true; Dirty = true; sessionChanged = true; }
                 finally { mirroringRSource = false; }
                 if (allowInteractiveClose) CancelInteractiveParentClose();
             };
-            view.SaveRequested += () => _ = GuardInteractiveAsync(async () => await SaveInteractiveAsync(false));
+            view.SaveRequested += () => _ = GuardInteractiveAsync(async () => await SaveDocumentAsync());
+            // Code an assistant wrote, once run, is work of the user's own (frmScript.Session.cs)
+            view.CommandEchoed += origin => { if (origin == "script" && AIWrittenScript) sessionChanged = aiRanSinceSessionSave = true; };
             view.HelpRequested += ShowHelp;
             view.AIRequested += () => (MdiParent as frmMain)?.Learning.ShowScriptAI(this);
             view.OpenInRRequested += OpenInR;
@@ -45,7 +47,7 @@ public partial class frmScript
             {
                 switch (command)
                 {
-                    case "save": _ = GuardInteractiveAsync(async () => await SaveInteractiveAsync(false)); break;
+                    case "save": _ = GuardInteractiveAsync(async () => await SaveDocumentAsync()); break;
                     case "find": ShowFindBar(false); break;
                     case "replace": ShowFindBar(true); break;
                     case "print": Print(); break;
@@ -66,6 +68,7 @@ public partial class frmScript
         if (interactive && InteractiveConsole == null) { EnsureInteractiveConsole(); return; }
         splitContainer1.Visible = !interactive;
         ToolStrip1.Visible = !interactive;
+        if (saveSessionItem != null) saveSessionItem.Visible = saveSessionAsItem.Visible = interactive;
         if (InteractiveConsole != null) InteractiveConsole.Visible = interactive;
     }
 
@@ -133,6 +136,8 @@ public partial class frmScript
             throw new InvalidOperationException("The original R session is no longer open.");
         // Ordinary prompt submissions append to the editor; show this as a run without changing its text.
         await console.SubmitAsync(source, "script");
+        // Work of the user's own that no R file holds: closing the window asks about the session (frmScript.Session.cs)
+        sessionChanged = aiRanSinceSessionSave = true;
     }
 
     private async Task AddROutputToReportAsync(uint commandId)
@@ -454,12 +459,20 @@ public partial class frmScript
         try
         {
             if (InteractiveConsole.Ready.IsCompletedSuccessfully) await InteractiveConsole.GetScriptAsync();
-            bool accepted = !Dirty || dirtyButSafeToClose;
+            bool accepted = dirtyButSafeToClose;
             if (!accepted)
-            {
-                DialogResult answer = AskToSaveChanges();
-                accepted = answer == DialogResult.No || answer == DialogResult.Yes && await SaveInteractiveAsync(false);
-            }
+                switch (QuestionOnClose())
+                {
+                    case CloseQuestion.None: accepted = true; break;
+                    case CloseQuestion.Script:
+                        DialogResult answer = AskToSaveChanges();
+                        accepted = answer == DialogResult.No || answer == DialogResult.Yes && await SaveInteractiveAsync(false);
+                        break;
+                    default:
+                        DialogResult choice = AskToSaveSession();
+                        accepted = choice == DialogResult.No || choice == DialogResult.Yes && await SaveSessionAsync(sessionFile == null);
+                        break;
+                }
             allowInteractiveClose = accepted; dirtyButSafeToClose = accepted;
             if (!accepted) SdApplication.SoleInstance.NoteASubformCloseIsCancelled();
             return accepted;

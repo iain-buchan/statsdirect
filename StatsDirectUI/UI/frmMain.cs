@@ -832,6 +832,54 @@ namespace StatsDirect.UI
         }
 
         /// <summary>
+        /// Opens a saved R session in a new R window: its Script, what its Console showed, and R's variables, loaded into a fresh R.
+        /// Nothing is run again.  A session this StatsDirect saved opens directly; for any other the user is first asked about its
+        /// variables, for loading them can run code, and may open the session without them.
+        /// </summary>
+        private bool OpenRSession(string path)
+        {
+            string folder = null;
+            StatsDirectForm window = null;
+            bool opened = false;
+            try
+            {
+                folder = StatsDirect.Utilities.TemporaryWorkspace.Create(frmScript.SessionFolderPrefix);
+                var content = StatsDirect.R.Interactive.RSessionFile.Read(path, folder);
+                bool load = content.Workspace != null;
+                if (load && !StatsDirect.R.Interactive.RSessionFile.IsKnown(content.Hash))
+                {
+                    DialogResult answer = frmScript.AskToLoadVariables(path);
+                    if (answer == DialogResult.Cancel) return false;
+                    load = answer == DialogResult.Yes;
+                }
+                window = CreateScriptWindow();
+                ((frmScript)window).OpenSession(path, content, folder, load);
+                opened = true;
+                SdApplication.SoleInstance.NoteRecentFile(path, true);
+            }
+            catch (WorksheetDataUnavailableException) { }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                SdApplication.SoleInstance.FriendlyError("Couldn't open R session", ex, true);
+                SdApplication.SoleInstance.NoteRecentFile(path, false);
+            }
+            finally
+            {
+                if (!opened)
+                {
+                    StatsDirect.Utilities.TemporaryWorkspace.Release(folder ?? "");
+                    if (window != null)
+                    {
+                        window.Close();
+                        SdApplication.SoleInstance.NoteFormClosing(window, new FormClosingEventArgs(CloseReason.None, false));
+                    }
+                }
+            }
+            return opened;
+        }
+
+        /// <summary>
         /// Create and add a new grid window
         /// </summary>
         private void SetUpForm(StatsDirectForm child)
@@ -1553,6 +1601,8 @@ namespace StatsDirect.UI
                 }
                 if (extension is ".cs" or ".vb" or ".r")
                     return CreateScriptWindow(path, isTempFile) != null;
+                if (extension == StatsDirect.R.Interactive.RSessionFile.Extension)
+                    return OpenRSession(path);
                 if (".sdw".Equals(extension))
                 {
                     return OpenSdwOrPrompt(path);
@@ -3984,7 +4034,7 @@ namespace StatsDirect.UI
         private int mostRecentModalMessageButtonPressed;
         private bool waitingForModalMessage;
 
-        internal DialogResult ShowModalMessage(string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon, MessageBoxDefaultButton defaultButton)
+        internal DialogResult ShowModalMessage(string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon, MessageBoxDefaultButton defaultButton, string[] labels = null)
         {
             // Sometimes a multiple click results in a second call before the dialog is fully set up.  If so, ignore the multiple clicks.  TODO: Speed up the presentation of the dialog box to reduce the chance of this happening.
             if (waitingForModalMessage)
@@ -3997,6 +4047,12 @@ namespace StatsDirect.UI
             if (null != rawIcon)
                 picModalMessageIcon.Image = rawIcon;
             SetupModalButtons(buttons, defaultButton);
+            if (labels != null)
+            {
+                // The answers in the question's own words, in the buttons' order (Save, Don't Save, Cancel for Yes, No, Cancel)
+                Button[] shown = { cmdModalMessage1, cmdModalMessage2, cmdModalMessage3 };
+                for (int i = 0; i < shown.Length && i < labels.Length; i++) shown[i].Text = labels[i];
+            }
             PushPanel(PanelType.ModalMessage, false);
             try
             {

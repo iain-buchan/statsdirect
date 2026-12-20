@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -42,4 +43,46 @@ public interface IRSession : IDisposable
     Task StopAsync();
     void PublishState();
     void PublishNotice(string text);
+
+    /// <summary>Runs R code that the console does not show, for saving and loading the workspace of an R session file.  True when it ran
+    /// without an error; false when it failed, or when this session keeps no workspace between commands.</summary>
+    Task<bool> RunQuietlyAsync(string source);
+
+    /// <summary>Shows the commands and output of a saved R session as earlier output of this session.  Nothing is run.</summary>
+    void PublishRestored(IReadOnlyList<RestoredRun> runs);
+}
+
+/// <summary>One piece of a saved session's output: text R wrote ("output"), a notice ("notice") or a chart file that already lies in this
+/// session's output folder ("chart").</summary>
+public sealed record RestoredItem(string Type, string Text = "", string Stream = "stdout", string? Path = null, string? Mime = null, string? Label = null, string? Preview = null);
+
+/// <summary>A command of a saved session with what it showed.  Source is null for output that belongs to no command.</summary>
+public sealed record RestoredRun(string? Source, string Prompt, IReadOnlyList<RestoredItem> Items);
+
+internal static class RestoredOutput
+{
+    /// <summary>The page's events for saved runs: each command is accepted, echoed, shows its output and charts, and finishes, as when it
+    /// ran, so that its output can still be added to a report.  The origin "restored" keeps it out of the Script and of the command recall.</summary>
+    internal static void Publish(IReadOnlyList<RestoredRun> runs, Func<uint> nextCommand, string sessionId, long generation, Action<string, Dictionary<string, object?>> emit)
+    {
+        int charts = 0;
+        foreach (var run in runs)
+        {
+            uint id = nextCommand();
+            if (run.Source != null)
+            {
+                emit("commandAccepted", new() { ["commandId"] = id, ["origin"] = "restored" });
+                emit("inputEcho", new() { ["commandId"] = id, ["text"] = run.Source, ["prompt"] = run.Prompt, ["origin"] = "restored" });
+            }
+            foreach (var item in run.Items)
+            {
+                if (item.Type == "output") emit("output", new() { ["stream"] = item.Stream, ["text"] = item.Text, ["commandId"] = run.Source == null ? null : id });
+                else if (item.Type == "notice") emit("notice", new() { ["text"] = item.Text });
+                else if (item.Type == "chart" && item.Path != null)
+                    emit("plot", new() { ["commandId"] = id, ["plotId"] = $"{sessionId}-{generation}-restored-{++charts}", ["revision"] = 1, ["mime"] = item.Mime ?? "image/svg+xml",
+                        ["preview"] = item.Preview, ["uri"] = new Uri(item.Path).AbsoluteUri, ["path"] = item.Path, ["label"] = item.Label ?? "R plot " + charts });
+            }
+            if (run.Source != null) emit("commandFinished", new() { ["commandId"] = id, ["status"] = "ok" });
+        }
+    }
 }

@@ -1,0 +1,93 @@
+{
+  "about": "R session test files for the Windows and Mac readers; made by make-fixtures.py. valid.sdrsession holds x = 42, label = \"café\" and .hidden = TRUE, a Script that reads script.worksheet-data.csv by its bare name (3 rows), 8 Console entries a version 1 reader keeps (4 commands, 2 outputs, 1 notice, 1 chart) and one it leaves out.",
+  "files": [
+    {
+      "file": "valid.sdrsession",
+      "result": "opens"
+    },
+    {
+      "file": "valid-no-variables-no-data.sdrsession",
+      "result": "opens"
+    },
+    {
+      "file": "refused-newer-version.sdrsession",
+      "result": "refused",
+      "reason": "newer-version"
+    },
+    {
+      "file": "refused-not-a-session.sdrsession",
+      "result": "refused",
+      "reason": "not-a-session"
+    },
+    {
+      "file": "refused-version-not-a-number.sdrsession",
+      "result": "refused",
+      "reason": "not-a-session"
+    },
+    {
+      "file": "refused-no-manifest.sdrsession",
+      "result": "refused",
+      "reason": "not-a-session"
+    },
+    {
+      "file": "refused-absolute-path.sdrsession",
+      "result": "refused",
+      "reason": "unsafe-name"
+    },
+    {
+      "file": "refused-parent-folder.sdrsession",
+      "result": "refused",
+      "reason": "unsafe-name"
+    },
+    {
+      "file": "refused-backslash.sdrsession",
+      "result": "refused",
+      "reason": "unsafe-name"
+    },
+    {
+      "file": "refused-drive-letter.sdrsession",
+      "result": "refused",
+      "reason": "unsafe-name"
+    },
+    {
+      "file": "refused-encrypted-entry.sdrsession",
+      "result": "refused",
+      "reason": "encrypted"
+    },
+    {
+      "file": "refused-link.sdrsession",
+      "result": "refused",
+      "reason": "link"
+    },
+    {
+      "file": "refused-same-name.sdrsession",
+      "result": "refused",
+      "reason": "same-name"
+    },
+    {
+      "file": "refused-same-name-other-case.sdrsession",
+      "result": "refused",
+      "reason": "same-name"
+    },
+    {
+      "file": "refused-script-missing.sdrsession",
+      "result": "refused",
+      "reason": "entry-missing"
+    },
+    {
+      "file": "refused-chart-missing.sdrsession",
+      "result": "refused",
+      "reason": "entry-missing"
+    },
+    {
+      "file": "refused-console-too-long.sdrsession",
+      "result": "refused",
+      "reason": "too-large"
+    },
+    {
+      "file": "refused-chart-kind.sdrsession",
+      "result": "refused",
+      "reason": "chart-kind"
+    }
+  ]
+}

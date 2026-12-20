@@ -74,6 +74,22 @@ public sealed class RScriptSession : IRSession
         lock (sync) Emit(generation, "state", new() { ["state"] = state, ["prompt"] = currentPrompt });
     }
 
+    /// <summary>Each command here is a fresh Rscript run, so there is no workspace to save or to load into.</summary>
+    public Task<bool> RunQuietlyAsync(string source) => Task.FromResult(false);
+
+    public void PublishRestored(IReadOnlyList<RestoredRun> runs)
+    {
+        long current;
+        lock (sync)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (state != "ready" || active != null) throw new InvalidOperationException("R is busy or is waiting for an answer. Finish or stop that command first.");
+            current = generation;
+        }
+        RestoredOutput.Publish(runs, () => { lock (sync) return ++nextCommand; }, sessionId, current, (type, fields) => Emit(current, type, fields));
+        PublishState();
+    }
+
     public async Task StartAsync()
     {
         ObjectDisposedException.ThrowIf(disposed, this);

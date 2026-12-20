@@ -243,6 +243,8 @@ internal static partial class Program
             && openedCode.IndexOf("print(t.test(d, mu = 0))", StringComparison.Ordinal) > first
             && !opened.LearningRunning && opened.LearningOutput.Length == 0 && CompletedCommands() == beforeOpenAll,
             "the script holds the reply's two R blocks in order, and nothing has run");
+        Check(opened.Text.Contains("AI suggestion", StringComparison.Ordinal) && !opened.Text.Contains("review before running", StringComparison.Ordinal),
+            "the suggestion's window is named AI suggestion and no longer, so its tab and the file names offered for it stay short: " + opened.Text);
         CloseTestDocument(opened);
         // The pane goes with the script window in front, so it is shown for the original window again.
         original.Activate();

@@ -25,7 +25,7 @@ internal static partial class Program
     static int Main(string[] args)
     {
         if (args is ["--version"]) { Thread.Sleep(30_000); Console.WriteLine("4.6"); return 0; }
-        bool testingExit = args is ["--real-r-close"];
+        bool testingExit = args is ["--real-r-close"] or ["--real-session-quit"];
         Directory.CreateDirectory(artifacts);
         ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -52,9 +52,10 @@ internal static partial class Program
         {
             try
             {
-                if (testingExit) { await CloseBusyRWindow(main); return; }
+                if (testingExit) { if (args[0] == "--real-session-quit") await QuitWithSession(main); else await CloseBusyRWindow(main); return; }
                 if (args.Contains("--r-isolation", StringComparer.Ordinal)) await CheckRIsolation(main);
                 else if (args.Contains("--page-menus", StringComparer.Ordinal)) await CheckMenusOverPage(main, await NewConsole(main), requireAlt: true);
+                else if (args.Contains("--session-files", StringComparer.Ordinal)) await CheckSessionFiles(main);
                 else if (args.Contains("--stress-output", StringComparer.Ordinal)) await CheckHeavyOutput(main, lines: 200_000);
                 else if (args.Contains("--heavy-output", StringComparer.Ordinal)) await CheckHeavyOutput(main);
                 else if (args.Contains("--rscript-followups", StringComparer.Ordinal))
@@ -183,6 +184,7 @@ internal static partial class Program
         await CheckUnrunnableWorkerFallback(main);
         await CheckHeavyOutput(main);
         await CheckClosingAndSaving(main);
+        await CheckSessionFiles(main);
         await CheckRIsolation(main);
     }
 }
