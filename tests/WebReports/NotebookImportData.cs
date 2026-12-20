@@ -97,6 +97,30 @@ internal static partial class Program
         try { thousandSections = Read(thousandNotebook).Entries.GetArrayLength(); } catch (InvalidOperationException ex) { thousandRefusal = ex.Message; }
         if (thousandRefusal.Length > 0) Console.WriteLine("      the notebook of 10,000 sections was refused: " + thousandRefusal);
         Check(thousandSections == 10000, "a notebook of a report of 10,000 sections, as many as a report holds and the export allows, opens again: its saved entries and the exporter's notes are within the limits");
+        // An export that could not be opened again is refused before it is saved, for the reason that the import gives
+        JsonObject Results(int count)
+        {
+            var results = new JsonArray();
+            for (int index = 0; index < count; index++) results.Add(new JsonObject
+            {
+                ["id"] = "paired-" + index, ["title"] = "Paired " + index, ["operation"] = noRecipe, ["html"] = "<p>Paired " + index + "</p>",
+                ["record"] = Record(new JsonObject { ["name"] = "entered", ["kind"] = "entered", ["columns"] = new JsonArray(Column("Before", index, 242d, 340d), Column("After", 300d, 201d, 232d)) }),
+                ["cells"] = new JsonArray(new JsonObject { ["source"] = "<p>Paired " + index + "</p>" })
+            });
+            var snapshot = new JsonObject { ["version"] = 1, ["revision"] = 0, ["reportHtml"] = "<html><body>Results</body></html>", ["entries"] = results };
+            return JsonNode.Parse(ReportNotebook.Write(JsonSerializer.SerializeToElement(snapshot), "Results", null!, "5.4.9-check"))!.AsObject();
+        }
+        string ExportRefusal(string text) { try { ReportNotebook.CheckOpens(text, "Results"); return ""; } catch (InvalidOperationException ex) { return ex.Message; } }
+        const string refused = "No notebook was saved, because StatsDirect could not open it again", advice = ". Try exporting fewer analyses together.";
+        JsonObject most = Results(1000);
+        Check(ExportRefusal(most.ToJsonString()) == "" && Read(most).Tables.Length == 1000, "a notebook of 1,000 results with different data, as many worksheets as the import makes, is exported and opens");
+        string tooMany = ExportRefusal(Results(1001).ToJsonString());
+        Check(tooMany == refused + " (the notebook needs more than 1,000 worksheets)" + advice, "a notebook of 1,001 results with different data is not exported, as it would not open: " + tooMany);
+        JsonObject Labelled(int length) => Notebook(Record(new JsonObject { ["name"] = "entered", ["kind"] = "entered", ["columns"] = new JsonArray(Column("Label", new string('x', length))) }));
+        string tooLong = ExportRefusal(Labelled(32768).ToJsonString());
+        Check(ExportRefusal(Labelled(32767).ToJsonString()) == "" && tooLong.StartsWith(refused + " (", StringComparison.Ordinal) && tooLong.EndsWith(" contains text longer than Excel's 32,767-character cell limit)" + advice, StringComparison.Ordinal),
+            "a notebook with text too long for a worksheet cell is not exported, and one with the longest that fits is: " + tooLong);
+        Check(ExportRefusal("{") == refused + advice, "a notebook refused without a reason of its own is refused without one");
         Check(plan.Script.Contains("answer <- 99\nprint(answer)") && !plan.Script.Contains("OLD EXECUTED OUTPUT") && !plan.Script.Contains("Add your analysis here"),
             "import opens current code sources without evaluating them or substituting stale code and outputs");
         Check(restoredSources.Contains("OLD EXECUTED OUTPUT") &&

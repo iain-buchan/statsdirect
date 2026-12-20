@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
 using SpreadsheetGear;
 using SpreadsheetGear.Windows.Forms;
 using StatsDirect.Builtins;
@@ -326,6 +329,8 @@ internal static partial class Program
         await CheckSharedFolderSaves(main, folder);
         await CheckNamesTakenMeanwhile(main, folder, there: false);
         await CheckNamesTakenMeanwhile(main, folder, there: true);
+        await CheckOneSaveAtATime(main, folder);
+        await CheckNotebookOpensAgain(main, folder);
         var stamp = WorkbookSource.Capture(workbook);
         File.WriteAllBytes(workbook, [1, 2, 3]);
         bool rejected = false;
@@ -418,6 +423,115 @@ internal static partial class Program
             CloseTestDocument(window);
         }
         Share(FileSystemRights.FullControl, you); // so that the test's folder can be removed
+    }
+
+    // Another copy of StatsDirect is putting its version of a file in place until this is disposed (DocumentWrite.Alone).
+    private sealed class SavingElsewhere : IDisposable
+    {
+        private readonly ManualResetEventSlim holding = new(), finished = new();
+        private readonly Thread other;
+        internal SavingElsewhere(string file)
+        {
+            string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(file).ToUpperInvariant())));
+            other = new Thread(() =>
+            {
+                using var turn = new Mutex(false, @"Local\StatsDirect-Save-" + key);
+                turn.WaitOne();
+                holding.Set();
+                finished.Wait();
+                turn.ReleaseMutex();
+            }) { IsBackground = true };
+            other.Start();
+            holding.Wait();
+        }
+        public void Dispose() { finished.Set(); other.Join(); }
+    }
+
+    // Two copies of StatsDirect save over the same file at the same moment: each would find the version that it is to replace, so the one
+    // that comes second is refused, with nothing changed and nothing left beside the file, and can save again. tests/SaveLocations lets
+    // two saves race.
+    private static async Task CheckOneSaveAtATime(frmMain main, string folder)
+    {
+        string place = Directory.CreateDirectory(Path.Combine(folder, "Saved twice at once")).FullName, refusal = null;
+        bool Refused() => refusal?.Contains("Another window is saving this file") == true && !Directory.EnumerateFiles(place, "*statsdirect-*").Any();
+        const string outcome = " is refused while another copy of StatsDirect saves there, and is saved afterwards: ";
+
+        var report = (frmReportWebView)main.CreateReport();
+        try
+        {
+            await report.LearningReport.AppendAsync("<p>OURS</p>", "Edit", "TUnpaired", 0);
+            var exportNotebook = typeof(frmReportWebView).GetMethod("ExportNotebookFileAsync", Members)!;
+            string notebook = Path.Combine(place, "Report.ipynb");
+            File.WriteAllText(notebook, "before");
+            using (new SavingElsewhere(notebook))
+                try { await (Task)exportNotebook.Invoke(report, [notebook])!; }
+                catch (IOException ex) { refusal = ex.Message; }
+            bool kept = Refused() && File.ReadAllText(notebook) == "before";
+            await (Task)exportNotebook.Invoke(report, [notebook])!;
+            Check(kept && File.ReadAllText(notebook).Contains("OURS"), "a notebook" + outcome + refusal);
+        }
+        finally { CloseTestDocument(report); }
+
+        var write = typeof(frmScript).GetMethod("WriteRScript", Members)!;
+        string import = Directory.CreateDirectory(Path.Combine(folder, "Import for two saves")).FullName, own = Path.Combine(import, "worksheet-data.csv");
+        foreach (string held in new[] { "a script", "a script with worksheet data", "the worksheet data of a script" })
+        {
+            bool withData = held != "a script";
+            string script = Path.Combine(place, held + ".R"), data = frmScript.DataFileBeside(script);
+            string source = withData ? "d <- read.csv(\"" + own.Replace('\\', '/') + "\")\n" : "1 + 1\n";
+            var window = (frmScript)main.CreateScriptWindow();
+            window.WorksheetImportFolder = import;
+            File.WriteAllText(own, "a\n1\n");
+            write.Invoke(window, [script, source, false]);
+            string before = File.ReadAllText(script);
+            File.WriteAllText(own, "a\n2\n");
+            typeof(frmScript).GetField("ownDataHash", Members)!.SetValue(window, null); // the window's data are different now
+            refusal = null;
+            using (new SavingElsewhere(held.StartsWith("the ") ? data : script))
+                try { write.Invoke(window, [script, source + "2 + 2\n", true]); }
+                catch (System.Reflection.TargetInvocationException ex) { refusal = ex.InnerException!.Message; }
+            bool kept = Refused() && File.ReadAllText(script) == before && (!withData || File.ReadAllText(data) == "a\n1\n");
+            write.Invoke(window, [script, source + "2 + 2\n", true]);
+            Check(kept && File.ReadAllText(script).Contains("2 + 2") && (!withData || File.ReadAllText(data) == "a\n2\n"), held + outcome + refusal);
+            CloseTestDocument(window);
+        }
+    }
+
+    // A notebook that StatsDirect could not open again is not saved, so that it never takes the place of one that opens. An opened notebook
+    // has a worksheet for each of its different inputs, and 1,000 at most.
+    private static async Task CheckNotebookOpensAgain(frmMain main, string folder)
+    {
+        string place = Directory.CreateDirectory(Path.Combine(folder, "Notebooks that open")).FullName, there = Path.Combine(place, "There.ipynb");
+        string Opening(string file)
+        {
+            try { StatsDirect.UI.WebReports.ReportNotebookImport.Read(File.ReadAllText(file), "Again"); return "it opens"; }
+            catch (InvalidOperationException ex) { return ex.Message; }
+        }
+        var report = (frmReportWebView)main.CreateReport();
+        try
+        {
+            var exportNotebook = typeof(frmReportWebView).GetMethod("ExportNotebookFileAsync", Members)!;
+            await report.LearningReport.AppendAsync("<p>FIRST</p>", "First", "TUnpaired", 0);
+            await (Task)exportNotebook.Invoke(report, [there])!;
+            byte[] before = File.ReadAllBytes(there);
+            string record = JsonSerializer.Serialize(new
+            {
+                version = 1, operation = "Many inputs", parameters = new { },
+                inputs = Enumerable.Range(0, 1001).Select(i => new { name = "Input " + i, kind = "entered", columns = new[] { new { title = "Values", values = new[] { i, 1, 2 } } } })
+            });
+            await report.LearningReport.AppendAsync("<p>MANY</p>", "Many", "Many inputs", 0, record);
+            foreach (string file in new[] { there, Path.Combine(place, "New.ipynb") })
+            {
+                string refusal = null;
+                try { await (Task)exportNotebook.Invoke(report, [file])!; }
+                catch (InvalidOperationException ex) { refusal = ex.Message; }
+                Check(refusal == "No notebook was saved, because StatsDirect could not open it again (the notebook needs more than 1,000 worksheets). Try exporting fewer analyses together."
+                    && (file == there ? File.ReadAllBytes(file).SequenceEqual(before) && Opening(file) == "it opens" : !File.Exists(file)) && !Directory.EnumerateFiles(place, "*statsdirect-*").Any(),
+                    "a notebook that StatsDirect could not open again is not saved " + (file == there ? "over one that opens" : "under a new name") + ": "
+                    + (refusal ?? "it was saved, and opening it says: " + Opening(file)));
+            }
+        }
+        finally { CloseTestDocument(report); }
     }
 
     private sealed class Meanwhile(Action act) : IProgressBar

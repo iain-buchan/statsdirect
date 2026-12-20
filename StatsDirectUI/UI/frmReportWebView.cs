@@ -368,10 +368,9 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
             throw new IOException("Choose a separate .ipynb file so the editable HTML report is retained.");
         var chosen = new ChosenName(destination);
         JsonElement snapshot = await view.NotebookSnapshotAsync(Text);
-        string notebook = ReportNotebook.Write(snapshot, Text, FrameReader.Read, Application.ProductVersion);
-        string temporary = DocumentWrite.Temporary(destination);
-        try { await File.WriteAllTextAsync(temporary, notebook, new System.Text.UTF8Encoding(false)); DocumentWrite.Replace(temporary, destination, chosen); }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        string title = Text, notebook = ReportNotebook.Write(snapshot, title, FrameReader.Read, Application.ProductVersion);
+        await Task.Run(() => ReportNotebook.CheckOpens(notebook, title)); // reading a large one takes some seconds
+        await DocumentWrite.SaveAsync(destination, temporary => File.WriteAllTextAsync(temporary, notebook, new System.Text.UTF8Encoding(false)), chosen);
         status.Text = "Exported notebook with report, analysis data and R code: " + destination;
     }
 

@@ -2,6 +2,12 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.9] 2026-12-20
+
+### Fixed
+- A report is no longer exported as a Jupyter notebook too large for StatsDirect to open again, and a notebook already under that name is kept: export fewer analyses together.
+- When two copies of StatsDirect save the same notebook or R script at the same moment, the first save is kept and the second asks you to try again.
+
 ##[v5.4.8] 2026-12-19
 
 ### Fixed

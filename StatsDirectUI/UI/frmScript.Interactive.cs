@@ -360,7 +360,7 @@ public partial class frmScript
 
             File.WriteAllText(temporary, source, new UTF8Encoding(false));
             if (copyData) ScriptDataTransaction.Commit(full, temporary, temporaryCsv, expectedData, chosen);
-            else DocumentWrite.Replace(temporary, destination, chosen);
+            else DocumentWrite.Commit(temporary, destination, chosen);
             return new WrittenRScript(notice, companion, companion == null ? null : hash, false);
         }
         finally

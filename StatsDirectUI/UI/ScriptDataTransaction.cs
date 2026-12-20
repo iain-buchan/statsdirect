@@ -83,9 +83,11 @@ internal static class ScriptDataTransaction
     // `chosen` is what was at the script's name when it was chosen: a script that has appeared there since, or changed, is kept.
     internal static void Commit(string script, string stagedScript, string stagedData, byte[] expectedData, ChosenName chosen = null)
     {
+        string data = frmScript.DataFileBeside(script);
+        using var scriptAlone = DocumentWrite.Alone(script); // nobody else in StatsDirect saves over either until both are in place
+        using var dataAlone = DocumentWrite.Alone(data);
         chosen ??= new ChosenName(script);
         chosen.Replaces(script); // refuses now, before anything is touched
-        string data = frmScript.DataFileBeside(script);
         string marker = Journal(script);
         string backup = marker + ".previous.csv";
         if (File.Exists(backup)) throw new IOException("The recovery copy " + backup + " already exists. Save under a different name.");

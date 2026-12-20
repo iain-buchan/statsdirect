@@ -119,18 +119,55 @@ internal static class DocumentWrite
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     internal static extern SafeFileHandle CreateFile(string name, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
 
-    // Puts a finished staged file in place of the document, which must still be as it was when its name was `chosen`. A new document
-    // is moved into place, which never replaces a file. Without `chosen`, as for a file of StatsDirect's own, any version is replaced.
-    internal static void Replace(string staged, string destination, ChosenName chosen = null)
+    // Puts a finished staged file in place of the document, which must still be as it was when its name was `chosen`, or be the version
+    // `expected` of an open workbook. A new document is moved into place, which never replaces a file. Without either, as for a file of
+    // StatsDirect's own, any version is replaced.
+    internal static void Replace(string staged, string destination, ChosenName chosen = null, WorkbookSource expected = null)
     {
-        if (!(chosen?.Replaces(destination) ?? File.Exists(destination)))
+        string target = Target(destination);
+        using var alone = new Turn(target);
+        expected?.CheckUnchanged(target);
+        if (!(chosen?.Replaces(target) ?? File.Exists(target)))
         {
-            try { File.Move(staged, destination); return; }
-            catch (IOException) when (File.Exists(destination)) { throw ChosenName.Appeared(destination); }
+            try { File.Move(staged, target); return; }
+            catch (IOException) when (File.Exists(target)) { throw ChosenName.Appeared(target); }
         }
         string backup = staged + ".previous";
-        Exchange(staged, destination, backup);
+        Exchange(staged, target, backup);
         Discard(backup);
+    }
+
+    // Keep a file symlink pointing at the document instead of replacing the link itself.
+    private static string Target(string destination) => File.Exists(destination) ? File.ResolveLinkTarget(destination, true)?.FullName ?? destination : destination;
+
+    // One save at a time looks at a file and replaces it, across StatsDirect processes on this PC. Two that did so at the same moment would
+    // both find the version that they are to replace, and the second would discard what the first saved (found by Codex). MoveFileEx cannot
+    // overwrite an open file, even our own check handle, so the file itself cannot be held. Release it on the thread that took it, which may
+    // take it again meanwhile.
+    internal static IDisposable Alone(string file) => new Turn(Target(file));
+
+    private sealed class Turn : IDisposable
+    {
+        private readonly Mutex gate;
+
+        internal Turn(string file)
+        {
+            string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(file).ToUpperInvariant())));
+            gate = new Mutex(false, @"Local\StatsDirect-Save-" + key);
+            try
+            {
+                if (gate.WaitOne(0)) return;
+            }
+            catch (AbandonedMutexException) { return; /* We acquired it. Check the existing file before replacing it. */ }
+            gate.Dispose();
+            throw new IOException("Another window is saving this file. Please try again.");
+        }
+
+        public void Dispose()
+        {
+            gate.ReleaseMutex();
+            gate.Dispose();
+        }
     }
 
     // Puts the staged file in place of an existing document, which is kept under the backup name. ReplaceFile keeps the document's
@@ -215,27 +252,11 @@ internal static class DocumentWrite
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private static void Commit(string temp, string destination, ChosenName chosen, WorkbookSource expected = null)
+    internal static void Commit(string temp, string destination, ChosenName chosen, WorkbookSource expected = null)
     {
         using (var stream = new FileStream(temp, FileMode.Open, FileAccess.Write, FileShare.None))
             stream.Flush(flushToDisk: true);
-        // Keep a file symlink pointing at the workbook instead of replacing the link itself.
-        string target = File.Exists(destination) ? File.ResolveLinkTarget(destination, true)?.FullName ?? destination : destination;
-        // MoveFileEx cannot overwrite an open file, even our own check handle.
-        // Serialize the check and swap across StatsDirect processes on this PC.
-        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(target).ToUpperInvariant())));
-        using var gate = new Mutex(false, @"Local\StatsDirect-Save-" + key);
-        try
-        {
-            if (!gate.WaitOne(0)) throw new IOException("Another window is saving this file. Please try again.");
-        }
-        catch (AbandonedMutexException) { /* We acquired it. Check the existing file before replacing it. */ }
-        try
-        {
-            expected?.CheckUnchanged(target);
-            Replace(temp, target, chosen);
-        }
-        finally { gate.ReleaseMutex(); }
+        Replace(temp, destination, chosen, expected);
     }
 }
 
