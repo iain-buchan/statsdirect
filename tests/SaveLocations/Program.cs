@@ -34,6 +34,7 @@ internal static class Program
             string plain = Folder(root, "Plain", (you, FileSystemRights.FullControl));
             Everyday(plain, "in a folder of your own");
             BySizeAndTime(plain);
+            Linked(plain);
             FromElsewhere(root, plain, plain, "in a folder of your own", mayChangeRules: true, you);
 
             string shared = Folder(root, "Shared", (you, Change), (ownerRights, Change));
@@ -175,7 +176,82 @@ internal static class Program
         Check(refusal != null && File.ReadAllText(file) == "three" && Clean(folder), "a file in use is left as it is " + where + Why(refusal));
         refusal = Save(file, "four");
         Check(refusal == null && File.ReadAllText(file) == "four" && Clean(folder), "and is saved once it is free " + where + Why(refusal));
+        foreach (bool sameWay in new[] { true, false }) TwoAtOnce(folder, sameWay, where);
         Facts(folder);
+    }
+
+    // A link to a file is saved where it points and stays a link, whichever way the save is made.
+    private static void Linked(string folder)
+    {
+        string real = Path.Combine(folder, "Real.R"), link = Path.Combine(folder, "Link.R");
+        File.WriteAllText(real, "before");
+        try { File.CreateSymbolicLink(link, real); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine("SKIP a link to a file, which only an administrator can make here: " + ex.Message); return; }
+        foreach (bool prepared in new[] { false, true })
+        {
+            string text = prepared ? "prepared" : "saved";
+            string? refusal = null;
+            if (!prepared) refusal = Save(link, text);
+            else
+            {
+                var chosen = new ChosenName(link);
+                string temp = DocumentWrite.Temporary(link);
+                try { File.WriteAllText(temp, text); DocumentWrite.Replace(temp, link, chosen); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { refusal = ex.Message; }
+                finally { File.Delete(temp); }
+            }
+            Check(refusal == null && File.ReadAllText(real) == text && new FileInfo(link).LinkTarget == real && Clean(folder),
+                "a link to a file is saved where it points and stays a link, " + (prepared ? "from a prepared file" : "through Save") + Why(refusal));
+        }
+    }
+
+    // Two copies of StatsDirect save over the same version of a file at the same moment. Both would find the version that they are to
+    // replace, so only one may look and replace at a time: the other's save is refused, and no save that was said to be done is lost.
+    // Windows save in two ways: from a file prepared beside the document (a script), or through Save (most others).
+    private static void TwoAtOnce(string folder, bool sameWay, string where)
+    {
+        const int rounds = 60;
+        string file = Path.Combine(folder, "Both.ipynb");
+        int lost = 0, saved = 0;
+        string? wrong = null;
+        for (int round = 0; round < rounds; round++)
+        {
+            File.WriteAllText(file, "before");
+            using var ready = new Barrier(2);
+            var done = new bool[2];
+            void One(int who)
+            {
+                void Together(double milliseconds)
+                {
+                    if (!ready.SignalAndWait(TimeSpan.FromSeconds(20))) throw new TimeoutException();
+                    for (var since = Stopwatch.StartNew(); since.Elapsed.TotalMilliseconds < milliseconds;) Thread.SpinWait(20);
+                }
+                string text = "version " + who;
+                var chosen = new ChosenName(file);
+                try
+                {
+                    if (who == 1 && !sameWay) DocumentWrite.Save(file, temp => { File.WriteAllText(temp, text); Together(0); }, chosen);
+                    else
+                    {
+                        string temp = DocumentWrite.Temporary(file);
+                        try { File.WriteAllText(temp, text); Together(sameWay ? 0 : round * 0.1); /* Save first has its file put on the disk */ DocumentWrite.Replace(temp, file, chosen); }
+                        finally { File.Delete(temp); }
+                    }
+                    done[who] = true;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            var other = new Thread(() => One(1));
+            other.Start();
+            One(0);
+            other.Join();
+            string now = File.ReadAllText(file);
+            if (done[0] && done[1]) lost++;
+            else if (done[0] || done[1]) saved++;
+            if (now != (done[0] && done[1] ? now : done[0] ? "version 0" : done[1] ? "version 1" : "before")) wrong = now;
+        }
+        Check(lost == 0 && saved > 0 && wrong == null && Clean(folder), $"of two saves over a file at the same moment, {(sameWay ? "both from prepared files" : "one through Save")}, one is refused and none is lost "
+            + where + $" ({rounds} times: one saved in {saved}, both said to be saved in {lost}{(wrong == null ? "" : ", wrong contents " + wrong)})");
     }
 
     // Versions that are told apart by size and time: the file is large, or another program has it locked as the save starts.
