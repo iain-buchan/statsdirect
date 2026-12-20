@@ -119,6 +119,50 @@ internal static class ConversationRScript
         return result.ToString();
     }
 
+    private const string SnapshotOpening = "if (!exists(\".statsdirect_data\", inherits = FALSE)) .statsdirect_data <- list()\n";
+    private static readonly Regex SnapshotKey = new("""(?m)^\.statsdirect_data\[\[(["'])([a-f0-9]{32})\1\]\] <- """, RegexOptions.CultureInvariant);
+
+    /// <summary>The code as a Copy button puts it on the clipboard.  Code that reads worksheet values through .statsdirect_data has
+    /// the fixed values read in this conversation before it, so that it runs wherever it is pasted: the snapshots it names by their
+    /// quoted keys, or every one when it reads the list another way.  Other code is copied as it is.</summary>
+    internal static string ForClipboard(JsonArray messages, int messageIndex, string code)
+    {
+        var (usesData, ids) = ReferencedDatasets([code]);
+        if (!usesData || messages == null || messageIndex < 0 || messageIndex >= messages.Count) return code;
+        var data = new StringBuilder();
+        var copied = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = FirstInConversation(messages, messageIndex); i <= messageIndex; i++)
+            foreach (var (id, snapshot) in Snapshots(messages[i].S("rData")))
+                // A piece that does not show which snapshot it defines is kept: leaving it out could leave the code without its data.
+                if (id == null || ((ids.Count == 0 || ids.Contains(id)) && copied.Add(id)))
+                    data.Append(snapshot.TrimEnd('\n')).Append('\n');
+        return data.Length == 0 ? code : "# Worksheet values read for this code (fixed snapshot)\n" + data + "\n" + code;
+    }
+
+    /// <summary>A reply's worksheet snapshots, one piece of R code for each as Dataset writes them, each with the key it defines.</summary>
+    private static IEnumerable<(string Id, string Code)> Snapshots(string rData)
+    {
+        for (int start = 0; start < rData.Length;)
+        {
+            int opening = rData.IndexOf(SnapshotOpening, start, StringComparison.Ordinal);
+            int next = opening < 0 ? -1 : rData.IndexOf(SnapshotOpening, opening + SnapshotOpening.Length, StringComparison.Ordinal);
+            int end = next < 0 ? rData.Length : next;
+            if (next > 0)
+            {
+                // The comment about the rows read, when there is one, is the line before the next snapshot and belongs to it.
+                int line = rData.LastIndexOf('\n', Math.Max(next - 2, 0)) + 1;
+                if (line > start && rData.AsSpan(line, next - line).StartsWith("# Check the rows. ", StringComparison.Ordinal)) end = line;
+            }
+            string code = rData[start..end];
+            if (!string.IsNullOrWhiteSpace(code))
+            {
+                var key = SnapshotKey.Match(code);
+                yield return (key.Success ? key.Groups[2].Value : null, code);
+            }
+            start = end;
+        }
+    }
+
     private static int FirstInConversation(JsonArray messages, int messageIndex)
     {
         // Earlier accounts can be reviewed locally, but their source and snapshots do not form a prelude

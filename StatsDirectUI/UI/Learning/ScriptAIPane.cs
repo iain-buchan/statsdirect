@@ -160,13 +160,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         this.service = service;
         openWorkbookIds = service.Documents.OfType<frmSpreadsheetGear>().Select(g => g.Id()).ToHashSet();
         Transcript = new ConversationView(Path.Combine(Configuration.SDConfiguration.InstallationDirectory, "Tutor"), Path.Combine(service.Storage, "WebView")) { Dock = DockStyle.Fill };
-        Transcript.CodeRequested += (what, code, messageIndex, blockIndex) =>
-        {
-            // Copy all R code gives the reply's R blocks joined in order. Run all blocks runs them in order as one submission.
-            // Open all in R opens them, with what they need before them, as one script for review.
-            if (what is "copy" or "copyAll") Clipboard.SetText(code);
-            else _ = OpenCodeAsync(messageIndex, blockIndex, what is "run" or "runAll");
-        };
+        Transcript.CodeRequested += RequestCode;
         Transcript.Notice += text => { if (!disposed) status.Text = text; };
         Transcript.WorksheetActionRequested += ChooseWorksheetAction;
         var heading = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top, TabIndex = 0, TabStop = true };
@@ -1324,6 +1318,16 @@ internal sealed partial class ScriptAIPane : IDisposable
         new() { ["methodId"] = new JsonObject { ["type"] = "string", ["maxLength"] = 600 } }, "methodId");
 
     internal void Stop() { pending?.Cancel(); }
+    /// <summary>Puts copied code on the clipboard.  A check puts its own in its place, so that it need not use the user's clipboard.</summary>
+    internal Action<string> CopyToClipboard = Clipboard.SetText;
+    // Copy all R code gives the reply's R blocks joined in order. Run all blocks runs them in order as one submission.
+    // Open all in R opens them, with what they need before them, as one script for review.
+    // Copied code that reads worksheet values has the fixed values it reads before it, so that it runs wherever it is pasted.
+    internal void RequestCode(string what, string code, int messageIndex, int blockIndex)
+    {
+        if (what is "copy" or "copyAll") CopyToClipboard(chat == null ? code : ConversationRScript.ForClipboard(chat.Messages, messageIndex, code));
+        else _ = OpenCodeAsync(messageIndex, blockIndex, what is "run" or "runAll");
+    }
     private async Task OpenCodeAsync(int messageIndex, int blockIndex, bool run)
     {
         try
