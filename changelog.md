@@ -2,6 +2,17 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.11] 2026-12-21
+
+### Changed
+- Help me choose a method: with more than two columns of measurements selected, AI Assist looks for a method for them all, such as two way analysis of variance or Friedman.
+- The card that checks two columns says when one of them may hold group codes, labels or row numbers and not measurements.
+- AI Assist checks that the layout of the selected data is what a method takes, and offers R code when no StatsDirect method fits.
+- Claude and Microsoft Copilot name StatsDirect's methods and menus from StatsDirect's own list.
+
+### Fixed
+- Help me choose a method no longer leads to the paired or unpaired t test when more than two columns of measurements are selected.
+
 ##[v5.4.10] 2026-12-20
 
 ### Added
