@@ -1,18 +1,24 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace StatsDirect.UI.Learning;
 
-// Prototype pin from Google's Windows x64 1.6.1 release manifest. No PATH search,
-// global installation, account import, model API credentials or shared projects.
+// Google's own Antigravity program, as the user installed it with Google's installer: the standard place for that user,
+// and only a copy that Google signed. No PATH search, no copy shipped or downloaded by StatsDirect, no account import,
+// model API credentials or shared projects.
 internal sealed class AntigravityProcess : IAntigravityPipe
 {
-    private const string Hash = "1BC7D46DA13A31C3520B108B31409274403A8DCB54266CD72E83E7415D5803D2542364E1880F0DDB51AA8DE537A6E989BC4F0265A854C127E3EF2D5CFA31C410";
+    /// <summary>The name on the certificate that signs Google's program. A copy signed under any other name is not started.</summary>
+    internal const string Publisher = "Google LLC";
+    internal const string Missing = "Google Antigravity is not installed for this Windows account. Install it from Google (see Help), then choose Continue with Google again.";
+    internal const string NotGoogles = "The Antigravity program on this computer is not signed by Google, so StatsDirect has not started it. Install Antigravity again from Google.";
+    /// <summary>Where Google's installer for Windows puts the program, for the user who ran it.</summary>
+    internal static string InstalledProgram => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe");
     internal const string Settings = """
         {"toolPermission":"strict","agentMode":"default","allowNonWorkspaceAccess":false,
          "useG1Credits":false,"enableTerminalSandbox":true,"disableSlashCommands":true,
@@ -23,17 +29,19 @@ internal sealed class AntigravityProcess : IAntigravityPipe
     private bool runningServer, signedIn;
     private readonly DirectoryInfo folder;
     private FileStream owner;
+    // Google's program, held open from the signature check until the connection closes.
+    private FileStream program;
     public string Workspace { get; }
     internal string Profile => Path.Combine(folder.FullName, "home");
     internal string SettingsFile => Path.Combine(Profile, ".gemini", "antigravity-cli", "settings.json");
     internal ProcessStartInfo StartInfo { get; }
 
-    internal AntigravityProcess()
+    internal AntigravityProcess() : this(InstalledProgram) { }
+
+    /// <summary>The checks name their own copy of Google's program. StatsDirect itself uses only the installed one.</summary>
+    internal AntigravityProcess(string executable)
     {
-        string executable = Environment.GetEnvironmentVariable("STATSDIRECT_PROTOTYPE_AGY") ??
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe");
-        if (!Path.IsPathFullyQualified(executable) || !File.Exists(executable))
-            throw new InvalidOperationException("The Google Antigravity CLI is missing. Use the prototype launcher with version 1.6.1.");
+        if (!Path.IsPathFullyQualified(executable) || !File.Exists(executable)) throw new InvalidOperationException(Missing);
         SweepAbandoned(Path.GetTempPath(), TimeSpan.FromMinutes(10));
         folder = Directory.CreateTempSubdirectory(FolderPrefix);
         try
@@ -134,9 +142,7 @@ internal sealed class AntigravityProcess : IAntigravityPipe
     {
         var login = LoginInfo();
         check();
-        using var locked = File.Open(StartInfo.FileName, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (Convert.ToHexString(SHA512.HashData(locked)) != Hash)
-            throw new InvalidOperationException("The Antigravity component changed.");
+        await HoldGooglesProgramAsync(token);
         check();
         child = Process.Start(login);
         child.StandardInput.Close();
@@ -149,6 +155,26 @@ internal sealed class AntigravityProcess : IAntigravityPipe
         child = null;
         signedIn = true;
         StartServer();
+    }
+
+    /// <summary>
+    /// Opens the program so that nothing can replace, rename or delete it, then checks that Google signed it. Google
+    /// updates the program often, so no one version is required: the signature says whose it is. The file stays open
+    /// until the connection closes, so that every start of this connection runs what was checked.
+    /// </summary>
+    internal async Task HoldGooglesProgramAsync(CancellationToken token)
+    {
+        if (program != null) return;
+        var held = File.Open(StartInfo.FileName, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            // The signature covers some hundreds of megabytes: the reading stays off the window's thread.
+            string signer = await Task.Run(() => UpdateInstallerCheck.Signer(StartInfo.FileName), token);
+            if (signer != Publisher) throw new InvalidOperationException(NotGoogles);
+            program = held;
+            held = null;
+        }
+        finally { held?.Dispose(); }
     }
 
     private static async Task DrainAsync(Stream stream)
@@ -165,11 +191,9 @@ internal sealed class AntigravityProcess : IAntigravityPipe
         if (!signedIn) throw new GeminiConnectionException("Sign in to Google first.");
         if (child == null)
         {
-            // Resume only this connection's own temporary home. Starting ACP never opens
-            // a browser. Check the pin again before allowing a replacement process.
-            using var locked = File.Open(StartInfo.FileName, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (Convert.ToHexString(SHA512.HashData(locked)) != Hash)
-                throw new GeminiConnectionException("The Antigravity component changed.");
+            // Resume only this connection's own temporary home. Starting ACP never opens a browser. The program is
+            // still held from the signature check at sign-in, so the replacement process is the one that was checked.
+            if (program == null) throw new GeminiConnectionException("Sign in to Google first.");
             token.ThrowIfCancellationRequested();
             StartServer();
         }
@@ -222,6 +246,8 @@ internal sealed class AntigravityProcess : IAntigravityPipe
     {
         signedIn = false;
         if (!TryStopAgent()) { child?.Dispose(); child = null; }
+        program?.Dispose();
+        program = null;
         // From here the folder has no owner: what cannot be removed now is removed by a later sweep.
         owner?.Dispose();
         owner = null;

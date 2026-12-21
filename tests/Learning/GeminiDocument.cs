@@ -27,7 +27,7 @@ internal static partial class Program
 
     private sealed class CheckedGooglePipe : IAntigravityPipe
     {
-        readonly AntigravityProcess pipe = new();
+        readonly AntigravityProcess pipe = GooglesProgram();
         int turn;
         public string Workspace => pipe.Workspace;
         public Task LoginAsync(Action check, CancellationToken token) => pipe.LoginAsync(check, token);

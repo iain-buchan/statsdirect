@@ -4,6 +4,11 @@ using System.Text.Json.Nodes;
 
 internal static partial class Program
 {
+    /// <summary>Names a copy of Google's program for the checks. StatsDirect itself reads no such variable.</summary>
+    private const string TestAntigravity = "STATSDIRECT_TEST_AGY";
+    private static AntigravityProcess GooglesProgram() => Environment.GetEnvironmentVariable(TestAntigravity) is { Length: > 0 } path
+        ? new AntigravityProcess(path) : new AntigravityProcess();
+
     // Replace the last hop (stdin/stdout) only. Inspect the wire, not a copy of the
     // application's projection. Never pass credentials or user documents to this fixture.
     private sealed class GeminiFixture
@@ -28,6 +33,9 @@ internal static partial class Program
             }
         }
         internal Action AtRead;
+        /// <summary>What the stand-in for Google's program says of its version and protocol at connection.</summary>
+        internal string AgentVersion = "1.6.1";
+        internal int Protocol = 1;
         internal ChatGPTTutor Start() => new("unused", Path.Combine(root, Guid.NewGuid().ToString("N")), "")
         {
             ReadSecurityLevel = () => Level, ReadProviderPolicy = () => Policy, ReadWorkspaceId = () => Workspace,
@@ -83,8 +91,9 @@ internal static partial class Program
                 {
                     case "initialize":
                         if (p["clientCapabilities"].AsObject().Count != 0) throw new Exception("Unexpected client capability");
-                        result["protocolVersion"] = 1;
-                        result["agentInfo"] = new JsonObject { ["version"] = "1.6.1" };
+                        if (p["clientInfo"].S("version") != System.Windows.Forms.Application.ProductVersion) throw new Exception("Unexpected client version");
+                        result["protocolVersion"] = f.Protocol;
+                        result["agentInfo"] = f.AgentVersion == null ? new JsonObject() : new JsonObject { ["version"] = f.AgentVersion };
                         result["authMethods"] = new JsonArray(new JsonObject { ["id"] = f.Fault == "key" ? "gemini-api-key" : "oauth-personal" });
                         break;
                     case "session/new":
@@ -230,6 +239,28 @@ internal static partial class Program
             Check(t.Connected && f.Logins == 1 && f.Sessions == 2 && answer.Text == "Synthetic answer.",
                 "Keep the selected Gemini model across sessions with " + variation + " model metadata");
         }
+        // Google updates its program often: any version from the oldest that was tried is accepted, by the checks at connection.
+        foreach (string version in new[] { "1.6.1", "1.6.2", "1.7.0", "2.0.0-beta.3", "v3.1", "1.6.1.4", "next", null })
+        {
+            var f = new GeminiFixture { AgentVersion = version };
+            using var t = f.Start();
+            await t.SignInAsync();
+            var answer = await Ask(t);
+            Check(t.Connected && f.Logins == 1 && answer.Text == "Synthetic answer.", "Antigravity " + (version ?? "without a version") + " is accepted");
+        }
+        foreach (var (version, protocol, said) in new[] { ("1.6.0", 1, GeminiAcp.TooOld), ("1.6", 1, GeminiAcp.TooOld), ("0.9.12", 1, GeminiAcp.TooOld),
+            ("1.6.1", 2, GeminiAcp.NotSupported), ("2.0.0", 0, GeminiAcp.NotSupported) })
+        {
+            var f = new GeminiFixture { AgentVersion = version, Protocol = protocol };
+            using var t = f.Start();
+            await Blocked(() => t.SignInAsync(), "Antigravity " + version + " with protocol " + protocol + " is refused");
+            Check(!t.Connected && f.Closed == 1 && f.Questions.Count == 0 && t.Detail == said && !said.Contains("prototype", StringComparison.OrdinalIgnoreCase),
+                "Antigravity " + version + " with protocol " + protocol + " connects nothing and says what to do (" + t.Detail + ")");
+        }
+        Check(GeminiAcp.ReadVersion("1.7.0") == new Version(1, 7, 0) && GeminiAcp.ReadVersion(" v2.0.0-beta.3") == new Version(2, 0, 0)
+            && GeminiAcp.ReadVersion("") == null && GeminiAcp.ReadVersion(null) == null && GeminiAcp.ReadVersion("7") == null
+            && GeminiAcp.ReadVersion("99999999999.1") == null, "The version is read from the numbers at the start of the text");
+
         foreach (var fault in new[] { "key", "unavailable", "login", "other", "changed", "fs/read_text_file", "terminal/create", "session/request_permission",
             "tool", "quota", "partial", "stall", "repeat", "policy", "eof", "malformed", "busy", "expired" })
         {
@@ -334,11 +365,47 @@ internal static partial class Program
                 "A missing temporary folder is no error");
         }
         finally { leftovers.Delete(true); }
-        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("STATSDIRECT_PROTOTYPE_AGY")))
+        // Only a program that Google signed is started. A file with another publisher's valid signature and one with none are refused.
+        string othersProgram = typeof(object).Assembly.Location, unsigned = typeof(Program).Assembly.Location;
+        Check(UpdateInstallerCheck.Signer(othersProgram) is string publisher && publisher != AntigravityProcess.Publisher
+            && UpdateInstallerCheck.Signer(unsigned) == null, "The checks have a file signed by another publisher and one that is not signed");
+        foreach (string notGoogles in new[] { othersProgram, unsigned })
+            using (var refused = new AntigravityProcess(notGoogles))
+            {
+                string said = null;
+                bool asked = false;
+                try { await refused.LoginAsync(() => asked = true, CancellationToken.None); }
+                catch (InvalidOperationException error) { said = error.Message; }
+                Check(asked && said == AntigravityProcess.NotGoogles, "A program that Google did not sign is not started: " + Path.GetFileName(notGoogles));
+                await Blocked(() => refused.WriteAsync("{}", CancellationToken.None), "Nothing is written to a program that was not checked");
+            }
+        string absent = null;
+        try { new AntigravityProcess(Path.Combine(leftovers.FullName, "agy.exe")).Dispose(); }
+        catch (InvalidOperationException error) { absent = error.Message; }
+        // The prototype read an environment variable that named the program. No such variable reaches StatsDirect now.
+        string named = Environment.GetEnvironmentVariable("STATSDIRECT_PROTOTYPE_AGY"), used;
+        Environment.SetEnvironmentVariable("STATSDIRECT_PROTOTYPE_AGY", unsigned);
+        try { using var installed = new AntigravityProcess(); used = installed.StartInfo.FileName; }
+        catch (InvalidOperationException error) { used = error.Message; }
+        finally { Environment.SetEnvironmentVariable("STATSDIRECT_PROTOTYPE_AGY", named); }
+        Check(absent == AntigravityProcess.Missing && AntigravityProcess.InstalledProgram.EndsWith(@"\agy\bin\agy.exe", StringComparison.Ordinal)
+            && Path.IsPathFullyQualified(AntigravityProcess.InstalledProgram)
+            && (used == AntigravityProcess.InstalledProgram || used == AntigravityProcess.Missing),
+            "Without Google's program the connection says how to get it, and StatsDirect looks only where Google's installer puts it");
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TestAntigravity)))
         {
             string home;
-            using (var process = new AntigravityProcess())
+            using (var process = GooglesProgram())
             {
+                string googles = process.StartInfo.FileName;
+                bool Held()
+                {
+                    try { File.Open(googles, FileMode.Open, FileAccess.Read, FileShare.None).Dispose(); return false; }
+                    catch (IOException) { return true; }
+                }
+                await process.HoldGooglesProgramAsync(CancellationToken.None);
+                Check(UpdateInstallerCheck.Signer(googles) == AntigravityProcess.Publisher && Held(),
+                    "Google's own program passes the signature check and is held open while the connection lives");
                 var start = process.StartInfo;
                 home = process.Profile;
                 string ownerFile = Path.Combine(Path.GetDirectoryName(home), "owner.lock");

@@ -7,7 +7,7 @@ internal static partial class Program
     // signed-in address, ACP frames, authentication messages or the model's answers.
     private static async Task TestGeminiLive()
     {
-        using var tutor = new ChatGPTTutor("unused", Path.Combine(root, "Gemini-live"), "");
+        using var tutor = new ChatGPTTutor("unused", Path.Combine(root, "Gemini-live"), "") { GeminiPipe = GooglesProgram };
         if (tutor.Provider != AIProvider.Gemini)
             await tutor.ChangeProviderAsync(AIProvider.Gemini, () => { });
         tutor.CheckPolicy();

@@ -36,6 +36,10 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
     internal const string ToolBlocked = "Gemini requested a tool or permission. StatsDirect blocked the request. Ask a self-contained question or approve a result for interpretation.";
     internal const string Limit = "Gemini’s free allowance may be exhausted. Check your Google account and try again later.";
     private const string Incomplete = "Gemini did not finish the reply. Review your question and try again.";
+    /// <summary>The oldest Antigravity that StatsDirect was tried with. Any later one is accepted while it passes the checks at connection.</summary>
+    internal static readonly Version OldestAntigravity = new(1, 6, 1);
+    internal const string NotSupported = "StatsDirect cannot use this version of Google Antigravity: it does not offer the expected connection with Google sign-in. Check for a StatsDirect update.";
+    internal const string TooOld = "Google Antigravity on this computer is older than version 1.6.1. Update it, then choose Continue with Google again.";
     public void Dispose() => pipe.Dispose();
 
     internal async Task ConnectAsync(Action check, CancellationToken token)
@@ -50,12 +54,21 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
         var server = await Request("initialize", new()
         {
             ["protocolVersion"] = 1, ["clientCapabilities"] = new JsonObject(),
-            ["clientInfo"] = new JsonObject { ["name"] = "StatsDirect", ["version"] = "5.4.11-prototype" }
+            ["clientInfo"] = new JsonObject { ["name"] = "StatsDirect", ["version"] = System.Windows.Forms.Application.ProductVersion }
         }, check, token);
-        if (server.I("protocolVersion") != 1 || server["agentInfo"].S("version") != "1.6.1"
-            || !server.A("authMethods").Any(a => a.S("id") == "oauth-personal"))
-            throw new GeminiConnectionException("This prototype needs Antigravity 1.6.1 with Google sign-in.");
+        if (server.I("protocolVersion") != 1 || !server.A("authMethods").Any(a => a.S("id") == "oauth-personal"))
+            throw new GeminiConnectionException(NotSupported);
+        // No one version is required, as Google updates its program often. One older than the oldest that was tried is refused.
+        if (ReadVersion(server["agentInfo"].S("version")) is Version found && found < OldestAntigravity)
+            throw new GeminiConnectionException(TooOld);
         restart = false;
+    }
+
+    /// <summary>The numbers at the start of a version text such as 1.7.0 or 2.0.0-beta.3; null when there are none.</summary>
+    internal static Version ReadVersion(string text)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(text ?? "", @"^\s*v?(\d{1,9}(?:\.\d{1,9}){1,3})");
+        return match.Success && Version.TryParse(match.Groups[1].Value, out var version) ? version : null;
     }
 
     private async Task NewSessionAsync(Action check, CancellationToken token)
