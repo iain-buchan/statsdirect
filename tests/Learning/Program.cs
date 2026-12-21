@@ -79,7 +79,19 @@ internal static partial class Program
                 else if (mode == "gemini-live") await TestGeminiLive();
                 else if (mode == "gemini-doc-live") await TestGeminiDocument(main, true);
                 else if (mode == "claude") { await TestClaudeTransport(); await TestClaude(main); }
-                else if (mode == "copilot") { await TestCopilotClient(); await TestCopilot(main); }
+                else if (mode == "copilot-economy")
+                {
+                    await TestCopilotPairedWorkflow(main);
+                    await TestCopilotPaneContinuation(main); await TestCopilotEconomy(main); await TestCopilotReplay(main, true);
+                }
+                else if (mode == "copilot-replay") await TestCopilotReplay(main, true);
+                else if (mode == "copilot")
+                {
+                    TestCopilotLivePolicy(); CheckCopilotLocalResult(); CheckCopilotLocalSummary(); CheckCopilotPrompt(main);
+                    await TestCopilotUsage(); await TestCopilotContinuation(); await TestCopilotPairedWorkflow(main);
+                    await TestCopilotPaneContinuation(main); await TestCopilotEconomy(main); await TestCopilotReplay(main, true);
+                    await TestCopilotClient(); await TestCopilot(main);
+                }
                 else if (mode == "streaming") await TestStreaming(main);
                 else if (mode == "copilot-live") await RunLiveAI(main, AIProvider.MicrosoftCopilot);
                 else if (mode == "claude-live") await RunLiveAI(main, AIProvider.Claude);

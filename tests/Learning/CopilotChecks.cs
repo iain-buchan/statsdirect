@@ -23,6 +23,7 @@ internal static partial class Program
         // The real connection over an in-memory service, when a check needs the real reading of a stream.
         internal Func<string, string, string, ICopilotClient> Connection;
 
+        internal Func<object> RequestLimit = () => null;
         internal Func<ClaudeClient> ClaudeEndpoint = () => throw new Exception("Unexpected Claude connection");
         internal ChatGPTTutor Start() => new(Environment.GetEnvironmentVariable("STATSDIRECT_TEST_NODE"),
             ChatGPT.Storage, Path.Combine(AppContext.BaseDirectory, "Tutor"),
@@ -31,6 +32,7 @@ internal static partial class Program
             ReadSecurityLevel = () => Level,
             ReadWorkspaceId = () => Workspace,
             ReadProviderPolicy = () => Policy,
+            ReadCopilotRequestLimit = RequestLimit,
             ClaudeFactory = ClaudeEndpoint,
             CopilotFactory = (tenant, client, storage) =>
             {
@@ -350,11 +352,11 @@ internal static partial class Program
 
             Select("A4");
             EnsureWorksheetMethodMenus(main);
-            string cursor = await Ask("COPILOT_ONLY Explain a standard error.");
+            string cursor = await Ask("COPILOT_ONLY Which StatsDirect method should I use?");
             Check(cursor.Contains(ChatGPTTutor.MethodListHeading + "\nAnalysis › ", StringComparison.Ordinal)
                 && cursor.Contains("\nAnalysis › Analysis of Variance: One Way; Two Way; Replicate Two Way; Fully Nested; Latin Square; Crossover; Kruskal-Wallis; Friedman\n", StringComparison.Ordinal)
                 && Payload(cursor).S("pane") == "Worksheet",
-                "a worksheet question to Copilot carries the list of StatsDirect's methods by menu, ahead of the question's own material");
+                "a worksheet method question to Copilot carries the list of StatsDirect's methods by menu, ahead of the question's own material");
             Check(Payload(cursor)["selectedData"] == null && !cursor.Contains("161803") && !cursor.Contains("271828") && !cursor.Contains("314159")
                 && await LatestReplyOmitsWorksheetEvidence(pane), "a lone cursor shares no cell values and adds no Data used receipt");
 

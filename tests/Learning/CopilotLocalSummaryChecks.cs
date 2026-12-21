@@ -1,0 +1,71 @@
+using StatsDirect.UI.Learning;
+using System.Text.Json.Nodes;
+
+internal static partial class Program
+{
+    private static void CheckCopilotLocalSummary()
+    {
+        const string ask = "Summarise my selection";
+        static JsonObject Selection() => JsonNode.Parse("""
+            {
+              "complete":true,"hasErrors":false,"hasStaleFormulas":false,"firstRow":1,"lastRow":5,"rowCount":5,
+              "workbook":"PRIVATE_WORKBOOK","sheet":"PRIVATE_SHEET","columns":[
+                {"index":25,"title":"PRIVATE_HEADING","values":["PRIVATE_HEADING",7,null,-4,0],"text":["PRIVATE_DISPLAY_TEXT"]},
+                {"index":26,"title":"Column AA","values":[10,2,8,4,null]}
+              ]
+            }
+            """).AsObject();
+        var data = Selection();
+        string answer = CopilotLocalSummary.Explain(ask, data);
+        Check(answer.Contains("Column Z — count = 3, mean = 1, median = 0, minimum = -4, maximum = 7, sum = 3")
+            && answer.Contains("Column AA — count = 4, mean = 6, median = 6, minimum = 2, maximum = 10, sum = 24")
+            && answer.Contains("Text headings") && answer.Contains("Blank cells") && !answer.Contains("PRIVATE")
+            && JsonNode.DeepEquals(data, Selection()),
+            "local summaries keep columns separate, retain a numeric first row and zero, omit only headings and blanks and preserve the selection");
+
+        foreach (var (question, expected) in new[]
+        {
+            ("Count the selected cells", "count = 3"), ("What is the mean of the selected values?", "mean = 1"),
+            ("Sum of the selected data", "sum = 3"), ("Median of the selection", "median = 0"),
+            ("Smallest value in the selected column", "minimum = -4"), ("Largest value in my selection", "maximum = 7")
+        })
+            Check(CopilotLocalSummary.Matches(question)
+                && CopilotLocalSummary.Explain(question, data).StartsWith("Column Z — " + expected + "."),
+                "local numerical request covers " + question);
+        Check(CopilotLocalSummary.Matches("Please  SUMMARIZE the selected columns.") && CopilotLocalSummary.Matches("Summary of this selection")
+            && !new[] { "Describe the selected values.", "What is a median?", "What is the median of 1, 2 and 3?",
+                "What is the largest value in the selected Before column? Give the number.", "Give me R for the selected values.",
+                ask + " and run a paired test", "Mean of the selected cells excluding zeros", "" }.Any(CopilotLocalSummary.Matches),
+            "local summaries require an explicit, unqualified selection request");
+
+        var cancelled = Selection();
+        cancelled["columns"][0]["values"] = new JsonArray(null, 1e16, 1, -1e16, null);
+        Check(CopilotLocalSummary.Explain("Sum of my selection", cancelled).StartsWith("Column Z — sum = 1."),
+            "compensated local sum preserves the small observation between cancelling large ones");
+        cancelled["columns"][0]["values"] = new JsonArray(null, 1e308, 1e308, null, null);
+        Check(CopilotLocalSummary.Explain("Median of the selected values", cancelled).StartsWith("Column Z — median = 1E+308.")
+            && CopilotLocalSummary.Explain(ask, cancelled).Contains("exceed"),
+            "local median avoids midpoint overflow and an unrepresentable total is reported");
+
+        bool Guidance(JsonNode source)
+        {
+            string reply = CopilotLocalSummary.Explain(ask, source);
+            return reply.Length > 0 && !reply.Contains("mean =") && !reply.Contains("PRIVATE");
+        }
+        Check(Guidance(null), "no selection gives local guidance without reading another range");
+        foreach (Action<JsonObject> change in new Action<JsonObject>[]
+        {
+            s => s["hasErrors"] = true, s => s["hasStaleFormulas"] = true, s => s["complete"] = false,
+            s => s["columns"][1]["index"] = 28, s => s["rowCount"] = 4001, s => s["lastRow"] = 6,
+            s => s["columns"][1]["values"] = new JsonArray(1, 2),
+            s => s["columns"][1]["values"][1] = "PRIVATE_FREE_TEXT", s => s["columns"][1]["values"][1] = "123",
+            s => s["columns"][1]["values"][1] = true, s => s["columns"][1]["values"][1] = double.NaN,
+            s => s["columns"][1]["values"] = new JsonArray(null, null, null, null, null)
+        })
+        {
+            var invalid = Selection();
+            change(invalid);
+            Check(Guidance(invalid), "invalid data or incomplete range returns guidance without partial calculations or cell text");
+        }
+    }
+}

@@ -30,12 +30,27 @@ internal sealed partial class ChatGPTTutor
 
     internal const string MethodListHeading = "StatsDirect's methods, by menu:";
 
+    // Keep the complete published method, layout and R guidance for Claude and for Copilot
+    // worksheet method questions. The list comes from StatsDirect's menus, never the workbook.
+    private static string FullSnapshotInstructions(bool copilot, bool guidanceOnly, bool includePaired, string methodList)
+    {
+        string instructions = SnapshotInstructions;
+        if (copilot) instructions += "\nDo not search, retrieve or change Microsoft 365 content.";
+        if (guidanceOnly)
+            instructions += "\nThis organisation allows only the current question and bundled teaching material. Ask for all missing non-confidential details together. Do not ask for documents, workbook sharing, or real data.";
+        else if (includePaired)
+            instructions += "\n" + PairedStatisticsGuidance;
+        if (!string.IsNullOrEmpty(methodList))
+            instructions += "\n" + MethodListHeading + "\n" + methodList;
+        return instructions;
+    }
+
     // The REST endpoints receive a snapshot without local tools. Project only already approved
     // context. Never execute text in a response or ask a model to choose additional documents or cells.
     private async Task<Reply> AskWithSnapshotsAsync(string recipient, List<JsonNode> messages, string context,
         QuestionContext approved, JsonNode reportResults, Action checkReport, string note, bool guidanceOnly,
         bool worksheet, bool report, bool script, CancellationToken cancellation, Action sent,
-        Action<JsonNode> worksheetReadSent, Action<string> modelReported, Action<string> progress, string methodList = null)
+        Action<JsonNode> worksheetReadSent, Action<string> modelReported, Action<string> progress, string methodList, CopilotScope copilotScope)
     {
         var google = IsGemini ? gemini ?? throw new AIRecipientChangedException() : null;
         var client = IsCopilot ? MicrosoftClient() : null;
@@ -96,26 +111,22 @@ internal sealed partial class ChatGPTTutor
                 if (reportResults != null) payload["approvedReportResults"] = reportResults.DeepClone();
                 if (!string.IsNullOrEmpty(note))
                 {
-                    string facts = note.Replace(QuestionLines.Data, "").Replace(QuestionLines.Report, "")
-                        .Replace("If the question needs those data, read them from there with statsdirect_read_data, whatever is selected now.", "")
-                        .Replace(" with statsdirect_read_report_results when that tool is available", "").Trim();
+                    string facts = SnapshotFacts(note);
                     if (facts.Length > 0) payload["analysisDetails"] = facts;
                 }
             }
 
             bool explaining = google != null && worksheet && reportResults != null
                 && messages.Count == 1 && IsGeminiExplanation(messages[0].S("text"));
-            string instructions = explaining ? GeminiResultInstructions : SnapshotInstructions;
-            if (client != null) instructions += "\nDo not search, retrieve or change Microsoft 365 content.";
-            if (guidanceOnly)
-                instructions += "\nThis organisation allows only the current question and bundled teaching material. Ask for all missing non-confidential details together. Do not ask for documents, workbook sharing, or real data.";
-            else if (!explaining && (worksheet || script || report))
-                instructions += "\n" + PairedStatisticsGuidance;
-            // These assistants have no tool to look a method up, so the worksheet's questions carry StatsDirect's own list.
-            if (worksheet && !explaining && !string.IsNullOrEmpty(methodList))
-                instructions += "\n" + MethodListHeading + "\n" + methodList;
-
-            string dataJson = payload.ToJsonString();
+            string instructions, dataJson;
+            if (client != null)
+                (instructions, dataJson) = PrepareCopilotPrompt(payload, guidanceOnly, methodList);
+            else
+            {
+                instructions = explaining ? GeminiResultInstructions
+                    : FullSnapshotInstructions(false, guidanceOnly, worksheet || script || report, worksheet ? methodList : null);
+                dataJson = payload.ToJsonString();
+            }
             if (google != null)
             {
                 if (!explaining && reportResults != null)
@@ -125,8 +136,14 @@ internal sealed partial class ChatGPTTutor
             }
             if (Encoding.UTF8.GetByteCount(instructions) + 1 + Encoding.UTF8.GetByteCount(dataJson) > 200_000)
                 throw new InvalidOperationException($"There is too much material for {ProviderName}. Select fewer cells or start a new conversation.");
+            void BeforeCopilotSend()
+            {
+                Check();
+                CheckCopilotLimit();
+            }
             void Dispatched()
             {
+                if (client != null) CopilotDispatched();
                 sent?.Invoke();
                 if (selection != null) worksheetReadSent?.Invoke(selection);
             }
@@ -144,9 +161,18 @@ internal sealed partial class ChatGPTTutor
             }
             if (google != null)
                 return await ReceiveGeminiAsync(google, instructions + "\n" + dataJson, Check, Dispatched, Partial, token, cancellation);
-            string answer = claude == null
-                ? await client.AskAsync(instructions + "\n" + dataJson, token, Check, Dispatched, Partial)
-                : await claude.Client.AskAsync(claude.Key, model.Id, instructions, dataJson, token, Check, Dispatched, Partial,
+            string answer;
+            if (client != null)
+            {
+                BeforeCopilotSend();
+                string prompt = instructions + "\n" + dataJson;
+                answer = client is CopilotClient microsoft && copilotScope != null && !guidanceOnly
+                    && selection == null && reportResults == null && string.IsNullOrEmpty(note)
+                    ? await microsoft.AskContinuingAsync(prompt, copilotScope, token, BeforeCopilotSend, Dispatched, Partial)
+                    : await client.AskAsync(prompt, token, BeforeCopilotSend, Dispatched, Partial);
+            }
+            else
+                answer = await claude.Client.AskAsync(claude.Key, model.Id, instructions, dataJson, token, Check, Dispatched, Partial,
                     effort, model.MaxTokens);
             Check();
             return new Reply(ConversationRScript.JoinSplitBrackets(answer), name, "");
@@ -167,4 +193,8 @@ internal sealed partial class ChatGPTTutor
             }
         }
     }
+
+    private static string SnapshotFacts(string note) => note.Replace(QuestionLines.Data, "").Replace(QuestionLines.Report, "")
+        .Replace("If the question needs those data, read them from there with statsdirect_read_data, whatever is selected now.", "")
+        .Replace(" with statsdirect_read_report_results when that tool is available", "").Trim();
 }

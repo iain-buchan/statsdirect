@@ -71,6 +71,8 @@ internal sealed partial class ScriptAIPane : IDisposable
         private readonly HashSet<string> historyDocuments = new();
         private int historyStart;
         internal bool SentWithWorksheet;
+        internal readonly object CopilotKey = new();
+        internal string QuickDraft;
         internal void RetireSharedHistory()
         {
             if (historyDocuments.Count == 0) return;
@@ -92,8 +94,9 @@ internal sealed partial class ScriptAIPane : IDisposable
             // A pending question can join the request only through its own Yes. The local
             // permission exchange itself never goes out, even on a later approved turn.
             var rows = Messages.Skip(historyStart).Where(m => !ReferenceEquals(m, resumed)
-                && !m.B(ChatGPTTutor.EarlierAccount) && !m.B(ChatGPTTutor.LocalReportPermissionAcknowledgement));
-            if (resumed != null) rows = rows.Append(resumed);
+                && !m.B(ChatGPTTutor.EarlierAccount) && !m.B(ChatGPTTutor.LocalReportPermissionAcknowledgement)
+                && !m.B(LocalTurn));
+            if (resumed != null && !resumed.B(LocalTurn)) rows = rows.Append(resumed);
             return new JsonArray(rows.TakeLast(currentQuestionOnly ? 1 : 40).Select(m => (JsonNode)new JsonObject
                 { ["role"] = m.S("role"), ["text"] = m.S("text") }).ToArray());
         }
@@ -168,6 +171,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         var more = new ToolStripDropDownButton("More") { Alignment = ToolStripItemAlignment.Right, Overflow = ToolStripItemOverflow.Never };
         more.DropDownItems.AddRange([new ToolStripMenuItem("New conversation", null, (_, _) => NewConversation()), browseMethods, pop,
             new ToolStripSeparator(), connection]);
+        AddCopilotMenu(more);
         var close = new ToolStripButton("Close") { Alignment = ToolStripItemAlignment.Right, Overflow = ToolStripItemOverflow.Never };
         heading.Items.AddRange([title, close, more]);
 
@@ -757,6 +761,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             return;
         }
         if (service.Tutor.Disabled) { status.Text = service.Tutor.ProviderRestriction ?? ChatGPTTutor.PolicyMessage; UpdateControls(); return; }
+        if (choiceAnswer == null && ConfirmEditedQuickDraft()) return;
         if (choiceAnswer == null && WorksheetMode
             && (TryAnswerTypedReportPermission(Composer.Text) || (gemini && TryStartGeminiGuide())
                 || TryAnswerTypedWorksheetClarification(Composer.Text.Trim()))) return;
@@ -773,6 +778,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             return false;
         }
         if (!CanStartReportRead()) return;
+        if (choiceAnswer == null && TryCopilotShortcut(Composer.Text.Trim())) return;
         if (!service.Tutor.Connected)
         {
             // Connecting and sending are two steps. Nothing goes out because a connection came back: the question waits in
@@ -822,6 +828,10 @@ internal sealed partial class ScriptAIPane : IDisposable
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))))
             ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
         if (gemini && approved.Length == 0 && latestReport == null) guidanceOnly = true;
+        bool localSummary = service.Tutor.IsCopilot && worksheetMode && choiceAnswer == null && CopilotLocalSummary.Matches(question);
+        bool localExplanation = service.Tutor.IsCopilot && (worksheetMode || ReportMode) &&
+            (question.Length <= 180 && ExplainResult.IsMatch(question)
+             || question.Equals(PairedOfferAnswer, StringComparison.OrdinalIgnoreCase));
         if (approved.Length > 0 && !HasSharingApproval(approved))
         {
             // the reason the confirmation lapsed, when the open workbooks changed, stands; the general reminder otherwise
@@ -881,6 +891,86 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (worksheetMode && sendSelection != null && approved.Contains(origin)
                 && !SelectionBounds.AsksBeyond(current.ScopeQuestion, sendSelection.DataRows))
                 context.BoundBySelection(sendSelection, SelectionBounds.NamesSelection(current.ScopeQuestion));
+            if (localExplanation || localSummary)
+            {
+                // Use the same scoped snapshot as an online question, but never dispatch this turn,
+                // even if the data are unsupported or the account changes while the report settles.
+                void CheckLocal()
+                {
+                    context.Check();
+                    if (disposed || !IsOpen || pending != request || script != origin || chat != current
+                        || !service.Tutor.IsCopilot || recipientRevision != service.RecipientRevision
+                        || service.Tutor.Account?.Recipient != recipient || guidanceOnly != service.Tutor.DataSharingDisabled
+                        || approved.Length > 0 && !HasSharingApproval(approved))
+                        throw new OperationCanceledException();
+                }
+                CheckLocal();
+                string answer;
+                if (guidanceOnly)
+                    answer = "Your organisation restricts document access. Use the analysis menu or ask a general statistical question.";
+                else if (localSummary)
+                {
+                    var data = approved.Length == 1 && approved.Contains(origin) ? await context.SnapshotSelectionAsync() : null;
+                    context.CheckSnapshot();
+                    answer = CopilotLocalSummary.Explain(question, data);
+                }
+                else if (!approved.Contains(origin) || origin.MdiParent?.ActiveMdiChild is not frmReportWebView active
+                    || active.IsDisposed || active.Disposing || reportMode && active != origin)
+                    answer = "For a local explanation, bring the paired t test report to the front and check that it is available to AI Assist.";
+                else
+                {
+                    await active.LearningReport.SettledAsync().WaitAsync(ReportSettleLimit, request.Token);
+                    CheckLocal();
+                    CheckActive();
+                    long revision = active.LearningReport.Revision;
+                    if (worksheetMode && reportPermission == null && !current.ReportsAllowed.Contains(active.Id()))
+                    {
+                        var localQuestion = RecordLocalQuestion();
+                        worksheetAction = ReportPermissionCard(active, revision, localQuestion);
+                        status.Text = "This explanation stays on this computer.";
+                        Render();
+                        return;
+                    }
+                    JsonObject page;
+                    if (reportMode && !question.Contains("latest", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // In the report pane "this" means the focused result, even with a newer entry below.
+                        var (snapshot, _) = await ReportAIContext.SnapshotAsync(active, focusedResultId, includeSource: false);
+                        var focus = snapshot["focusedResult"];
+                        if (!string.IsNullOrEmpty(focusedResultId) && focus.S("id") != focusedResultId)
+                            throw new InvalidOperationException(ReportPermissionChanged);
+                        page = new JsonObject { ["offset"] = 0, ["results"] = new JsonArray(focus?.DeepClone()) };
+                    }
+                    else page = await ReportAIContext.AnalysisResultsAsync(active, 0);
+                    CheckLocal();
+                    CheckActive();
+                    if (active.LearningReport.Revision != revision) throw new InvalidOperationException(ReportPermissionChanged);
+                    if (!CopilotLocalResult.TryExplain(page, out answer))
+                        answer = "I can explain a complete paired t test here. For another result, type a specific question or start it with “Ask Copilot: ” and review sharing before sending.";
+                    void CheckActive()
+                    {
+                        if (active.IsDisposed || active.Disposing || origin.MdiParent?.ActiveMdiChild != active
+                            || reportPermission != null && ReportForPermission(reportPermission) != active)
+                            throw new InvalidOperationException(ReportPermissionChanged);
+                    }
+                }
+                CheckLocal();
+                if (reportPermission?.Question == null) RecordLocalQuestion();
+                FinishLocal(answer);
+                return;
+
+                JsonObject RecordLocalQuestion()
+                {
+                    var local = new JsonObject { ["role"] = "user", ["text"] = question, [LocalTurn] = true };
+                    current.Messages.Add(local);
+                    if (choiceAnswer == null)
+                    {
+                        if (Composer.Text == typedAtSend) Composer.Clear();
+                        if (current.Draft == typedAtSend) current.Draft = "";
+                    }
+                    return local;
+                }
+            }
             await context.CaptureReportsAsync(focusedResultId);
             // The Gemini dispatcher builds its snapshot directly from the validated consent object.
             var initial = gemini || guidanceOnly ? new JsonObject() : context.InitialContext();
@@ -905,6 +995,8 @@ internal sealed partial class ScriptAIPane : IDisposable
             // Snapshot providers have no results tool. General guidance should not interrupt the conversation with
             // an unrelated permission card. A previous Yes is valid only for that same report and conversation.
             bool considerReport = latestReport != null || worksheetShared && (explainResult || !service.Tutor.UsesSnapshots || reportPermission != null ||
+                service.Tutor.IsCopilot && question.StartsWith(CopilotPrefix, StringComparison.OrdinalIgnoreCase)
+                    && question.Length <= 200 && ExplainResult.IsMatch(question[CopilotPrefix.Length..].Trim()) ||
                 System.Text.RegularExpressions.Regex.IsMatch(question,
                     @"\b(report|results?|interpret(?:ation)?|output|findings?|alternative|analysis|analyses|confidence interval|p[- ]?value)\b",
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant));
@@ -1302,8 +1394,10 @@ internal sealed partial class ScriptAIPane : IDisposable
                 gemini ? null : CallTool, request.Token, report: reportMode, guidanceOnly: guidanceOnly, worksheet: worksheetMode,
                 worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null, questionNote: questionLines,
                 recipient: recipient, sent: Dispatched, modelReported: model => answeringModel = model,
-                approvedContext: gemini && guidanceOnly ? null : context, approvedReport: reportSnapshot,
-                checkReport: CheckSnapshotReport, methodList: methodList);
+                approvedContext: gemini && guidanceOnly ? null : context, approvedReport: reportSnapshot, checkReport: CheckSnapshotReport, methodList: methodList,
+                copilotScope: service.Tutor.IsCopilot && !guidanceOnly && approved.Length == 0 && !current.SentWithWorksheet
+                    && report == null && reportPermission == null && !ShareWorkbook.Checked && !ShareScript.Checked
+                    ? new CopilotScope(current.CopilotKey, service.Sharing.Revision, recipientRevision) : null);
             context.Check();
             // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
             if (reportCard != null) AskToReadReport();
@@ -1383,7 +1477,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                 else if (context?.HasWorksheetReads == true)
                     Keep(AssistantMessage(stopped || accountChanged ? "[Reply stopped before any text.]" : "[No reply was received.]"));
                 partial = "";
-                bool restored = Composer.Text.Length == 0 && question.Length > 0;
+                bool restored = Composer.Text.Length == 0 && question.Length > 0 && !(localExplanation && reportPermission != null);
                 if (restored) Composer.Text = question;
                 Render();
                 if (gemini && service.Tutor.IsGemini && !service.Tutor.Disabled && ex is GeminiConnectionException)

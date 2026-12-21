@@ -504,6 +504,8 @@ internal sealed partial class ScriptAIPane
         if (noticeIsLast) opened.Notice["text"] = opened.Proposal.CompletedNotice(offer);
         if (offer && service.Tutor.IsGemini)
             _ = OfferLatestResultAsync(opened, report, latestOnly);
+        else if (offer && service.Tutor.IsCopilot)
+            _ = OfferCopilotResultAsync(opened, report);
         else if (offer)
             worksheetAction = InterpretationOfferCard(report, opened.Proposal.MethodName);
         if (shown) Render();
@@ -524,7 +526,7 @@ internal sealed partial class ScriptAIPane
             if (!latestOnly && !HasSharingApproval([opened.Grid])) return;
             worksheetAction = latestOnly
                 ? LatestResultCard(report, report.LearningReport.Revision, null)
-                : InterpretationOfferCard(report, opened.Proposal.MethodName, report.LearningReport.Revision);
+                : InterpretationOfferCard(report, opened.Proposal.MethodName, report.LearningReport.Revision, gemini: true);
             Render();
         }
         catch (Exception) { /* The offer is optional. A typed request can start a fresh review. */ }
@@ -534,13 +536,13 @@ internal sealed partial class ScriptAIPane
     /// StatsDirect's offer to interpret an analysis that has just run: its question about the report with the purpose
     /// added. Yes and No work as for that question, and Yes also asks the assistant for the interpretation.
     /// </summary>
-    private static WorksheetAction InterpretationOfferCard(frmReportWebView report, string methodName, long? geminiRevision = null) =>
+    private static WorksheetAction InterpretationOfferCard(frmReportWebView report, string methodName, long? revision = null, bool gemini = false) =>
         new("clarify", Clarification: new AnalysisClarification("report",
             $"May I read the report “{report.Text}” and interpret the results?",
-            [new("yes", "Yes", geminiRevision.HasValue ? "Please interpret the latest analysis result."
+            [new("yes", "Yes", gemini ? "Please interpret the latest analysis result."
                 : $"Yes, read the report and interpret the results of the {methodName} analysis."),
                 new("no", "No", "No, do not read the report.")]))
-        { Permission = new(report.Id(), geminiRevision) };
+        { Permission = new(report.Id(), revision) };
 
     private bool RefreshWorksheetContents()
     {

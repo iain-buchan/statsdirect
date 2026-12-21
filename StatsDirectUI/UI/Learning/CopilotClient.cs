@@ -73,7 +73,28 @@ internal sealed partial class CopilotClient : ICopilotClient
         return true;
     }
 
-    public async Task<string> AskAsync(string prompt, CancellationToken token, Action checkBeforeSend, Action sent, Action<string> progress = null)
+    public Task<string> AskAsync(string prompt, CancellationToken token, Action checkBeforeSend, Action sent, Action<string> progress = null) =>
+        AskContinuingAsync(prompt, null, token, checkBeforeSend, sent, progress);
+
+    private int asking;
+    private Continuation continuation;
+
+    internal async Task<string> AskContinuingAsync(string prompt, CopilotScope scope, CancellationToken token,
+        Action checkBeforeSend, Action sent, Action<string> progress = null)
+    {
+        if (Interlocked.Exchange(ref asking, 1) != 0)
+            throw new InvalidOperationException("Wait for the current Copilot answer to finish.");
+        try
+        {
+            // Consume once, before sign-in or any other wait. Failure, Stop and unscoped requests all break the chain.
+            var previous = Interlocked.Exchange(ref continuation, null);
+            return await AskTurnAsync(prompt, scope, previous, token, checkBeforeSend, sent, progress);
+        }
+        finally { Volatile.Write(ref asking, 0); }
+    }
+
+    private async Task<string> AskTurnAsync(string prompt, CopilotScope scope, Continuation previous,
+        CancellationToken token, Action checkBeforeSend, Action sent, Action<string> progress)
     {
         var recipient = AccountId ?? throw new InvalidOperationException(Reconnect);
         using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, session.Token);
@@ -86,7 +107,22 @@ internal sealed partial class CopilotClient : ICopilotClient
         }
         // What is shown of an answer on its way is subject to the same sign-in check as the question was.
         Action<string> shown = progress == null ? null : text => { VerifySignIn(); progress(text); };
-        try { return await ChatAsync(prompt, grant.AccessToken, turn.Token, VerifyRecipient, sent, shown); }
+        try
+        {
+            var reply = await ChatAsync(prompt, grant.AccessToken, turn.Token, VerifyRecipient, sent, shown,
+                recipient, scope, previous);
+            if (reply.Next != null)
+            {
+                VerifySignIn();
+                continuation = reply.Next;
+                if (turn.IsCancellationRequested)
+                {
+                    continuation = null;
+                    turn.Token.ThrowIfCancellationRequested();
+                }
+            }
+            return reply.Answer;
+        }
         catch (GrantRefusedException)
         {
             // A 401 from either POST requires a fresh sign-in. Never replay the question or
@@ -125,6 +161,7 @@ internal sealed partial class CopilotClient : ICopilotClient
         session = new();
         AccountId = DisplayName = null;
         old.Cancel();
+        Interlocked.Exchange(ref continuation, null);
         old.Dispose();
     }
 

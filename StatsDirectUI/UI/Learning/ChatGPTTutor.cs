@@ -859,7 +859,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
     /// <summary>Marks a message of an AI pane that another account's conversation holds. It stays on this computer.</summary>
     internal const string EarlierAccount = "earlierAccount";
 
-    internal async Task<Reply> ConverseAsync(string context, JsonArray messages, JsonArray tools, bool script, Action<string> progress, Func<string, JsonObject, Task<JsonNode>> call, CancellationToken token, bool report = false, bool guidanceOnly = false, bool worksheet = false, Action<JsonNode> worksheetReadSent = null, string questionNote = null, string recipient = null, Action sent = null, Action<string> modelReported = null, QuestionContext approvedContext = null, JsonNode approvedReport = null, Action checkReport = null, string methodList = null)
+    internal async Task<Reply> ConverseAsync(string context, JsonArray messages, JsonArray tools, bool script, Action<string> progress, Func<string, JsonObject, Task<JsonNode>> call, CancellationToken token, bool report = false, bool guidanceOnly = false, bool worksheet = false, Action<JsonNode> worksheetReadSent = null, string questionNote = null, string recipient = null, Action sent = null, Action<string> modelReported = null, QuestionContext approvedContext = null, JsonNode approvedReport = null, Action checkReport = null, string methodList = null, CopilotScope copilotScope = null)
     {
         CheckPolicy(mayShareData: !guidanceOnly);
         if (preparing || reply != null) throw new InvalidOperationException("Wait for the current reply or stop it first.");
@@ -891,7 +891,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
                 return await AskWithSnapshotsAsync(recipient,
                     [new JsonObject { ["role"] = "user", ["text"] = text }],
                     approvedContext.InitialContext().ToJsonString(), approvedContext, approvedReport, checkReport,
-                    null, false, worksheet, report, script, token, sent, worksheetReadSent, modelReported, progress, methodList);
+                    null, false, worksheet, report, script, token, sent, worksheetReadSent, modelReported, progress, methodList, null);
             }
             currentOptions = options;
             if (IsChatGPT && (Choice != null || currentOptions?.Preference != null))
@@ -916,7 +916,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
             if (selected.LastOrDefault().S("role") != "user") throw new InvalidOperationException("Enter a question.");
             if (UsesSnapshots)
                 return await AskWithSnapshotsAsync(recipient, selected, context, approvedContext, approvedReport, checkReport,
-                    questionNote, guidanceOnly, worksheet, report, script, token, sent, worksheetReadSent, modelReported, progress, methodList);
+                    questionNote, guidanceOnly, worksheet, report, script, token, sent, worksheetReadSent, modelReported, progress, methodList, copilotScope);
             // What StatsDirect itself has established for this question (QuestionLines) is said in the question's own text,
             // after its first sentence as in StatsDirect for Mac, and never under a policy that restricts data sharing.
             string note = string.IsNullOrWhiteSpace(questionNote) ? "" : " " + questionNote.ReplaceLineEndings(" ").Trim();
