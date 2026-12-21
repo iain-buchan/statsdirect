@@ -162,6 +162,8 @@ internal sealed partial class CopilotClient
 
     // A 403 can have several causes. Only the exact Work IQ code identifies an
     // exhausted quota. Never display or retain a diagnostic from the response.
+    // Work IQ sends a message beside the code, as recorded on 21 December 2026:
+    // {"error":"QuotaExhausted","message":"..."}. Only the code is read. A repeated code is not trusted.
     private static async Task<bool> QuotaExhaustedAsync(HttpContent content, CancellationToken deadline)
     {
         const int maximum = 1024;
@@ -174,12 +176,17 @@ internal sealed partial class CopilotClient
             var bytes = new byte[maximum + 1];
             int length = await stream.ReadAtLeastAsync(bytes, bytes.Length, throwOnEndOfStream: false, cancellationToken: limit.Token);
             if (length > maximum) return false;
-            using var json = JsonDocument.Parse(bytes.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 1 });
+            using var json = JsonDocument.Parse(bytes.AsMemory(0, length), new JsonDocumentOptions { MaxDepth = 8 });
             if (json.RootElement.ValueKind != JsonValueKind.Object) return false;
-            var fields = json.RootElement.EnumerateObject();
-            return fields.MoveNext() && fields.Current.NameEquals("error")
-                && fields.Current.Value.ValueKind == JsonValueKind.String
-                && fields.Current.Value.ValueEquals("QuotaExhausted") && !fields.MoveNext();
+            int codes = 0;
+            bool exhausted = false;
+            foreach (var field in json.RootElement.EnumerateObject())
+            {
+                if (!field.NameEquals("error")) continue;
+                codes++;
+                exhausted = field.Value.ValueKind == JsonValueKind.String && field.Value.ValueEquals("QuotaExhausted");
+            }
+            return exhausted && codes == 1;
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException or JsonException)
         {

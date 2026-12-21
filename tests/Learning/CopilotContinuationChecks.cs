@@ -207,9 +207,17 @@ internal static partial class Program
 
         await CreationDenied(new StreamContent(new PacedStream(["{\"error\":"u8.ToArray(), "\"QuotaExhausted\"}"u8.ToArray()])),
             true, "the exact quota response split across reads");
+        // The refusal Microsoft sent on 21 December 2026, and the same code beside other fields: none of their text is shown.
         foreach (var body in new[]
         {
-            """{"error":"quotaexhausted"}""", """{"error":"QuotaExhausted","detail":"PRIVATE"}""",
+            """{"error":"QuotaExhausted","message":"The caller has exhausted the AI credit quota for WorkIQ."}""",
+            """{"error":"QuotaExhausted","detail":"PRIVATE"}""", """{"message":"PRIVATE","error":"QuotaExhausted"}""",
+            """{"error":"QuotaExhausted","details":{"reason":["PRIVATE"]}}"""
+        })
+            await CreationDenied(new StringContent(body), true, "the quota code beside other fields");
+        foreach (var body in new[]
+        {
+            """{"error":"quotaexhausted"}""", """{"error":"QuotaExhausted","error":"QuotaExhausted"}""",
             """{"error":"PRIVATE","error":"QuotaExhausted"}""", """{"error":{"code":"QuotaExhausted"}}""",
             """{"message":"QuotaExhausted"}""", """{"error":42}""", quota + "PRIVATE", "", quota + new string(' ', 2000)
         })
