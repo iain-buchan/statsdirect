@@ -825,7 +825,18 @@ internal sealed partial class ChatGPTTutor : IDisposable
             // From here on nothing more goes out as this account, whether or not the component manages to forget it.
             Account = null; offline = false; unknownRecipient = null;
             EndReplyForRecipient(); Changed?.Invoke();
-            try { await RequestAsync("account/logout"); }
+            try
+            {
+                try { await RequestAsync("account/logout"); }
+                catch (IOException) when (process == null && !disposed)
+                {
+                    // Ending a reply whose question the component had not yet acknowledged stops the component, because
+                    // there is no turn to interrupt (ConverseAsync). The sign-out then met a stopped component and failed,
+                    // and the saved sign-in stayed. A fresh component is asked to forget it.
+                    await EnsureStartedAsync();
+                    await RequestAsync("account/logout");
+                }
+            }
             catch (Exception) { _ = RefreshQuietlyAsync(); throw; }
         }
         finally

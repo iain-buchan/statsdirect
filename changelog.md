@@ -14,6 +14,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Help me choose a method no longer leads to the paired or unpaired t test when more than two columns of measurements are selected.
 - A card that is waiting for your answer in AI Assist stays when you switch workbook sharing on or off.
 - After an analysis that offers further analyses, such as analysis of variance, AI Assist says that it has run and offers to interpret its results.
+- Signing out of ChatGPT no longer fails when it is chosen just as a question is being sent.
 
 ##[v5.4.10] 2026-12-20
 

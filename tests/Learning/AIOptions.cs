@@ -25,7 +25,8 @@ internal static partial class Program
         await TestPanesStayInPlace(main);
         await TestAccountSwitch(main);
         await TestExampleAccountSwitch(main);
-        await TestSignOutDuringReply(main);
+        await TestSignOutDuringReply(main, acknowledged: true);
+        await TestSignOutDuringReply(main, acknowledged: false);
     }
 
     /// <summary>Waits for AI Options, which is modal, and works in it. Call it before the action that opens the window, and await it after.</summary>
