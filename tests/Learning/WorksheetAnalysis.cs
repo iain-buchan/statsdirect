@@ -2701,6 +2701,13 @@ internal static partial class Program
 
     static void TestPackageInstructions()
     {
+        // With the guide's two answers given, the real ChatGPT still asked how many conditions there were, or whether all
+        // the selected columns were meant, before it named a method (seen on Windows and on the Mac, 21 December 2026).
+        string Worksheet(string name) => (string)typeof(ChatGPTTutor).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetRawConstantValue()!;
+        const string noCountQuestion = "Once the sort of comparison and the measurement scale are known, do not first ask whether the user means all of the selected columns, or how many groups or conditions there are: recommend the method for them all in that reply";
+        Check(HasAll(Worksheet("WorksheetInstructions"), noCountQuestion + " and stage it, and add in one sentence that to compare only two they select those two columns.")
+            && HasAll(Worksheet("SnapshotInstructions"), noCountQuestion + ", and add in one sentence that to compare only two they select those two columns."),
+            "with the comparison and the scale known, every assistant is told to recommend the method for all the selected columns without first asking how many there are");
         foreach (string name in new[] { "instructions.txt", "report-instructions.txt", "script-instructions.txt" })
             Check(HasPackageRule(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Tutor", name))),
                 $"{name} has R code install a missing package when it is run and never leaves the install line as a comment");
