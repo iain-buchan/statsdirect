@@ -1,3 +1,4 @@
+using StatsDirect.UI;
 using StatsDirect.UI.Learning;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -65,6 +66,7 @@ internal static partial class Program
             Check(!t.Connected && t.State == AIConnectionState.SignedOut, "A new session starts unconnected");
             await t.RefreshAccountAsync();
             Check(t.Connected && t.IsGemini && f.Starts == 2 && t.Choice.Name == "Gemini Helium", "The first look connects from the kept sign-in, without a sign-in by the user");
+            Check(f.Pages == 1, "Google's page opened once, for the user's own sign-in, and not for the kept one");
             Check((await Ask(t)).Text == "Synthetic answer.", "A question is answered on the restored connection");
             await t.RefreshAccountAsync();
             Check(f.Starts == 2, "A later look starts nothing more");
@@ -132,6 +134,63 @@ internal static partial class Program
             await t.ChangeProviderAsync(AIProvider.Gemini, () => { });
             Check(t.Connected && File.Exists(f.KeptFile), "Kept again after a new sign-in");
         }
+        // The look at a kept sign-in never opens Google's page, also when the kept sign-in cannot be put back.
+        f.KeptUnreadable = true;
+        using (var t = f.Start())
+        {
+            int starts = f.Starts, pages = f.Pages, closed = f.Closed;
+            string signedOut = t.Status;
+            await t.RefreshAccountAsync();
+            Check(!t.Connected && t.State == AIConnectionState.SignedOut && t.Status == signedOut
+                && f.Starts == starts + 1 && f.Pages == pages && f.Closed == closed + 1,
+                "A kept sign-in that cannot be put back opens no Google page at the first look: the state stays signed out and the connection is closed");
+            await t.RefreshAccountAsync();
+            Check(f.Starts == starts + 1 && f.Pages == pages, "It is not tried again unasked");
+            await t.SignInAsync();
+            Check(t.Connected && f.Pages == pages + 1, "Continue with Google then opens Google's page");
+        }
+        f.KeptUnreadable = false;
+        using (var t = f.Start())
+        {
+            await t.RefreshAccountAsync();
+            int closed = f.Closed;
+            Check(t.Connected && File.Exists(f.KeptFile), "Connected from the kept sign-in before StatsDirect closes");
+            t.CloseGeminiAtExit();
+            Check(f.Closed == closed + 1 && File.Exists(f.KeptFile), "Closing StatsDirect closes the connection, and the sign-in stays kept");
+        }
+        // Google's own program: with nothing kept, the check of a saved sign-in starts no sign-in and leaves no folder.
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TestAntigravity)) || File.Exists(AntigravityProcess.InstalledProgram))
+        {
+            string folder;
+            int opened = 0;
+            bool refused = false;
+            using (var process = GooglesProgram(new GeminiSignInStore(Path.Combine(place, "nothing-kept"))))
+            {
+                folder = Path.GetDirectoryName(process.Profile);
+                process.OpenSignIn = _ => opened++;
+                process.SavedSignInOnly();
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                try { await process.LoginAsync(() => { }, limit.Token); }
+                catch (GeminiSavedSignInException) { refused = true; }
+                catch (OperationCanceledException) { }
+            }
+            Check(refused && opened == 0 && !Directory.Exists(folder),
+                "With nothing kept, the check of a saved sign-in starts no sign-in with Google's own program, and its folder goes");
+        }
+        // StatsDirect's own main window with its own closing handler, in a process of its own because that handler ends
+        // the process: the connection closes before it does.
+        string mark = Path.Combine(place, "closed-at-exit.txt");
+        var closing = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath) { UseShellExecute = false, CreateNoWindow = true };
+        closing.Environment["STATSDIRECT_LEARNING_ONLY"] = "gemini-exit";
+        closing.Environment["STATSDIRECT_TEST_EXIT_MARK"] = mark;
+        foreach (string name in new[] { "TEMP", "TMP", "STATSDIRECT_USER_DATA_ROOT", "WEBVIEW2_USER_DATA_FOLDER" })
+            closing.Environment[name] = Directory.CreateDirectory(Path.Combine(place, "closing-" + name.ToLowerInvariant())).FullName;
+        using (var window = System.Diagnostics.Process.Start(closing))
+        {
+            bool ended = window.WaitForExit(90000);
+            if (!ended) window.Kill(true);
+            Check(ended && window.ExitCode == 0 && File.Exists(mark), "Closing the main window closes the Gemini connection before the process ends");
+        }
         f.Policy = new("ChatGPT", null, null);
         using (var t = f.Start())
         {
@@ -139,5 +198,16 @@ internal static partial class Program
             try { await t.RefreshAccountAsync(); } catch (Exception ex) when (ex is InvalidOperationException or IOException) { }
             Check(!t.IsGemini && f.Starts == starts, "A kept Google sign-in connects nothing while another provider is the administrator's choice");
         }
+    }
+
+    // Runs in a process of its own (see above). The main window closes when this returns, and StatsDirect's own handler
+    // then ends the process. A stand-in connection only.
+    private static async Task CloseMainWindowWithGemini(frmMain main)
+    {
+        var f = new GeminiFixture { Folder = Path.Combine(root, "closing-tutor"), ClosedMark = Environment.GetEnvironmentVariable("STATSDIRECT_TEST_EXIT_MARK") };
+        var tutor = f.Start();
+        typeof(frmMain).GetField("learning", Members)!.SetValue(main, new LearningService(main, Path.Combine(root, "closing-learning"), tutor));
+        await tutor.SignInAsync();
+        if (!tutor.Connected || f.Closed != 0 || f.ClosedMark == null || File.Exists(f.ClosedMark)) Environment.Exit(3);
     }
 }

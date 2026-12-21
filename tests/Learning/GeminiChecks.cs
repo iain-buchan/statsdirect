@@ -22,6 +22,11 @@ internal static partial class Program
         internal string Folder;
         /// <summary>How often a connection was confirmed, and how many coming connections Google refuses as signed out.</summary>
         internal int Kept, RefuseSignIns;
+        /// <summary>How often the stand-in went on to Google's sign-in page, and whether the kept sign-in cannot be put back.</summary>
+        internal int Pages;
+        internal bool KeptUnreadable;
+        /// <summary>A file that the stand-in writes as its connection closes, for the check whose process ends with the main window.</summary>
+        internal string ClosedMark;
         internal string KeptFile => Path.Combine(Folder, "gemini-sign-in.bin");
         internal List<string> Questions = [], Frames = [];
         internal TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
@@ -62,7 +67,14 @@ internal static partial class Program
                 f.blocked.TrySetResult();
                 return operation.Task;
             }
-            public void Dispose() { pendingIO?.TrySetResult(null); f.Closed++; }
+            public void Dispose()
+            {
+                pendingIO?.TrySetResult(null);
+                f.Closed++;
+                if (f.ClosedMark != null) File.WriteAllText(f.ClosedMark, "closed");
+            }
+            private bool savedOnly;
+            public void SavedSignInOnly() => savedOnly = true;
             // Stands for the protected copy that Google's own program leaves: made-up text, and only its presence matters.
             public void KeepSignIn()
             {
@@ -81,6 +93,13 @@ internal static partial class Program
             public Task LoginAsync(Action check, CancellationToken token)
             {
                 check();
+                // As Google's own program: a kept sign-in that can be put back opens no page, and the check of a saved
+                // sign-in never goes on to one.
+                if (f.Folder == null || !File.Exists(f.KeptFile) || f.KeptUnreadable)
+                {
+                    if (savedOnly) throw new GeminiSavedSignInException();
+                    f.Pages++;
+                }
                 f.Logins++;
                 return f.Fault == "login" ? Task.Delay(Timeout.Infinite, token) : Task.CompletedTask;
             }

@@ -27,7 +27,7 @@ internal sealed class AntigravityProcess : IAntigravityPipe
         """;
     private const string FolderPrefix = "StatsDirect-Gemini-", OwnerFile = "owner.lock";
     private Process child;
-    private bool runningServer, signedIn, kept;
+    private bool runningServer, signedIn, kept, savedOnly;
     // Where the sign-in is kept between sessions; null for a connection that keeps none.
     private readonly GeminiSignInStore saved;
     private readonly DirectoryInfo folder;
@@ -155,6 +155,8 @@ internal sealed class AntigravityProcess : IAntigravityPipe
         // opened. Whether Google still accepts it shows when the connection is made.
         if (saved?.Restore(Profile) != true)
         {
+            // The check of a saved sign-in is never a reason to open Google's page.
+            if (savedOnly) throw new GeminiSavedSignInException();
             child = Process.Start(login);
             child.StandardInput.Close();
             _ = FollowSignInAsync(child.StandardOutput, OpenSignIn);
@@ -171,6 +173,7 @@ internal sealed class AntigravityProcess : IAntigravityPipe
 
     /// <summary>The connection is confirmed: its sign-in is kept, protected, for the next one.</summary>
     public void KeepSignIn() => kept = saved?.Save(Profile) == true;
+    public void SavedSignInOnly() => savedOnly = true;
 
     /// <summary>Opens Google's sign-in page in the user's browser, from StatsDirect's own environment.</summary>
     internal Action<string> OpenSignIn { get; set; } = address =>

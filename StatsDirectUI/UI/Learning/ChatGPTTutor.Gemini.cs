@@ -29,6 +29,12 @@ internal sealed partial class ChatGPTTutor
     }
 
     /// <summary>
+    /// StatsDirect is closing. The connection's private folder holds Google's own copy of the sign-in and Antigravity's
+    /// conversation files: closing the connection removes it. The protected saved sign-in stays for the next start.
+    /// </summary>
+    internal void CloseGeminiAtExit() => CloseGemini();
+
+    /// <summary>
     /// Ends the connection. The user's own Disconnect forgets the saved sign-in, and so does a sign-in that Google no longer
     /// accepts or a provider that the administrator has blocked. Another failure leaves it for the next Continue with Google.
     /// </summary>
@@ -45,10 +51,12 @@ internal sealed partial class ChatGPTTutor
         if (!disposed) Changed?.Invoke();
     }
 
-    private async Task OpenGeminiAsync(Action check, CancellationToken token)
+    private async Task OpenGeminiAsync(Action check, CancellationToken token, bool savedOnly = false)
     {
-        var client = gemini = new GeminiAcp(
-            GeminiPipe?.Invoke() ?? new AntigravityProcess(AntigravityProcess.InstalledProgram, GeminiSignIn), GeminiIdleTimeout);
+        var pipe = GeminiPipe?.Invoke() ?? new AntigravityProcess(AntigravityProcess.InstalledProgram, GeminiSignIn);
+        // Only the user's own Continue with Google may go on to Google's page.
+        if (savedOnly) pipe.SavedSignInOnly();
+        var client = gemini = new GeminiAcp(pipe, GeminiIdleTimeout);
         await client.ConnectAsync(check, token);
         check();
         Choice = new(client.ModelId, client.ModelName);
@@ -76,8 +84,10 @@ internal sealed partial class ChatGPTTutor
             CheckPolicy();
             if (disposed || !IsGemini || signingOut || geminiRestore != pending) throw new AIRecipientChangedException();
         }
-        try { await OpenGeminiAsync(Check, pending.Token); }
+        try { await OpenGeminiAsync(Check, pending.Token, savedOnly: true); }
         catch (AIRecipientChangedException) { }
+        // The saved sign-in could not be put into the connection's folder. Nothing opened: the state stays signed out.
+        catch (GeminiSavedSignInException) { }
         catch (Exception ex)
         {
             if (GoogleRefused(ex)) { CloseGemini(); GeminiSignIn.Remove(); }

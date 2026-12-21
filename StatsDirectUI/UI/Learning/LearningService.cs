@@ -315,5 +315,7 @@ internal sealed partial class LearningService : IDisposable
         main.OpenLearningAnalysis(lesson.S("operation"), source);
     }
     internal void CancelQuestion() { question?.Cancel(); }
+    /// <summary>StatsDirect is closing: nothing of a Gemini connection stays in the temporary folder. The saved sign-in stays.</summary>
+    internal void CloseAtExit() => Tutor.CloseGeminiAtExit();
     public void Dispose() { disposed = true; question?.Cancel(); ai?.Dispose(); Tutor.Changed -= UpdateConnection; Tutor.Dispose(); }
 }

@@ -15,6 +15,8 @@ internal interface IAntigravityPipe : IDisposable
     Task LoginAsync(Action check, CancellationToken token);
     /// <summary>The connection is confirmed. Only Google's own program has a sign-in to keep.</summary>
     void KeepSignIn() { }
+    /// <summary>Only a sign-in kept from an earlier connection may be used. Without one LoginAsync fails, and Google's page stays closed.</summary>
+    void SavedSignInOnly() { }
     void StopAgent();
     Task WriteAsync(string json, CancellationToken token);
     Task<string> ReadAsync(CancellationToken token);
@@ -24,6 +26,8 @@ internal interface IAntigravityPipe : IDisposable
 // reply instead ends just that exchange. None of these messages contains raw provider text.
 internal sealed class GeminiConnectionException(string message) : InvalidOperationException(message);
 internal sealed class GeminiTurnException(string message) : InvalidOperationException(message);
+// The check of a saved sign-in found none that it could use. It is not a failure of Google's or of Antigravity.
+internal sealed class GeminiSavedSignInException() : Exception("The saved Google sign-in could not be used.");
 
 // StatsDirect is the visible client of Google's unmodified agent. One foreground user turn,
 // one fresh ACP session. No prior session IDs are loaded, forked, continued or shared.
