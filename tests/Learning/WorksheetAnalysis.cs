@@ -1265,8 +1265,75 @@ internal static partial class Program
         }
         finally { preferences.SelectGroupsByIdentifier = false; }
 
+        await CheckCardStaysWhenSharingChanges(pane, trace, chooseRange, goals, scales);
         await CheckMeasurementLayoutCaution(pane, trace, chooseRange, view, goals, scales);
         chooseRange("A1");
+    }
+
+    /// <summary>
+    /// A card that waits for an answer stays when the user changes what is shared, and an answer that needs the assistant
+    /// goes only once sharing is confirmed. Before 5.4.11 the card went, and the conversation still asked for an answer.
+    /// </summary>
+    private static async Task CheckCardStaysWhenSharingChanges(ScriptAIPane pane, string trace, Action<string> chooseRange,
+        string[] goals, string[] scales)
+    {
+        const string toConfirm = "Review the selected content and confirm sharing for this session.";
+        bool Waiting() => Field(pane, "worksheetAction") != null;
+        int Turns() => WorksheetAnalysisDataTraffic(trace).Count(line => JsonNode.Parse(line).S("method") == "turn/start");
+        var status = (Label)Field(pane, "status");
+        pane.NewConversation();
+        chooseRange("E1:H6");
+        await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+        await ClickWorksheetAction(pane, "guide");
+        await WaitForWorksheetAction(pane, "clarify", goals);
+        Check(!pane.ShareWorkbook.Checked && !pane.Acknowledge.Checked && pane.ShareWorkbook.Enabled,
+            "the workbook is unshared, and sharing can be changed while the guide's first card waits");
+
+        pane.ShareWorkbook.Checked = true;
+        Check(Waiting(), "the guide's card stays when Share open workbook data is ticked");
+        // An earlier check may have confirmed sharing for this workbook: then the confirmation is withdrawn first.
+        bool confirmedBefore = pane.Acknowledge.Checked;
+        if (confirmedBefore)
+        {
+            pane.Acknowledge.Checked = false;
+            Check(Waiting(), "the guide's card stays when the confirmation of sharing is withdrawn");
+        }
+        Check(pane.ShareWorkbook.Checked && !pane.Acknowledge.Checked, "sharing is ticked and waits for its confirmation");
+        await WaitForWorksheetAction(pane, "clarify", goals);
+        await ClickWorksheetAction(pane, "within");
+        await WaitForWorksheetAction(pane, "clarify", scales);
+        int before = Turns(), firstLine = WorksheetAnalysisDataTraffic(trace).Length;
+        await ClickWorksheetAction(pane, "interval");
+        await Wait(() => status.Text == toConfirm, "an answer that needs the assistant asks for sharing to be confirmed first");
+        await WaitForWorksheetAction(pane, "clarify", scales);
+        Check(Waiting() && Turns() == before && Field(pane, "pending") == null && WorksheetAnalysisDataTraffic(trace).Length == firstLine,
+            "before sharing is confirmed nothing goes to the assistant, and the card stays to be answered again");
+
+        pane.ShareWorkbook.Checked = false;
+        Check(Waiting() && status.Text == "", "switching sharing off again keeps the card and takes the reminder to confirm away");
+        pane.ShareWorkbook.Checked = true;
+        Check(Waiting() && !pane.Acknowledge.Checked && status.Text == "", "the card stays when sharing is ticked a second time");
+        await WaitForWorksheetAction(pane, "clarify", scales);
+
+        pane.Acknowledge.Checked = true;
+        Check(Waiting(), "the card stays when sharing is confirmed");
+        var (request, tools) = await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "interval"),
+            "once sharing is confirmed, the answer on the card that stayed goes to the assistant");
+        Check(Turns() == before + 1 && request.S("referenceContext").Contains("selectedColumns", StringComparison.Ordinal)
+            && tools.Last(tool => tool.S("state") == "pending_review").S("operation") == "TwoWay",
+            "the assistant is then told of the shared selection, and stages the method for all four columns");
+        await WaitForWorksheetAction(pane, "confirm");
+
+        pane.Acknowledge.Checked = false;
+        Check(Waiting(), "a proposed method stays when the confirmation of sharing is withdrawn");
+        pane.ShareWorkbook.Checked = false;
+        Check(Waiting() && !pane.ShareWorkbook.Checked && !pane.Acknowledge.Checked, "a proposed method stays when sharing is switched off");
+        await WaitForWorksheetAction(pane, "confirm");
+        if (confirmedBefore)
+        {
+            // Leave the workbook as it was found: sharing confirmed for the session, and switched off.
+            pane.ShareWorkbook.Checked = true; pane.Acknowledge.Checked = true; pane.ShareWorkbook.Checked = false;
+        }
     }
 
     /// <summary>

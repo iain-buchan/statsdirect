@@ -1008,4 +1008,11 @@ internal sealed partial class ScriptAIPane
         status.Text = "";
         return true;
     }
+
+    // When the user changes what is shared, or an edit ends the automatic sharing of the example workbook, a card that
+    // waits for an answer stays: the guide's questions and a proposed method hold nothing that sharing governs, and an
+    // answer that needs the assistant is sent only once sharing is confirmed (SendAsync). Without the card the conversation
+    // would still ask for an answer that can no longer be given. A question about reading a report goes: it is asked only
+    // of a workbook whose sharing is confirmed (ReportForPermission), and its question is on the card, not in the conversation.
+    private bool ClearWorksheetAnalysisForSharing() => worksheetAction?.Permission != null && ClearWorksheetAnalysis();
 }

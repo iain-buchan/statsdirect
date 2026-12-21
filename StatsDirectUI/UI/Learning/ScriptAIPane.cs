@@ -233,7 +233,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                 chat.ReportsAllowed.Clear();
                 service.Sharing.Withdraw(script.Id());
                 Stop();
-                if (ClearWorksheetAnalysis()) Render();
+                if (ClearWorksheetAnalysisForSharing()) Render();
             }
             else service.RevokeAISharing();
             UpdateControls();
@@ -519,7 +519,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             currentEnded = true;
             if (!announce) continue;
             Stop();
-            ClearWorksheetAnalysis();
+            ClearWorksheetAnalysisForSharing();
             TurnOffWorksheetSharing();
             SyncAcceptance();
             status.Text = ExampleChangedNotice;
@@ -557,7 +557,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (WorksheetMode)
         {
             Stop();
-            if (ClearWorksheetAnalysis()) Render();
+            if (ClearWorksheetAnalysisForSharing()) Render();
         }
         else
         {
@@ -565,6 +565,8 @@ internal sealed partial class ScriptAIPane : IDisposable
             service.ShareAIWorkbook = ShareWorkbook.Checked;
         }
         SyncAcceptance();
+        // With nothing shared there is nothing to confirm, so the reminder to confirm sharing goes too.
+        if (SharedDocuments.Length == 0 && status.Text == "Review the selected content and confirm sharing for this session.") status.Text = "";
         sharingExpanded = WorksheetMode ? ShareWorkbook.Checked && !Acknowledge.Checked : !Acknowledge.Checked;
         if (chat != null)
         {

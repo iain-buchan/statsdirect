@@ -129,6 +129,30 @@ internal static partial class Program
         }
         finally { CloseTestDocument(changed); }
 
+        // A card of the guide that waits for its answer stays when an edit ends the example's automatic sharing.
+        var guided = await OpenExample();
+        try
+        {
+            var pane = await OpenWorksheetAssistant(main, service, guided);
+            var status = (Label)Field(pane, "status");
+            string[] goals = ["independent", "within", "association", "agreement", "unsure"];
+            string[] scales = ["interval", "ordinal", "nominal-ordered", "nominal", "dichotomous", "unsure"];
+            Check(pane.ShareWorkbook.Checked && pane.Acknowledge.Checked, "the guide test starts with the pristine example shared");
+            await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+            await ClickWorksheetAction(pane, "guide");
+            await WaitForWorksheetAction(pane, "clarify", goals);
+            var view = (WorkbookView)Field(guided, "workbookView");
+            WithWorksheet(view, sheet => { sheet.Cells["A2"].Value = "FICTIONAL_CELL_WHILE_A_CARD_WAITS"; return true; });
+            await Wait(() => !guided.IsDistributedExample && !pane.ShareWorkbook.Checked && !pane.Acknowledge.Checked
+                && status.Text == "The example workbook has changed, so its sharing is off. Check its data and confirm sharing again.",
+                "an edit while a card of the guide waits turns the example's sharing off, and says so");
+            Check(Field(pane, "worksheetAction") != null, "the guide's card stays when an edit ends the example's sharing");
+            await WaitForWorksheetAction(pane, "clarify", goals);
+            await ClickWorksheetAction(pane, "within");
+            await WaitForWorksheetAction(pane, "clarify", scales);
+        }
+        finally { CloseTestDocument(guided); }
+
         var renamedSheet = await OpenExample();
         try
         {
