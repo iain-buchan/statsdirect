@@ -66,6 +66,8 @@ internal sealed class AntigravityProcess : IAntigravityPipe
             env["APPDATA"] = folder.CreateSubdirectory("roaming").FullName;
             env["LOCALAPPDATA"] = folder.CreateSubdirectory("local").FullName;
             env["TMP"] = env["TEMP"] = folder.CreateSubdirectory("temp").FullName;
+            // Google's program updates itself in the background. It must not replace itself under a connection in use.
+            env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true";
         }
         catch { Dispose(); throw; }
     }

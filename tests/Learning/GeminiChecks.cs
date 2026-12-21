@@ -362,6 +362,7 @@ internal static partial class Program
                     && !new[] { "GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_ADC_AUTH", "GOOGLE_CLOUD_PROJECT",
                         "GOOGLE_APPLICATION_CREDENTIALS", "SPREADSHEETGEAR_LICENSE_STRING" }.Any(start.Environment.ContainsKey)
                     && start.ArgumentList.Contains("--include-default-customizations=false")
+                    && start.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"] == "true" && login.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"] == "true"
                     && !start.ArgumentList.Contains("--dangerously-skip-permissions") && start.WorkingDirectory == process.Workspace,
                     "Isolated Google profile, no shared configuration, API or Cloud credentials");
                 Check(!restrictions.B("useG1Credits") && !restrictions.B("allowNonWorkspaceAccess")
