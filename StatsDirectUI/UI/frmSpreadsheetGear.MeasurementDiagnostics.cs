@@ -47,7 +47,7 @@ internal partial class frmSpreadsheetGear
     {
         var differences = new List<double>();
         double min = double.PositiveInfinity, max = double.NegativeInfinity;
-        ReadSelectedMeasurementRows("Select two adjacent, visible columns of matched measurements in one worksheet range.", (before, after) =>
+        ReadSelectedMeasurementRows(PairSelectionError, (before, after) =>
         {
             if (RunRecord.Missing(before) || RunRecord.Missing(after)) return;
             double difference = before - after;
@@ -66,18 +66,18 @@ internal partial class frmSpreadsheetGear
     {
         var (values, min, max) = ReadPairedDifferences();
         if (values.Count == 0) throw new InvalidOperationException("Select at least one complete pair to plot.");
-        var selection = workbookView.RangeSelection;
+        var selection = workbookView.WithLock(SelectedColumnPair) ?? throw new InvalidOperationException(PairSelectionError);
         string Title(int column)
         {
             var selected = new CellColumnSelection(this) { ColumnIndex = column, RowIndex = selection.Row, RowCount = 1 };
             string title = selected.ColumnTitle;
             return title == ((IGetCells)this).GetColumnTitle(column) ? Utilities.Formatting.ToExcelColumnName(column) : title;
         }
-        string first = Title(selection.Column), second = Title(selection.Column + 1);
+        string first = Title(selection.Left), second = Title(selection.Right);
         if (string.Equals(first, second, StringComparison.OrdinalIgnoreCase))
         {
-            first += " (" + Utilities.Formatting.ToExcelColumnName(selection.Column) + ")";
-            second += " (" + Utilities.Formatting.ToExcelColumnName(selection.Column + 1) + ")";
+            first += " (" + Utilities.Formatting.ToExcelColumnName(selection.Left) + ")";
+            second += " (" + Utilities.Formatting.ToExcelColumnName(selection.Right) + ")";
         }
         var plot = new JsonObject {
             ["first"] = first, ["second"] = second,
@@ -104,7 +104,7 @@ internal partial class frmSpreadsheetGear
     {
         var first = new MeasurementAccumulator();
         var second = new MeasurementAccumulator();
-        ReadSelectedMeasurementRows("Select the two adjacent, visible sample columns in one worksheet range.", (left, right) =>
+        ReadSelectedMeasurementRows("Select the two visible sample columns, over the same rows.", (left, right) =>
         {
             if (!RunRecord.Missing(left)) first.Add(left);
             if (!RunRecord.Missing(right)) second.Add(right);
@@ -224,13 +224,31 @@ internal partial class frmSpreadsheetGear
         private static string List(string[] items) => items.Length == 1 ? items[0] : string.Join(", ", items[..^1]) + " and " + items[^1];
     }
 
+    private const string PairSelectionError = "Select two visible columns of matched measurements, over the same rows.";
+
+    /// <summary>
+    /// The two selected columns of measurements, the left one first: one range of two columns, or two single columns chosen
+    /// separately (Ctrl+click) over the same rows, in whichever order they were chosen. Null for any other selection and
+    /// when either column is hidden. Call it under the workbook's lock.
+    /// </summary>
+    private (int Left, int Right, int Row, int RowCount)? SelectedColumnPair()
+    {
+        IRange selection = workbookView.RangeSelection;
+        if (selection.AreaCount == 1)
+            return selection.ColumnCount == 2 && !IsHiddenColumn(selection.Column) && !IsHiddenColumn(selection.Column + 1)
+                ? (selection.Column, selection.Column + 1, selection.Row, selection.RowCount) : null;
+        if (selection.AreaCount != 2) return null;
+        IRange one = selection.Areas[0], other = selection.Areas[1];
+        if (one.ColumnCount != 1 || other.ColumnCount != 1 || one.Column == other.Column
+            || one.Row != other.Row || one.RowCount != other.RowCount
+            || IsHiddenColumn(one.Column) || IsHiddenColumn(other.Column)) return null;
+        return (Math.Min(one.Column, other.Column), Math.Max(one.Column, other.Column), one.Row, one.RowCount);
+    }
+
     private void ReadSelectedMeasurementRows(string selectionError, Action<double, double> collect) => workbookView.WithLock(() =>
     {
         CheckWorksheetAnalysisReady();
-        IRange selection = workbookView.RangeSelection;
-        if (selection.AreaCount != 1 || selection.ColumnCount != 2
-            || IsHiddenColumn(selection.Column) || IsHiddenColumn(selection.Column + 1))
-            throw new InvalidOperationException(selectionError);
+        if (SelectedColumnPair() is not { } selection) throw new InvalidOperationException(selectionError);
 
         IRange used = workbookView.ActiveWorksheet.UsedRange;
         int first = Math.Max(selection.Row, used.Row);
@@ -243,8 +261,8 @@ internal partial class frmSpreadsheetGear
         for (int start = first; start <= last; start += batchSize)
         {
             int end = Math.Min(last, start + batchSize - 1);
-            var (left, rows) = grid.GetCellValues(selection.Column, start, end);
-            var (right, _) = grid.GetCellValues(selection.Column + 1, start, end);
+            var (left, rows) = grid.GetCellValues(selection.Left, start, end);
+            var (right, _) = grid.GetCellValues(selection.Right, start, end);
             for (int row = 0; row < rows; row++)
                 collect(left[row], right[row]);
         }
