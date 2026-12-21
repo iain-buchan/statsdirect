@@ -17,7 +17,8 @@ internal static partial class Program
         var shown = new List<string>();
         var wire = new List<string>();
         int created = 0, sent = 0, checkedBefore = 0;
-        string fault = null;
+        string fault = null, sameAnswer = null;
+        bool real = false;
         const string quota = """{"error":"QuotaExhausted"}""";
         const string quotaNotice = "Microsoft Copilot reports that the Work IQ quota is exhausted. Ask your administrator to check the spending limit and when the quota resets.";
         HttpContent deniedCreation = null;
@@ -55,6 +56,19 @@ internal static partial class Program
             if (fault == "quota") return new(HttpStatusCode.Forbidden) { Content = new StringContent(quota) };
 
             int prior = remote.Count / 2;
+            if (real)
+            {
+                // As the service sent them on 21 December 2026: each update counts no turn and holds only the answer so
+                // far, and the last event counts the turn and holds only this turn's question and answer.
+                string reply = sameAnswer ?? "REAL_" + wire.Count;
+                var question = ("q" + wire.Count, prompt);
+                remote.Add(question);
+                remote.Add(("a" + wire.Count, reply));
+                return EventStream([
+                    CopilotUpdate(id, 0, null, ("a" + wire.Count, reply[..2])),
+                    CopilotUpdate(id, 0, null, ("a" + wire.Count, reply)),
+                    CopilotUpdate(id, prior + 1, null, question, ("a" + wire.Count, reply))]);
+            }
             var frames = new List<string>();
             if (prior > 0)
             {
@@ -169,7 +183,7 @@ internal static partial class Program
         await Fresh("a different account");
         string recipient = connection.AccountId;
 
-        foreach (string failure in new[] { "id", "count", "history", "repeat", "interrupted", "denied", "quota" })
+        foreach (string failure in new[] { "id", "count", "history", "interrupted", "denied", "quota" })
         {
             int before = created, requests = wire.Count, progress = shown.Count;
             fault = failure;
@@ -189,6 +203,30 @@ internal static partial class Program
             fault = null;
             await Fresh(failure);
         }
+
+        int open = created, asked = wire.Count, showed = shown.Count;
+        fault = "repeat";
+        await Ask("Same answer again");
+        fault = null;
+        Check(created == open && wire.Count == asked + 1 && history[^1] == history[^3],
+            "an answer the same as the one before is still the answer to the new question");
+        real = true;
+        showed = shown.Count;
+        await Ask("REAL_TWO");
+        await Ask("REAL_THREE");
+        Check(created == open && wire.Count == asked + 3 && history[^3] == "REAL_" + (wire.Count - 1) && history[^1] == "REAL_" + wire.Count
+            && !wire[^1].Contains("REAL_TWO") && !wire[^1].Contains("referenceContext")
+            && shown.Skip(showed).SequenceEqual(["RE", history[^3], "RE", history[^1]]),
+            "follow-ups as the service really streams them continue one conversation, and each answer shows as it arrives");
+        sameAnswer = history[^1];
+        showed = shown.Count;
+        await Ask("REAL_SAME");
+        Check(created == open && history[^1] == sameAnswer && shown.Skip(showed).SequenceEqual(["RE", sameAnswer]),
+            "the service's own stream with an answer the same as the one before is taken, and the earlier answer is not shown while it arrives");
+        real = false;
+        sameAnswer = null;
+        await Ask("After the real ones");
+        Check(created == open, "the conversation continues after them");
 
         async Task CreationDenied(HttpContent content, bool exhausted, string reason)
         {

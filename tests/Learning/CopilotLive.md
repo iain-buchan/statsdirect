@@ -21,6 +21,7 @@ Each live question includes the test prompt and the context the selected assista
 | `--allow-paid-copilot columns` | 1 | A paired t test question on two synthetic columns without headings |
 | `--allow-paid-copilot panes` | 6 | One shared column question, two after withdrawal, one made-up R script, one made-up report result and one Learning question |
 | `--allow-paid-copilot full` | 12 | Six worksheet R questions and the six pane checks |
+| `--allow-paid-copilot followup` | 2 | Two questions in a row in a worksheet conversation that shares nothing. The second must continue the same Copilot conversation: one conversation start, two questions |
 | `--allow-paid-copilot methods` | 15 | The separate 5.4.11 method matrix, with 13 shared synthetic selections and two unshared scenarios |
 
 The guard counts conversation starts and question POSTs separately across all clients in the test process. Each has the table's maximum. A continued chat needs no new start. A failed POST uses its allowance. The test reports both counts and the number of recorded replies, without identifying the account.

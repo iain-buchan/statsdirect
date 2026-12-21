@@ -24,6 +24,7 @@ internal static partial class Program
                 [Flag, "columns"] => new("columns", 1),
                 [Flag, "panes"] => new("panes", 6),
                 [Flag, "full"] => new("full", 12),
+                [Flag, "followup"] => new("followup", 2),
                 [Flag, "methods"] => new("methods", 15),
                 _ => throw new InvalidOperationException(
                     "Live Copilot checks require explicit approval for this run. Use the offline copilot mode for routine checks. See CopilotLive.md.")
@@ -76,7 +77,7 @@ internal static partial class Program
             && Refused(() => CopilotLivePolicy.Require([allow], "panes"))
             && Refused(() => CopilotLivePolicy.Require([allow, "full"], "methods")),
             "Unknown, extra or inherited options cannot expand the live Copilot run");
-        foreach (var (part, limit) in new[] { (null, 1), ("stream", 1), ("columns", 1), ("panes", 6), ("full", 12), ("methods", 15) })
+        foreach (var (part, limit) in new[] { (null, 1), ("stream", 1), ("columns", 1), ("panes", 6), ("full", 12), ("followup", 2), ("methods", 15) })
         {
             var policy = CopilotLivePolicy.Require(part == null ? [allow] : [allow, part], null);
             Check(policy.Part == (part ?? "stream") && policy.Limit == limit

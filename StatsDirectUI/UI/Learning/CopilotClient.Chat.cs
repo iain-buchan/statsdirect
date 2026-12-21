@@ -109,10 +109,13 @@ internal sealed partial class CopilotClient
                 {
                     try { newest = JsonSerializer.Deserialize<Conversation>(item.Data); }
                     catch (JsonException) { throw new InvalidOperationException(InvalidReply); }
-                    if (newest?.id != id || newest.turnCount is int count && count != prior && count != prior + 1)
+                    // An update counts no turn. The service sends 0 with it, in a continued conversation too, as recorded
+                    // on 21 December 2026. Only the event that ends the turn counts one more than before.
+                    if (newest?.id != id || newest.turnCount is int count && count != 0 && count != prior && count != prior + 1)
                         throw new InvalidOperationException(InvalidReply);
                 }
-                if (scoped && (previous != null || newest.turnCount == 1) && !CurrentTurn(newest, prompt, previous)) continue;
+                if (scoped && (previous != null || newest.turnCount == 1) && !CurrentTurn(newest, prompt, previous)
+                    && !AnswerSoFar(newest, previous)) continue;
                 string text = Answer(newest, prompt, complete: false);
                 if (text == null || text == shown) continue;
                 shown = text;
@@ -140,12 +143,29 @@ internal sealed partial class CopilotClient
         if (previous == null) return prefix == 0;
         if (prefix != previous.Messages.Length && !(prefix == 0 && conversation.turnCount == previous.Turns + 1))
             return false;
-        byte[] fingerprint = WireFingerprint(answer);
-        for (int i = 1; i < previous.Messages.Length; i += 2)
-            if (previous.Messages[i].AsSpan().SequenceEqual(fingerprint)) return false;
+        // While the answer arrives, text that an earlier answer had is not shown as the new one. In the event that counts
+        // the turn, the text after this question is its answer, even when an earlier answer said the same.
+        if (conversation.turnCount != previous.Turns + 1)
+        {
+            byte[] fingerprint = WireFingerprint(answer);
+            for (int i = 1; i < previous.Messages.Length; i += 2)
+                if (previous.Messages[i].AsSpan().SequenceEqual(fingerprint)) return false;
+        }
         for (int i = 0; i < prefix; i++)
             if (messages[i]?.text is not string text || !previous.Messages[i].AsSpan().SequenceEqual(WireFingerprint(text)))
                 throw new InvalidOperationException(InvalidReply);
+        return true;
+    }
+
+    // As recorded on 21 December 2026, an update of a continued conversation holds one message: the new answer's text so
+    // far. The whole text of an earlier question or answer is never taken for that.
+    private static bool AnswerSoFar(Conversation conversation, Continuation previous)
+    {
+        if (previous == null || conversation.turnCount == previous.Turns + 1
+            || conversation.messages is not { Length: 1 } messages || messages[0]?.text is not string text) return false;
+        byte[] fingerprint = WireFingerprint(text);
+        foreach (byte[] earlier in previous.Messages)
+            if (earlier.AsSpan().SequenceEqual(fingerprint)) return false;
         return true;
     }
 

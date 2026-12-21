@@ -37,8 +37,26 @@ internal static partial class Program
                 closed = true;
                 if (path != null)
                 {
+                    // A client that stops early leaves the rest of the real stream unread. The record takes the rest too.
+                    long read = kept.Length;
+                    try
+                    {
+                        Task.Run(async () =>
+                        {
+                            var rest = new byte[8192];
+                            for (int count; (count = await source.ReadAsync(rest)) > 0;)
+                            {
+                                reads.Append(clock.ElapsedMilliseconds).Append('\t').Append(kept.Length).Append('\t').Append(count).Append("\tafter the client stopped\n");
+                                kept.Write(rest, 0, count);
+                            }
+                        }).Wait(TimeSpan.FromSeconds(90));
+                    }
+                    catch (AggregateException) { }
+                    if (kept.Length > read) reads.Append("the client stopped reading at byte ").Append(read).Append('\n');
                     File.WriteAllBytes(path + ".sse", kept.ToArray());
                     File.WriteAllText(path + ".reads.txt", reads.ToString());
+                    // A reply counts only by what the client itself read.
+                    kept.SetLength(read);
                 }
                 source.Dispose();
                 ended?.Invoke(kept);
@@ -232,6 +250,8 @@ internal static partial class Program
             if (part == "columns") { questions = []; failed += await AskUntitledColumns(main, service, replies, live); }
             // STATSDIRECT_LIVE_PART=methods asks only for the method that fits each of a set of made-up selections.
             if (part == "methods") { questions = []; failed += await AskMethodScenarios(main, service, replies, live); }
+            // STATSDIRECT_LIVE_PART=followup asks two questions in a row in a conversation that shares nothing: Microsoft Copilot must continue one conversation.
+            if (part == "followup") { questions = []; failed += await AskFollowUp(main, service, replies, live, copilot); }
             // STATSDIRECT_LIVE_PART=effort (Claude) asks the first question at the lowest and then the highest level the model offers.
             AIReasoningEffort[] efforts = null;
             if (part == "effort")
@@ -274,7 +294,7 @@ internal static partial class Program
             if (efforts != null) tutor.ChooseEffort(tutor.Efforts[0]);
             if (questions.Length > 0)
                 Console.WriteLine($"LIVE {questions.Length} worksheet R questions, {failed} failed, {joined} replies with brackets joined");
-            if (part is not ("stream" or "columns" or "effort" or "methods")) failed += await AskOtherPanes(main, service, pane, replies, live);
+            if (part is not ("stream" or "columns" or "effort" or "methods" or "followup")) failed += await AskOtherPanes(main, service, pane, replies, live);
             Check(failed == 0, "every script that the real " + tutor.ProviderName + " wrote runs in R, and every assistant answers from what it was given");
         }
         finally
@@ -523,5 +543,38 @@ internal static partial class Program
         }
         finally { await CloseTestScript(script); CloseTestDocument(report); }
         return failed;
+    }
+
+    /// <summary>
+    /// Two questions in a row in a worksheet conversation that shares nothing: the only kind that Microsoft Copilot
+    /// continues (every other real question carries a document, and such a question starts a new conversation). The
+    /// second question must go to the conversation of the first: one conversation start for two questions. Only the new
+    /// question is sent then, so a right answer shows that the service still holds the first.
+    /// </summary>
+    private static async Task<int> AskFollowUp(frmMain main, LearningService service, List<string> replies, string live, CopilotLivePolicy copilot)
+    {
+        try
+        {
+            var pane = await OpenWorksheetAssistant(main, service, (frmSpreadsheetGear)main.CreateGrid("Made-up follow-up"));
+            async Task<string> Ask(string question)
+            {
+                int asked = replies.Count;
+                pane.Composer.Text = question;
+                await pane.SendAsync();
+                await pane.Transcript.SettledAsync();
+                if (replies.Count != asked + 1) throw new Exception("No reply: " + ((Label)Field(pane, "status")).Text);
+                return replies[^1];
+            }
+            string first = await Ask("Remember the number 53. Reply with the single word PLUM.");
+            int starts = copilot?.Starts ?? 0, questions = copilot?.Questions ?? 0;
+            string second = await Ask("Which number did I ask you to remember? Reply with the number only.");
+            bool right = first.Contains("PLUM", StringComparison.OrdinalIgnoreCase) && second.Contains("53");
+            bool continued = copilot == null || copilot.Starts == starts && copilot.Questions == questions + 1;
+            Console.WriteLine($"LIVE FOLLOWUP {live}: {(right ? "right answers" : "NOT the expected answers")}"
+                + (copilot == null ? "" : $"; conversation starts {copilot.Starts}, questions {copilot.Questions}: the second question "
+                    + (continued ? "continued the conversation" : "did NOT continue the conversation")));
+            return right && continued ? 0 : 1;
+        }
+        catch (Exception ex) { Console.WriteLine($"LIVE FAULT {live}-followup: {ex.Message}"); return 1; }
     }
 }
