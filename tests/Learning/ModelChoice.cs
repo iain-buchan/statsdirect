@@ -227,16 +227,25 @@ internal static partial class Program
     private static async Task TestModelSignOut(frmMain main)
     {
         var provider = new MockProvider("options-log-out") { Saved = Ada };
-        provider.Set("models", new { first = new { data = Array.Empty<object>(), delay = 1000, nextCursor = "must-not-load" } });
-        provider.Set("allowance", new { delay = 1000, rateLimits = new { primary = new { usedPercent = 94 } } });
+        // Both answers are held for five seconds, inside the reads' own time limits (10 and 8 seconds), so that a slow
+        // machine still finds both reads in flight when the window has opened: with one second a busy runner once missed
+        // them (CI run 50695251374, 20 December 2026). The sign-out cancels the reads, so the check does not wait for them.
+        provider.Set("models", new { first = new { data = Array.Empty<object>(), delay = 5000, nextCursor = "must-not-load" } });
+        provider.Set("allowance", new { delay = 5000, rateLimits = new { primary = new { usedPercent = 94 } } });
         using (var tutor = provider.Start())
         using (var service = UseService(main, "Options sign-out", tutor, new List<Uri>()))
         {
             await service.CheckConnectionAsync();
             var done = InAIOptions(async form =>
             {
-                await Wait(() => tutor.LoadingModels && provider.Requests("model/list") == 1 && provider.Requests("account/rateLimits/read") == 1,
-                    "sign-out starts while both AI Options reads are in flight");
+                bool InFlight() => tutor.LoadingModels && provider.Requests("model/list") == 1 && provider.Requests("account/rateLimits/read") == 1;
+                const string inFlight = "sign-out starts while both AI Options reads are in flight";
+                try { await Wait(InFlight, inFlight); }
+                catch (Exception) when (!InFlight())
+                {
+                    // Say what was seen, so that a failure here can be told from a slow machine.
+                    throw new Exception($"{inFlight} (models loading {tutor.LoadingModels}, model/list {provider.Requests("model/list")}, account/rateLimits/read {provider.Requests("account/rateLimits/read")})");
+                }
                 Part<Button>(form, "aiSecondary").PerformClick();
                 await Wait(() => !tutor.Connected && provider.Requests("account/logout") == 1, "Sign out remains available while the list is loading");
                 Check(!Part<ProgressBar>(form, "aiProgress").Visible && !Part<Button>(form, "aiModel").Visible && !Part<Label>(form, "aiAllowance").Visible &&

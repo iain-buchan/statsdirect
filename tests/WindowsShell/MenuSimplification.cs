@@ -54,6 +54,10 @@ internal static partial class Program
         Call(session, "Hide");
         document?.Activate();
         await Task.Delay(100);
+        // On a busy machine the window and its menus can take longer than that to settle (seen once with four groups of
+        // suites running side by side).
+        var settled = DateTime.UtcNow.AddSeconds(5);
+        while (!(main.ActiveMdiChild == document && analysis.Enabled && calculator.Enabled) && DateTime.UtcNow < settled) await Task.Delay(30);
         Check(main.ActiveMdiChild == document && analysis.Enabled && calculator.Enabled,
             "Analysis > Calculator remains available with " + context);
         var documents = main.MdiChildren.ToHashSet();

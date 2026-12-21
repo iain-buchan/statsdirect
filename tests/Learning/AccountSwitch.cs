@@ -49,10 +49,18 @@ internal static partial class Program
         }
     }
 
-    /// <summary>Signing out during a Learning reply stops it and gives the question back. Nobody is connected then, so the page must not say that someone signed in again.</summary>
-    private static async Task TestSignOutDuringReply(frmMain main)
+    /// <summary>
+    /// Signing out during a Learning reply stops it and gives the question back. Nobody is connected then, so the page must
+    /// not say that someone signed in again. Before the component has acknowledged the question there is no turn to
+    /// interrupt, so the component is stopped: the sign-out then met a stopped component, failed with "ChatGPT is
+    /// disconnected" and left the saved sign-in in place (seen in CI on a slow machine, 21 December 2026). Both moments are
+    /// checked: after the acknowledgement, and with the acknowledgement withheld.
+    /// </summary>
+    private static async Task TestSignOutDuringReply(frmMain main, bool acknowledged)
     {
-        var provider = new MockProvider("sign-out-reply") { Saved = Ada };
+        string moment = acknowledged ? "after the component acknowledged the question" : "before the component acknowledged the question";
+        var provider = new MockProvider(acknowledged ? "sign-out-reply" : "sign-out-unacknowledged") { Saved = Ada };
+        if (!acknowledged) provider.Set("stall", "turn");
         using var tutor = provider.Start();
         using var service = UseService(main, "Sign-out Learning", tutor, new List<Uri>());
         try
@@ -64,9 +72,18 @@ internal static partial class Program
             await JS(view, "document.querySelector('[data-lesson=precision]').click()");
             const string asked = "WORKSHEET_AI_FOCUS_GATED_SIGN_OUT";
             await JS(view, "question.value=" + JsonSerializer.Serialize(asked) + ";send.click()");
-            await Wait(() => provider.Questions == 1, "a Learning reply is under way as Ada");
+            await Wait(() => provider.Questions == 1 && (Field(tutor, "reply") is { } session && Field(session, "Turn") != null) == acknowledged,
+                "a Learning reply is under way as Ada, " + moment);
+            if (!acknowledged) await Task.Delay(150);
+            Check((Field(tutor, "reply") is { } waiting && Field(waiting, "Turn") != null) == acknowledged && provider.Launches == 1,
+                "the sign-out comes " + moment);
             await tutor.SignOutAsync();
-            await Wait(() => tutor.State == AIConnectionState.SignedOut && Field(service, "requestId") == null, "Ada signs out during the reply");
+            await Wait(() => tutor.State == AIConnectionState.SignedOut && Field(service, "requestId") == null, "Ada signs out during the reply, " + moment);
+            // With the acknowledgement withheld the first component may or may not have taken the request before it was stopped.
+            Check(!File.Exists(Path.Combine(Path.GetDirectoryName(provider.Trace)!, "saved.json"))
+                && (acknowledged ? provider.Requests("account/logout") == 1 : provider.Requests("account/logout") >= 1 && provider.Launches >= 2),
+                acknowledged ? "the component that was answering forgets the saved sign-in"
+                    : "the component that could not be interrupted is stopped, and a fresh one forgets the saved sign-in");
             await Task.Delay(200);
             string notice = (await JS(view, "document.getElementById('notice')?.textContent??''")).GetValue<string>();
             Check((await JS(view, "question.value")).GetValue<string>() == asked

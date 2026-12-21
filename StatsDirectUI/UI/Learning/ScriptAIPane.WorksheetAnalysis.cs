@@ -144,6 +144,12 @@ internal sealed partial class ScriptAIPane
     private sealed record IntervalDecision(bool Paired, PairedDifferenceDiagnostics Pairs = null,
         IndependentSampleDiagnostics Columns = null, bool SeparateSamples = false)
     {
+        /// <summary>
+        /// What the card says when one of the two columns it has read may hold group labels, group codes or row numbers
+        /// and not measurements. It stays on the card while nothing else is said there, and stops no choice.
+        /// </summary>
+        internal string LayoutCaution { get; init; }
+
         internal string Kind => Paired ? "paired-interval" : "independent-interval";
 
         internal bool CanCheck => Paired ? Pairs == null : !SeparateSamples;
@@ -173,11 +179,15 @@ internal sealed partial class ScriptAIPane
 
         internal IntervalDecision ReadSelection(frmSpreadsheetGear grid, bool confirmSeparateSamples = false)
         {
-            if (Paired) return this with { Pairs = grid.CheckSelectedPairedDifferences() };
+            if (Paired) return this with { Pairs = grid.CheckSelectedPairedDifferences(), LayoutCaution = grid.SelectedMeasurementLayoutCaution() };
             var read = grid.CheckSelectedIndependentSamples();
             // The user chose independent groups, so two selected columns are the two samples. Columns of the same size could be
             // paired measurements: those wait for the answer to the pairing question, once.
-            return this with { Columns = read, SeparateSamples = confirmSeparateSamples || SeparateSamples || read.First.Count != read.Second.Count };
+            return this with
+            {
+                Columns = read, LayoutCaution = grid.SelectedMeasurementLayoutCaution(),
+                SeparateSamples = confirmSeparateSamples || SeparateSamples || read.First.Count != read.Second.Count
+            };
         }
 
         internal string Method(string branch) => (Paired, branch) switch
@@ -347,7 +357,8 @@ internal sealed partial class ScriptAIPane
                 card["canPlot"] = pairs.Count > 0;
                 if (Plot != null) card["plot"] = Plot.DeepClone();
             }
-            if (Feedback != null) card["feedback"] = Feedback;
+            if ((Feedback ?? (Kind is "paired-interval" or "independent-interval" ? Interval?.LayoutCaution : null)) is { } said)
+                card["feedback"] = said;
             if (Kind == "confirm")
             {
                 card["choice"] = Design;
@@ -584,8 +595,43 @@ internal sealed partial class ScriptAIPane
         var interval = new IntervalDecision(action.Interval.Paired);
         try { interval = interval.ReadSelection(current.Grid); }
         catch (WorksheetNumberFormatException ex) { updated = updated with { Feedback = ex.Message }; }
-        catch (InvalidOperationException) { /* The user can describe the layout if it cannot be read as two columns. */ }
+        catch (InvalidOperationException)
+        {
+            // The user can describe the layout if it cannot be read as two columns. Three or more columns of measurements
+            // are named as that: the card compares two.
+            if (SeveralColumnsFeedback(current.Grid, interval.Paired) is { } several) updated = updated with { Feedback = several };
+        }
         return updated with { Interval = interval };
+    }
+
+    /// <summary>
+    /// The Help's two comparisons, and the size and distribution card, are for two sets of measurements. With this many
+    /// columns of measurements selected, or more, the card does not apply (Iain, 20 December 2026: four selected columns of
+    /// matched measurements were given the paired t test).
+    /// </summary>
+    internal const int SeveralMeasurementColumns = 3;
+
+    /// <summary>
+    /// What a tool tells the assistant of such a selection. It says only that the selection is not two columns: with the
+    /// workbook unshared the assistant is told nothing else of the selection.
+    /// </summary>
+    private static string TwoColumnsOnly(string notDone) => notDone + ", and the current selection is not two columns. "
+        + "If the user is comparing more than two groups or more than two sets of matched measurements, recommend a method for them all and stage it. "
+        + "If they want to compare two, ask them to select those two columns first.";
+
+    /// <summary>What goes with a comparison's answers that StatsDirect handed to the assistant in place of the card.</summary>
+    private const string SelectionNotTwoColumns = "StatsDirect's card for two sets of measurements was not shown, because the current selection is not two columns. "
+        + "If the user is comparing more than two groups or more than two sets of matched measurements, recommend a method for them all. "
+        + "If they want to compare two, ask them to select those two columns first.";
+
+    /// <summary>What the card says of a selection of three or more columns of measurements; null for any other selection.</summary>
+    private static string SeveralColumnsFeedback(frmSpreadsheetGear grid, bool paired)
+    {
+        int columns = grid.CountSelectedMeasurementColumns();
+        if (columns < SeveralMeasurementColumns) return null;
+        return $"{columns} columns of measurements are selected. This card compares two "
+            + (paired ? "sets of matched measurements" : "groups") + ": select the two columns to compare. "
+            + $"To compare all {columns}, type your question below.";
     }
 
     /// <summary>
@@ -701,13 +747,20 @@ internal sealed partial class ScriptAIPane
                     }
                     catch (InvalidOperationException ex)
                     {
-                        ShowIntervalFeedback(action, ex.Message);
+                        ShowIntervalFeedback(action, ex is WorksheetNumberFormatException ? ex.Message
+                            : SeveralColumnsFeedback(grid, action.Interval.Paired) ?? ex.Message);
                         return;
                     }
                     break;
                 case ("paired-interval" or "independent-interval", "large" or "normal" or "non-normal"):
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
                     var decision = action.Interval;
+                    // A method for two sets of measurements is not offered for three or more.
+                    if (SeveralColumnsFeedback(grid, decision.Paired) is { } severalColumns)
+                    {
+                        ShowIntervalFeedback(action, severalColumns);
+                        return;
+                    }
                     if (decision.PairingQuestion != null)
                     {
                         ShowIntervalFeedback(action, "First say whether the two columns are independent groups or paired measurements.");
@@ -751,24 +804,32 @@ internal sealed partial class ScriptAIPane
                     // StatsDirect follows the Help's tree itself for the two comparisons: the investigation, the measurement
                     // scale, then the size and distribution card, which uses the selection as it is now (the user may select
                     // cells between questions). The assistant takes over where the tree needs judgement.
+                    // The size and distribution card compares two sets of measurements. With three or more columns of
+                    // measurements selected it is not shown: the answer goes to the assistant with the others, and the
+                    // assistant works out the method for them all (Iain, 20 December 2026).
+                    bool severalSets = grid.CountSelectedMeasurementColumns() >= SeveralMeasurementColumns;
                     if (dimension == "goal" && answer.Id is "independent" or "within")
                     {
-                        if (clarification.IntervalScaleConfirmed || answers.Value("scale") == "interval")
+                        bool intervalScale = clarification.IntervalScaleConfirmed || answers.Value("scale") == "interval";
+                        if (intervalScale) answers.Record("interval", "scale");
+                        if (intervalScale && !severalSets)
                         {
-                            answers.Record("interval", "scale");
                             chat.MethodAnswers = answers;
                             ShowIntervalDecision(action.Source, answer.Answer, answer.Id);
                             break;
                         }
-                        chat.MethodAnswers = answers;
-                        AddLocalExchange(answer.Answer, "Select a measurement scale for the outcome. Choose one of the answers below.");
-                        worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
-                            Clarification: AnalysisClarification.Create("scale") with { Investigation = answer.Id }), newCard: true);
-                        break;
+                        if (!intervalScale)
+                        {
+                            chat.MethodAnswers = answers;
+                            AddLocalExchange(answer.Answer, "Select a measurement scale for the outcome. Choose one of the answers below.");
+                            worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
+                                Clarification: AnalysisClarification.Create("scale") with { Investigation = answer.Id }), newCard: true);
+                            break;
+                        }
                     }
                     if (dimension == "scale" && answer.Id == "interval")
                     {
-                        if (answers.Value("goal") is "independent" or "within")
+                        if (answers.Value("goal") is "independent" or "within" && !severalSets)
                         {
                             chat.MethodAnswers = answers;
                             ShowIntervalDecision(action.Source, answer.Answer, answers.Value("goal"));
@@ -819,7 +880,8 @@ internal sealed partial class ScriptAIPane
                     // The card stays until the question starts: with no account connected, or sharing still to confirm, the
                     // answer can then be chosen again.
                     _ = SendAsync(answer.Answer, isClarificationReply: true, helpTopics: helpTopics,
-                        methodInvestigation: dimension == "goal" ? answer.Id : clarification.Investigation, methodAnswers: answers);
+                        methodInvestigation: dimension == "goal" ? answer.Id : clarification.Investigation, methodAnswers: answers,
+                        notTwoColumns: severalSets && investigationSoFar is "independent" or "within");
                     return;
                 case ("confirm", "change") when action.Design != null:
                     worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("choose", action.Source));
@@ -946,4 +1008,11 @@ internal sealed partial class ScriptAIPane
         status.Text = "";
         return true;
     }
+
+    // When the user changes what is shared, or an edit ends the automatic sharing of the example workbook, a card that
+    // waits for an answer stays: the guide's questions and a proposed method hold nothing that sharing governs, and an
+    // answer that needs the assistant is sent only once sharing is confirmed (SendAsync). Without the card the conversation
+    // would still ask for an answer that can no longer be given. A question about reading a report goes: it is asked only
+    // of a workbook whose sharing is confirmed (ReportForPermission), and its question is on the card, not in the conversation.
+    private bool ClearWorksheetAnalysisForSharing() => worksheetAction?.Permission != null && ClearWorksheetAnalysis();
 }

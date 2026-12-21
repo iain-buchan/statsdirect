@@ -349,7 +349,12 @@ internal static partial class Program
             static JsonNode Payload(string request) => JsonNode.Parse(request[(request.LastIndexOf('\n') + 1)..]);
 
             Select("A4");
+            EnsureWorksheetMethodMenus(main);
             string cursor = await Ask("COPILOT_ONLY Explain a standard error.");
+            Check(cursor.Contains(ChatGPTTutor.MethodListHeading + "\nAnalysis › ", StringComparison.Ordinal)
+                && cursor.Contains("\nAnalysis › Analysis of Variance: One Way; Two Way; Replicate Two Way; Fully Nested; Latin Square; Crossover; Kruskal-Wallis; Friedman\n", StringComparison.Ordinal)
+                && Payload(cursor).S("pane") == "Worksheet",
+                "a worksheet question to Copilot carries the list of StatsDirect's methods by menu, ahead of the question's own material");
             Check(Payload(cursor)["selectedData"] == null && !cursor.Contains("161803") && !cursor.Contains("271828") && !cursor.Contains("314159")
                 && await LatestReplyOmitsWorksheetEvidence(pane), "a lone cursor shares no cell values and adds no Data used receipt");
 
