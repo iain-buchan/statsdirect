@@ -267,7 +267,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         {
             if (disposed) return;
             status.Visible = status.Text.Length != 0;
-            status.AccessibleName = status.Visible ? "AI status. " + status.Text : "AI status";
+            MarkStatus();
             detail.SetToolTip(status, status.Text);
             FitContent();
         };
@@ -607,6 +607,28 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (chat?.Messages.Any(message => message.B(ChatGPTTutor.EarlierAccount)) == true) Render();
     }
     private void ShowConnectionStatus(string text) => status.Text = connectionStatus = text;
+
+    // A Send that sent nothing, or sent less than was shared, must not look as if nothing happened (Iain, 21 December 2026,
+    // on a refusal that only the plain status line reported: "Nothing happens if I click send").
+    private string statusWarning;
+    internal bool StatusWarns => statusWarning != null;
+    internal string StatusWarning => statusWarning;
+    private void Warn(string text)
+    {
+        statusWarning = text.Length == 0 ? null : text;
+        status.Text = text;
+        MarkStatus();
+    }
+    private void MarkStatus()
+    {
+        if (statusWarning != status.Text) statusWarning = null;
+        bool warns = statusWarning != null, contrast = SystemInformation.HighContrast;
+        status.BackColor = !warns ? Color.Empty : contrast ? SystemColors.Highlight : Color.FromArgb(255, 241, 196);
+        status.ForeColor = !warns ? Color.Empty : contrast ? SystemColors.HighlightText : Color.FromArgb(77, 52, 0);
+        status.Padding = warns ? new Padding(6, 4, 6, 4) : Padding.Empty;
+        status.AccessibleName = status.Text.Length == 0 ? "AI status"
+            : warns ? "AI status. Please note. " + status.Text : "AI status. " + status.Text;
+    }
     private void UpdateControls()
     {
         var tutor = service.Tutor;
@@ -760,7 +782,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (choiceAnswer == null && WorksheetMode) TryAnswerTypedReportPermission(Composer.Text, noOnly: true);
             return;
         }
-        if (service.Tutor.Disabled) { status.Text = service.Tutor.ProviderRestriction ?? ChatGPTTutor.PolicyMessage; UpdateControls(); return; }
+        if (service.Tutor.Disabled) { Warn(service.Tutor.ProviderRestriction ?? ChatGPTTutor.PolicyMessage); UpdateControls(); return; }
         if (choiceAnswer == null && ConfirmEditedQuickDraft()) return;
         if (choiceAnswer == null && WorksheetMode
             && (TryAnswerTypedReportPermission(Composer.Text) || (gemini && TryStartGeminiGuide())
@@ -809,7 +831,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (isClarificationReply && service.Tutor.DataSharingDisabled) { UpdateControls(); return; }
         if (WorksheetMode && RefreshWorksheetContents()) Render();
         string typedAtSend = Composer.Text, question = reportPermission?.Question?.S("text") ?? choiceAnswer ?? typedAtSend.Trim();
-        if (question.Length == 0) { status.Text = "Enter a question."; return; }
+        if (question.Length == 0) { Warn("Enter a question."); return; }
         if (ReviewExampleSharing()) return;
         // The selection at Send bounds the reads of this question (SelectionBounds).
         var sendSelection = WorksheetMode && origin is frmSpreadsheetGear selectedGrid && CanCheckWorksheetSelection(selectedGrid)
@@ -835,7 +857,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (approved.Length > 0 && !HasSharingApproval(approved))
         {
             // the reason the confirmation lapsed, when the open workbooks changed, stands; the general reminder otherwise
-            if (status.Text != "The open workbooks changed. Review their data and confirm sharing again.") status.Text = "Review the selected content and confirm sharing for this session.";
+            Warn(status.Text == "The open workbooks changed. Review their data and confirm sharing again." ? status.Text : "Review the selected content and confirm sharing for this session.");
             return;
         }
         using var request = new CancellationTokenSource(); pending = request;
@@ -910,7 +932,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                     answer = "Your organisation restricts document access. Use the analysis menu or ask a general statistical question.";
                 else if (localSummary)
                 {
-                    var data = approved.Length == 1 && approved.Contains(origin) ? await context.SnapshotSelectionAsync() : null;
+                    var data = approved.Length == 1 && approved.Contains(origin) ? await context.SnapshotSelectionAsync(blockOnly: true) : null;
                     context.CheckSnapshot();
                     answer = CopilotLocalSummary.Explain(question, data);
                 }
@@ -1421,7 +1443,10 @@ internal sealed partial class ScriptAIPane : IDisposable
             {
                 if (reportCard == null) worksheetAction = WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
                 Render();
-                status.Text = service.Tutor.TakeAllowanceWarning(recipient) ?? (worksheetMode
+                // A shared workbook whose cells could not go with the question is said here, where the reply ends.
+                if (service.Tutor.TakeAllowanceWarning(recipient) is { } allowance) status.Text = allowance;
+                else if (context?.SnapshotNotice is { } unsent) Warn(unsent);
+                else status.Text = (worksheetMode
                     ? ""
                     : guidanceOnly || gemini ? "Reply received. Review suggested code before running." : "Reply received. Review suggested code before running. Earlier shared content remains in this conversation.");
             }
@@ -1484,9 +1509,13 @@ internal sealed partial class ScriptAIPane : IDisposable
                     ShowConnectionStatus(ex.Message);
                 else if (accountChanged) ShowConnectionStatus(service.RecipientChangedMessage(recipient, sent));
                 else if (!stopped || status.Text != ExampleChangedNotice)
-                    status.Text = stopped ? "Reply stopped. Your question is kept here."
+                {
+                    string outcome = stopped ? "Reply stopped. Your question is kept here."
                         : restored && ex is ChatGPTTutor.ModelFailure { MentionRestoredQuestion: true }
                             ? ex.Message + " " + AIConnectionText.QuestionBack : ex.Message;
+                    // A question that never left says so where it cannot be missed.
+                    if (stopped || sent) status.Text = outcome; else Warn(outcome);
+                }
             }
         }
         finally

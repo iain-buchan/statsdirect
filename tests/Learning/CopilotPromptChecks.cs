@@ -118,6 +118,11 @@ internal static partial class Program
             && code.Instructions.Contains("left minus right") && code.DataJson == paired.ToJsonString()
             && code.DataJson.Contains("qnorm") && !code.Instructions.Contains("bayesian_level"),
             "ordinary paired R keeps the selected-data bridge, direction, interval and plot guidance");
+        const string wholeWorksheet = "No block was selected: selectedData is the whole worksheet. Work out which columns the question means and say which.";
+        paired["selectedData"]["scope"] = "worksheet";
+        Check(!code.Instructions.Contains(wholeWorksheet) && ChatGPTTutor.PrepareCopilotPrompt(paired, false).Instructions.Contains(wholeWorksheet),
+            "Copilot's short instructions say when the cells are the whole worksheet, and only then");
+        paired["selectedData"].AsObject().Remove("scope");
         paired["conversation"] = new JsonArray(Turn("Give a Bayesian alternative for those pairs."), Turn("An earlier answer.", "assistant"), Turn("Change that to 90%."));
         var followUp = ChatGPTTutor.PrepareCopilotPrompt(paired, false);
         Check(followUp.DataJson == paired.ToJsonString() && followUp.Instructions.Contains("agreement_level")

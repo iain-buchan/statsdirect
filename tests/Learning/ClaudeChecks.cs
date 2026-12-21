@@ -588,9 +588,11 @@ internal static partial class Program
             pane.Composer.Text = "HIDDEN_REFUSED";
             await pane.SendAsync();
             Check(fixture.Prompts.Count == count, "hidden values cannot go to Claude");
+            Check(pane.StatusWarns && pane.StatusWarning.Contains("hidden cells"), "a Send that Claude was not sent says why in the warning style");
             WithWorksheet(view, sheet => { sheet.Cells["A2"].EntireRow.Hidden = false; return true; });
             Check(pane.Composer.Text == "HIDDEN_REFUSED", "Claude leaves the rejected question in the composer");
             await Ask("FIRST_KEY unrelated replacement", "Worksheet");
+            Check(!pane.StatusWarns, "the warning goes when the next question is sent");
             Check(!fixture.Prompts.Last().Contains("HIDDEN_REFUSED") && fixture.Prompts.Last().Contains("FIRST_KEY describe"),
                 "a failed Claude question stays out of future messages while earlier delivered questions remain");
             pane.ShareWorkbook.Checked = false;

@@ -305,7 +305,8 @@ internal static partial class Program
                 }
                 else if (document == example)
                     Check(payload["selectedData"] == null && payload.S("referenceContext").Contains(example.Text)
-                        && await LatestReplyOmitsWorksheetEvidence(pane), "a cursor on the approved Example sends no cells");
+                        && await LatestReplyOmitsWorksheetEvidence(pane) && pane.StatusWarning == frmSpreadsheetGear.SnapshotTooLarge,
+                        "a cursor on the approved Example sends no cells, as its worksheet is too large to send whole, and the pane says so");
                 else
                     Check(payload["selectedData"] == null && !prompt.Contains("PRIVATE_GEMINI_HEADING")
                         && prompt.Contains("private_gemini_value") == (document == script)

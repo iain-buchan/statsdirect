@@ -357,8 +357,12 @@ internal static partial class Program
                 && cursor.Contains("\nAnalysis › Analysis of Variance: One Way; Two Way; Replicate Two Way; Fully Nested; Latin Square; Crossover; Kruskal-Wallis; Friedman\n", StringComparison.Ordinal)
                 && Payload(cursor).S("pane") == "Worksheet",
                 "a worksheet method question to Copilot carries the list of StatsDirect's methods by menu, ahead of the question's own material");
-            Check(Payload(cursor)["selectedData"] == null && !cursor.Contains("161803") && !cursor.Contains("271828") && !cursor.Contains("314159")
-                && await LatestReplyOmitsWorksheetEvidence(pane), "a lone cursor shares no cell values and adds no Data used receipt");
+            // Iain, 21 December 2026: with no block selected the whole worksheet in view goes, for the assistant to work out.
+            Check(Payload(cursor)["selectedData"] is JsonNode whole && whole.S("scope") == "worksheet" && whole["highlighted"] == null
+                && whole.I("firstRow") == 1 && cursor.Contains("161803") && cursor.Contains("271828") && cursor.Contains("314159")
+                && cursor.Contains("When its scope is \"worksheet\" the user selected no block and it holds the whole worksheet in view")
+                && !await LatestReplyOmitsWorksheetEvidence(pane) && !pane.StatusWarns,
+                "with a lone cursor the whole worksheet in view goes to Copilot, marked as that, with a Data used receipt");
 
             Select("A2:A3");
             string shared = await Ask("COPILOT_ONLY Describe the selected values.");

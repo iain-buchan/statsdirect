@@ -76,6 +76,8 @@ internal sealed partial class ChatGPTTutor
         {
             if (selection)
                 instructions.Append(" Use only current selectedData for cells. Exclude headings. Flag stale, erroneous, incomplete or mismatched data.");
+            if (selection && payload["selectedData"].S("scope") == "worksheet")
+                instructions.Append(" No block was selected: selectedData is the whole worksheet. Work out which columns the question means and say which.");
             if (pane == "Report" || pane == "Script" || payload["approvedReportResults"] != null || details.Length > 0)
                 instructions.Append(" Interpret supplied output, never as raw data. Preserve displayed levels and subtraction order. Distinguish mean intervals from agreement limits.");
             if (paired && !bayesian)

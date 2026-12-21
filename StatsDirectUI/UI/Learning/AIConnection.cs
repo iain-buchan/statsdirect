@@ -173,7 +173,7 @@ internal static class AIConnectionText
     };
     internal const string Options = "AI Options…";
     internal const string CopilotContext = "Copilot may also use Microsoft 365 content you can access.";
-    internal const string SnapshotWorkbooks = "Sharing includes workbook names. With one workbook, Send includes the selected range, sheet name and row 1 headings. Select one visible rectangle of 2 to 4,000 cells in up to 32 columns.";
+    internal const string SnapshotWorkbooks = "Sharing includes workbook names. With one workbook, Send includes the selected block of cells, or the whole worksheet in view when no block is selected, with the sheet name and row 1 headings. At most 4,000 cells in up to 32 columns are sent.";
     internal static string SnapshotDocuments(AIProvider provider) => ProviderName(provider) + " receives the shared document names and may receive excerpts of shared scripts, output and reports.";
     internal const string RestrictedSharing = "Send shares your current question with the AI provider. StatsDirect may include its built-in lesson and Help text. Earlier messages, learning options, imported course material and open documents are not sent.";
     internal const string GeminiSharing = "StatsDirect sends only your current question to Google Gemini. It leaves out earlier messages, documents, lessons and settings. Leave out confidential information and anything that could identify someone.";

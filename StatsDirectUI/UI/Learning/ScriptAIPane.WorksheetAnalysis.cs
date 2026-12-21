@@ -629,9 +629,9 @@ internal sealed partial class ScriptAIPane
         if (!service.Tutor.IsGemini) return true;
         if (service.Tutor.DataSharingDisabled || grid != script || !ShareWorkbook.Checked
             || !HasSharingApproval([grid]) || grid.WorksheetSelectionInfo().SingleCell) return false;
-        try { grid.CheckSnapshotRange(service.Tutor.ProviderName); }
+        // Only cells that Send would give Google are checked here: the selected block, or the whole worksheet in view.
+        try { return grid.SnapshotRead(service.Tutor.ProviderName).Read != null; }
         catch (ArgumentException) { return false; }
-        return true;
     }
 
     private WorksheetAction WithCurrentWorksheetSelection(WorksheetAction action, bool newCard = false)

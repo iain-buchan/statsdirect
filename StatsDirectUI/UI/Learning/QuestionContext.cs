@@ -121,21 +121,39 @@ internal sealed class QuestionContext
     private static bool CutsLine(string text, int index) => index > 0 && index < text.Length
         && text[index - 1] is not ('\r' or '\n') && text[index] is not ('\r' or '\n');
 
-    // Never expand a cursor or a disjoint selection to an entire worksheet. No tool is exposed to remote text.
-    internal void CheckSnapshot()
+    /// <summary>Why a question went without cells though its workbook is shared: for the pane to show. Null otherwise.</summary>
+    internal string SnapshotNotice { get; private set; }
+
+    // A selected block is sent as it is. With no block selected the worksheet in view is sent whole, when it can be
+    // (frmSpreadsheetGear.SnapshotRead). No tool is exposed to remote text.
+    internal void CheckSnapshot() => SnapshotRead();
+
+    private (JsonObject Read, bool WholeWorksheet) SnapshotRead()
     {
         Check();
-        if (snapshotSheet != null && snapshotSelection != snapshotSheet.WorksheetSelectionInfo())
+        if (snapshotSheet == null) return (null, false);
+        if (snapshotSelection != snapshotSheet.WorksheetSelectionInfo())
             throw new InvalidOperationException("The worksheet selection changed. Check the range and send your question again.");
-        if (snapshotSheet != null && !snapshotSelection.SingleCell && snapshotSelection.Range.Length != 0)
-            snapshotSheet.CheckSnapshotRange(tutor.ProviderName);
+        var (read, whole, notice) = snapshotSheet.SnapshotRead(tutor.ProviderName);
+        SnapshotNotice = notice;
+        return (read, whole);
     }
 
-    internal async Task<JsonNode> SnapshotSelectionAsync()
+    /// <summary>
+    /// The cells that go with this question. A whole worksheet is marked as that, with the cells the user has highlighted
+    /// when they are more than the lone cell. blockOnly gives null unless a block is selected.
+    /// </summary>
+    internal async Task<JsonNode> SnapshotSelectionAsync(bool blockOnly = false)
     {
-        CheckSnapshot();
-        if (snapshotSheet == null || snapshotSelection.SingleCell || snapshotSelection.Range.Length == 0) return null;
-        return await CallAsync("statsdirect_read_data", new JsonObject { ["documentId"] = snapshotSheet.Id() });
+        var (read, whole) = SnapshotRead();
+        if (read == null || whole && blockOnly) return null;
+        var data = await CallAsync("statsdirect_read_data", read);
+        if (whole)
+        {
+            data["scope"] = "worksheet";
+            if (!snapshotSelection.SingleCell) data["highlighted"] = snapshotSelection.Range;
+        }
+        return data;
     }
 
     internal void Check()

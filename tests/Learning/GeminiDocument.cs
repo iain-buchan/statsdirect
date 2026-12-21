@@ -92,6 +92,57 @@ internal static partial class Program
                     catch (ArgumentException ex) { rejected = ex.Message.Contains(limit); }
                     Check(rejected && f.Questions.Count == 0, "Rejected " + address + " before a prompt was written");
                 }
+                // With no block selected the worksheet in view is sent whole (Iain, 21 December 2026).
+                async Task<(JsonNode Data, string Notice)> Sent(string address, Action<SpreadsheetGear.IWorksheet> arrange = null)
+                {
+                    WithWorksheet(view, sheet => { arrange?.Invoke(sheet); view.RangeSelection = sheet.Cells[address]; return true; });
+                    var context = new QuestionContext([grid], false, CancellationToken.None, sharing, tutor);
+                    var data = await context.SnapshotSelectionAsync();
+                    context.CheckSnapshot();
+                    return (data, context.SnapshotNotice);
+                }
+                static int[] Columns(JsonNode data) => data.A("columns").Select(column => column.I("index")).ToArray();
+                var (whole, notice) = await Sent("B3");
+                Check(whole.S("scope") == "worksheet" && whole["highlighted"] == null && notice == null
+                    && Columns(whole).SequenceEqual([0, 1]) && whole.I("firstRow") == 1 && whole.I("lastRow") == 4
+                    && whole.A("columns")[0].A("values")[0].GetValue<string>() == "Scores"
+                    && whole.A("columns")[1].A("values")[3].GetValue<double>() == 530917,
+                    "a lone cell sends the whole worksheet in view, marked as that");
+                (whole, notice) = await Sent("A2:A3,B4");
+                Check(whole.S("scope") == "worksheet" && whole.S("highlighted") == "A2:A3,B4" && notice == null
+                    && Columns(whole).SequenceEqual([0, 1]) && whole.I("firstRow") == 1 && whole.I("lastRow") == 4,
+                    "separate areas send the whole worksheet and name the highlighted cells");
+                (whole, notice) = await Sent("B3", sheet => sheet.Cells["D6"].Value = 7);
+                Check(whole.S("scope") == "worksheet" && Columns(whole).SequenceEqual([0, 1, 3]) && whole.I("lastRow") == 6 && notice == null,
+                    "a whole worksheet leaves out its blank columns and keeps its rows literal");
+                var (block, blockNotice) = await Sent("2:3");
+                Check(block["scope"] == null && block["highlighted"] == null && blockNotice == null
+                    && Columns(block).SequenceEqual([0, 1, 2, 3]) && block.I("firstRow") == 2 && block.I("lastRow") == 3,
+                    "selected whole rows are a block of the used columns");
+                (whole, notice) = await Sent("B3", sheet => { sheet.Cells["D6"].ClearContents(); sheet.Cells["A2001"].Value = 1; });
+                Check(whole == null && notice == frmSpreadsheetGear.SnapshotTooLarge, "a worksheet of more than 4,000 cells sends no cells and says so");
+                (whole, notice) = await Sent("B3", sheet => { sheet.Cells["A2001"].ClearContents(); sheet.Cells["A5:AG5"].Value = 1; });
+                Check(whole == null && notice == frmSpreadsheetGear.SnapshotTooLarge, "a worksheet of more than 32 columns sends no cells and says so");
+                (whole, notice) = await Sent("B3", sheet => { sheet.Cells["A5:AG5"].ClearContents(); sheet.Cells["A3"].EntireRow.Hidden = true; });
+                Check(whole == null && notice == frmSpreadsheetGear.SnapshotHidden, "a worksheet with a hidden row sends no cells and says so");
+                (whole, notice) = await Sent("B3", sheet => { sheet.Cells["A3"].EntireRow.Hidden = false; sheet.Cells["B1"].EntireColumn.Hidden = true; });
+                Check(whole == null && notice == frmSpreadsheetGear.SnapshotHidden, "a worksheet with a hidden column of data sends no cells and says so");
+                (whole, notice) = await Sent("B3", sheet => sheet.Cells["B1"].EntireColumn.Hidden = false);
+                Check(Columns(whole).SequenceEqual([0, 1]) && whole.I("lastRow") == 4 && notice == null, "the worksheet is sent whole again once it is as it was");
+                WithWorksheet(view, sheet => { sheet.Cells["A1:B4"].Copy(sheet.Cells["H1"]); sheet.Cells["A1:B4"].ClearContents(); view.RangeSelection = sheet.Cells["A1"]; return true; });
+                var moved = new QuestionContext([grid], false, CancellationToken.None, sharing, tutor);
+                var away = await moved.SnapshotSelectionAsync();
+                Check(Columns(away).SequenceEqual([7, 8]) && away.I("firstRow") == 1 && away.I("lastRow") == 4, "data that begin away from column A are sent from where they are");
+                WithWorksheet(view, sheet => { sheet.Cells["H1:I4"].Copy(sheet.Cells["A1"]); sheet.Cells["H1:I4"].ClearContents(); sheet.Cells["A1:B4"].ClearContents(); view.RangeSelection = sheet.Cells["C2"]; return true; });
+                var empty = new QuestionContext([grid], false, CancellationToken.None, sharing, tutor);
+                Check(await empty.SnapshotSelectionAsync() == null && empty.SnapshotNotice == null, "an empty worksheet sends no cells and has nothing to say");
+                grid.LoadLearningExample(new JsonArray(
+                    new JsonObject { ["title"] = "Scores", ["values"] = new JsonArray(163, 428, 938726) },
+                    new JsonObject { ["title"] = "EXCLUDED", ["values"] = new JsonArray(719523, 896523, 530917) }));
+                sharing.Approve([grid.Id()]);
+                WithWorksheet(view, sheet => { sheet.Name = "Synthetic"; view.RangeSelection = sheet.Cells["A2:A3"]; return true; });
+                confirmed = new QuestionContext([grid], false, CancellationToken.None, sharing, tutor);
+                WithWorksheet(view, sheet => { view.RangeSelection = sheet.Cells["A2:AG3"]; return true; });
                 bool changed = false;
                 try { await Ask(SumQuestion, confirmed); }
                 catch (InvalidOperationException ex) { changed = ex.Message.Contains("selection changed"); }
