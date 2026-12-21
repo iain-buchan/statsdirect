@@ -18,6 +18,8 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
     // The same sentences as on the Mac, so both apps describe the account in one way.
     internal const string AccountUse = "Sign in with your own account in your browser. No API key is needed. StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons, practice, local analysis, R and help are available without signing in.";
     private const string ClaudeUse = "Claude uses a workspace API key. Anthropic bills API usage separately from Claude chat. Check credits and spending limits in Claude Console.";
+    private const string GeminiUse = "This prototype requires the Google Antigravity CLI. If you are 18 or over, sign in with a free personal Google account. Continue with Google opens your usual browser. No API key or billing setup is needed. Google’s usage limits apply.";
+    private const string GeminiPrivacy = "Google may review what you share and the replies to improve its services. Disconnect ends the StatsDirect connection. Google may keep you signed in.";
     private const string DocumentSharing = "Send includes your question and recent chat. Learning can add course material. You choose which documents to share. Workbook sharing includes selected cells and headings. Leave out identifying information.";
     private const string DocumentPrivacy = "Worksheet AI shares the unchanged public Example workbook automatically and asks before reading a report. Switching account or provider clears sharing permissions and keeps previous messages local.";
     internal const string SharingUse = "Signing in shares none of your StatsDirect work. To see which provider and account will receive your question, hover over Send or move keyboard focus to it. Send shares your question and usually recent messages from the same conversation. Learning also includes relevant learning options and course excerpts. You choose and confirm which documents to share. Worksheet AI automatically shares the unchanged public Example workbook, but asks before it first reads a report. After you switch providers or accounts, confirm sharing again. Leave out information that could identify anyone.";
@@ -152,7 +154,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         buttons.SizeChanged += (_, _) => FitScreen();
         account.LiveSetting = restriction.LiveSetting = modelStatus.LiveSetting = allowance.LiveSetting = connection.LiveSetting = message.LiveSetting = modelNotice.LiveSetting = AutomationLiveSetting.Polite;
         primary.Click += async (_, _) => await RunAsync(primaryAction);
-        secondary.Click += async (_, _) => await RunAsync(secondaryAction, cancelSignIn: CopilotSigningIn);
+        secondary.Click += async (_, _) => await RunAsync(secondaryAction, cancelSignIn: AwaitingBrowser);
         close.Text = "Close"; close.DialogResult = DialogResult.Cancel; CancelButton = close;
         // Begin a connected account's refresh before the first visible frame, including a quick reopen.
         Load += (_, _) =>
@@ -166,7 +168,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         Shown += async (_, _) =>
         {
             // The saved sign-in is looked at first, so that nobody is asked to sign in who does not have to.
-            if (!service.Tutor.Checked && !CopilotSigningIn) await service.CheckConnectionAsync();
+            if (!service.Tutor.Checked && !AwaitingBrowser) await service.CheckConnectionAsync();
             if (IsDisposed) return;
             if (service.Tutor.NeedsProviderChoice && provider.Enabled) provider.Focus();
             else if (primary is { Visible: true, Enabled: true } && service.Tutor.State != AIConnectionState.Connected) primary.Focus(); else close.Focus();
@@ -192,7 +194,10 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
     private CopilotSetup ShowCopilotSetup()
     {
         var tutor = service.Tutor;
-        List<AIProvider> now = tutor.OffersCopilot ? [AIProvider.ChatGPT, AIProvider.MicrosoftCopilot, AIProvider.Claude] : [AIProvider.ChatGPT, AIProvider.Claude];
+        List<AIProvider> now = [AIProvider.ChatGPT];
+        if (tutor.OffersCopilot) now.Add(AIProvider.MicrosoftCopilot);
+        now.Add(AIProvider.Claude);
+        now.Add(AIProvider.Gemini);
         if (!offered.SequenceEqual(now))
         {
             offered.Clear(); offered.AddRange(now);
@@ -202,7 +207,8 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
                 {
                     AIProvider.MicrosoftCopilot => CopilotRequest.Title,
                     AIProvider.Claude => "Claude (API key)",
-                    _ => "ChatGPT"
+                    AIProvider.Gemini => AIConnectionText.Gemini + " (via Antigravity)",
+                    _ => AIConnectionText.ProviderName(choice)
                 });
             provider.SelectedIndex = tutor.NeedsProviderChoice ? -1 : offered.IndexOf(tutor.Provider);
         }
@@ -236,7 +242,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         }
     }
 
-    private bool CopilotSigningIn => service.Tutor.IsCopilot && service.Tutor.State == AIConnectionState.SigningIn;
+    private bool AwaitingBrowser => (service.Tutor.IsCopilot || service.Tutor.IsGemini) && service.Tutor.State == AIConnectionState.SigningIn;
 
     /// <summary>Shows the connection as it is now. The service calls this after every change, from whichever window it came.</summary>
     internal void UpdateConnection()
@@ -245,8 +251,8 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         var tutor = service.Tutor;
         var state = DisplayState;
         var current = tutor.Account;
-        bool copilot = tutor.IsCopilot, claude = tutor.IsClaude, connected = state == AIConnectionState.Connected;
-        bool signingIn = copilot ? state == AIConnectionState.SigningIn : tutor.IsChatGPT && tutor.LoginUrl != null;
+        bool copilot = tutor.IsCopilot, claude = tutor.IsClaude, gemini = tutor.IsGemini, connected = state == AIConnectionState.Connected;
+        bool signingIn = AwaitingBrowser || tutor.IsChatGPT && tutor.LoginUrl != null;
         bool disabled = state == AIConnectionState.Disabled, busy = working || cancelling;
         bool hasKey = claude && !disabled && tutor.HasClaudeKey;
         ShowCopilotSetup();
@@ -255,7 +261,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         provider.AccessibleDescription = tutor.ProviderRestriction ?? (disabled ? ChatGPTTutor.PolicyMessage
             : "Changing provider keeps earlier messages on this computer and clears document sharing.");
         // The modal Claude key dialog has its own progress and a working Cancel button.
-        UseWaitCursor = busy && !claude && !CopilotSigningIn;
+        UseWaitCursor = busy && !claude && !AwaitingBrowser;
 
         Say(account, state switch
         {
@@ -271,7 +277,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         workspace.Text = connected ? current.Workspace ?? "" : "";
         workspace.Visible = workspaceCaption.Visible = workspace.Text.Length != 0;
         string policy = tutor.ProviderRestriction ?? (disabled ? ChatGPTTutor.PolicyMessage : "");
-        if (!disabled && tutor.DataSharingDisabled)
+        if (!disabled && tutor.SecurityLevel == AISecurityLevel.DataSharingRestricted)
             policy = (policy.Length == 0 ? "" : policy + "\n") + AIConnectionText.SharingPolicy(tutor.Provider);
         Say(restriction, policy);
         restrictionCaption.Visible = policy.Length != 0;
@@ -295,10 +301,17 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         {
             AIProvider.MicrosoftCopilot => AIConnectionText.CopilotContext,
             AIProvider.Claude => ClaudeUse,
+            AIProvider.Gemini => GeminiUse,
             _ => AccountUse
         };
-        string sharing = tutor.DataSharingDisabled ? AIConnectionText.RestrictedSharing : tutor.IsChatGPT ? SharingUse : DocumentSharing;
-        string privacy = !tutor.IsChatGPT && !tutor.DataSharingDisabled ? DocumentPrivacy : StaysHere;
+        (string sharing, string privacy) = tutor.Provider switch
+        {
+            AIProvider.Gemini when tutor.DataSharingDisabled => (AIConnectionText.GeminiSharing, GeminiPrivacy),
+            AIProvider.Gemini => (AIConnectionText.GeminiDocuments + " " + AIConnectionText.SnapshotWorkbooks, GeminiPrivacy),
+            _ when tutor.DataSharingDisabled => (AIConnectionText.RestrictedSharing, StaysHere),
+            AIProvider.ChatGPT => (SharingUse, StaysHere),
+            _ => (DocumentSharing, DocumentPrivacy)
+        };
         guidance.Text = disabled ? "" : tutor.NeedsProviderChoice ? tutor.ProviderChoiceReason + " Choose a provider above."
             : signing + "\n\n" + sharing + "\n\n" + privacy;
         guidance.Visible = guidance.Text.Length != 0;
@@ -309,11 +322,13 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
             _ when tutor.NeedsProviderChoice => ("", null),
             AIConnectionState.Offline when claude && hasKey => ("&Retry", (Func<Task>)(() => service.CheckConnectionAsync())),
             _ when claude => (connected || hasKey ? "&Change API key…" : "&Set up Claude…", SetUpClaudeAsync),
-            AIConnectionState.SigningIn when copilot => ("", null),
+            AIConnectionState.SigningIn when copilot || gemini => ("", null),
             _ when signingIn => ("&Open sign-in page again", (Func<Task>)(() => { if (tutor.LoginUrl is { } page) service.OpenSignInPage(page); return Task.CompletedTask; })),
+            AIConnectionState.Connected when gemini => ("&Disconnect", tutor.SignOutAsync),
             AIConnectionState.Connected => ("S&witch account…", () => service.SignInAsync(this, useSaved: false)),
             AIConnectionState.Setup when tutor.IsChatGPT => ("&Set up ChatGPT…", () => service.SetUpAsync(this)),
             AIConnectionState.Offline => ("&Retry", () => service.CheckConnectionAsync()),
+            _ when gemini => ("&Continue with Google…", () => service.SignInAsync(this)),
             _ => ("&Sign in to " + tutor.ProviderName + "…", () => service.SignInAsync(this))
         };
         (string second, secondaryAction) = state switch
@@ -323,6 +338,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
             _ when claude && (connected || hasKey) => ("&Remove key", (Func<Task>)tutor.SignOutAsync),
             _ when claude => ("", null),
             _ when signingIn => ("&Cancel sign-in", (Func<Task>)(() => tutor.CancelSignInAsync())),
+            AIConnectionState.Connected when gemini => ("", null),
             AIConnectionState.Connected => ("Sign &out", tutor.SignOutAsync),
             AIConnectionState.Offline => ("Sign in &again…", () => service.SignInAsync(this, useSaved: false)),
             _ => ("", null)
@@ -338,7 +354,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         {
             bool focused = button.Focused;
             button.Text = text; button.Visible = text.Length != 0;
-            button.Enabled = !busy || (button == secondary && copilot && signingIn && !cancelling);
+            button.Enabled = !busy || (button == secondary && AwaitingBrowser && !cancelling);
             // A button that goes away or changes under the keyboard leaves the focus on Close, never on another action.
             if (focused && (!button.Visible || !button.Enabled)) close.Focus();
         }
@@ -364,15 +380,16 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         if (IsDisposed || Disposing) return;
         var tutor = service.Tutor;
         var state = DisplayState;
-        bool connected = !tutor.IsCopilot && state == AIConnectionState.Connected;
+        bool connected = (tutor.IsChatGPT || tutor.IsClaude) && state == AIConnectionState.Connected;
+        string fixedModel = tutor.IsGemini && state == AIConnectionState.Connected ? tutor.Choice?.Name : null;
         bool modelsPending = connected && (!shown || tutor.LoadingModels);
         bool chatGPT = connected && tutor.IsChatGPT;
         bool allowancePending = chatGPT && (!shown || tutor.LoadingAllowance);
         if (modelList.Visible && (!connected || modelsPending || optionsRecipient != tutor.Account.Recipient)) modelList.Close();
         var selected = connected && !modelsPending ? tutor.Choice ?? tutor.Models.FirstOrDefault() : null;
-        modelCaption.Visible = connected;
+        modelCaption.Visible = connected || fixedModel != null;
         model.Visible = model.Enabled = selected != null;
-        Say(modelStatus, modelsPending ? LoadingModels : connected && selected == null ? "No models available" : "");
+        Say(modelStatus, fixedModel ?? (modelsPending ? LoadingModels : connected && selected == null ? "No models available" : ""));
         model.Text = selected?.Name ?? "";
         model.AccessibleName = "Model: " + model.Text;
         model.AccessibleDescription = selected?.Description;
@@ -394,7 +411,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         Say(modelNotice, connected && !modelsPending ? tutor.ModelNotice ?? "" : "");
 
         // One native indicator for the outstanding work. Each row becomes usable as soon as its own read finishes.
-        string activity = state == AIConnectionState.Restoring || CopilotSigningIn ? AIConnectionText.Label(state, tutor.Provider)
+        string activity = state == AIConnectionState.Restoring || AwaitingBrowser ? AIConnectionText.Label(state, tutor.Provider)
             : modelsPending ? LoadingModels : allowancePending ? CheckingAllowance : "";
         if (progress.AccessibleName != activity)
         {
@@ -429,7 +446,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
     private void ShowModels()
     {
         var tutor = service.Tutor;
-        if (tutor.IsCopilot || tutor.State != AIConnectionState.Connected || tutor.LoadingModels || modelList.Visible) return;
+        if (!(tutor.IsChatGPT || tutor.IsClaude) || tutor.State != AIConnectionState.Connected || tutor.LoadingModels || modelList.Visible) return;
         var choices = tutor.Models;
         if (choices.Count == 0) return;
         string selected = (tutor.Choice ?? choices[0]).Id;
@@ -516,13 +533,13 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
 
     private async Task RunAsync(Func<Task> action, bool cancelSignIn = false)
     {
-        // Microsoft sign-in awaits the browser. Its Cancel button must stay usable during that await.
+        // Microsoft and Google sign-in await the browser. Cancel must stay usable during that await.
         if (cancelling || working && !cancelSignIn || action == null) return;
         if (cancelSignIn) cancelling = true; else working = true;
         message.Text = ""; UpdateConnection();
         string failure = null;
         try { await action(); }
-        catch (OperationCanceledException) when (service.Tutor.IsCopilot) { }
+        catch (OperationCanceledException) when (service.Tutor.IsCopilot || service.Tutor.IsGemini) { }
         catch (Exception ex) { failure = ex.Message; }
         if (cancelSignIn) cancelling = false; else working = false;
         if (IsDisposed || Disposing) return;

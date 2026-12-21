@@ -136,7 +136,7 @@ internal static partial class Program
                 var signIn = Part<Button>(form, "aiPrimary");
                 await Wait(() => tutor.Checked && combo.Enabled, "AI Options checks the initial ChatGPT connection before a provider change");
                 Check(combo.DropDownStyle == ComboBoxStyle.DropDownList && combo.Text == "ChatGPT"
-                    && combo.Items.Count == 3 && !tutor.ProviderLocked, "AI Options offers a choice of three providers");
+                    && combo.Items.Count == 4 && !tutor.ProviderLocked, "AI Options offers a choice of four providers");
                 combo.SelectedIndex = combo.FindStringExact("Microsoft Copilot (work or school)");
                 Check(combo.Text == "Microsoft Copilot (work or school)", "the provider picker identifies the work or school account requirement");
                 await Wait(() => tutor.IsCopilot && tutor.State == AIConnectionState.SignedOut && signIn.Enabled
@@ -197,7 +197,7 @@ internal static partial class Program
             {
                 await Wait(() => Part<Label>(form, "aiGuidance").Text.Length != 0, "AI Options explains the missing provider");
                 var combo = Part<ComboBox>(form, "aiProvider");
-                Check(combo.Items.Count == 2 && combo.FindStringExact("Microsoft Copilot (work or school)") < 0 && combo.SelectedIndex < 0
+                Check(combo.Items.Count == 3 && combo.FindStringExact("Microsoft Copilot (work or school)") < 0 && combo.SelectedIndex < 0
                     && Part<Label>(form, "aiGuidance").Text == AIProviderPolicy.CopilotNotSetUp + " Choose a provider above.",
                     "without an organisation's set-up Copilot is not listed, and a saved Copilot choice asks for another provider");
             });

@@ -22,6 +22,49 @@ internal sealed class QuestionContext
     private readonly Dictionary<string, string> reportSourceNotes = new();
     private readonly AISharingConsent sharing;
     private readonly int sharingRevision;
+    private readonly string geminiRecipient;
+
+    // An explicit Yes to the latest analysis is separate from session-wide document sharing.
+    // Bind the actual result to this question and revalidate the card before each transport step.
+    private JsonObject latestGeminiResult;
+    private Action checkLatestGeminiResult;
+
+    internal async Task<JsonObject> CaptureLatestGeminiResultAsync(frmReportWebView report, Action validate)
+    {
+        if (tutor?.IsGemini != true || guidanceOnly || sharing == null || documents.Length != 0
+            || !trackWorksheetReads || latestGeminiResult != null || validate == null)
+            throw new InvalidOperationException("Confirm the latest result for this question first.");
+        Check();
+        validate();
+        var page = await ReportAIContext.AnalysisResultsAsync(report, 0, latestOnly: true);
+        Check();
+        validate();
+        if (page.A("results") is not [JsonObject result] || string.IsNullOrWhiteSpace(result.S("text")))
+            throw new InvalidOperationException("The report has no readable analysis result. Nothing was sent.");
+        // No counts of earlier entries, document identifiers, source notes or cell ranges.
+        latestGeminiResult = new JsonObject { ["results"] = new JsonArray(result.DeepClone()), ["chartImagesIncluded"] = false };
+        checkLatestGeminiResult = validate;
+        return latestGeminiResult;
+    }
+
+    internal void CheckGeminiConsent(ChatGPTTutor owner, string recipient, JsonNode approvedReport = null)
+    {
+        // The public Example is approved only in its own worksheet conversation. It must
+        // be the sole document. CheckSnapshot rechecks its identity and version on every turn.
+        bool confirmed;
+        if (automaticExample != null)
+            confirmed = scriptOnly && trackWorksheetReads && sharing != null && documents.Length == 1
+                && ReferenceEquals(documents[0], automaticExample) && automaticExample.IsDistributedExample;
+        else if (documents.Length != 0)
+            confirmed = sharing?.Accepts(documents.Select(d => d.Id())) == true;
+        else
+            confirmed = latestGeminiResult != null && ReferenceEquals(latestGeminiResult, approvedReport) && checkLatestGeminiResult != null;
+        if (tutor != owner || !owner.IsGemini || guidanceOnly || recipient == null || geminiRecipient != recipient ||
+            owner.Account?.Recipient != recipient || !confirmed)
+            throw new InvalidOperationException("Confirm sharing with Google Gemini for the selected documents.");
+        CheckSnapshot();
+        checkLatestGeminiResult?.Invoke();
+    }
     private readonly ChatGPTTutor tutor;
     private readonly bool guidanceOnly;
     private readonly CancellationToken token;
@@ -47,7 +90,8 @@ internal sealed class QuestionContext
     internal QuestionContext(IEnumerable<StatsDirectForm> documents, bool scriptOnly, CancellationToken token, AISharingConsent sharing = null, ChatGPTTutor tutor = null, bool guidanceOnly = false, bool trackWorksheetReads = false, frmSpreadsheetGear automaticExample = null)
     {
         tutor?.CheckPolicy(mayShareData: !guidanceOnly);
-        this.tutor = tutor; this.guidanceOnly = guidanceOnly; this.trackWorksheetReads = trackWorksheetReads;
+        this.tutor = tutor; this.guidanceOnly = guidanceOnly;
+        geminiRecipient = tutor?.IsGemini == true ? tutor.Account?.Recipient : null; this.trackWorksheetReads = trackWorksheetReads;
         this.automaticExample = automaticExample;
         this.documents = guidanceOnly ? [] : documents.ToArray(); this.token = token; this.scriptOnly = scriptOnly;
         this.sharing = guidanceOnly ? null : sharing; sharingRevision = this.sharing?.Revision ?? 0;

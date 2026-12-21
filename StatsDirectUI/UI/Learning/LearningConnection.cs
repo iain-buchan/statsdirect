@@ -109,7 +109,7 @@ internal sealed partial class LearningService
             ["label"] = state is AIConnectionState.SignedOut or AIConnectionState.Offline ? Tutor.Status : AIConnectionText.Label(state, Tutor.Provider)
         };
         if (state == AIConnectionState.Connected && Tutor.DataSharingDisabled)
-            settings["sharingRestriction"] = AIConnectionText.RestrictedSharing;
+            settings["sharingRestriction"] = Tutor.IsGemini ? AIConnectionText.GeminiSharing : AIConnectionText.RestrictedSharing;
         return settings;
     }
 

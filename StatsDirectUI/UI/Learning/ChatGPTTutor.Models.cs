@@ -122,7 +122,7 @@ internal sealed partial class ChatGPTTutor
 
     internal void ChooseModel(AIModelChoice item)
     {
-        if (IsCopilot || State != AIConnectionState.Connected || !Models.Contains(item)) return;
+        if (IsGemini || IsCopilot || State != AIConnectionState.Connected || !Models.Contains(item)) return;
         if (IsClaude)
         {
             if (claudeModels.Any(model => ReferenceEquals(model, item))) ChooseClaudeModel(item);

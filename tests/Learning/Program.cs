@@ -36,6 +36,11 @@ internal static partial class Program
         foreach(var (evt,method) in new[]{("Load","frmMain_Load"),("Shown","frmMain_Shown"),("FormClosing","frmMain_FormClosing"),("FormClosed","frmMain_FormClosed")})
         {var e=typeof(frmMain).GetEvent(evt)!;e.RemoveEventHandler(main,typeof(frmMain).GetMethod(method,Members)!.CreateDelegate(e.EventHandlerType!,main));}
         string mode = Environment.GetEnvironmentVariable("STATSDIRECT_LEARNING_ONLY");
+        // A Windows-subsystem live run has no console. Google owns the browser sign-in.
+        // Record the test's pass/fail lines only, in the explicitly selected test folder.
+        using var liveLog = mode == "gemini-doc-live" && artifacts != root
+            ? new StreamWriter(Path.Combine(artifacts, "gemini-document.log")) { AutoFlush = true } : null;
+        if (liveLog != null) Console.SetOut(liveLog);
         bool showWorksheetPreview = mode is "worksheet-ai-show" or "worksheet-ai-analysis-show";
         main.StartPosition = showWorksheetPreview ? FormStartPosition.CenterScreen : FormStartPosition.Manual;
         if (showWorksheetPreview) main.WindowState = FormWindowState.Maximized;
@@ -70,6 +75,9 @@ internal static partial class Program
                 }
                 else if (mode == "learning-boundaries") await TestLearningDisclosureBoundaries(main);
                 else if (mode == "managed-providers") await TestManagedProviders(main);
+                else if (mode == "gemini") await TestGemini(main);
+                else if (mode == "gemini-live") await TestGeminiLive();
+                else if (mode == "gemini-doc-live") await TestGeminiDocument(main, true);
                 else if (mode == "claude") { await TestClaudeTransport(); await TestClaude(main); }
                 else if (mode == "copilot") { await TestCopilotClient(); await TestCopilot(main); }
                 else if (mode == "streaming") await TestStreaming(main);

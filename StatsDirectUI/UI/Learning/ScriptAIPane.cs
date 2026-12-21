@@ -58,7 +58,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     private Conversation renderedChat;
     private CancellationTokenSource pending;
     private frmSpreadsheetGear nextWorksheet;
-    private bool refreshing, disposed, sharingExpanded;
+    private bool refreshing, disposed, sharingExpanded, geminiRestricted;
     private HashSet<string> openWorkbookIds;
     private string partial = "", connectionStatus = "";
     private (AIConnectionState State, string Detail, AIProvider Provider) connectionShown;
@@ -263,6 +263,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         {
             if (disposed) return;
             status.Visible = status.Text.Length != 0;
+            status.AccessibleName = status.Visible ? "AI status. " + status.Text : "AI status";
             detail.SetToolTip(status, status.Text);
             FitContent();
         };
@@ -398,6 +399,8 @@ internal sealed partial class ScriptAIPane : IDisposable
             : "Workbook sharing includes every open workbook. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.";
         warning.Text = service.Tutor.UsesSnapshots
             ? privacy + " " + AIConnectionText.SnapshotWorkbooks + (service.Tutor.IsCopilot ? " " + AIConnectionText.CopilotContext : "") : privacy;
+        if (service.Tutor.IsGemini)
+            warning.Text += " Google may review shared content. Leave out confidential information. Earlier messages are not sent again.";
         ShareScript.Text = (ReportMode ? "Share this report and its displayed results" : "Share this script and its output") + WithProvider;
         title.Text = WorksheetMode ? "Worksheet AI — " + WorksheetName.Limit(24) : ReportMode ? "Report AI" : "Script AI";
         session.SetTitle(WorksheetMode ? "Worksheet AI — " + WorksheetName : title.Text);
@@ -605,7 +608,14 @@ internal sealed partial class ScriptAIPane : IDisposable
         var tutor = service.Tutor;
         bool snapshots = tutor.UsesSnapshots;
         var securityLevel = tutor.SecurityLevel;
-        bool busy = pending != null, disabled = securityLevel == AISecurityLevel.AIRestricted, sharingRestricted = securityLevel != AISecurityLevel.Unrestricted;
+        bool busy = pending != null, disabled = securityLevel == AISecurityLevel.AIRestricted;
+        bool sharingRestricted = securityLevel != AISecurityLevel.Unrestricted;
+        // Returning to level 1 must not revive a previous Gemini grant, including a Yes to read a report.
+        // Record the transition before revocation, which updates the controls synchronously.
+        bool wasRestricted = geminiRestricted;
+        geminiRestricted = tutor.IsGemini && sharingRestricted;
+        if (geminiRestricted && !wasRestricted) service.RevokeAISharing();
+        if (tutor.IsGemini && worksheetAction?.Interval != null && RefreshWorksheetGuidance()) Render();
         var documents = SharedDocuments;
         bool share = !sharingRestricted && documents.Length > 0;
         bool approved = share && HasSharingApproval(documents), needsApproval = share && !approved;
@@ -636,7 +646,8 @@ internal sealed partial class ScriptAIPane : IDisposable
         bool showSharing = !sharingRestricted && (sharingExpanded || WorksheetMode && needsApproval);
         sharing.Visible = showSharing;
         warning.Visible = !WorksheetMode || needsApproval || snapshots;
-        string sharingHelp = snapshots && !sharingRestricted ? warning.Text : null;
+        string sharingHelp = geminiRestricted && !disabled ? AIConnectionText.SharingPolicy(tutor.Provider)
+            : snapshots && !sharingRestricted ? warning.Text : null;
         if (SharingOptions.AccessibleDescription != sharingHelp)
         {
             SharingOptions.AccessibleDescription = sharingHelp;
@@ -644,7 +655,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         }
         Acknowledge.Visible = !WorksheetMode || share;
         if (disabled) SharingOptions.Text = restriction;
-        else if (sharingRestricted && WorksheetMode)
+        else if (sharingRestricted && WorksheetMode && !tutor.IsGemini)
             SharingOptions.Text = "Workbook sharing disabled by your organisation. Send shares your question with " + (snapshots ? tutor.ProviderName : "OpenAI") + ".";
         else if (sharingRestricted) SharingOptions.Text = AIConnectionText.SharingPolicy(tutor.Provider);
         else if (WorksheetMode)
@@ -666,7 +677,8 @@ internal sealed partial class ScriptAIPane : IDisposable
         // assistants offer Copy all R code for several blocks; the worksheet assistant has Copy and Open in R on each block.
         Transcript.Update(chat.Messages, partial, renderedChat != chat, collapseRCode: true, allRCodeActions: !WorksheetMode,
             welcome: WorksheetMode && !service.Tutor.Disabled
-                ? (workbookHasData ? WorksheetOpeningQuestion : "This workbook is empty.") : "",
+                ? (!workbookHasData ? "This workbook is empty." : service.Tutor.IsGemini
+                    ? "What statistical question would you like to ask?" : WorksheetOpeningQuestion) : "",
             worksheetAction: VisibleWorksheetAction?.Display(), runInCurrentR: RunInCurrentR,
             earlierMessages: earlier, earlierText: AIConnectionText.EarlierMessages(service.Tutor.Account, service.Tutor.Provider));
         renderedChat = chat;
@@ -733,6 +745,10 @@ internal sealed partial class ScriptAIPane : IDisposable
         bool notTwoColumns = false)
     {
         if (pending != null || chat == null || script?.IsDisposed != false) return;
+        // Only an explicit Send or the permission card for a report can start a Gemini turn.
+        // A delayed method-selection card must never supply a previous answer.
+        bool gemini = service.Tutor.IsGemini;
+        if (gemini && reportPermission == null && (choiceAnswer != null || isClarificationReply)) return;
         if (service.Tutor.State == AIConnectionState.Restoring)
         {
             // While the provider is connecting, a typed No still answers the report card as its No button does, sending nothing.
@@ -742,7 +758,8 @@ internal sealed partial class ScriptAIPane : IDisposable
         }
         if (service.Tutor.Disabled) { status.Text = service.Tutor.ProviderRestriction ?? ChatGPTTutor.PolicyMessage; UpdateControls(); return; }
         if (choiceAnswer == null && WorksheetMode
-            && (TryAnswerTypedReportPermission(Composer.Text) || TryAnswerTypedWorksheetClarification(Composer.Text.Trim()))) return;
+            && (TryAnswerTypedReportPermission(Composer.Text) || (gemini && TryStartGeminiGuide())
+                || TryAnswerTypedWorksheetClarification(Composer.Text.Trim()))) return;
         var origin = script;
         var current = chat;
         bool CanStartReportRead()
@@ -789,11 +806,22 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (question.Length == 0) { status.Text = "Enter a question."; return; }
         if (ReviewExampleSharing()) return;
         // The selection at Send bounds the reads of this question (SelectionBounds).
-        var sendSelection = WorksheetMode && origin is frmSpreadsheetGear selectedGrid ? selectedGrid.LearningSelectionBounds() : null;
+        var sendSelection = WorksheetMode && origin is frmSpreadsheetGear selectedGrid && CanCheckWorksheetSelection(selectedGrid)
+            ? selectedGrid.LearningSelectionBounds() : null;
         RefreshWorkbooks(); SyncAcceptance();
         bool guidanceOnly = service.Tutor.DataSharingDisabled;
         bool worksheetMode = WorksheetMode;
         StatsDirectForm[] approved = guidanceOnly ? [] : SharedDocuments;
+        // A short request such as "help me interpret" needs a local decision before Google
+        // sees the question. A one-time Yes authorises one displayed result, never its worksheet.
+        bool explainResult = gemini && worksheetMode && !guidanceOnly && ChatGPTTutor.IsGeminiExplanation(question);
+        var latestReport = gemini && worksheetMode && !guidanceOnly && !ShareWorkbook.Checked && approved.Length == 0
+            && (reportPermission?.LatestOnly == true || (reportPermission == null &&
+                (explainResult || System.Text.RegularExpressions.Regex.IsMatch(question,
+                    @"\b(interpret(?:ation|ing)?|report|results?|findings?|output|explain (?:this|these|it)|what does (?:this|it) mean)\b",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))))
+            ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
+        if (gemini && approved.Length == 0 && latestReport == null) guidanceOnly = true;
         if (approved.Length > 0 && !HasSharingApproval(approved))
         {
             // the reason the confirmation lapsed, when the open workbooks changed, stands; the general reminder otherwise
@@ -816,7 +844,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         if (typed || reportPermission != null) current.ScopeQuestion = question;
         var continuation = methodAnswers
             ?? (typed && (current.AwaitsMethodDetail || current.AwaitsStudyDescription) ? current.MethodAnswers : null);
-        var confirmedAnswers = guidanceOnly || !worksheetMode ? null : continuation?.Copy();
+        var confirmedAnswers = gemini || guidanceOnly || !worksheetMode ? null : continuation?.Copy();
         if (confirmedAnswers != null) current.MethodAnswers = confirmedAnswers;
         else if (typed || question == GuidanceQuestion) current.MethodAnswers = new();
         current.AwaitsMethodDetail = false;
@@ -854,17 +882,18 @@ internal sealed partial class ScriptAIPane : IDisposable
                 && !SelectionBounds.AsksBeyond(current.ScopeQuestion, sendSelection.DataRows))
                 context.BoundBySelection(sendSelection, SelectionBounds.NamesSelection(current.ScopeQuestion));
             await context.CaptureReportsAsync(focusedResultId);
-            var initial = guidanceOnly ? new JsonObject() : context.InitialContext();
+            // The Gemini dispatcher builds its snapshot directly from the validated consent object.
+            var initial = gemini || guidanceOnly ? new JsonObject() : context.InitialContext();
             // With the workbook shared the assistant has the selection's address. How many columns it spans is said outright:
             // the Help's two comparisons are for two sets of measurements. Nothing is read from the cells for it.
-            if (worksheetMode && !guidanceOnly && approved.Contains(origin) && origin is frmSpreadsheetGear { IsDisposed: false } spanGrid
+            if (!gemini && worksheetMode && !guidanceOnly && approved.Contains(origin) && origin is frmSpreadsheetGear { IsDisposed: false } spanGrid
                 && spanGrid.SelectedColumnSpan() is int selectedColumns)
                 initial["selectedColumns"] = selectedColumns;
             // An answer that StatsDirect handed over in place of its card for two sets of measurements says why, in the same
             // words as the tools: the assistant without tools has no other way to know, and with the workbook unshared it is
             // told nothing else of the selection.
-            if (worksheetMode && !guidanceOnly && notTwoColumns) initial["selectionNote"] = SelectionNotTwoColumns;
-            var tools = context.Tools;
+            if (!gemini && worksheetMode && !guidanceOnly && notTwoColumns) initial["selectionNote"] = SelectionNotTwoColumns;
+            var tools = gemini ? new JsonArray() : context.Tools;
             WorksheetAnalysisTarget analysisTarget = null;
             WorksheetCommand[] analysisCommands = [];
             string methodList = null;
@@ -875,16 +904,24 @@ internal sealed partial class ScriptAIPane : IDisposable
             // Yes to StatsDirect's own question about that report (Iain's ruling of 29 November 2026).
             // Snapshot providers have no results tool. General guidance should not interrupt the conversation with
             // an unrelated permission card. A previous Yes is valid only for that same report and conversation.
-            bool considerReport = worksheetShared && (!service.Tutor.UsesSnapshots || reportPermission != null ||
+            bool considerReport = latestReport != null || worksheetShared && (explainResult || !service.Tutor.UsesSnapshots || reportPermission != null ||
                 System.Text.RegularExpressions.Regex.IsMatch(question,
                     @"\b(report|results?|interpret(?:ation)?|output|findings?|alternative|analysis|analyses|confidence interval|p[- ]?value)\b",
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant));
             if (considerReport && origin.MdiParent?.ActiveMdiChild is frmReportWebView { IsDisposed: false, Disposing: false } arriving)
             {
-                await ReportSettledAsync(arriving);
+                if (latestReport != null || explainResult)
+                    await arriving.LearningReport.SettledAsync().WaitAsync(ReportSettleLimit);
+                else
+                    await ReportSettledAsync(arriving);
                 context.Check();
+                if (gemini && arriving != origin.MdiParent?.ActiveMdiChild)
+                    throw new InvalidOperationException(ReportPermissionChanged);
             }
             var report = considerReport ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
+            if (latestReport != null && (report != latestReport || report.IsDisposed || report.Disposing
+                || !service.Tutor.IsGemini || service.Tutor.Account?.Recipient != recipient || ShareWorkbook.Checked))
+                throw new InvalidOperationException(ReportPermissionChanged);
             long reportRevision = report?.LearningReport.Revision ?? 0;
             void CheckReportPermission()
             {
@@ -900,7 +937,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             // user's Yes. A report or a script with its own AI Assist: from what is shared with the question. With a
             // workbook shared, the question also says that its data can be read in this turn.
             string questionLines = null;
-            if (considerReport)
+            if (!gemini && considerReport)
             {
                 var allowed = report ?? origin.MdiParent?.MdiChildren.OfType<frmReportWebView>()
                     .FirstOrDefault(open => !open.IsDisposed && !open.Disposing && open.Id() == current.ReportLastRead);
@@ -912,14 +949,17 @@ internal sealed partial class ScriptAIPane : IDisposable
                     if (report != null) questionLines = QuestionLines.Join(questionLines, QuestionLines.Report);
                 }
             }
-            else if (!worksheetMode && !guidanceOnly) questionLines = context.QuestionLinesFor(origin);
-            if (approved.OfType<frmSpreadsheetGear>().Any()) questionLines = QuestionLines.Join(questionLines, QuestionLines.Data);
-            if (report != null)
+            else if (!gemini && !worksheetMode && !guidanceOnly) questionLines = context.QuestionLinesFor(origin);
+            if (!gemini && approved.OfType<frmSpreadsheetGear>().Any()) questionLines = QuestionLines.Join(questionLines, QuestionLines.Data);
+            if (report != null && !gemini)
                 tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetReportResultsTool,
                     "Read displayed analysis results from the report in front, newest first. Use for a question about results or an alternative to an analysis. Returns text and method names, with no chart images, original run data or other report content. Use nextOffset for another page. StatsDirect asks the user for permission itself before the first read of a report.",
                     new() { ["offset"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0 } }));
             string helpDirectory = Configuration.SDConfiguration.HelpDirectory;
-            if (worksheetMode)
+            // Only a confirmed worksheet question carries the method list to Gemini.
+            if (gemini && worksheetShared && !(explainResult && report != null) && origin.MdiParent is frmMain geminiMenus)
+                methodList = WorksheetCommandPicker.Catalogue(geminiMenus.WorksheetCommands());
+            if (worksheetMode && !gemini)
             {
                 // The answers given on the worksheet buttons go with the question, so that the assistant moves on from them.
                 if (confirmedAnswers?.Details() is { Length: > 0 } confirmedDetails)
@@ -984,13 +1024,13 @@ internal sealed partial class ScriptAIPane : IDisposable
                     }
                 }
             }
-            string reference = guidanceOnly && !worksheetMode ? "" : initial.ToJsonString();
+            string reference = gemini || (guidanceOnly && !worksheetMode) ? "" : initial.ToJsonString();
             if (reference.Length > 28000) throw new InvalidOperationException("The shared context is too large. Close some workbooks or turn off workbook sharing for this question.");
             if (reportPermission != null)
             {
                 context.Check();
                 CheckReportPermission();
-                current.ReportsAllowed.Add(reportPermission.Id);
+                if (!reportPermission.LatestOnly) current.ReportsAllowed.Add(reportPermission.Id);
             }
             var userMessage = new JsonObject { ["role"] = "user", ["text"] = choiceAnswer ?? question, ["rSource"] = context.RSource };
             current.UseDocuments(approved);
@@ -1201,8 +1241,10 @@ internal sealed partial class ScriptAIPane : IDisposable
                         ["message"] = "StatsDirect is asking the user whether you may read this report. Nothing was read. Stop and wait for their answer."
                     };
                 }
-                var results = await ReportAIContext.AnalysisResultsAsync(report, Math.Max(0, offset));
+                var results = await ReportAIContext.AnalysisResultsAsync(report, Math.Max(0, offset), latestOnly: explainResult);
                 CheckReport();
+                if (explainResult && (results.A("results") is not [JsonObject latest] || string.IsNullOrWhiteSpace(latest.S("text"))))
+                    throw new InvalidOperationException("The report has no readable analysis result. Nothing was sent.");
                 current.ReportLastRead = report.Id();
                 return results;
 
@@ -1217,14 +1259,25 @@ internal sealed partial class ScriptAIPane : IDisposable
 
             // After withdrawing worksheet sharing, every question stands on its own until
             // sharing is confirmed again or the user starts a fresh conversation.
-            var outgoing = current.ForProvider(reportPermission?.Question,
-                worksheetMode && !worksheetShared && current.SentWithWorksheet);
+            // The original question resumes on a report Yes. Neither the permission text nor
+            // any earlier message joins a Gemini prompt, including when a document is approved.
+            var outgoing = gemini
+                ? new JsonArray(new JsonObject { ["role"] = "user", ["text"] = question })
+                : current.ForProvider(reportPermission?.Question, worksheetMode && !worksheetShared && current.SentWithWorksheet);
             // Snapshot providers cannot call local tools. Use the same permission card and read path,
             // before sending the question, when a report is in front of a shared worksheet.
             JsonNode reportSnapshot = null;
             if (service.Tutor.UsesSnapshots && report != null)
             {
-                reportSnapshot = await ReadWorksheetReportAsync(new JsonObject());
+                if (latestReport == null)
+                    reportSnapshot = await ReadWorksheetReportAsync(new JsonObject());
+                else if (reportPermission?.LatestOnly != true)
+                {
+                    // Showing the card must not read any part of the report or contact the provider.
+                    reportCard = LatestResultCard(latestReport, reportRevision, userMessage);
+                }
+                else
+                    reportSnapshot = await context.CaptureLatestGeminiResultAsync(latestReport, CheckReportPermission);
                 if (reportCard != null)
                 {
                     userMessage[ChatGPTTutor.LocalReportPermissionAcknowledgement] = true;
@@ -1233,6 +1286,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             }
             void CheckSnapshotReport()
             {
+                if (latestReport != null) { CheckReportPermission(); return; }
                 if (report != null && (report.IsDisposed || report.Disposing || report.MdiParent?.ActiveMdiChild != report
                     || report.LearningReport.Revision != reportRevision || !current.ReportsAllowed.Contains(report.Id())))
                     throw new InvalidOperationException(ReportPermissionChanged);
@@ -1245,10 +1299,11 @@ internal sealed partial class ScriptAIPane : IDisposable
             }
             var reply = await service.Tutor.ConverseAsync(reference, outgoing, tools, true,
                 text => { if (!disposed && pending == request && chat == current) { partial = text; Render(); } },
-                CallTool, request.Token, report: reportMode, guidanceOnly: guidanceOnly, worksheet: worksheetMode,
+                gemini ? null : CallTool, request.Token, report: reportMode, guidanceOnly: guidanceOnly, worksheet: worksheetMode,
                 worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null, questionNote: questionLines,
                 recipient: recipient, sent: Dispatched, modelReported: model => answeringModel = model,
-                approvedContext: context, approvedReport: reportSnapshot, checkReport: CheckSnapshotReport, methodList: methodList);
+                approvedContext: gemini && guidanceOnly ? null : context, approvedReport: reportSnapshot,
+                checkReport: CheckSnapshotReport, methodList: methodList);
             context.Check();
             // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
             if (reportCard != null) AskToReadReport();
@@ -1274,7 +1329,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                 Render();
                 status.Text = service.Tutor.TakeAllowanceWarning(recipient) ?? (worksheetMode
                     ? ""
-                    : guidanceOnly ? "Reply received. Review suggested code before running." : "Reply received. Review suggested code before running. Earlier shared content remains in this conversation.");
+                    : guidanceOnly || gemini ? "Reply received. Review suggested code before running." : "Reply received. Review suggested code before running. Earlier shared content remains in this conversation.");
             }
         }
         catch (Exception ex)
@@ -1311,9 +1366,19 @@ internal sealed partial class ScriptAIPane : IDisposable
                     // from the conversation. A reply that stopped inside a code block has the block closed first, so that
                     // the line saying it stopped is not shown as code. That line is a paragraph of its own, as in Learning,
                     // even when the reply stopped inside a paragraph or a list item. StatsDirect for Mac does the same.
-                    var incomplete = AssistantMessage(partial + WebReports.CompletedCodeBlocks.ClosingFence(partial) + "\n\n[Reply stopped before completion.]", answeringModel);
+                    var reason = gemini && ex is GeminiTurnException ? " " + ex.Message : "";
+                    var incomplete = AssistantMessage(partial + WebReports.CompletedCodeBlocks.ClosingFence(partial) + "\n\n[Reply stopped before completion.]" + reason, answeringModel);
                     incomplete["incomplete"] = true;
                     Keep(incomplete);
+                }
+                else if (gemini && sent && !stopped && !accountChanged && ex is GeminiTurnException)
+                {
+                    // Keep the sanitised explanation alongside the question even when a later status
+                    // replaces the footer. Never include it in a subsequent provider request.
+                    var failure = AssistantMessage(ex.Message);
+                    failure["incomplete"] = true;
+                    failure[ChatGPTTutor.LocalReportPermissionAcknowledgement] = true;
+                    Keep(failure);
                 }
                 else if (context?.HasWorksheetReads == true)
                     Keep(AssistantMessage(stopped || accountChanged ? "[Reply stopped before any text.]" : "[No reply was received.]"));
@@ -1321,7 +1386,9 @@ internal sealed partial class ScriptAIPane : IDisposable
                 bool restored = Composer.Text.Length == 0 && question.Length > 0;
                 if (restored) Composer.Text = question;
                 Render();
-                if (accountChanged) ShowConnectionStatus(service.RecipientChangedMessage(recipient, sent));
+                if (gemini && service.Tutor.IsGemini && !service.Tutor.Disabled && ex is GeminiConnectionException)
+                    ShowConnectionStatus(ex.Message);
+                else if (accountChanged) ShowConnectionStatus(service.RecipientChangedMessage(recipient, sent));
                 else if (!stopped || status.Text != ExampleChangedNotice)
                     status.Text = stopped ? "Reply stopped. Your question is kept here."
                         : restored && ex is ChatGPTTutor.ModelFailure { MentionRestoredQuestion: true }

@@ -73,11 +73,13 @@ internal sealed partial class LearningService
             ? AIConnectionText.SnapshotDocuments(provider) + " " + AIConnectionText.SnapshotWorkbooks
                 + (provider == AIProvider.MicrosoftCopilot ? " " + AIConnectionText.CopilotContext : "")
             : "OpenAI will receive these document names and headings and may read their values or text for this question. The learning assistant can run supported StatsDirect analyses on approved worksheet ranges and add results to your report.";
-        layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(525, 0), Text = disclosure + " Remove names, dates of birth, patient IDs and identifying free text. Earlier shared content may remain in the conversation." });
+        layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(525, 0), Text = disclosure + (provider == AIProvider.Gemini
+            ? " Google may review shared content. Leave out confidential information and anything that could identify someone. Each question starts a new chat."
+            : " Remove names, dates of birth, patient IDs and identifying free text. Earlier shared content may remain in the conversation.") });
         layout.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Text = string.Join(Environment.NewLine, documents.Select(d => "• " + d.Text + " (" + Kind(d) + ")")) });
         var acknowledge = new CheckBox { Name = "sharingAcknowledgement", AutoSize = true, MaximumSize = new Size(525, 0), Text = "I have checked these documents contain no person identifiers. Remember this confirmation for these documents during this session." }; layout.Controls.Add(acknowledge);
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill }; var share = new Button { Name = "shareForQuestion", AutoSize = true, Text = "Confirm sharing", Enabled = false, DialogResult = DialogResult.Yes };
-        var none = new Button { AutoSize = true, Text = "Use lessons only", DialogResult = DialogResult.No }; var cancel = new Button { AutoSize = true, Text = "Cancel", DialogResult = DialogResult.Cancel };
+        var none = new Button { AutoSize = true, Text = provider == AIProvider.Gemini ? "Send question only" : "Use lessons only", DialogResult = DialogResult.No }; var cancel = new Button { AutoSize = true, Text = "Cancel", DialogResult = DialogResult.Cancel };
         buttons.Controls.AddRange([share, none, cancel]); layout.Controls.Add(buttons); form.Controls.Add(layout); form.CancelButton = cancel; form.AcceptButton = none;
         acknowledge.CheckedChanged += (_, _) => share.Enabled = acknowledge.Checked;
         return form.ShowDialog(owner) switch { DialogResult.Yes when acknowledge.Checked => SharingDecision.Share, DialogResult.No => SharingDecision.LessonsOnly, _ => SharingDecision.Cancel };
@@ -103,7 +105,7 @@ internal sealed partial class LearningService
             var lesson = Lesson(body.S("lesson")) ?? throw new InvalidDataException("Choose a current lesson.");
             bool guidanceOnly = Tutor.DataSharingDisabled;
             var messages = body.A("messages");
-            if (guidanceOnly)
+            if (guidanceOnly || Tutor.IsGemini)
             {
                 // The web view's history can include imported lesson titles and past data.
                 // Use only the text of the current question saved by the composer.
@@ -135,12 +137,13 @@ internal sealed partial class LearningService
                     Sharing.Approve(documentIds);
                 }
             }
-            if (guidanceOnly) tutorScopes.Clear();
+            if (Tutor.IsGemini && approved.Length == 0) guidanceOnly = true;
+            if (guidanceOnly || Tutor.IsGemini) tutorScopes.Clear();
             else messages = LessonHistory(messages, body.S("lesson"), userMessageId, approved);
             workspace = new QuestionContext(approved, false, pending.Token, Sharing, Tutor, guidanceOnly);
             await workspace.CaptureReportsAsync();
-            string context = TeachingContext(lesson, body, guidanceOnly);
-            if (!guidanceOnly)
+            string context = Tutor.IsGemini ? "" : TeachingContext(lesson, body, guidanceOnly);
+            if (!guidanceOnly && !Tutor.IsGemini)
             {
                 string metadata = workspace.InitialContext(14000).ToJsonString();
                 if (metadata.Length > 14000) throw new InvalidOperationException("The selected document context is too large. Choose fewer documents for this question.");
@@ -161,7 +164,7 @@ internal sealed partial class LearningService
             // first, so an immediate next question cannot hit a stale busy flag.
             if (question == pending) { question = null; requestId = null; }
             var courseSources = new JsonArray();
-            if (!guidanceOnly || !lesson.B("providerCourse"))
+            if (!Tutor.IsGemini && (!guidanceOnly || !lesson.B("providerCourse")))
                 courseSources.Add(new JsonObject { ["id"] = "library:" + lesson.S("id"), ["title"] = lesson.S("title") + " · " + lesson.S("contentVersion") });
             await view.CallAsync("reply", new JsonObject { ["id"] = id, ["text"] = reply.Text, ["model"] = reply.Model, ["responseID"] = reply.ResponseID, ["promptVersion"] = Tutor.PromptVersion, ["workspaceSources"] = new JsonArray(approved.Select(d => (JsonNode)JsonValue.Create(d.Text)).ToArray()), ["courseSources"] = courseSources, ["recipient"] = recipient });
             if (!view.IsDisposed && Tutor.TakeAllowanceWarning(recipient) is string warning)
@@ -176,7 +179,8 @@ internal sealed partial class LearningService
             if (ex is AIRecipientChangedException || revision != RecipientRevision)
             {
                 error["reason"] = "recipientChanged";
-                error["message"] = RecipientChangedMessage(recipient, sent);
+                error["message"] = Tutor.IsGemini && !Tutor.Disabled && ex is GeminiConnectionException
+                    ? ex.Message : RecipientChangedMessage(recipient, sent);
                 error["sent"] = sent;
                 if (!sent) rContexts.Remove(id);   // the page takes the question back, so there is nothing to replay
             }

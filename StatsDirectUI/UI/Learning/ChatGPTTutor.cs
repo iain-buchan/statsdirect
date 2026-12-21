@@ -181,7 +181,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
     /// <summary>Whether the saved sign-in has been looked at since StatsDirect started.</summary>
     internal bool Checked { get; private set; }
     internal AIConnectionState State => Disabled ? AIConnectionState.Disabled
-        : copilotLogin != null ? AIConnectionState.SigningIn
+        : geminiLogin != null || copilotLogin != null ? AIConnectionState.SigningIn
         : Account != null ? AIConnectionState.Connected
         : LoginUrl != null ? AIConnectionState.SigningIn
         : checking != null ? AIConnectionState.Restoring
@@ -663,7 +663,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
     /// </summary>
     internal Task RefreshAccountAsync()
     {
-        if (copilotLogin != null || claudeVerification != null) return Task.CompletedTask;
+        if (geminiLogin != null || copilotLogin != null || claudeVerification != null) return Task.CompletedTask;
         if (checking != null) return checking;
         var check = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         checking = check.Task;
@@ -694,6 +694,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
     }
     private async Task ReadAccountAsync()
     {
+        if (IsGemini) { CheckPolicy(); return; }
         if (IsClaude) { await RestoreClaudeAsync(); return; }
         if (IsCopilot) { await ReadCopilotAccountAsync(); return; }
         JsonNode result;
@@ -785,6 +786,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
     /// <summary>Starts one sign-in and returns its page. An account that is already connected stays until the new sign-in is finished.</summary>
     internal async Task<Uri> SignInAsync()
     {
+        if (IsGemini) { await ConnectGeminiAsync(); return null; }
         if (IsClaude) throw new InvalidOperationException("Set up your Claude API key in AI Options.");
         if (IsCopilot) { await ConnectCopilotAsync(); return null; }
         await EnsureStartedAsync(); if (LoginUrl != null) return LoginUrl;
@@ -807,6 +809,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
     { await Task.Delay(TimeSpan.FromMinutes(10)); if (!disposed && loginId == id) await CancelSignInAsync("The sign-in was not finished in time. Please try again."); }
     internal async Task CancelSignInAsync(string reason = null)
     {
+        if (geminiLogin != null) { geminiLogin.Cancel(); return; }
         if (copilotLogin != null) { copilotLogin.Cancel(); return; }
         var id = loginId; loginId = null; LoginUrl = null;
         if (id != null) { try { await RequestAsync("account/login/cancel", new JsonObject { ["loginId"] = id }); } catch (Exception) { } }
@@ -814,6 +817,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
     }
     internal async Task SignOutAsync()
     {
+        if (IsGemini) { DisconnectGemini(); return; }
         if (IsClaude) { await RemoveClaudeKeyAsync(); return; }
         if (IsCopilot) { await SignOutCopilotAsync(); return; }
         // Retire queued reads immediately, even if the provider is still starting or cancelling sign-in.
@@ -874,6 +878,21 @@ internal sealed partial class ChatGPTTutor : IDisposable
             if (Account == null || signingOut) throw new AIRecipientChangedException();
             recipient ??= Account.Recipient;
             CheckRecipient(recipient); token.ThrowIfCancellationRequested();
+            if (IsGemini)
+            {
+                string text = CurrentGeminiQuestion(messages);
+                if (guidanceOnly)
+                    return await AskGeminiAsync(text, recipient, token, sent, modelReported, progress);
+                if (approvedContext == null || (approvedReport != null && checkReport == null))
+                    throw new InvalidOperationException("Confirm the documents for this question first.");
+                approvedContext.CheckGeminiConsent(this, recipient, approvedReport);
+                // Rebuild from the live consent object. Never trust free-form context, past conversation
+                // or a pane's remembered analysis details on a turn with approved documents.
+                return await AskWithSnapshotsAsync(recipient,
+                    [new JsonObject { ["role"] = "user", ["text"] = text }],
+                    approvedContext.InitialContext().ToJsonString(), approvedContext, approvedReport, checkReport,
+                    null, false, worksheet, report, script, token, sent, worksheetReadSent, modelReported, progress, methodList);
+            }
             currentOptions = options;
             if (IsChatGPT && (Choice != null || currentOptions?.Preference != null))
             {
@@ -1027,6 +1046,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
         copilotLogin?.Cancel();
         snapshotReply?.Cancel();
         CloseClaude();
+        CloseGemini();
         copilot?.Dispose();
         Disconnect(null, offline: false);
     }

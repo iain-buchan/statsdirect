@@ -5,7 +5,7 @@ using System.Security;
 
 namespace StatsDirect.UI.Learning;
 
-internal enum AIProvider { ChatGPT, MicrosoftCopilot, Claude }
+internal enum AIProvider { ChatGPT, MicrosoftCopilot, Claude, Gemini }
 
 /// <summary>Machine policy only. The two public identifiers select a single organisation's Entra desktop app.</summary>
 internal sealed record AIProviderPolicy(string Provider, string TenantId, string ClientId)
@@ -15,6 +15,7 @@ internal sealed record AIProviderPolicy(string Provider, string TenantId, string
         "CHATGPT" => AIProvider.ChatGPT,
         "MICROSOFTCOPILOT" => AIProvider.MicrosoftCopilot,
         "CLAUDE" => AIProvider.Claude,
+        "GEMINI" => AIProvider.Gemini,
         _ => null
     };
     internal const string Invalid = "AI settings are incomplete or invalid. Ask IT to check AIProvider, CopilotTenantId and CopilotClientId.";
@@ -51,7 +52,7 @@ internal sealed record AIProviderPolicy(string Provider, string TenantId, string
             if (raw.Provider != null && force == null) return new(null, null, null, Invalid);
             if (restricted && workspace() != null)
             {
-                if (force is AIProvider.MicrosoftCopilot or AIProvider.Claude) return new(force, null, null, Conflict);
+                if (force is AIProvider.MicrosoftCopilot or AIProvider.Claude or AIProvider.Gemini) return new(force, null, null, Conflict);
                 force = AIProvider.ChatGPT;
             }
             if (raw.TenantId == null && raw.ClientId == null && force != AIProvider.MicrosoftCopilot)
