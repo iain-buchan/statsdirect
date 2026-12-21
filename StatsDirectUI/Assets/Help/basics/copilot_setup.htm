@@ -48,7 +48,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
             </tr>
         </table>
         <p> </p>
-        <p><b>Windows.</b> Deploy the settings for the whole computer as string values (REG_SZ) under the 64-bit key HKEY_LOCAL_MACHINE\SOFTWARE\Policies\StatsDirect. Keep any restrictions already there. AISecurityLevel is a separate DWORD: level 2 keeps documents and earlier messages out of every request, and level 3 turns online AI off. At level 2, ChatGPTWorkspaceId requires ChatGPT, so remove that conflict before deploying Copilot. <a href="script_ai.htm">Script AI</a> describes the levels.</p>
+        <p><b>Windows.</b> Deploy the settings for the whole computer as string values (REG_SZ) under the 64-bit key HKEY_LOCAL_MACHINE\SOFTWARE\Policies\StatsDirect. Keep any restrictions already there. AISecurityLevel is a separate DWORD: level 2 keeps documents and earlier messages out of every request, and level 3 turns online AI off. At level 2, ChatGPTWorkspaceId requires ChatGPT, so remove that conflict before deploying Copilot. <a href="script_ai.htm">Script AI</a> describes the levels. From version 5.4.12, the optional DWORD CopilotRequestsPerLaunch under the same key limits how many requests one run of StatsDirect may send to Copilot: 0 allows none, and a value of another type stops sending. Without it there is no limit.</p>
         <p><b>Mac.</b> Deploy the settings as forced string preferences for com.statsdirect.viewer.prototype. StatsDirect ignores these three settings if they are set with the defaults command, because that makes an ordinary preference. The forced Boolean DisableOnlineTutor turns online AI off and takes precedence. AISecurityLevel and ChatGPTWorkspaceId apply to Windows only.</p>
         <h2>What Copilot receives</h2>
         <p>Every question goes to Microsoft under the signed-in account, usually with recent messages from the same conversation. Where sharing is allowed and the user has confirmed it, a question about a workbook also carries:</p>
@@ -79,6 +79,10 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
             <tr>
                 <td>AI Options still offers <b>Email IT…</b></td>
                 <td>Neither identifier has reached this computer or, on Mac, they were not deployed as forced preferences.</td>
+            </tr>
+            <tr>
+                <td>Microsoft Copilot reports that the Work IQ quota is exhausted</td>
+                <td>Your organisation's Copilot credit for Work IQ is used up. An administrator can check the spending limit, and when the allowance resets, in the Microsoft 365 admin centre.</td>
             </tr>
             <tr>
                 <td>AI settings are incomplete or invalid</td>
