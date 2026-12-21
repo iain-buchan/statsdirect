@@ -279,8 +279,9 @@ namespace StatsDirect.UI
         }
 
         /// <summary>
-        /// Raised when an analysis has run to completion, from inside the code that ran it. A handler must not throw and
-        /// must leave any work on the windows until that code has returned.
+        /// Raised when an analysis has run to completion, from inside the code that ran it and before any further analysis
+        /// that it suggests opens in its place. A handler must not throw and must queue any work of its own: that work then
+        /// runs once the code has returned, or while a further analysis waits for the user.
         /// </summary>
         internal event Action<Operation> AnalysisCompleted;
 
@@ -1946,11 +1947,8 @@ namespace StatsDirect.UI
                 try
                 {
                     Text = "StatsDirect: " + operation;
-                    Operation completed = DoOperationInternal(operation, inputParameters, isRedo);
-                    // AI Assist follows an analysis it opened: once it has run, its conversation says where the results are.
-                    if (null != completed)
-                        AnalysisCompleted?.Invoke(completed);
-                    return completed;
+                    // AI Assist is told of an analysis that has run from inside this call (AnalysisCompleted).
+                    return DoOperationInternal(operation, inputParameters, isRedo);
                 }
                 catch (InvalidDataException ex)
                 {
@@ -2095,9 +2093,17 @@ namespace StatsDirect.UI
                 }
                 knownParameters = endingParameters;
 
-                // If the operation succeeded and there are any follow-up operations, suggest them to the user now.
                 if (null != outputParameters)
+                {
+                    // AI Assist follows an analysis it opened: once it has run, its conversation says where the results are.
+                    // It is told here, before any further analysis is suggested. The first of those (multiple comparisons
+                    // after an analysis of variance) opens at once in this analysis's place, and leaving it ends the whole
+                    // operation without a completed analysis: told only afterwards, the conversation would go on saying
+                    // that the setup is open, and would make no offer to interpret the results.
+                    AnalysisCompleted?.Invoke(operation);
+                    // If the operation succeeded and there are any follow-up operations, suggest them to the user now.
                     SuggestFromOperation(operation, endingParameters, SuggestionTime.AfterOperation);
+                }
 
                 return null == outputParameters ? null : operation;
             }

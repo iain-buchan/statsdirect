@@ -1267,6 +1267,7 @@ internal static partial class Program
 
         await CheckCardStaysWhenSharingChanges(pane, trace, chooseRange, goals, scales);
         await CheckMeasurementLayoutCaution(pane, trace, chooseRange, view, goals, scales);
+        await CheckAnalysisWithFurtherAnalyses(main, pane, trace, chooseRange, goals, scales);
         chooseRange("A1");
     }
 
@@ -1334,6 +1335,103 @@ internal static partial class Program
             // Leave the workbook as it was found: sharing confirmed for the session, and switched off.
             pane.ShareWorkbook.Checked = true; pane.Acknowledge.Checked = true; pane.ShareWorkbook.Checked = false;
         }
+    }
+
+    /// <summary>
+    /// An analysis of variance suggests further analyses (multiple comparisons), and the first of them opens in its place as
+    /// soon as it has run. The conversation is told of the analysis that ran at that moment, whatever the user then does
+    /// with the further analysis. Told only when the whole operation ended, it went on saying that the setup was open and
+    /// made no offer to interpret the results, because leaving a further analysis ends the operation with nothing completed.
+    /// </summary>
+    private static async Task CheckAnalysisWithFurtherAnalyses(frmMain main, ScriptAIPane pane, string trace, Action<string> chooseRange,
+        string[] goals, string[] scales)
+    {
+        const string method = "Two-way analysis of variance";
+        var grid = (frmSpreadsheetGear)Field(pane, "script");
+        bool sharedBefore = pane.ShareWorkbook.Checked, confirmedBefore = false;
+        // A report of its own, so that the results counted by the checks that follow stay as they are.
+        var report = (frmReportWebView)main.CreateReport();
+        try
+        {
+            await report.LearningReport.Ready.WaitAsync(TimeSpan.FromSeconds(40));
+            foreach (bool shared in new[] { false, true })
+            {
+                string state = shared ? "shared" : "unshared";
+                grid.Activate();
+                await Wait(() => ReferenceEquals(main.ActiveMdiChild, grid), "the worksheet is in front with a report open for the results, workbook " + state);
+                pane.NewConversation();
+                chooseRange("E1:H6");
+                pane.ShareWorkbook.Checked = shared;
+                if (shared)
+                {
+                    confirmedBefore = pane.Acknowledge.Checked;
+                    pane.Acknowledge.Checked = true;
+                }
+                await WaitForWorksheetAction(pane, "compare", ["guide", "browse"]);
+                await ClickWorksheetAction(pane, "guide");
+                await WaitForWorksheetAction(pane, "clarify", goals);
+                await ClickWorksheetAction(pane, "within");
+                await WaitForWorksheetAction(pane, "clarify", scales);
+                var (_, tools) = await WorksheetCardTurn(pane, trace, () => ClickWorksheetAction(pane, "interval"),
+                    "the method for four columns of measurements is asked of the assistant with the workbook " + state);
+                Check(tools.Last(tool => tool.S("state") == "pending_review").S("operation") == "TwoWay",
+                    "two way analysis of variance is staged with the workbook " + state);
+                await WaitForWorksheetAction(pane, "confirm");
+
+                var messages = (JsonArray)Field(Field(pane, "chat"), "Messages");
+                int results = await WorksheetAnalysisResultCount(report);
+                string[] beforeRun = WorksheetAnalysisDataTraffic(trace);
+                string ran = $"The {method} analysis has run. Its results are in the report." + (shared ? "" : " Ask here if you would like help with them.");
+                string furtherTitle = null, noticeDuring = null;
+                bool offerDuring = false;
+                await ContinueWorksheetAnalysis(main, pane, method, duringFurtherAnalysis: () =>
+                {
+                    furtherTitle = main.Text;
+                    noticeDuring = messages.Last().S("text");
+                    offerDuring = Field(pane, "worksheetAction") != null;
+                    return noticeDuring == ran && offerDuring == shared;
+                });
+                Check(furtherTitle != null && !furtherTitle.Contains(method, StringComparison.OrdinalIgnoreCase),
+                    "once the analysis of variance has run, a further analysis that it suggests opens in its place (" + furtherTitle + "), workbook " + state);
+                Check(noticeDuring == ran && offerDuring == shared,
+                    "while the further analysis waits, the conversation already says that the analysis has run"
+                        + (shared ? ", and StatsDirect offers to interpret its results" : ", with no offer for an unshared workbook") + " (" + noticeDuring + ")");
+                int after = results;
+                for (int attempt = 0; attempt < 50 && after == results; attempt++)
+                {
+                    await Task.Delay(100);
+                    after = await WorksheetAnalysisResultCount(report);
+                }
+                Check(!main.InOperation && messages.Last().S("text") == ran && after == results + 1
+                    && beforeRun.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
+                    "leaving the further analysis keeps that line, with the one new result in the report and nothing sent, workbook " + state + " (" + (after - results) + ")");
+                if (!shared)
+                {
+                    Check(await WorksheetActionSnapshot(pane) == null, "with the workbook unshared no card follows the analysis");
+                    continue;
+                }
+                var offer = await WaitForWorksheetAction(pane, "clarify", ["yes", "no"]);
+                Check(string.Join(" ", offer.S("text").Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
+                        == $"May I read the report “{report.Text}” and interpret the results? Yes No",
+                    "the offer that followed the analysis of variance is still there after the further analysis was left");
+                int beforeYes = messages.Count;
+                await ClickWorksheetAction(pane, "yes");
+                await Wait(() => messages.Count == beforeYes + 2 && messages.Last().S("role") == "assistant" && Field(pane, "pending") == null,
+                    "Yes to that offer goes to the assistant, which replies");
+                var reply = JsonNode.Parse(messages.Last().S("text"));
+                Check(messages[beforeYes].S("text") == $"Yes, read the report and interpret the results of the {method} analysis."
+                    && reply.B("available") && reply["first"].A("results").Any(row => row.S("operation") == "TwoWay"),
+                    "the assistant then reads the results of the analysis of variance from the report");
+            }
+        }
+        finally
+        {
+            if (pane.ShareWorkbook.Checked && !confirmedBefore) pane.Acknowledge.Checked = false;
+            pane.ShareWorkbook.Checked = sharedBefore;
+            CloseTestDocument(report);
+        }
+        grid.Activate();
+        await Wait(() => ReferenceEquals(main.ActiveMdiChild, grid), "the worksheet is in front again once the report of this check is closed");
     }
 
     /// <summary>
@@ -2823,10 +2921,10 @@ internal static partial class Program
     }
 
     private static async Task ContinueWorksheetAnalysis(frmMain main, ScriptAIPane pane, string method, Func<Task> verifyImmediateResult = null,
-        Action duringSetup = null)
+        Action duringSetup = null, Func<bool> duringFurtherAnalysis = null)
     {
-        bool sawNativeOptions = false;
-        int prompts = 0;
+        bool sawNativeOptions = false, sawFurtherAnalysis = false;
+        int prompts = 0, furtherLooks = 0;
         string failure = null;
         using var timer = new System.Windows.Forms.Timer { Interval = 80 };
         timer.Tick += (_, _) =>
@@ -2840,6 +2938,17 @@ internal static partial class Program
                 return;
             }
             if (!selecting && !inputting) return;
+            if (!selecting && failure == null && duringFurtherAnalysis != null
+                && !main.Text.Contains(method, StringComparison.OrdinalIgnoreCase))
+            {
+                // The method has run and the first further analysis that it suggests has opened in its place. A method
+                // whose data were all selected beforehand runs without a setup of its own, so this can be the first step
+                // seen. The check looks at the conversation, a few times if it must, and then leaves the further analysis
+                // as a user would.
+                sawFurtherAnalysis = true;
+                if (duringFurtherAnalysis() || ++furtherLooks > 12) ((Button)Field(main, "cmdClose")).PerformClick();
+                return;
+            }
             if (selecting || failure != null || ++prompts > 8 || !main.Text.Contains(method, StringComparison.OrdinalIgnoreCase))
             {
                 failure ??= selecting ? "the preselected columns were requested again" : "unexpected native test options";
@@ -2856,11 +2965,11 @@ internal static partial class Program
             await ClickWorksheetAction(pane, "continue");
             // The unpaired t-test can use the default confidence interval and go straight to its report.
             if (verifyImmediateResult != null) await verifyImmediateResult();
-            else await Wait(() => (sawNativeOptions || failure != null) && !main.InOperation,
+            else await Wait(() => (sawNativeOptions || sawFurtherAnalysis || failure != null) && !main.InOperation,
                 "the native analysis finishes after the user continues", 30000);
         }
         finally { timer.Stop(); }
-        Check(failure == null && (sawNativeOptions || verifyImmediateResult != null),
+        Check(failure == null && (sawNativeOptions || sawFurtherAnalysis || verifyImmediateResult != null),
             failure == null ? $"the chat confirmation continues with the native {method}" : "native analysis setup failed: " + failure);
     }
     private static async Task<int> WorksheetAnalysisResultCount(frmReportWebView report) =>
