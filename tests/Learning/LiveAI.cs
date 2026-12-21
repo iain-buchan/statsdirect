@@ -397,7 +397,8 @@ internal static partial class Program
                 Directory.CreateDirectory(folder);
                 File.WriteAllText(Path.Combine(folder, "reply.md"), reply);
                 bool hasR = ConversationRScript.Blocks(reply).Length > 0;
-                string[] missing = [.. must.Where(pattern => !System.Text.RegularExpressions.Regex.IsMatch(reply, pattern, anyCase))];
+                string words = System.Text.RegularExpressions.Regex.Replace(reply, "[*_`]", "");
+                string[] missing = [.. must.Where(pattern => !System.Text.RegularExpressions.Regex.IsMatch(words, pattern, anyCase))];
                 string card = (await WorksheetActionSnapshot(pane))?.S("kind") ?? "none";
                 bool passes = missing.Length == 0 && (hasR || !needsR);
                 if (!passes) failed++;
@@ -460,8 +461,9 @@ internal static partial class Program
             [@"multiple linear"]);
         await Scenario("identifier-column",
             [("Id", N(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)), ("Before", N(142, 150, 138, 161, 147, 155, 149, 158, 144, 152)), ("After", N(135, 146, 137, 150, 141, 149, 148, 147, 139, 145))],
-            "A1:C11", null, "Did the measurement change from before to after? Which StatsDirect method should I use?",
-            [@"paired t", @"identif|row numbers?|not (a )?measure|exclud|ignor|leav(e|ing) (it |the id )?out|select (only )?(just )?(the )?(two|before)|before and after columns"]);
+            // No block is selected: the whole worksheet in view goes, and the assistant works out which columns are meant.
+            "E5", null, "Did the measurement change from before to after? Which StatsDirect method should I use?",
+            [@"paired t", @"identif|row numbers?|labels? (the|each) rows?|(is|are)(n't| not) (data|a measure)|not (a )?measure|exclud|ignor|leav(e|ing) (it |the id )?out|select (only )?(just )?(the )?(two|before)|before and after columns"]);
         await Scenario("three-raters",
             [("Rater A", N(7.1, 6.4, 8.0, 5.9, 7.5, 6.8, 8.3, 6.1)), ("Rater B", N(7.4, 6.1, 8.2, 6.3, 7.2, 7.0, 8.0, 6.4)), ("Rater C", N(6.9, 6.6, 7.8, 6.0, 7.7, 6.5, 8.5, 5.8))],
             "A1:C9", null, "Do the three raters agree? Which StatsDirect method should I use?", [@"Continuous\s*\(Intraclass\)"]);

@@ -12,18 +12,30 @@ internal static partial class Program
     // message or reply body is logged. The second prompt must be pure question text.
     private static void CheckDocumentPrompt(string prompt, int turn)
     {
-        if (turn == 2)
+        if (prompt == RecallQuestion)
         {
-            Check(prompt == RecallQuestion, "No attachment, history or instructions after revocation");
+            Check(turn >= 2, "No attachment, history or instructions after revocation");
             return;
         }
         var body = JsonNode.Parse(prompt[(prompt.LastIndexOf('\n') + 1)..]);
         var data = body["selectedData"];
+        if (body.A("conversation").Count == 1 && body.A("conversation")[0].S("text") == LargestQuestion)
+        {
+            // The real run's second question: no block is selected, so the whole worksheet in view goes.
+            Check(turn == 2 && data.S("scope") == "worksheet" && data["highlighted"] == null && data.A("columns").Count == 2
+                && data.A("columns")[0].A("values").ToJsonString() == "[\"Scores\",163,428,938726]"
+                && data.A("columns")[1].A("values").ToJsonString() == "[\"EXCLUDED\",719523,896523,530917]"
+                && !prompt.Contains("UNSENT") && !prompt.Contains(SumQuestion),
+                "The whole worksheet in view and approved metadata, with no earlier message");
+            return;
+        }
         Check(turn == 1 && body.A("conversation").Count == 1 && body.A("conversation")[0].S("text") == SumQuestion
             && data.A("columns").Count == 1 && data.A("columns")[0].A("values").ToJsonString() == "[163,428]"
             && !new[] { "938726", "719523", "896523", "530917", "EXCLUDED", "UNSENT" }.Any(prompt.Contains),
             "Only A2:A3 and approved metadata, with no other cells, column or earlier message");
     }
+
+    private const string LargestQuestion = "What is the largest value in the column headed EXCLUDED? Reply with the number only, without separators.";
 
     private sealed class CheckedGooglePipe : IAntigravityPipe
     {
@@ -157,6 +169,14 @@ internal static partial class Program
             var sum = await Ask(SumQuestion, confirmed);
             if (!live) CheckDocumentPrompt(f.Questions.Single(), 1);
             else Check(sum.Text.Trim().Trim('*', '.', '`') == "591", "Live Gemini returned the selected sum");
+            if (live)
+            {
+                // With no block selected the whole worksheet in view goes, and Gemini finds the column the question names.
+                WithWorksheet(view, sheet => { view.RangeSelection = sheet.Cells["D9"]; return true; });
+                var wholeWorksheet = new QuestionContext([grid], false, CancellationToken.None, sharing, tutor);
+                var largest = await Ask(LargestQuestion, wholeWorksheet);
+                Check(largest.Text.Replace(",", "").Trim().Trim('*', '.', '`') == "896523", "Live Gemini found the named column in the whole worksheet, sent with no block selected");
+            }
             sharing.Revoke();
             if (!live)
             {
