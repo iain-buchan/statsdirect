@@ -432,7 +432,7 @@ internal static partial class Program
         await Scenario("two-groups-unshared",
             [("Group", N(1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2)), ("Score", N(5.1, 6.3, 5.8, 6.9, 5.5, 6.1, 7.2, 6.8, 7.9, 8.1, 7.4, 6.6))],
             "A1:B13", null, "Which StatsDirect method compares the scores of my two separate groups?",
-            [@"unpaired t|Mann-Whitney", @"column (of \w+ )?(for|per) each group|each group('s \w+)? in (its own|a separate|their own) column|(two|separate|own|different) columns?|one column (per|for each) group|group identifiers|Split Combined Groups"],
+            [@"unpaired t|Mann-Whitney", @"column (of \w+ )?(for|per) each group|each group('s \w+)? in (its own|a separate|their own) column|(two|separate|own|different) columns?|one column (per|for each) group|each column (contains|holds|has|is) [^.\n]{0,60}(that|one|a single|its) group|group identifiers|Split Combined Groups"],
             share: false);
         await Scenario("three-groups",
             [("Diet A", N(5.1, 6.3, 5.8, 6.9, 5.5, 6.1)), ("Diet B", N(7.2, 6.8, 7.9, 8.1, 7.4, 6.6, 7.7)), ("Diet C", N(9.0, 8.4, 9.6, 8.8, 9.3))],

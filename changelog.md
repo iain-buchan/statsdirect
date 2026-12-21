@@ -6,6 +6,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
 ### Added
 - Google Gemini is an AI provider. It works through Google Antigravity, which you install from Google, and a free personal Google account.
+- StatsDirect keeps the Google sign-in for Gemini on this computer, protected for your Windows account, until you choose Disconnect.
 - With Microsoft Copilot, AI Assist answers routine questions on your computer without a Copilot request: what a common term means, a summary of the selected numbers and an explanation of a paired t test result.
 - More in AI Assist shows how many requests have gone to Copilot since StatsDirect started.
 - Administrators can limit the Copilot requests of one run of StatsDirect with the CopilotRequestsPerLaunch value.

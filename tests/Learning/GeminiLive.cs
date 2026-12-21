@@ -8,14 +8,39 @@ internal static partial class Program
     private static async Task TestGeminiLive()
     {
         bool storedBefore = AntigravitySignInStored();
-        using var tutor = new ChatGPTTutor("unused", Path.Combine(root, "Gemini-live"), "") { GeminiPipe = GooglesProgram };
-        if (tutor.Provider != AIProvider.Gemini)
-            await tutor.ChangeProviderAsync(AIProvider.Gemini, () => { });
-        tutor.CheckPolicy();
-        Console.WriteLine("Awaiting personal Google sign-in");
-        await tutor.SignInAsync();
-        Check(tutor.Connected && tutor.IsGemini && tutor.Choice.Name.StartsWith("Gemini Helium"),
-            "Google sign-in and Gemini Helium confirmed");
+        string folder = Path.Combine(root, "Gemini-live");
+        var kept = new GeminiSignInStore(folder);
+        // A run that stopped early may have left a kept sign-in: the first connection of this run is to be the user's own.
+        kept.Remove();
+        int pages = 0;
+        ChatGPTTutor Session() => new("unused", folder, "")
+        {
+            GeminiPipe = () =>
+            {
+                var google = GooglesProgram(kept);
+                var open = google.OpenSignIn;
+                google.OpenSignIn = address => { pages++; Console.WriteLine("Google's sign-in page opened in the browser"); open(address); };
+                return google;
+            }
+        };
+        using (var earlier = Session())
+        {
+            if (earlier.Provider != AIProvider.Gemini)
+                await earlier.ChangeProviderAsync(AIProvider.Gemini, () => { });
+            earlier.CheckPolicy();
+            Console.WriteLine("Awaiting personal Google sign-in");
+            await earlier.SignInAsync();
+            Check(earlier.Connected && earlier.IsGemini && earlier.Choice.Name.StartsWith("Gemini Helium") && pages == 1,
+                "Google sign-in and Gemini Helium confirmed");
+            Check(kept.Exists && new FileInfo(Path.Combine(folder, "gemini-sign-in.bin")).Length > 0, "The sign-in is kept, protected, for the next session");
+        }
+        Check(!Directory.EnumerateDirectories(Path.GetTempPath(), "StatsDirect-Gemini-*").Any() && kept.Exists,
+            "The session's private folder is gone when it ends, and the sign-in stays kept");
+        using var tutor = Session();
+        Check(!tutor.Connected, "A new session starts unconnected");
+        await tutor.RefreshAccountAsync();
+        Check(tutor.Connected && tutor.IsGemini && tutor.Choice.Name.StartsWith("Gemini Helium") && pages == 1,
+            "The new session connects from the kept sign-in, without Google's page");
         // Google's program names the file, as seen on 21 December 2026. Only its presence and size are read.
         Check(Directory.EnumerateDirectories(Path.GetTempPath(), "StatsDirect-Gemini-*").Any(folder =>
                 Directory.EnumerateFiles(Path.Combine(folder, "home"), "antigravity-oauth-token*", SearchOption.AllDirectories).Any(file => new FileInfo(file).Length > 0)),
@@ -55,6 +80,9 @@ internal static partial class Program
         }
         await tutor.SignOutAsync();
         Check(!tutor.Connected, "Disconnected from Google");
+        Check(!kept.Exists, "Disconnect removes the kept sign-in");
+        await tutor.RefreshAccountAsync();
+        Check(!tutor.Connected && pages == 1, "After Disconnect nothing connects by itself");
         Check(!Directory.EnumerateDirectories(Path.GetTempPath(), "StatsDirect-Gemini-*").Any(), "The connection's private folder is gone after disconnect");
         if (storedBefore) Console.WriteLine("NOTE Windows Credential Manager held a sign-in of Google's program before this run, so the run cannot show that it leaves none");
         else Check(!AntigravitySignInStored(), "No sign-in of Google's program is left in Windows Credential Manager");

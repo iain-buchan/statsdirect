@@ -13,6 +13,8 @@ internal interface IAntigravityPipe : IDisposable
 {
     string Workspace { get; }
     Task LoginAsync(Action check, CancellationToken token);
+    /// <summary>The connection is confirmed. Only Google's own program has a sign-in to keep.</summary>
+    void KeepSignIn() { }
     void StopAgent();
     Task WriteAsync(string json, CancellationToken token);
     Task<string> ReadAsync(CancellationToken token);
@@ -36,6 +38,7 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
     internal const string ToolBlocked = "Gemini requested a tool or permission. StatsDirect blocked the request. Ask a self-contained question or approve a result for interpretation.";
     internal const string Limit = "Gemini’s free allowance may be exhausted. Check your Google account and try again later.";
     private const string Incomplete = "Gemini did not finish the reply. Review your question and try again.";
+    internal const string SignInExpired = "Google sign-in expired. Reconnect in AI Options.";
     /// <summary>The oldest Antigravity that StatsDirect was tried with. Any later one is accepted while it passes the checks at connection.</summary>
     internal static readonly Version OldestAntigravity = new(1, 6, 1);
     internal const string NotSupported = "StatsDirect cannot use this version of Google Antigravity: it does not offer the expected connection with Google sign-in. Check for a StatsDirect update.";
@@ -47,6 +50,7 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
         await pipe.LoginAsync(check, token);
         await InitializeAsync(check, token);
         await NewSessionAsync(check, token);
+        pipe.KeepSignIn();
     }
 
     private async Task InitializeAsync(Action check, CancellationToken token)
@@ -223,7 +227,7 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
                     || message.Contains("RESOURCE_EXHAUSTED", StringComparison.OrdinalIgnoreCase))
                     throw new GeminiTurnException(Limit);
                 if (error.I("code") is -32000 or 401)
-                    throw new GeminiConnectionException("Google sign-in expired. Reconnect in AI Options.");
+                    throw new GeminiConnectionException(SignInExpired);
                 throw new GeminiTurnException(Incomplete);
             }
             if (frame["result"] is JsonObject response) { waiting = false; return response; }

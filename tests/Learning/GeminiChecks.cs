@@ -6,8 +6,9 @@ internal static partial class Program
 {
     /// <summary>Names a copy of Google's program for the checks. StatsDirect itself reads no such variable.</summary>
     private const string TestAntigravity = "STATSDIRECT_TEST_AGY";
-    private static AntigravityProcess GooglesProgram() => Environment.GetEnvironmentVariable(TestAntigravity) is { Length: > 0 } path
-        ? new AntigravityProcess(path) : new AntigravityProcess();
+    private static AntigravityProcess GooglesProgram() => GooglesProgram(null);
+    private static AntigravityProcess GooglesProgram(GeminiSignInStore saved) => new(
+        Environment.GetEnvironmentVariable(TestAntigravity) is { Length: > 0 } path ? path : AntigravityProcess.InstalledProgram, saved);
 
     // Replace the last hop (stdin/stdout) only. Inspect the wire, not a copy of the
     // application's projection. Never pass credentials or user documents to this fixture.
@@ -17,6 +18,11 @@ internal static partial class Program
         internal AIProviderPolicy Policy = new("Gemini", null, null);
         internal string Workspace;
         internal int Starts, Closed, Sessions, WorkersStopped, Logins;
+        /// <summary>The tutor's folder, for checks in which one session follows another. Otherwise each tutor has its own.</summary>
+        internal string Folder;
+        /// <summary>How often a connection was confirmed, and how many coming connections Google refuses as signed out.</summary>
+        internal int Kept, RefuseSignIns;
+        internal string KeptFile => Path.Combine(Folder, "gemini-sign-in.bin");
         internal List<string> Questions = [], Frames = [];
         internal TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
         private TaskCompletionSource blocked;
@@ -36,7 +42,7 @@ internal static partial class Program
         /// <summary>What the stand-in for Google's program says of its version and protocol at connection.</summary>
         internal string AgentVersion = "1.6.1";
         internal int Protocol = 1;
-        internal ChatGPTTutor Start() => new("unused", Path.Combine(root, Guid.NewGuid().ToString("N")), "")
+        internal ChatGPTTutor Start() => new("unused", Folder ?? Path.Combine(root, Guid.NewGuid().ToString("N")), "")
         {
             ReadSecurityLevel = () => Level, ReadProviderPolicy = () => Policy, ReadWorkspaceId = () => Workspace,
             GeminiIdleTimeout = IdleTimeout,
@@ -57,6 +63,14 @@ internal static partial class Program
                 return operation.Task;
             }
             public void Dispose() { pendingIO?.TrySetResult(null); f.Closed++; }
+            // Stands for the protected copy that Google's own program leaves: made-up text, and only its presence matters.
+            public void KeepSignIn()
+            {
+                f.Kept++;
+                if (f.Folder == null) return;
+                Directory.CreateDirectory(f.Folder);
+                File.WriteAllText(f.KeptFile, "MADE-UP-KEPT-" + f.Kept);
+            }
             public void StopAgent()
             {
                 responses.Clear();
@@ -98,6 +112,12 @@ internal static partial class Program
                         break;
                     case "session/new":
                         if (p.S("cwd") != Workspace || p.A("mcpServers").Count != 0) throw new Exception("Unexpected workspace");
+                        if (f.RefuseSignIns > 0)
+                        {
+                            f.RefuseSignIns--;
+                            Reply(new() { ["id"] = id, ["error"] = new JsonObject { ["code"] = -32000, ["message"] = "PRIVATE authentication required" } });
+                            return Task.CompletedTask;
+                        }
                         result["sessionId"] = (f.Fault == "repeat" ? 1 : ++f.Sessions).ToString();
                         if (f.Fault == "reordered" && f.Sessions > 1)
                             model.A("options").Insert(0, new JsonObject { ["value"] = "medium", ["name"] = "Gemini Helium (Medium)" });
@@ -473,6 +493,7 @@ internal static partial class Program
             }
             Check(!Directory.Exists(home), "Disposable profile removed on clean shutdown");
         }
+        await TestGeminiSignIn();
         await TestGeminiDocument(main, false);
         await TestGeminiOptionsAndLearning(main);
         await TestGeminiPanes(main);

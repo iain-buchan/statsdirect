@@ -694,7 +694,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
     }
     private async Task ReadAccountAsync()
     {
-        if (IsGemini) { CheckPolicy(); return; }
+        if (IsGemini) { await RestoreGeminiAsync(); return; }
         if (IsClaude) { await RestoreClaudeAsync(); return; }
         if (IsCopilot) { await ReadCopilotAccountAsync(); return; }
         JsonNode result;

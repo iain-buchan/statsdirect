@@ -8,27 +8,88 @@ namespace StatsDirect.UI.Learning;
 
 internal sealed partial class ChatGPTTutor
 {
-    // No automatic reconnect. Each explicit connection has a fresh Google profile and recipient.
+    // Each connection has a fresh private folder and recipient. The Google sign-in is kept from one session to the next
+    // until Disconnect, as the other providers keep theirs: it is restored once, without a browser, when the connection
+    // is first checked. After a failure there is no automatic reconnect: the user chooses Continue with Google.
     private GeminiAcp gemini;
     internal TimeSpan GeminiIdleTimeout { get; init; } = TimeSpan.FromSeconds(60);
-    private CancellationTokenSource geminiLogin;
-    internal Func<IAntigravityPipe> GeminiPipe { private get; init; } = () => new AntigravityProcess();
+    private CancellationTokenSource geminiLogin, geminiRestore;
+    private bool geminiRestoreTried;
+    /// <summary>The checks give a stand-in, or their own copy of Google's program. StatsDirect itself uses the installed one.</summary>
+    internal Func<IAntigravityPipe> GeminiPipe { private get; init; }
+    private GeminiSignInStore GeminiSignIn => new(recordFolder);
+    internal const string GeminiSignInNotRemoved = "Disconnected from Google Gemini, but the saved Google sign-in could not be removed from this computer. Connect and disconnect again to remove it.";
 
     private void CloseGemini()
     {
         geminiLogin?.Cancel();
+        geminiRestore?.Cancel();
         gemini?.Dispose();
         gemini = null;
     }
 
-    private void DisconnectGemini(string reason = "Disconnected from Google Gemini.")
+    /// <summary>
+    /// Ends the connection. The user's own Disconnect forgets the saved sign-in, and so does a sign-in that Google no longer
+    /// accepts or a provider that the administrator has blocked. Another failure leaves it for the next Continue with Google.
+    /// </summary>
+    private void DisconnectGemini(string reason = "Disconnected from Google Gemini.", bool forget = true)
     {
         snapshotReply?.Cancel();
+        // Closing keeps the connection's latest sign-in, so the forgetting comes after it.
         CloseGemini();
+        geminiRestoreTried = true;
+        if (forget && !GeminiSignIn.Remove()) reason = GeminiSignInNotRemoved;
         Account = null;
         Choice = null;
         Detail = reason;
         if (!disposed) Changed?.Invoke();
+    }
+
+    private async Task OpenGeminiAsync(Action check, CancellationToken token)
+    {
+        var client = gemini = new GeminiAcp(
+            GeminiPipe?.Invoke() ?? new AntigravityProcess(AntigravityProcess.InstalledProgram, GeminiSignIn), GeminiIdleTimeout);
+        await client.ConnectAsync(check, token);
+        check();
+        Choice = new(client.ModelId, client.ModelName);
+        Account = new("Google account", null, AIConnectionStore.UnknownRecipientKey());
+    }
+
+    // A saved sign-in that this copy of Antigravity cannot be used with says nothing about the sign-in itself.
+    private static bool GoogleRefused(Exception ex) =>
+        ex is GeminiConnectionException && ex.Message is not (GeminiAcp.TooOld or GeminiAcp.NotSupported);
+
+    /// <summary>
+    /// The saved sign-in, confirmed as the other providers' are: once, when the connection is first checked, without a
+    /// browser. A sign-in that Google no longer accepts is forgotten. Any other failure leaves it, and the state says why.
+    /// </summary>
+    private async Task RestoreGeminiAsync()
+    {
+        CheckPolicy();
+        if (geminiRestoreTried || Account != null || geminiLogin != null || signingOut || !GeminiSignIn.Exists) return;
+        geminiRestoreTried = true;
+        using var pending = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        geminiRestore = pending;
+        void Check()
+        {
+            pending.Token.ThrowIfCancellationRequested();
+            CheckPolicy();
+            if (disposed || !IsGemini || signingOut || geminiRestore != pending) throw new AIRecipientChangedException();
+        }
+        try { await OpenGeminiAsync(Check, pending.Token); }
+        catch (AIRecipientChangedException) { }
+        catch (Exception ex)
+        {
+            if (GoogleRefused(ex)) { CloseGemini(); GeminiSignIn.Remove(); }
+            if (!disposed && IsGemini && !Disabled)
+                Detail = ex is InvalidOperationException ? ex.Message
+                    : "Antigravity could not connect. Check the installation and your Google account.";
+        }
+        finally
+        {
+            geminiRestore = null;
+            if (Account == null) CloseGemini();
+        }
     }
 
     private async Task ConnectGeminiAsync()
@@ -49,11 +110,19 @@ internal sealed partial class ChatGPTTutor
         {
             Changed?.Invoke();
             Check();
-            var client = gemini = new GeminiAcp(GeminiPipe(), GeminiIdleTimeout);
-            await client.ConnectAsync(Check, pending.Token);
-            Check();
-            Choice = new(client.ModelId, client.ModelName);
-            Account = new("Google account", null, AIConnectionStore.UnknownRecipientKey());
+            geminiRestoreTried = true;
+            bool saved = GeminiSignIn.Exists;
+            try { await OpenGeminiAsync(Check, pending.Token); }
+            catch (Exception ex) when (saved && GoogleRefused(ex) && !Disabled)
+            {
+                // Google no longer accepts the saved sign-in, or not for Gemini. It is forgotten, and Google's page opens
+                // as at a first connection.
+                gemini?.Dispose();
+                gemini = null;
+                GeminiSignIn.Remove();
+                Check();
+                await OpenGeminiAsync(Check, pending.Token);
+            }
         }
         catch (OperationCanceledException) { Detail = "Google sign-in was cancelled or timed out."; }
         catch (InvalidOperationException ex) { Detail = ex.Message; throw; }
@@ -129,7 +198,8 @@ internal sealed partial class ChatGPTTutor
             if (client != gemini || disposed || !IsGemini) throw new AIRecipientChangedException();
             if (ex is GeminiConnectionException || Disabled)
             {
-                DisconnectGemini(Disabled ? ProviderRestriction ?? PolicyMessage : ex.Message);
+                DisconnectGemini(Disabled ? ProviderRestriction ?? PolicyMessage : ex.Message,
+                    forget: Disabled || ex.Message == GeminiAcp.SignInExpired);
                 throw;
             }
             if (ex is OperationCanceledException && deadline.IsCancellationRequested && !userStop.IsCancellationRequested)

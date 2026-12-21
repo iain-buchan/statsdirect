@@ -27,7 +27,9 @@ internal sealed class AntigravityProcess : IAntigravityPipe
         """;
     private const string FolderPrefix = "StatsDirect-Gemini-", OwnerFile = "owner.lock";
     private Process child;
-    private bool runningServer, signedIn;
+    private bool runningServer, signedIn, kept;
+    // Where the sign-in is kept between sessions; null for a connection that keeps none.
+    private readonly GeminiSignInStore saved;
     private readonly DirectoryInfo folder;
     private FileStream owner;
     // Google's program, held open from the signature check until the connection closes.
@@ -40,9 +42,10 @@ internal sealed class AntigravityProcess : IAntigravityPipe
     internal AntigravityProcess() : this(InstalledProgram) { }
 
     /// <summary>The checks name their own copy of Google's program. StatsDirect itself uses only the installed one.</summary>
-    internal AntigravityProcess(string executable)
+    internal AntigravityProcess(string executable, GeminiSignInStore saved = null)
     {
         if (!Path.IsPathFullyQualified(executable) || !File.Exists(executable)) throw new InvalidOperationException(Missing);
+        this.saved = saved;
         SweepAbandoned(Path.GetTempPath(), TimeSpan.FromMinutes(10));
         folder = Directory.CreateTempSubdirectory(FolderPrefix);
         try
@@ -77,9 +80,9 @@ internal sealed class AntigravityProcess : IAntigravityPipe
             env["TMP"] = env["TEMP"] = folder.CreateSubdirectory("temp").FullName;
             // Google's program updates itself in the background. It must not replace itself under a connection in use.
             env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true";
-            // Google's program keeps a sign-in in Windows Credential Manager, where it would outlive the connection and be
-            // shared with the user's own Antigravity. Asked this way it keeps the sign-in in a file of its private home,
-            // which goes with the folder when the connection closes.
+            // Google's program keeps a sign-in in Windows Credential Manager, where it would be shared with the user's own
+            // Antigravity. Asked this way it keeps the sign-in in a file of its private home, which goes with the folder
+            // when the connection closes. StatsDirect keeps its own protected copy until Disconnect.
             env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "true";
         }
         catch { Dispose(); throw; }
@@ -148,18 +151,26 @@ internal sealed class AntigravityProcess : IAntigravityPipe
         check();
         await HoldGooglesProgramAsync(token);
         check();
-        child = Process.Start(login);
-        child.StandardInput.Close();
-        _ = FollowSignInAsync(child.StandardOutput, OpenSignIn);
-        _ = DrainAsync(child.StandardError.BaseStream);
-        await child.WaitForExitAsync(token);
-        check();
-        if (child.ExitCode != 0) throw new InvalidOperationException("Google sign-in was not completed.");
-        child.Dispose();
-        child = null;
+        // A sign-in kept from an earlier connection goes into this connection's private folder, and Google's page is not
+        // opened. Whether Google still accepts it shows when the connection is made.
+        if (saved?.Restore(Profile) != true)
+        {
+            child = Process.Start(login);
+            child.StandardInput.Close();
+            _ = FollowSignInAsync(child.StandardOutput, OpenSignIn);
+            _ = DrainAsync(child.StandardError.BaseStream);
+            await child.WaitForExitAsync(token);
+            check();
+            if (child.ExitCode != 0) throw new InvalidOperationException("Google sign-in was not completed.");
+            child.Dispose();
+            child = null;
+        }
         signedIn = true;
         StartServer();
     }
+
+    /// <summary>The connection is confirmed: its sign-in is kept, protected, for the next one.</summary>
+    public void KeepSignIn() => kept = saved?.Save(Profile) == true;
 
     /// <summary>Opens Google's sign-in page in the user's browser, from StatsDirect's own environment.</summary>
     internal Action<string> OpenSignIn { get; set; } = address =>
@@ -304,6 +315,9 @@ internal sealed class AntigravityProcess : IAntigravityPipe
     {
         signedIn = false;
         if (!TryStopAgent()) { child?.Dispose(); child = null; }
+        // Google's program may have renewed the sign-in during the connection. One that was removed meanwhile stays removed.
+        else if (kept && saved.Exists) saved.Save(Profile);
+        kept = false;
         program?.Dispose();
         program = null;
         // From here the folder has no owner: what cannot be removed now is removed by a later sweep.

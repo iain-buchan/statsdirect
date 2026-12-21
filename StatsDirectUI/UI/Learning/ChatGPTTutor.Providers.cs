@@ -104,6 +104,7 @@ internal sealed partial class ChatGPTTutor
         StopComponent(new AIRecipientChangedException());
         CloseClaude();
         CloseGemini();
+        geminiRestoreTried = false;
         copilot?.Dispose();
         copilot = null;
         registration = null;
