@@ -18,9 +18,11 @@ internal sealed class AntigravityProcess : IAntigravityPipe
          "useG1Credits":false,"enableTerminalSandbox":true,"disableSlashCommands":true,
          "permissions":{"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","command(*)","mcp(*)"]}}
         """;
+    private const string FolderPrefix = "StatsDirect-Gemini-", OwnerFile = "owner.lock";
     private Process child;
     private bool runningServer, signedIn;
     private readonly DirectoryInfo folder;
+    private FileStream owner;
     public string Workspace { get; }
     internal string Profile => Path.Combine(folder.FullName, "home");
     internal string SettingsFile => Path.Combine(Profile, ".gemini", "antigravity-cli", "settings.json");
@@ -32,9 +34,12 @@ internal sealed class AntigravityProcess : IAntigravityPipe
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe");
         if (!Path.IsPathFullyQualified(executable) || !File.Exists(executable))
             throw new InvalidOperationException("The Google Antigravity CLI is missing. Use the prototype launcher with version 1.6.1.");
-        folder = Directory.CreateTempSubdirectory("StatsDirect-Gemini-");
+        SweepAbandoned(Path.GetTempPath(), TimeSpan.FromMinutes(10));
+        folder = Directory.CreateTempSubdirectory(FolderPrefix);
         try
         {
+            // Held open, unshared, for as long as this connection lives: it tells a later sweep that the folder has an owner.
+            owner = new FileStream(Path.Combine(folder.FullName, OwnerFile), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
             Workspace = folder.CreateSubdirectory("empty").FullName;
             // Never run in a document directory or under a development project.
             for (var parent = folder.Parent; parent != null; parent = parent.Parent)
@@ -63,6 +68,36 @@ internal sealed class AntigravityProcess : IAntigravityPipe
             env["TMP"] = env["TEMP"] = folder.CreateSubdirectory("temp").FullName;
         }
         catch { Dispose(); throw; }
+    }
+
+    /// <summary>
+    /// Removes the folders that a crashed or killed StatsDirect left behind. Each holds Antigravity's conversation files
+    /// and logs, which a clean close removes. A folder whose owner file can be opened unshared has no running owner. A
+    /// folder without the file is one being made at this moment, or one left by an earlier build: it goes once it is old.
+    /// Nothing is read from any of them. A folder still in use by a stray process is left for the next time.
+    /// </summary>
+    internal static int SweepAbandoned(string root, TimeSpan unowned)
+    {
+        int removed = 0;
+        try
+        {
+            foreach (string path in Directory.GetDirectories(root, FolderPrefix + "*"))
+            {
+                try
+                {
+                    var left = new DirectoryInfo(path);
+                    if (left.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                    string mark = Path.Combine(path, OwnerFile);
+                    if (File.Exists(mark)) File.Open(mark, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose();
+                    else if (DateTime.UtcNow - left.CreationTimeUtc < unowned) continue;
+                    left.Delete(recursive: true);
+                    removed++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return removed;
     }
 
     private void StartServer()
@@ -185,10 +220,13 @@ internal sealed class AntigravityProcess : IAntigravityPipe
     {
         signedIn = false;
         if (!TryStopAgent()) { child?.Dispose(); child = null; }
+        // From here the folder has no owner: what cannot be removed now is removed by a later sweep.
+        owner?.Dispose();
+        owner = null;
 
         // Only this object's freshly allocated, non-redirected directory is ever removed.
         if (folder.Parent?.FullName != Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()))
-            || !folder.Name.StartsWith("StatsDirect-Gemini-", StringComparison.Ordinal)) return;
+            || !folder.Name.StartsWith(FolderPrefix, StringComparison.Ordinal)) return;
         try
         {
             folder.Refresh();

@@ -308,6 +308,32 @@ internal static partial class Program
                 && f.Questions.SequenceEqual([question, fresh]) && !f.Frames.Any(frame => frame.Contains("PRIVATE")),
                 "The next explicit Send uses a fresh session and the same account after " + fault);
         }
+        // A crashed StatsDirect cannot remove its Antigravity folder. The next connection removes the abandoned ones only.
+        var leftovers = Directory.CreateTempSubdirectory("StatsDirect-sweep-check-");
+        try
+        {
+            string Left(string name, bool mark)
+            {
+                string path = leftovers.CreateSubdirectory(name).FullName;
+                File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(path, "home", "conversations")).FullName, "kept.db"), "SYNTHETIC");
+                if (mark) File.WriteAllText(Path.Combine(path, "owner.lock"), "");
+                return path;
+            }
+            string owned = Left("StatsDirect-Gemini-owned", true), abandoned = Left("StatsDirect-Gemini-abandoned", true);
+            string making = Left("StatsDirect-Gemini-making", false), old = Left("StatsDirect-Gemini-old", false);
+            string other = Left("StatsDirect-other", false);
+            Directory.SetCreationTimeUtc(old, DateTime.UtcNow.AddHours(-1));
+            using (File.Open(Path.Combine(owned, "owner.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Check(AntigravityProcess.SweepAbandoned(leftovers.FullName, TimeSpan.FromMinutes(10)) == 2
+                    && !Directory.Exists(abandoned) && !Directory.Exists(old) && Directory.Exists(making) && Directory.Exists(other)
+                    && File.Exists(Path.Combine(owned, "home", "conversations", "kept.db")),
+                    "Abandoned Antigravity folders are removed. One with a running owner, one being made and other folders stay");
+            Check(AntigravityProcess.SweepAbandoned(leftovers.FullName, TimeSpan.FromMinutes(10)) == 1 && !Directory.Exists(owned)
+                && Directory.Exists(making), "A folder goes once its owner has gone");
+            Check(AntigravityProcess.SweepAbandoned(Path.Combine(leftovers.FullName, "missing"), TimeSpan.Zero) == 0,
+                "A missing temporary folder is no error");
+        }
+        finally { leftovers.Delete(true); }
         if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("STATSDIRECT_PROTOTYPE_AGY")))
         {
             string home;
@@ -315,6 +341,12 @@ internal static partial class Program
             {
                 var start = process.StartInfo;
                 home = process.Profile;
+                string ownerFile = Path.Combine(Path.GetDirectoryName(home), "owner.lock");
+                bool held = false;
+                try { File.Open(ownerFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose(); }
+                catch (IOException) { held = true; }
+                Check(held && AntigravityProcess.SweepAbandoned(Path.GetTempPath(), TimeSpan.FromMinutes(10)) >= 0 && Directory.Exists(home),
+                    "A live connection holds its folder's owner file, so a sweep leaves the folder alone");
                 var login = process.LoginInfo();
                 Check(login.Environment["LOCALAPPDATA"] == Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
                     && login.Environment["APPDATA"] == Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
