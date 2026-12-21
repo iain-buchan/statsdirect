@@ -334,6 +334,7 @@ internal static partial class Program
         {
             if (!string.IsNullOrEmpty(only) && !name.Contains(only, StringComparison.OrdinalIgnoreCase)) return;
             asked++;
+            ScriptAIPane shown = null;
             try
             {
                 var grid = (frmSpreadsheetGear)main.CreateGrid("Made-up " + name);
@@ -347,7 +348,7 @@ internal static partial class Program
                     }
                     return true;
                 });
-                var pane = await OpenWorksheetAssistant(main, service, grid);
+                var pane = shown = await OpenWorksheetAssistant(main, service, grid);
                 WithWorksheet(view, sheet => { view.RangeSelection = sheet.Cells[range]; return true; });
                 pane.ShareWorkbook.Checked = share;
                 if (share) pane.Acknowledge.Checked = true;
@@ -384,7 +385,12 @@ internal static partial class Program
                     + (missing.Length > 0 ? ", names none of: " + string.Join(" ; ", missing) : "") + (needsR && !hasR ? ", gives no R code" : "")
                     + $" · R code {(hasR ? "yes" : "no")} · card {card} · {reply.Length} characters");
             }
-            catch (Exception ex) { failed++; Console.WriteLine($"LIVE FAULT method-{name}: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                failed++;
+                string status = shown == null ? "" : ((Label)Field(shown, "status")).Text;
+                Console.WriteLine($"LIVE FAULT method-{name}: {ex.Message}" + (status.Length == 0 ? "" : " · status: " + status));
+            }
         }
         static object[] N(params double[] values) => [.. values.Select(value => (object)value)];
         static object[] T(params string[] values) => [.. values];
