@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/iain-buchan/statisticalhelp.git",
-  "commit": "37c6fe464067345a553508edae718df82167efd0",
+  "commit": "808e0b957d90ec25a945e7f55f6032ab48dce888",
   "tag": null,
   "hostContract": 3,
   "files": {
     "Learning/.gitattributes": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9",
-    "Learning/HOST-CONTRACT.md": "ab68a38eafee4802ae16e680e1457077130360c746f0098b68348752ae86dfe0",
+    "Learning/HOST-CONTRACT.md": "36e0c679548ebe634ff1c80344af2baf7ae033f8c8ebf57d4e7b76b2ea07420e",
     "Learning/README.md": "574c9217d56092e6a77c242cd3520f18670a28457d35dee983502f848db9da32",
     "Learning/app.mjs": "9d035eaa124d8eef00ac1bb4e35000ee33e72d78b7767adfbe973caaf8a39f20",
     "Learning/code-block-examples.json": "f8499c2d1c2e2dda02ea0ba6a8144225ae5feac95f62d1b2c0b181e00ff4819e",
