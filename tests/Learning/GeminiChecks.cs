@@ -392,7 +392,9 @@ internal static partial class Program
             && Path.IsPathFullyQualified(AntigravityProcess.InstalledProgram)
             && (used == AntigravityProcess.InstalledProgram || used == AntigravityProcess.Missing),
             "Without Google's program the connection says how to get it, and StatsDirect looks only where Google's installer puts it");
-        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TestAntigravity)))
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TestAntigravity)) && !File.Exists(AntigravityProcess.InstalledProgram))
+            Console.WriteLine("NOTE Google Antigravity is not installed for this account: the checks with Google's own program did not run");
+        else
         {
             string home;
             using (var process = GooglesProgram())
@@ -415,14 +417,44 @@ internal static partial class Program
                 Check(held && AntigravityProcess.SweepAbandoned(Path.GetTempPath(), TimeSpan.FromMinutes(10)) >= 0 && Directory.Exists(home),
                     "A live connection holds its folder's owner file, so a sweep leaves the folder alone");
                 var login = process.LoginInfo();
-                Check(login.Environment["LOCALAPPDATA"] == Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
-                    && login.Environment["APPDATA"] == Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
-                    && start.Environment["LOCALAPPDATA"] != login.Environment["LOCALAPPDATA"]
-                    && start.Environment["APPDATA"] != login.Environment["APPDATA"]
+                string privateFolder = Path.GetDirectoryName(home) + Path.DirectorySeparatorChar;
+                Check(new[] { "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "USERPROFILE", "HOME" }.All(name =>
+                        login.Environment[name] == start.Environment[name] && login.Environment[name].StartsWith(privateFolder, StringComparison.OrdinalIgnoreCase))
                     && login.Environment["USERPROFILE"] == home && login.Environment["HOME"] == home
                     && login.ArgumentList.SequenceEqual(["login"]) && login.CreateNoWindow && !login.UseShellExecute
                     && login.RedirectStandardInput && login.RedirectStandardOutput && login.RedirectStandardError,
-                    "Google sign-in uses the default browser folders without a terminal. The agent retains private folders");
+                    "Google sign-in runs without a terminal, in the same private folders as the agent");
+                Check(login.Environment["PATH"] == process.Workspace && !Directory.EnumerateFileSystemEntries(process.Workspace).Any()
+                    && !login.Environment.ContainsKey("ComSpec") && start.Environment["PATH"].Contains(Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase),
+                    "The sign-in step has no program on its PATH with which to start a browser inside the private environment");
+                Check(start.Environment["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "true" && login.Environment["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "true",
+                    "Google's program is asked to keep the sign-in in its private home, not in Windows Credential Manager");
+                const string google = "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=1-a.apps.googleusercontent.com&code_challenge=Zx_9-k&code_challenge_method=S256&prompt=consent&redirect_uri=http%3A%2F%2Flocalhost%3A49152%2Fauth%2Fcallback&response_type=code&scope=openid+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email&state=q7";
+                Check(AntigravityProcess.SignInAddressIn("  " + google) == google
+                    && AntigravityProcess.SignInAddressIn(google.Replace("localhost", "127.0.0.1")) == google.Replace("localhost", "127.0.0.1")
+                    && new[]
+                    {
+                        google.Replace("https://", "http://"), google.Replace("accounts.google.com", "accounts.google.com.example.org"),
+                        google.Replace("accounts.google.com", "accounts.google.com@example.org"), google.Replace("accounts.google.com", "accounts.google.com:8443"),
+                        google.Replace("localhost", "example.org"), google.Replace("http%3A%2F%2Flocalhost", "https%3A%2F%2Flocalhost"),
+                        google.Replace("&redirect_uri=http%3A%2F%2Flocalhost%3A49152%2Fauth%2Fcallback", ""), google.Replace("/o/oauth2/auth", "/signin"),
+                        "https://example.org/?next=" + google, "Visit " + google, google + " now", "", null, new string(' ', 9000) + google
+                    }.All(other => AntigravityProcess.SignInAddressIn(other) == null),
+                    "Only Google's own sign-in page, answering to this computer, is taken from what the sign-in step prints");
+                string[] printed =
+                [
+                    "Opening your browser to sign in with Google...", "If the browser doesn't open automatically, visit:", "", "  " + google, "",
+                    "Waiting for sign-in to complete...",
+                    "Could not open a browser automatically (exec: \"rundll32\": executable file not found in %PATH%). Open the URL above in your browser, or re-run with --no-browser.",
+                    "  " + google.Replace("state=q7", "state=second")
+                ];
+                var openedPages = new List<string>();
+                await AntigravityProcess.FollowSignInAsync(new StringReader(string.Join("\n", printed)), openedPages.Add);
+                var none = new List<string>();
+                await AntigravityProcess.FollowSignInAsync(new StringReader("Signed in.\nhttps://example.org/o/oauth2/auth?redirect_uri=http%3A%2F%2Flocalhost%3A1%2F\n"), none.Add);
+                await AntigravityProcess.FollowSignInAsync(new StringReader(google), _ => throw new System.ComponentModel.Win32Exception(1155));
+                Check(openedPages.SequenceEqual([google]) && none.Count == 0,
+                    "StatsDirect opens the sign-in page itself, once, and nothing else that the sign-in step prints");
                 var restrictions = JsonNode.Parse(File.ReadAllText(process.SettingsFile));
                 var denied = restrictions["permissions"].A("deny").Select(a => a.GetValue<string>()).ToHashSet();
                 Check(start.Environment["HOME"] == home && start.Environment["USERPROFILE"] == home

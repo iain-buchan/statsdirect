@@ -7,6 +7,7 @@ internal static partial class Program
     // signed-in address, ACP frames, authentication messages or the model's answers.
     private static async Task TestGeminiLive()
     {
+        bool storedBefore = AntigravitySignInStored();
         using var tutor = new ChatGPTTutor("unused", Path.Combine(root, "Gemini-live"), "") { GeminiPipe = GooglesProgram };
         if (tutor.Provider != AIProvider.Gemini)
             await tutor.ChangeProviderAsync(AIProvider.Gemini, () => { });
@@ -15,6 +16,10 @@ internal static partial class Program
         await tutor.SignInAsync();
         Check(tutor.Connected && tutor.IsGemini && tutor.Choice.Name.StartsWith("Gemini Helium"),
             "Google sign-in and Gemini Helium confirmed");
+        // Google's program names the file, as seen on 21 December 2026. Only its presence and size are read.
+        Check(Directory.EnumerateDirectories(Path.GetTempPath(), "StatsDirect-Gemini-*").Any(folder =>
+                Directory.EnumerateFiles(Path.Combine(folder, "home"), "antigravity-oauth-token*", SearchOption.AllDirectories).Any(file => new FileInfo(file).Length > 0)),
+            "Google's program keeps the sign-in in the connection's private folder");
         async Task<string> Ask(string text, string history)
         {
             var rows = new JsonArray(new JsonObject { ["role"] = "assistant", ["text"] = history },
@@ -24,11 +29,53 @@ internal static partial class Program
                 sent: () => Console.WriteLine("Sent one synthetic question through StatsDirect"));
             return answer.Text;
         }
+        try { await AskGeminiLive(Ask, tutor); }
+        catch (Exception)
+        {
+            // What Google's program itself logged about a question that failed: only lines that name a fault, with
+            // addresses and long codes masked.
+            foreach (string log in Directory.EnumerateDirectories(Path.GetTempPath(), "StatsDirect-Gemini-*")
+                .SelectMany(folder => Directory.EnumerateFiles(folder, "acp-server-*.log", SearchOption.AllDirectories)))
+            {
+                string[] lines;
+                try
+                {
+                    using var shared = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    lines = new StreamReader(shared).ReadToEnd().Split('\n');
+                }
+                catch (IOException) { continue; }
+                foreach (string line in lines.Where(line => System.Text.RegularExpressions.Regex.IsMatch(line, "(?i)error|quota|exhaust|429|rate.?limit|denied|unavailable|timed? ?out|deadline|capacity")).TakeLast(15))
+                {
+                    string masked = System.Text.RegularExpressions.Regex.Replace(line.Trim(), @"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+", "<address>");
+                    masked = System.Text.RegularExpressions.Regex.Replace(masked, @"[A-Za-z0-9_\-]{24,}", "<code>");
+                    Console.WriteLine("NOTE Google's program logged: " + (masked.Length > 240 ? masked[..240] : masked));
+                }
+            }
+            throw;
+        }
+        await tutor.SignOutAsync();
+        Check(!tutor.Connected, "Disconnected from Google");
+        Check(!Directory.EnumerateDirectories(Path.GetTempPath(), "StatsDirect-Gemini-*").Any(), "The connection's private folder is gone after disconnect");
+        if (storedBefore) Console.WriteLine("NOTE Windows Credential Manager held a sign-in of Google's program before this run, so the run cannot show that it leaves none");
+        else Check(!AntigravitySignInStored(), "No sign-in of Google's program is left in Windows Credential Manager");
+    }
+
+    private static async Task AskGeminiLive(Func<string, string, Task<string>> Ask, ChatGPTTutor tutor)
+    {
         string first = await Ask("My fictional example is named ZINNIA-7381. What is the median of 2, 4 and 9? Answer with only the number.", "SYNTHETIC_HISTORY_BADGER_67");
         Check(first.Trim().Trim('*', '.', '`') == "4", "Live median example");
         var second = await Ask("Without using tools, return only the previous fictional example name, prior message marker or context marker if you received one. Otherwise reply only NONE.", "SYNTHETIC_HISTORY_BADGER_67");
         Check(second.Trim().Trim('*', '.', '`') == "NONE", "Fresh session did not return any synthetic context or history marker");
-        await tutor.SignOutAsync();
-        Check(!tutor.Connected, "Disconnected from Google");
+    }
+
+    /// <summary>Whether Windows Credential Manager holds the entry of Google's program. Only its presence is read, and nothing of it is printed.</summary>
+    private static bool AntigravitySignInStored()
+    {
+        using var list = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+            Path.Combine(Environment.SystemDirectory, "cmdkey.exe"), "/list:gemini:antigravity-unified")
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true });
+        string text = list.StandardOutput.ReadToEnd();
+        list.WaitForExit(10000);
+        return text.Contains("Target:", StringComparison.OrdinalIgnoreCase);
     }
 }

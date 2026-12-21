@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -76,6 +77,10 @@ internal sealed class AntigravityProcess : IAntigravityPipe
             env["TMP"] = env["TEMP"] = folder.CreateSubdirectory("temp").FullName;
             // Google's program updates itself in the background. It must not replace itself under a connection in use.
             env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true";
+            // Google's program keeps a sign-in in Windows Credential Manager, where it would outlive the connection and be
+            // shared with the user's own Antigravity. Asked this way it keeps the sign-in in a file of its private home,
+            // which goes with the folder when the connection closes.
+            env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "true";
         }
         catch { Dispose(); throw; }
     }
@@ -118,8 +123,10 @@ internal sealed class AntigravityProcess : IAntigravityPipe
         _ = DrainAsync(child.StandardError.BaseStream);
     }
 
-    // Google's default login opens the system browser. Never use --no-browser, prompt
-    // for a code, or expose a terminal. Neither diagnostic stream goes to the UI or logs.
+    // Google's sign-in step starts the browser with rundll32, which it finds on PATH. A browser started that way, when
+    // none is open, would run inside this private environment for as long as it stays open. So the step gets a PATH
+    // without rundll32: it then prints the address and waits, and StatsDirect opens the address itself, as it opens any
+    // other link. Never use --no-browser, prompt for a code, or expose a terminal. Nothing printed goes to the UI or logs.
     internal ProcessStartInfo LoginInfo()
     {
         var login = new ProcessStartInfo(StartInfo.FileName)
@@ -129,11 +136,8 @@ internal sealed class AntigravityProcess : IAntigravityPipe
         };
         login.Environment.Clear();
         foreach (var item in StartInfo.Environment) login.Environment[item.Key] = item.Value;
-        // Edge locates its profile through the Windows application data folders. Give only
-        // the interactive browser bootstrap their normal values. HOME and USERPROFILE
-        // still identify the disposable Google CLI home. Never pass these changes to ACP.
-        login.Environment["LOCALAPPDATA"] = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        login.Environment["APPDATA"] = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        login.Environment["PATH"] = Workspace;
+        login.Environment.Remove("ComSpec");
         login.ArgumentList.Add("login");
         return login;
     }
@@ -146,7 +150,7 @@ internal sealed class AntigravityProcess : IAntigravityPipe
         check();
         child = Process.Start(login);
         child.StandardInput.Close();
-        _ = DrainAsync(child.StandardOutput.BaseStream);
+        _ = FollowSignInAsync(child.StandardOutput, OpenSignIn);
         _ = DrainAsync(child.StandardError.BaseStream);
         await child.WaitForExitAsync(token);
         check();
@@ -155,6 +159,60 @@ internal sealed class AntigravityProcess : IAntigravityPipe
         child = null;
         signedIn = true;
         StartServer();
+    }
+
+    /// <summary>Opens Google's sign-in page in the user's browser, from StatsDirect's own environment.</summary>
+    internal Action<string> OpenSignIn { get; set; } = address =>
+        Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })?.Dispose();
+
+    private static readonly Regex GoogleSignIn = new(@"^\s*(https://accounts\.google\.com/o/oauth2/[A-Za-z0-9/_-]{0,40}\?[\x21-\x7e]{1,4000})\s*$",
+        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>
+    /// The sign-in address in a line that Google's program printed, or null. Only Google's own sign-in page over https,
+    /// with an answer that comes back to this computer, is ever opened.
+    /// </summary>
+    internal static string SignInAddressIn(string line)
+    {
+        if (line == null || line.Length > 8000) return null;
+        try
+        {
+            var match = GoogleSignIn.Match(line);
+            string found = match.Groups[1].Value;
+            if (!match.Success || !Uri.TryCreate(found, UriKind.Absolute, out var address)
+                || address.Scheme != Uri.UriSchemeHttps || address.Host != "accounts.google.com" || !address.IsDefaultPort
+                || address.UserInfo.Length != 0 || address.Fragment.Length != 0) return null;
+            foreach (string part in address.Query.TrimStart('?').Split('&'))
+            {
+                if (!part.StartsWith("redirect_uri=", StringComparison.Ordinal)) continue;
+                return Uri.TryCreate(Uri.UnescapeDataString(part["redirect_uri=".Length..]), UriKind.Absolute, out var back)
+                    && back.Scheme == Uri.UriSchemeHttp && back.Host is "localhost" or "127.0.0.1" && back.UserInfo.Length == 0
+                    ? found : null;
+            }
+        }
+        catch (Exception ex) when (ex is RegexMatchTimeoutException or UriFormatException) { }
+        return null;
+    }
+
+    /// <summary>
+    /// Reads what the sign-in step prints, to its end. The first sign-in address in it is opened once. Nothing else is
+    /// used, and nothing of it is shown or kept.
+    /// </summary>
+    internal static async Task FollowSignInAsync(TextReader printed, Action<string> open)
+    {
+        try
+        {
+            bool opened = false;
+            for (int line = 0; await printed.ReadLineAsync().ConfigureAwait(false) is string text; line++)
+            {
+                if (opened || line >= 200 || SignInAddressIn(text) is not string address) continue;
+                opened = true;
+                // Without a browser to open it the step goes on waiting, and the user cancels: the reading goes on too.
+                try { open(address); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or FileNotFoundException) { }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
     }
 
     /// <summary>
