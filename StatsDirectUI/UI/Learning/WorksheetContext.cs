@@ -29,10 +29,10 @@ internal partial class frmSpreadsheetGear
     });
 
     /// <summary>What the pane says after a question that went without cells because the worksheet in view could not be sent whole.</summary>
-    internal const string SnapshotTooLarge = "No cells were sent: this worksheet is too large to send whole. "
-        + "Select the cells your question is about, at most 4,000 cells in up to 32 columns, and send again.";
-    internal const string SnapshotHidden = "No cells were sent: this worksheet has hidden rows or columns. "
-        + "Show them, or select a block of visible cells, and send again.";
+    internal const string SnapshotTooLarge = "No cells went with that question: this worksheet is too large to send whole. "
+        + "To include data, select the cells your question is about, at most 4,000 cells in up to 32 columns, and ask again.";
+    internal const string SnapshotHidden = "No cells went with that question: this worksheet has hidden rows or columns. "
+        + "To include data, show them or select a block of visible cells, and ask again.";
 
     /// <summary>
     /// What Send gives an assistant that cannot read a workbook for itself (Claude, Microsoft Copilot, Google Gemini).
@@ -56,8 +56,8 @@ internal partial class frmSpreadsheetGear
             workbookView.ActiveWorkbookSet.Calculate();
         var used = sheet.UsedRange;
         int rows = used.RowCount, width = used.ColumnCount;
-        // Far beyond what can be sent: not worth reading to find how much of it is blank.
-        if ((long)rows * width > 400_000) return (null, true, SnapshotTooLarge);
+        // Ten times what can be sent: not worth reading, at every check of a reply as it arrives, to find how much is blank.
+        if ((long)rows * width > 40_000) return (null, true, SnapshotTooLarge);
         object all = used.Value;
         var cells = all as object[,];
         var columns = new List<int>();
