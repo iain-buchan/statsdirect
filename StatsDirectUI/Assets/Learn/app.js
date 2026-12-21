@@ -26263,7 +26263,7 @@ Teaching rationale: ${item.explanation}` : "";
   var suggestionAction = (settings2) => !isConnected(settings2) ? "connect" : isGemini(settings2) ? "draft" : "send";
   var tutorContext = (settings2, text3, ordinary) => isGemini(settings2) ? { profile: "", stage: "", practiceContext: "", learningGoals: {}, messages: [{ role: "user", text: text3 }] } : ordinary();
   var geminiSharing = "StatsDirect sends only your current question to Google Gemini. It leaves out earlier messages, documents, lessons and settings. Leave out confidential information and anything that could identify someone.";
-  var geminiDocuments = "Google Gemini receives your current question. Choose documents in Tutor context and confirm sharing to include names and excerpts. With one workbook, Send includes the sheet name, range, row 1 headings and selected cells (2 to 4,000 cells in up to 32 columns). Earlier messages, lessons and learning settings stay here. Leave out confidential or identifying information.";
+  var geminiDocuments = "Google Gemini receives your current question. Choose documents in Tutor context and confirm sharing to include names and excerpts. With one workbook, Send includes the sheet name, range, row 1 headings and the selected block of cells, or the whole worksheet in view when no block is selected (at most 4,000 cells in up to 32 columns). Earlier messages, lessons and learning settings stay here. Leave out confidential or identifying information.";
   function tutorWorkspace(settings2, workspace2) {
     if (!isGemini(settings2)) return { none: "Lessons only \xB7 no documents", label: workspace2.label };
     if (settings2.state === "disabled") return { locked: true, label: settings2.label || help.disabled() };
