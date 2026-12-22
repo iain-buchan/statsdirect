@@ -24,6 +24,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - With Claude, a question sent again after an interrupted reply goes once.
 - Google Gemini is no longer stopped after a minute without reply text while it reports that it is still thinking. The three-minute limit still applies.
 - Claude, Microsoft Copilot and Google Gemini no longer receive an internal header-row marker with the selected cells. Google Gemini had remarked on it in its answers.
+- AI Options names the Antigravity CLI as the program that Google Gemini needs, says that the Antigravity app is a different program, and offers Google's page with the steps when the CLI is not found.
 - With Microsoft Copilot, "What is the arithmetic mean?" and "What is the standard error of the mean?" are answered on your computer.
 - With Microsoft Copilot, the summary of selected numbers works under a heading longer than 200 characters, and no longer reads the worksheet when no block is selected.
 - R code from an AI assistant that miscopied its reference to the worksheet values now runs: Open in R, Run and Copy correct the reference, and the script says so.

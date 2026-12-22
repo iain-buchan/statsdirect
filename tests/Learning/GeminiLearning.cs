@@ -12,6 +12,39 @@ internal static partial class Program
             Check(isolated.Storage == Path.Combine(StatsDirect.Configuration.SDConfiguration.MyStatsDirectFolder, "Learning"),
                 "An isolated user profile also isolates the saved AI provider and Learning records");
         }
+        // Google's command-line program is not there. A user had installed the Antigravity app, as "Install Google
+        // Antigravity" led him to (22 December 2026): the words now name the CLI, and Google's page is one click away.
+        var none = new GeminiFixture { ProgramAbsent = true };
+        var asked = new List<Uri>();
+        using (var lacking = UseService(main, "Gemini without the CLI", none.Start(), asked))
+        {
+            var absent = InAIOptions(async form =>
+            {
+                Button primary = Part<Button>(form, "aiPrimary"), secondary = Part<Button>(form, "aiSecondary");
+                Label said = Part<Label>(form, "aiMessage"), guidance = Part<Label>(form, "aiGuidance");
+                await Wait(() => primary.Enabled && primary.Text.Contains("Google"), "Gemini offers Google sign-in before the CLI is there");
+                Check(!secondary.Visible && guidance.Text.Contains("Google Gemini works through the Antigravity CLI, a command-line program")
+                    && guidance.Text.Contains("The Antigravity app is a different program, which StatsDirect cannot use."),
+                    "AI Options names the Antigravity CLI and sets it apart from the Antigravity app");
+                primary.PerformClick();
+                await Wait(() => secondary.Visible && secondary.Enabled && primary.Enabled, "Without the CLI, AI Options offers Google's page");
+                Check(said.Visible && said.Text == AntigravityProcess.Missing && secondary.Text == frmAIOptions.GetCli && secondary.Text == "&Get Antigravity CLI…"
+                    && primary.Text.Contains("Continue with Google") && asked.Count == 0 && none.Starts == 1 && !lacking.Tutor.Connected,
+                    "Continue with Google without the CLI says which of Google's programs is missing, and opens no page by itself");
+                secondary.PerformClick();
+                await Wait(() => asked.Count == 1 && secondary.Enabled, "Get Antigravity CLI opens a page");
+                Check(asked[0].AbsoluteUri == AntigravityProcess.GetStarted && asked[0].Host == "antigravity.google" && asked[0].Scheme == "https"
+                    && none.Starts == 1 && secondary.Visible && said.Text == AntigravityProcess.Missing && !lacking.Tutor.Connected,
+                    "Get Antigravity CLI opens Google's Get started page in the browser and starts nothing");
+                none.ProgramAbsent = false;
+                primary.PerformClick();
+                await Wait(() => lacking.Tutor.Connected && primary.Text.Contains("Disconnect"), "With the CLI installed, Continue with Google connects");
+                Check(!secondary.Visible && !said.Visible && asked.Count == 1 && none.Starts == 2,
+                    "Once connected, the offer of Google's page and the message are gone");
+            });
+            lacking.ShowAIOptions(main);
+            await absent;
+        }
         var f = new GeminiFixture();
         frmScript script = null;
         using var service = UseService(main, "Gemini Learning", f.Start(), []);

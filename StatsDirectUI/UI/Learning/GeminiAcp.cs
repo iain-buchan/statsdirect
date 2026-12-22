@@ -45,8 +45,8 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
     internal const string SignInExpired = "Google sign-in expired. Reconnect in AI Options.";
     /// <summary>The oldest Antigravity that StatsDirect was tried with. Any later one is accepted while it passes the checks at connection.</summary>
     internal static readonly Version OldestAntigravity = new(1, 6, 1);
-    internal const string NotSupported = "StatsDirect cannot use this version of Google Antigravity: it does not offer the expected connection with Google sign-in. Check for a StatsDirect update.";
-    internal const string TooOld = "Google Antigravity on this computer is older than version 1.6.1. Update it, then choose Continue with Google again.";
+    internal const string NotSupported = "StatsDirect cannot use this version of the Antigravity CLI: it does not offer the expected connection with Google sign-in. Check for a StatsDirect update.";
+    internal const string TooOld = "The Antigravity CLI on this computer is older than version 1.6.1. Update it, then choose Continue with Google again.";
     public void Dispose() => pipe.Dispose();
 
     internal async Task ConnectAsync(Action check, CancellationToken token)

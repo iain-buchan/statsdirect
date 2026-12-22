@@ -8,15 +8,20 @@ using System.Threading.Tasks;
 
 namespace StatsDirect.UI.Learning;
 
-// Google's own Antigravity program, as the user installed it with Google's installer: the standard place for that user,
+// Google's own Antigravity CLI (the command-line program agy), as the user installed it with Google's installer for the
+// CLI: the standard place for that user,
 // and only a copy that Google signed. No PATH search, no copy shipped or downloaded by StatsDirect, no account import,
 // model API credentials or shared projects.
 internal sealed class AntigravityProcess : IAntigravityPipe
 {
     /// <summary>The name on the certificate that signs Google's program. A copy signed under any other name is not started.</summary>
     internal const string Publisher = "Google LLC";
-    internal const string Missing = "Google Antigravity is not installed for this Windows account. Install it from Google (see Help), then choose Continue with Google again.";
-    internal const string NotGoogles = "The Antigravity program on this computer is not signed by Google, so StatsDirect has not started it. Install Antigravity again from Google.";
+    // Google's Get started page offers six things to set up, the Antigravity app first. A user who was told to install
+    // "Google Antigravity" installed the app (22 December 2026), so every sentence names the CLI.
+    internal const string Missing = "The Antigravity CLI is not installed for this Windows account. It is a separate program from the Antigravity app, which StatsDirect cannot use. On Google's Get started page choose Antigravity CLI and follow the steps for Windows. Then choose Continue with Google again.";
+    internal const string NotGoogles = "The Antigravity CLI on this computer is not signed by Google, so StatsDirect has not started it. Install the Antigravity CLI again from Google.";
+    /// <summary>Google's page with the steps for installing the Antigravity CLI: the address that Help gives.</summary>
+    internal const string GetStarted = "https://antigravity.google/docs/getting-started";
     /// <summary>Where Google's installer for Windows puts the program, for the user who ran it.</summary>
     internal static string InstalledProgram => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe");

@@ -25,6 +25,8 @@ internal static partial class Program
         /// <summary>How often the stand-in went on to Google's sign-in page, and whether the kept sign-in cannot be put back.</summary>
         internal int Pages;
         internal bool KeptUnreadable;
+        /// <summary>Google's command-line program is not installed: starting it fails as StatsDirect's own search for it does.</summary>
+        internal bool ProgramAbsent;
         /// <summary>A file that the stand-in writes as its connection closes, for the check whose process ends with the main window.</summary>
         internal string ClosedMark;
         internal string KeptFile => Path.Combine(Folder, "gemini-sign-in.bin");
@@ -53,7 +55,12 @@ internal static partial class Program
         {
             ReadSecurityLevel = () => Level, ReadProviderPolicy = () => Policy, ReadWorkspaceId = () => Workspace,
             GeminiIdleTimeout = IdleTimeout,
-            GeminiPipe = () => { Starts++; return new FakePipe(this); }
+            GeminiPipe = () =>
+            {
+                Starts++;
+                if (ProgramAbsent) throw new InvalidOperationException(AntigravityProcess.Missing);
+                return new FakePipe(this);
+            }
         };
 
         private sealed class FakePipe(GeminiFixture f) : IAntigravityPipe
@@ -449,7 +456,8 @@ internal static partial class Program
         try { using var installed = new AntigravityProcess(); used = installed.StartInfo.FileName; }
         catch (InvalidOperationException error) { used = error.Message; }
         finally { Environment.SetEnvironmentVariable("STATSDIRECT_PROTOTYPE_AGY", named); }
-        Check(absent == AntigravityProcess.Missing && AntigravityProcess.InstalledProgram.EndsWith(@"\agy\bin\agy.exe", StringComparison.Ordinal)
+        Check(absent == AntigravityProcess.Missing && absent.StartsWith("The Antigravity CLI is not installed for this Windows account.", StringComparison.Ordinal)
+            && absent.Contains("separate program from the Antigravity app") && AntigravityProcess.InstalledProgram.EndsWith(@"\agy\bin\agy.exe", StringComparison.Ordinal)
             && Path.IsPathFullyQualified(AntigravityProcess.InstalledProgram)
             && (used == AntigravityProcess.InstalledProgram || used == AntigravityProcess.Missing),
             "Without Google's program the connection says how to get it, and StatsDirect looks only where Google's installer puts it");
