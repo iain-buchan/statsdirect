@@ -463,6 +463,57 @@ internal static partial class Program
             && Path.IsPathFullyQualified(AntigravityProcess.InstalledProgram)
             && (used == AntigravityProcess.InstalledProgram || used == AntigravityProcess.Missing),
             "Without Google's program the connection says how to get it, and StatsDirect looks only where Google's installer puts it");
+        // A user's report of 22 December 2026. Google's Antigravity app keeps a .gemini folder in the user's profile, above
+        // every temporary folder, and until 5.4.13 Continue with Google refused every such user. Google's program reads
+        // GEMINI.md, AGENTS.md and a Git repository from the folders above its working folder: only those refuse.
+        var profile = Directory.CreateTempSubdirectory("StatsDirect-profile-check-");
+        string tmp = Environment.GetEnvironmentVariable("TMP"), temp = Environment.GetEnvironmentVariable("TEMP");
+        try
+        {
+            var temporary = profile.CreateSubdirectory(@"AppData\Local\Temp");
+            var made = temporary.CreateSubdirectory("private-folder");
+            // As a profile looks with Google's Antigravity app, Google's CLI used by hand and other tools' shared skills.
+            File.WriteAllText(Path.Combine(profile.CreateSubdirectory(".gemini").FullName, "GEMINI.md"), "SYNTHETIC");
+            File.WriteAllText(Path.Combine(profile.CreateSubdirectory(@".gemini\antigravity-cli").FullName, "settings.json"), "{}");
+            File.WriteAllText(Path.Combine(profile.CreateSubdirectory(@".agents\rules").FullName, "AGENTS.md"), "SYNTHETIC");
+            profile.CreateSubdirectory(@".agent\skills");
+            Check(AntigravityProcess.InheritedInstructions(made) == null,
+                "The folders .gemini, .agents and .agent in the user's profile are no obstacle to Continue with Google");
+            Environment.SetEnvironmentVariable("TMP", temporary.FullName);
+            Environment.SetEnvironmentVariable("TEMP", temporary.FullName);
+            string workspace;
+            using (var started = new AntigravityProcess(unsigned)) workspace = started.Workspace;
+            Check(workspace.StartsWith(temporary.FullName + @"\StatsDirect-Gemini-", StringComparison.OrdinalIgnoreCase) && workspace.EndsWith(@"\empty", StringComparison.Ordinal)
+                && Directory.GetFileSystemEntries(temporary.FullName).Length == 1,
+                "With such a profile the connection gets its private folder in the temporary folder, and removes it when it closes");
+            foreach (var (place, name, folder) in new[] { (profile.FullName, "AGENTS.md", false), (Path.Combine(profile.FullName, "AppData"), "GEMINI.md", false),
+                (profile.FullName, ".git", true), (Path.Combine(profile.FullName, "AppData", "Local"), ".git", false) })
+            {
+                string path = Path.Combine(place, name), said = null;
+                if (folder) Directory.CreateDirectory(path); else File.WriteAllText(path, "SYNTHETIC");
+                try
+                {
+                    string found = AntigravityProcess.InheritedInstructions(made);
+                    try { new AntigravityProcess(unsigned).Dispose(); }
+                    catch (InvalidOperationException error) { said = error.Message; }
+                    Check(string.Equals(found, path, StringComparison.OrdinalIgnoreCase) && said == AntigravityProcess.Inherits(found)
+                        && said.StartsWith("Google Gemini was not started, because ", StringComparison.Ordinal)
+                        && said.EndsWith(", then choose Continue with Google again.", StringComparison.Ordinal)
+                        && said.Contains(name == ".git" ? "inside the Git repository " + place + "," : "would read " + path + " as instructions")
+                        && said.Contains(name == ".git" ? "Set the Windows temporary folder (TEMP) outside it" : "Move or rename that file, or set the Windows temporary folder (TEMP) outside " + place + ",")
+                        && !said.Contains("inherits", StringComparison.OrdinalIgnoreCase) && !said.Contains("isolated", StringComparison.OrdinalIgnoreCase)
+                        && Directory.GetFileSystemEntries(temporary.FullName).Length == 1,
+                        "Instructions that Google's program would read from above the temporary folder stop the connection, and the user is told which and what to do: " + name + (folder ? " folder" : " file"));
+                }
+                finally { if (folder) Directory.Delete(path); else File.Delete(path); }
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TMP", tmp);
+            Environment.SetEnvironmentVariable("TEMP", temp);
+            profile.Delete(true);
+        }
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TestAntigravity)) && !File.Exists(AntigravityProcess.InstalledProgram))
             Console.WriteLine("NOTE Google Antigravity is not installed for this account: the checks with Google's own program did not run");
         else

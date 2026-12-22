@@ -32,6 +32,8 @@ internal static partial class Program
                 Check(said.Visible && said.Text == AntigravityProcess.Missing && secondary.Text == frmAIOptions.GetCli && secondary.Text == "&Get Antigravity CLI…"
                     && primary.Text.Contains("Continue with Google") && asked.Count == 0 && none.Starts == 1 && !lacking.Tutor.Connected,
                     "Continue with Google without the CLI says which of Google's programs is missing, and opens no page by itself");
+                Check(said.ForeColor == frmAIOptions.FailedAction && guidance.ForeColor != frmAIOptions.FailedAction,
+                    "The reason of an action that just failed stands out from the other lines of AI Options");
                 secondary.PerformClick();
                 await Wait(() => asked.Count == 1 && secondary.Enabled, "Get Antigravity CLI opens a page");
                 Check(asked[0].AbsoluteUri == AntigravityProcess.GetStarted && asked[0].Host == "antigravity.google" && asked[0].Scheme == "https"
