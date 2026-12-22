@@ -20,6 +20,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - With Microsoft Copilot, a question sent again after an interrupted reply goes once, and the conversation continues.
 - With Microsoft Copilot, "What is the arithmetic mean?" and "What is the standard error of the mean?" are answered on your computer.
 - With Microsoft Copilot, the summary of selected numbers works under a heading longer than 200 characters, and no longer reads the worksheet when no block is selected.
+- R code from an AI assistant that miscopied its reference to the worksheet values now runs: Open in R, Run and Copy correct the reference, and the script says so.
 
 ##[v5.4.12] 2026-12-21
 

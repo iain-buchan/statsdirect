@@ -351,7 +351,8 @@ internal sealed class QuestionContext
         message["worksheetReads"] = WorksheetReads;
         if (datasets.Count == 0) return;
         var blocks = ConversationRScript.Blocks(message.S("text"));
-        var (usesData, ids) = ConversationRScript.ReferencedDatasets(blocks);
+        // A key that the assistant miscopied still names its snapshot, as it will when the code is opened, run or copied.
+        var (usesData, ids) = ConversationRScript.ReferencedDatasets(blocks.Select(block => ConversationRScript.CorrectKeys(block, datasets.Keys)));
         var bindings = ids.Count > 0 && ids.All(datasets.ContainsKey)
             ? datasets.Where(pair => ids.Contains(pair.Key)).ToArray() : datasets.ToArray();
         message["rData"] = string.Join("\n", bindings.Select(pair => ConversationRScript.Dataset(pair.Value.Data)));
