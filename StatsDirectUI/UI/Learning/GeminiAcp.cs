@@ -131,7 +131,9 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
     private async Task<string> PromptAsync(string question, Action check, Action sent, Action<string> progress, CancellationToken token)
     {
         var answer = new StringBuilder();
-        // The overall deadline still applies. Only actual reply text resets the inactivity limit.
+        // The overall deadline still applies. Reply text resets the inactivity limit, and so do Gemini's thoughts and
+        // plan for this chat: a model that says it is still thinking has not stopped responding. A question that needs
+        // more than the limit of thinking before its first word would otherwise fail every time it is asked.
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
         idle.CancelAfter(idleTimeout);
         JsonObject result;
@@ -147,7 +149,7 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
                 if (!string.IsNullOrWhiteSpace(chunk)) idle.CancelAfter(idleTimeout);
                 answer.Append(chunk);
                 progress(answer.ToString());
-            });
+            }, () => idle.CancelAfter(idleTimeout));
         }
         catch (OperationCanceledException) when (idle.IsCancellationRequested && !token.IsCancellationRequested)
         {
@@ -172,7 +174,7 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
     }
 
     private async Task<JsonObject> Request(string method, JsonObject parameters, Action check, CancellationToken token,
-        Action sent = null, Action<string> append = null)
+        Action sent = null, Action<string> append = null, Action alive = null)
     {
         var id = ++sequence;
         var request = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = parameters };
@@ -219,6 +221,8 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
                     if (update.A("configOptions").Any(o => o.S("id") == "model" && o.S("currentValue") != ModelId))
                         throw new GeminiConnectionException("The Gemini model changed. Reconnect to continue.");
                 }
+                // Thoughts and a plan for the chat in hand say only that Gemini is still working.
+                else if (kind is ("agent_thought_chunk" or "plan") && p.S("sessionId") == session) alive?.Invoke();
                 // No other stream data is shown or sent back, including thoughts and metadata.
                 continue;
             }

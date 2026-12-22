@@ -44,6 +44,8 @@ internal static partial class Program
             }
         }
         internal Action AtRead;
+        /// <summary>The pause before each frame of a reply from the stand-in that thinks first (Fault "thinking").</summary>
+        internal TimeSpan ThinkingStep = TimeSpan.FromMilliseconds(300);
         /// <summary>What the stand-in for Google's program says of its version and protocol at connection.</summary>
         internal string AgentVersion = "1.6.1";
         internal int Protocol = 1;
@@ -107,9 +109,12 @@ internal static partial class Program
             {
                 f.AtRead?.Invoke();
                 if (responses.Count == 0 && f.Fault is ("blocked-read" or "idle-read")) return await BlockPipe();
+                // A model that thinks before it answers: each of its frames arrives after a pause.
+                if (slowReads > 0 && responses.Count > 0) { slowReads--; await Task.Delay(f.ThinkingStep, token); }
                 if (responses.Count == 0) await Task.Delay(Timeout.Infinite, token);
                 return responses.Dequeue();
             }
+            private int slowReads;
             private void Reply(JsonObject obj) { obj["jsonrpc"] = "2.0"; responses.Enqueue(obj.ToJsonString()); }
             public Task WriteAsync(string json, CancellationToken token)
             {
@@ -184,6 +189,11 @@ internal static partial class Program
                         if (f.Fault == "tool") Update("tool_call", "PRIVATE");
                         Update("plan", "PRIVATE_PLAN");
                         Update("agent_thought_chunk", "PRIVATE");
+                        if (f.Fault == "thinking")
+                        {
+                            for (int thought = 0; thought < 6; thought++) Update("agent_thought_chunk", "PRIVATE");
+                            slowReads = 8;
+                        }
                         Update("agent_message_chunk", "Synthetic ");
                         if (f.Fault is "blocked-read" or "idle-read") return Task.CompletedTask;
                         Update("agent_message_chunk", "answer.");
@@ -337,6 +347,18 @@ internal static partial class Program
             Check(next.Text == "Synthetic answer." && f.Questions.Count == 2 && f.Sessions == 2
                 && f.Logins == 1 && f.Starts == 1 && t.Connected,
                 "Next explicit Send succeeds in a new session without browser login for " + fault);
+        }
+        {
+            // Eight frames of plan and thoughts, 300 ms apart, come before the first word: 2.4 seconds, longer than the
+            // inactivity limit of 1.5 seconds. Each one shows that Gemini is working, so the reply is waited for.
+            var f = new GeminiFixture { Fault = "thinking", IdleTimeout = TimeSpan.FromMilliseconds(1500) };
+            using var t = f.Start();
+            await t.SignInAsync();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var thoughtful = await Ask(t).WaitAsync(TimeSpan.FromSeconds(30));
+            Check(thoughtful.Text == "Synthetic answer." && clock.Elapsed > f.IdleTimeout && t.Connected
+                && !f.Frames.Any(frame => frame.Contains("PRIVATE")),
+                "A reply that Gemini thinks about for longer than the inactivity limit is waited for, and its thoughts are not shown or sent back");
         }
         foreach (string fault in new[] { "blocked-read", "blocked-write", "idle-read" })
         {
