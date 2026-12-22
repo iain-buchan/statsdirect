@@ -63,7 +63,7 @@ namespace StatsDirect.UI
             starting = true;
             try
             {
-                string userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatsDirect", "WebReports");
+                string userData = Path.Combine(StatsDirect.Configuration.SDConfiguration.LocalDataFolder, "WebReports");
                 CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, userData);
                 if (IsDisposed) return;
                 await browser.EnsureCoreWebView2Async(environment);

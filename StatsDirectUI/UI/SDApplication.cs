@@ -466,7 +466,8 @@ namespace StatsDirect.UI
             }
         }
 
-        private readonly HtmlHelp.HelpService htmlHelp = new();
+        // The Help browser's profile lies with the other local data, so that a test host keeps it inside its isolated profile.
+        private readonly HtmlHelp.HelpService htmlHelp = new(System.IO.Path.Combine(StatsDirect.Configuration.SDConfiguration.LocalDataFolder, "HtmlHelp"));
         private readonly Calculator.CalculatorService calculator = new();
         private string messageHelpTopic;
 

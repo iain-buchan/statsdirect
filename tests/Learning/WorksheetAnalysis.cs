@@ -2021,6 +2021,31 @@ internal static partial class Program
             Check(exact.I("lastRow") == 4 && exact.I("rowCount") == 3 && exact["blankRowsOmitted"] == null,
                 "a read that ends on a row with data is returned as asked");
 
+            // Several separate areas are read as they are selected. The assistant is never told to have one rectangle selected.
+            var view = (WorkbookView)Field(grid, "workbookView");
+            void Choose(string range) => WithWorksheet(view, sheet => { view.RangeSelection = sheet.Cells[range]; return true; });
+            int[] Indexes(JsonObject from) => from.A("columns").Select(column => column.I("index")).ToArray();
+            Choose("A1:A4,C1:C4");
+            var apart = grid.LearningRead(new JsonObject());
+            Check(Indexes(apart).SequenceEqual([0, 2]) && apart.I("firstRow") == 1 && apart.I("lastRow") == 4 && apart.A("columns").All(column => column.A("values").Count == 4)
+                && apart.A("columns")[1].S("title") == "Longer",
+                "two columns selected apart are read as they are selected, without the column between them");
+            Choose("C1:C4,A1:A4");
+            Check(Indexes(grid.LearningRead(new JsonObject())).SequenceEqual([2, 0]), "they are read in the order in which they were selected");
+            Choose("A:A,C:C");
+            var whole = grid.LearningRead(new JsonObject());
+            Check(Indexes(whole).SequenceEqual([0, 2]) && whole.I("firstRow") == 1 && whole.I("lastRow") == 21,
+                "two whole columns selected apart are read down to the last row with data");
+            Choose("A1:B2,A4:B4");
+            string told = "";
+            try { grid.LearningRead(new JsonObject()); } catch (ArgumentException ex) { told = ex.Message; }
+            Check(told == "The selection has separate areas on different rows: A1:B2, A4:B4. Read each area in its own read, with its columns, firstRow and lastRow."
+                && !told.Contains("rectang", StringComparison.OrdinalIgnoreCase),
+                "areas on different rows are named for the assistant to read one by one, and nobody is told to select a rectangle: " + told);
+            var named = grid.LearningRead(new JsonObject { ["columns"] = new JsonArray(0, 1), ["firstRow"] = 4, ["lastRow"] = 4 });
+            Check(Indexes(named).SequenceEqual([0, 1]) && named.I("firstRow") == 4 && named.I("rowCount") == 1, "each such area can then be read by its own columns and rows");
+            Choose("A1");
+
             // A sheet with a column longer than one read allows: the short columns are still read whole, and the long column
             // of real values is refused as before.
             grid.LoadLearningExample(new JsonArray(

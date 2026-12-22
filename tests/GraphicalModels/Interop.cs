@@ -13,9 +13,9 @@ internal static partial class Program
     static string exchanged;
     // Drive the real embedded editor. Work only in the isolated test form.
     // Supply test filenames in place of the modal Windows chooser.
-    static void Capture(frmGraphicalModels form)
+    static void Capture(GraphicalModelsView form)
     {
-        typeof(frmGraphicalModels).GetField("dialogOpen",Members)!.SetValue(form,true);
+        typeof(GraphicalModelsView).GetField("dialogOpen",Members)!.SetValue(form,true);
         browser.CoreWebView2.WebMessageReceived+=(_,e)=>{
             using var message=JsonDocument.Parse(e.WebMessageAsJson);
             var root=message.RootElement;
@@ -23,7 +23,7 @@ internal static partial class Program
         };
     }
     static void Validate(string text) =>
-        typeof(frmGraphicalModels).GetMethod("CheckModel",BindingFlags.NonPublic|BindingFlags.Static)!.Invoke(null,new object[]{text});
+        typeof(GraphicalModelsView).GetMethod("CheckModel",BindingFlags.NonPublic|BindingFlags.Static)!.Invoke(null,new object[]{text});
     static void Receive(object msg) => browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(msg));
     static async Task<JsonNode> SaveTo(string name)
     {
@@ -32,7 +32,7 @@ internal static partial class Program
         await Wait(()=>Task.FromResult(exchanged!=null),"Windows Save emitted a document");
         Validate(exchanged);
         var path=Path.Combine(Directory.CreateDirectory(exchange).FullName,name);
-        frmGraphicalModels.WriteDiagramFile(path,exchanged,false);
+        GraphicalModelsView.WriteDiagramFile(path,exchanged,false);
         var bytes=File.ReadAllBytes(path);
         Check(Encoding.UTF8.GetString(bytes)==exchanged,"UTF-8 document preserved exactly");
         Console.WriteLine(name+" "+Convert.ToHexString(SHA256.HashData(bytes)));
@@ -42,7 +42,7 @@ internal static partial class Program
     }
     static async Task OpenFrom(string name,int count)
     {
-        var text=frmGraphicalModels.ReadModelFile(Exchanged(name));
+        var text=GraphicalModelsView.ReadModelFile(Exchanged(name));
         Receive(new{type="opened",name,data=text});
         await WaitJs("t('#activity').startsWith('Opened '+ "+JsonSerializer.Serialize(name)+")","Windows opened "+name);
         await Expect("t('#stats').includes('0 linked') && t('#stats').includes('"+count+" links to review')","links retained pending review");
@@ -63,9 +63,9 @@ internal static partial class Program
         Directory.CreateDirectory(exchange);
         var bom=Path.Combine(exchange,"utf8-test-"+Guid.NewGuid().ToString("N")+".json");
         File.WriteAllText(bom,"{\"title\":\"Étude\"}",new UTF8Encoding(true));
-        Check(frmGraphicalModels.ReadModelFile(bom)=="{\"title\":\"Étude\"}","accepted UTF-8 with a byte-order mark");
+        Check(GraphicalModelsView.ReadModelFile(bom)=="{\"title\":\"Étude\"}","accepted UTF-8 with a byte-order mark");
         File.WriteAllBytes(bom,new byte[]{123,34,97,34,58,34,0xff,34,125});
-        try{frmGraphicalModels.ReadModelFile(bom);throw new Exception("malformed UTF-8 accepted");}
+        try{GraphicalModelsView.ReadModelFile(bom);throw new Exception("malformed UTF-8 accepted");}
         catch(InvalidDataException){Check(true,"rejected invalid UTF-8 without substituting a different heading");}
         finally{File.Delete(bom);}
         typeof(frmMain).GetMethod("AddTemplates",Members)!.Invoke(main,null);

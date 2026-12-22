@@ -50,6 +50,11 @@ internal static partial class Program
         Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(scratch,"webview"));
         if(mode=="validation") return ValidationChecks.Run(fixtures);
         if(mode=="package") return PackageChecks.Run(fixtures);
+        if(mode=="report-rules")
+        {
+            try{ReportRules();Console.WriteLine("PASS "+checks+" Graphical models checks (report-rules)");return 0;}
+            catch(Exception ex){Console.WriteLine("FAIL "+ex);return 1;}
+        }
         ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_,e)=>{unexpected++; Console.WriteLine("UI error "+e.Exception.GetType()+" "+e.Exception.StackTrace);};
@@ -80,6 +85,8 @@ internal static partial class Program
                 if(mode=="interop") await Interop(main);
                 else if(mode.StartsWith("book-")) await Workbooks(main,mode);
                 else if(mode=="editor") await Test(main,Sample());
+                else if(mode=="pane") await Pane(main);
+                else if(mode=="report") await Report(main);
                 else throw new ArgumentException(mode);
                 Check(unexpected==0,"no unhandled exceptions on the UI thread");
                 Console.WriteLine("PASS "+checks+" Graphical models checks ("+mode+")");
@@ -106,19 +113,19 @@ internal static partial class Program
     }
 
     // With a workbook given, the example diagram is linked to its five headings, read as a user reads them.
-    private static async Task<frmGraphicalModels> Editor(frmMain main,frmSpreadsheetGear linked)
+    private static async Task<GraphicalModelsView> Editor(frmMain main,frmSpreadsheetGear linked)
     {
-        // Set the position before Show so no form ever appears in the user's workspace.
-        var form=new frmGraphicalModels(main);
-        HideForTest(form);
+        // Each scenario starts a new editor. It is a pane docked in the main window, which stays offscreen,
+        // so nothing ever appears in the user's workspace.
+        (typeof(frmMain).GetField("graphicalModels",Members)!.GetValue(main) as IDisposable)?.Dispose();
+        var form=main.ShowGraphicalModels();
         browser=(WebView2)form.Controls["browser"];
         browser.CoreWebView2InitializationCompleted+=(_,a)=>{
             if(!a.IsSuccess){Console.WriteLine("WebView initialization error");return;}
             var c=browser.CoreWebView2;
             c.NavigationCompleted+=(_,e)=>{if(!e.IsSuccess) Console.WriteLine("Navigation error "+e.WebErrorStatus);};
         };
-        form.Show(main);
-        Check(!form.ShowInTaskbar && form.Opacity==0 && Screen.AllScreens.All(s=>!s.Bounds.IntersectsWith(form.Bounds)), "owned editor starts offscreen");
+        Check(form.IsDocked && form.IsShowing && form.FindForm()==main && Screen.AllScreens.All(s=>!s.Bounds.IntersectsWith(main.Bounds)), "the editor opens as a pane docked in the offscreen main window");
         await Wait(()=>Task.FromResult(browser.CoreWebView2!=null),"WebView2 ready");
         await WaitJs("document.querySelector('#stats') && t('#book').length > 0", "editor receives workbook context");
         Check(browser.CoreWebView2.Source=="about:blank"&&!browser.CoreWebView2.Settings.AreHostObjectsAllowed, "local document and no host objects");
@@ -180,9 +187,12 @@ internal static partial class Program
             await Expect("q('#reader').hidden && q('#tray').children.length===0","no worksheet or headings without a workbook");
             await Click("#example");
             await Expect("t('#stats').includes('5 variables') && t('#stats').includes('0 linked')","standalone example does not link data");
-            empty.WindowState=FormWindowState.Minimized;
+            // Close hides the pane and keeps its diagram. The Graphics command shows the same pane again.
+            ((ToolStrip)empty.Controls["heading"]).Items["close"].PerformClick();
+            Check(!empty.IsShowing && !empty.IsDisposed,"Close hides the pane and keeps the editor");
             item.PerformClick();
-            await Wait(()=>Task.FromResult(empty.WindowState==FormWindowState.Normal && main.OwnedForms.OfType<frmGraphicalModels>().Single()==empty),"Graphics command restores one modeless editor");
+            await Wait(()=>Task.FromResult(empty.IsShowing && empty.IsDocked && main.ShowGraphicalModels()==empty),"the Graphics command shows the one pane again");
+            await Expect("t('#stats').includes('5 variables')","the diagram is still there after the pane was closed and shown again");
             // Open a workbook with the editor already open. The editor must keep its diagram
             // and must not read the new workbook's headings unasked.
             Check(main.OpenFile(sample,false) && main.ActiveMdiChild is frmSpreadsheetGear active && string.Equals(active.Path,sample,StringComparison.OrdinalIgnoreCase),"a workbook opens with the editor open");

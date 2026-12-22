@@ -96,7 +96,7 @@ internal static partial class Program
         await Prompt(first);
         // Force an outdated revision in the isolated native host. This runs
         // the real rejection path without changing or locking a user's file.
-        var revision=typeof(frmGraphicalModels).GetField("revision",Members)!;
+        var revision=typeof(GraphicalModelsView).GetField("revision",Members)!;
         var savedRevision=revision.GetValue(editor);
         await Js("eventsForTest.length=0");
         try{

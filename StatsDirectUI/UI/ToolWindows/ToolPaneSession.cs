@@ -38,12 +38,14 @@ internal sealed class ToolPaneSession : IDisposable
     private readonly Action focus;
     private readonly Func<Action, Task> preservePosition;
     private readonly Action<string> notice;
+    private readonly bool staysWithHost;
     private string title;
 
     internal ToolPaneSession(Form host, Control view, string name, DockStyle edge, int length, Size defaultSize,
         Action<bool, bool> presentation, Action focus, Action<string> notice, Func<Action, Task> preservePosition = null,
-        int minimumDockLength = 240, Size? minimumWindowSize = null)
+        int minimumDockLength = 240, Size? minimumWindowSize = null, bool staysWithHost = false)
     {
+        this.staysWithHost = staysWithHost;
         this.host = host;
         this.view = view;
         this.defaultSize = defaultSize;
@@ -116,17 +118,19 @@ internal sealed class ToolPaneSession : IDisposable
     private void UpdatePresentation()
     {
         if (changing || !visible || host.IsDisposed) return;
-        Form owner = FindOwner(host);
+        // A tool that works on the open documents stays with the main window and waits with it while a dialog is open.
+        // The others move beside the dialog, where they can still be read and used.
+        Form owner = staysWithHost ? host : FindOwner(host);
         // A tool that is showing stays where it is. One asked for while such a dialog is open still opens beside it.
         if (owner is IKeepsToolsInPlace && (window != null || dock.Panel.Visible)) return;
         changing = true;
         try
         {
-            bool modal = owner != host || !IsInteractive(host);
+            bool modal = !staysWithHost && (owner != host || !IsInteractive(host));
             temporary = modal;
             if (modal || preferFloating)
             {
-                if (window == null || window.IsDisposed || window.Owner != owner || !IsInteractive(window))
+                if (window == null || window.IsDisposed || window.Owner != owner || (!staysWithHost && !IsInteractive(window)))
                     Float(owner, modal);
                 presentation(true, !modal);
             }

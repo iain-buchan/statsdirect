@@ -55,7 +55,7 @@ internal sealed class ReportView : UserControl
     internal ReportView(string assetDirectory, string userDataDirectory = null)
     {
         assets = assetDirectory;
-        userData = userDataDirectory ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatsDirect", "WebReports");
+        userData = userDataDirectory ?? System.IO.Path.Combine(StatsDirect.Configuration.SDConfiguration.LocalDataFolder, "WebReports");
         Controls.Add(Browser);
         Load += async (_, _) => await InitializeAsync();
     }

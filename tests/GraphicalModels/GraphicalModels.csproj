@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Graphical models: the editor in the real main window, diagrams saved in workbooks, files exchanged with the Mac,
        workbooks saved by Excel, the package format and the validation rules.
-       One mode per run, given as the program's only argument: editor (the default), interop, embedding, validation, package,
-       book-generate, book-mac, book-return, book-suite, book-changed, book-switch, book-export, book-unsaved, book-excel, book-excelmac;
+       One mode per run, given as the program's only argument: editor (the default), pane, report, interop, embedding, validation,
+       package, report-rules, book-generate, book-mac, book-return, book-suite, book-changed, book-switch, book-export, book-unsaved,
+       book-excel, book-excelmac;
        and book-file for a local check of the workbook named by STATSDIRECT_GM_BOOK (see README.md).
        The graph engine and the DAGitty comparison are graph.test.cjs beside this file (node, no browser). -->
   <PropertyGroup>

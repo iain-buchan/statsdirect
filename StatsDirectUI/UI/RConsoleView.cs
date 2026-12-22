@@ -113,7 +113,7 @@ internal sealed partial class RConsoleView : UserControl
     {
         try
         {
-            string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatsDirect", "RConsole", "WebView2");
+            string profile = Path.Combine(StatsDirect.Configuration.SDConfiguration.LocalDataFolder, "RConsole", "WebView2");
             var environment = await CoreWebView2Environment.CreateAsync(null, profile);
             if (closing) return;
             await Browser.EnsureCoreWebView2Async(environment);

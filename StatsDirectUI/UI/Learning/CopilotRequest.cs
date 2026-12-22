@@ -19,6 +19,9 @@ internal static class CopilotRequest
     internal const string Copied = "Request copied";
     internal const string NoMail = "Couldn’t open your email app. Use Copy request to paste this into a support ticket.";
     internal const string NoClipboard = "Couldn’t copy the request. Select the text below for your support ticket.";
+    /// <summary>Said below the request. Looking at it changes nothing: the provider chosen before stays chosen.</summary>
+    internal static string StillUses(string provider) => "Your AI provider is still " + provider + ". Choose it above to return to its account and settings.";
+    internal const string NoneChosen = "No AI provider is chosen yet. To use AI in StatsDirect now, choose another provider above.";
     internal static readonly string Body = string.Join("\r\n\r\n",
         "Dear IT Support,",
         "Could you please review whether I can use Microsoft Copilot with my work or school account in StatsDirect?",
@@ -30,7 +33,9 @@ internal static class CopilotRequest
     internal static readonly string Draft = "mailto:?subject=" + Uri.EscapeDataString(Subject) + "&body=" + Uri.EscapeDataString(Body);
 }
 
-/// <summary>The block below the provider picker. It contacts no provider and changes no choice, sign-in or permission.</summary>
+/// <summary>The block below the provider picker, shown while the picker shows Microsoft Copilot where the organisation has not
+/// set it up. The picker names it, so it has no heading of its own. It contacts no provider and changes no choice, sign-in or
+/// permission.</summary>
 internal sealed class CopilotRequestPanel : FlowLayoutPanel
 {
     private readonly Label status;
@@ -45,10 +50,6 @@ internal sealed class CopilotRequestPanel : FlowLayoutPanel
         {
             Name = name, AutoSize = true, UseMnemonic = false, MaximumSize = new Size(width, 0), Margin = new Padding(0, 0, 0, 6), Text = words
         };
-        var title = Line("aiCopilotTitle", CopilotRequest.Title);
-        void Embolden() { var old = title.Font; title.Font = new Font(Font, FontStyle.Bold); if (old.Bold) old.Dispose(); }
-        Embolden();
-        FontChanged += (_, _) => Embolden();
         status = Line("aiCopilotStatus", "");
         status.Visible = false; status.LiveSetting = AutomationLiveSetting.Polite;
         text = new TextBox
@@ -73,7 +74,7 @@ internal sealed class CopilotRequestPanel : FlowLayoutPanel
                 Say(copied ? CopilotRequest.Copied : CopilotRequest.NoClipboard);
             }),
             GuideButton("aiCopilotGuide", openGuide)]);
-        Controls.AddRange([title, Line("aiCopilotExplanation", CopilotRequest.Explanation), buttons, status, text]);
+        Controls.AddRange([Line("aiCopilotExplanation", CopilotRequest.Explanation), buttons, status, text]);
 
         // The policy may have changed since the window was drawn.
         Button Ask(string name, string caption, string description, Action act) =>

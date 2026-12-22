@@ -42,7 +42,11 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         Width = TextWidth - 110, Margin = new Padding(0, 0, 0, 6)
     };
     private readonly Label account = Value("aiAccount"), workspace = Value("aiWorkspace"), restriction = Value("aiRestriction");
-    private readonly Label workspaceCaption = Caption("Workspace"), restrictionCaption = Caption("Restriction");
+    private readonly Label accountCaption = Caption("Account"), workspaceCaption = Caption("Workspace"), restrictionCaption = Caption("Restriction");
+    // The picker shows Microsoft Copilot where the organisation has not set it up: the window holds the request for IT, and the
+    // provider chosen before stays in use. Nothing about it is saved, so the window opens on the provider in use.
+    private bool asking;
+    private readonly Label inUse = Paragraph("aiInUse");
     private readonly Label connection = Paragraph("aiConnection"), message = Paragraph("aiMessage"), guidance = Paragraph("aiGuidance");
     private readonly Button primary = Action("aiPrimary"), secondary = Action("aiSecondary"), close = Action("aiClose");
     private readonly Label modelCaption = Caption("Model"), allowanceCaption = Caption("Allowance");
@@ -96,18 +100,25 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
         ReadScreen = () => Screen.FromControl(this).WorkingArea;
         layout = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(18, 18, 18, 0), FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        request = new CopilotRequestPanel(service, ShowCopilotSetup, OpenSetupGuide, TextWidth);
+        request = new CopilotRequestPanel(service, () => ShowCopilotSetup(), OpenSetupGuide, TextWidth);
         setupGuide = CopilotRequestPanel.GuideButton("aiSetupGuide", OpenSetupGuide);
         ShowCopilotSetup();
         provider.SelectedIndexChanged += async (_, _) =>
         {
             if (provider.SelectedIndex < 0) return;
             var selected = offered[provider.SelectedIndex];
+            bool ask = selected == AIProvider.MicrosoftCopilot && !service.Tutor.OffersCopilot;
+            if (ask || asking)
+            {
+                asking = ask;
+                UpdateConnection();
+                if (ask) return;
+            }
             if (selected == service.Tutor.Provider && !service.Tutor.NeedsProviderChoice) return;
             if (!provider.Enabled || service.Tutor.ProviderLocked) { UpdateConnection(); return; }
             await RunAsync(() => service.ChangeProviderAsync(selected));
         };
-        foreach (var (caption, value) in new (Label, Control)[] { (Caption("AI &provider"), provider), (null, request), (Caption("Account"), account), (workspaceCaption, workspace), (restrictionCaption, restriction) })
+        foreach (var (caption, value) in new (Label, Control)[] { (Caption("AI &provider"), provider), (null, request), (accountCaption, account), (workspaceCaption, workspace), (restrictionCaption, restriction) })
         {
             int row = facts.RowCount++;
             if (caption != null) facts.Controls.Add(caption, 0, row);
@@ -150,14 +161,15 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         guidance.ForeColor = SystemColors.GrayText;
         buttons = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty, Padding = new Padding(18, 8, 18, 18), WrapContents = false };
         buttons.Controls.AddRange([primary, secondary, close]);
-        layout.Controls.AddRange([facts, progress, modelNotice, connection, message, guidance]);
+        layout.Controls.AddRange([facts, inUse, progress, modelNotice, connection, message, guidance]);
         body.Controls.Add(layout);
         var whole = new FlowLayoutPanel { Margin = Padding.Empty, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         whole.Controls.AddRange([body, buttons]);
         Controls.Add(whole);
         layout.SizeChanged += (_, _) => FitScreen();
         buttons.SizeChanged += (_, _) => FitScreen();
-        account.LiveSetting = restriction.LiveSetting = modelStatus.LiveSetting = allowance.LiveSetting = connection.LiveSetting = message.LiveSetting = modelNotice.LiveSetting = AutomationLiveSetting.Polite;
+        inUse.Visible = false;
+        account.LiveSetting = inUse.LiveSetting = restriction.LiveSetting = modelStatus.LiveSetting = allowance.LiveSetting = connection.LiveSetting = message.LiveSetting = modelNotice.LiveSetting = AutomationLiveSetting.Polite;
         primary.Click += async (_, _) => await RunAsync(primaryAction);
         secondary.Click += async (_, _) => await RunAsync(secondaryAction, cancelSignIn: AwaitingBrowser);
         close.Text = "Close"; close.DialogResult = DialogResult.Cancel; CancelButton = close;
@@ -195,12 +207,18 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         if (Bottom > screen.Bottom) Top = Math.Max(screen.Top, screen.Bottom - Height);
     }
 
-    /// <summary>Offers the providers and the Copilot request that the policy allows now.</summary>
-    private CopilotSetup ShowCopilotSetup()
+    /// <summary>Offers the providers and the Copilot request that the policy allows now. Microsoft Copilot is listed where an
+    /// organisation has set it up, and where the user is free to ask IT for it: there, choosing it shows the request.</summary>
+    private CopilotSetup ShowCopilotSetup(bool withinUpdate = false)
     {
         var tutor = service.Tutor;
+        var setup = tutor.CopilotSetup;
+        bool free = setup == CopilotSetup.Request && !tutor.OffersCopilot;
+        // The request no longer applies once IT has set Copilot up, fixed a provider or left the settings incomplete.
+        bool ended = asking && !free;
+        if (ended) asking = false;
         List<AIProvider> now = [AIProvider.ChatGPT];
-        if (tutor.OffersCopilot) now.Add(AIProvider.MicrosoftCopilot);
+        if (tutor.OffersCopilot || free) now.Add(AIProvider.MicrosoftCopilot);
         now.Add(AIProvider.Claude);
         now.Add(AIProvider.Gemini);
         if (!offered.SequenceEqual(now))
@@ -215,14 +233,43 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
                     AIProvider.Gemini => AIConnectionText.Gemini + " (via Antigravity)",
                     _ => AIConnectionText.ProviderName(choice)
                 });
-            provider.SelectedIndex = tutor.NeedsProviderChoice ? -1 : offered.IndexOf(tutor.Provider);
         }
-        var setup = tutor.CopilotSetup;
-        bool leaves = request.ContainsFocus && setup != CopilotSetup.Request || setupGuide.Focused && setup != CopilotSetup.GuideOnly;
-        request.Visible = setup == CopilotSetup.Request;
+        provider.SelectedIndex = asking ? offered.IndexOf(AIProvider.MicrosoftCopilot) : tutor.NeedsProviderChoice ? -1 : offered.IndexOf(tutor.Provider);
+        bool leaves = request.ContainsFocus && !asking || setupGuide.Focused && setup != CopilotSetup.GuideOnly;
+        request.Visible = asking;
         setupGuide.Visible = setup == CopilotSetup.GuideOnly;
         if (leaves) close.Focus();
+        // The rows of the provider in use come back.
+        if (ended && !withinUpdate) UpdateConnection();
         return setup;
+    }
+
+    /// <summary>While the picker shows Microsoft Copilot where the organisation has not set it up, the window holds the request
+    /// for IT and Close. Every other row and button belongs to the provider that is still in use, and waits out of sight.</summary>
+    private void ShowRequestAlone()
+    {
+        var tutor = service.Tutor;
+        var parts = new Control[] { accountCaption, account, workspaceCaption, workspace, restrictionCaption, restriction, modelCaption, modelStatus, model,
+            allowanceCaption, allowance, advanced, effortRow, progress, modelNotice, connection, message, guidance, primary, secondary };
+        bool leaves = parts.Any(part => part.ContainsFocus);
+        // One layout for the whole change, so that the window takes its new size in one step.
+        facts.SuspendLayout(); layout.SuspendLayout(); buttons.SuspendLayout();
+        try
+        {
+            if (modelList.Visible) modelList.Close();
+            if (effortList.Visible) effortList.Close();
+            foreach (var part in parts) part.Visible = false;
+            // The next look at the provider in use starts its progress indicator afresh.
+            progress.AccessibleName = ""; progress.MarqueeAnimationSpeed = 0;
+            Say(inUse, tutor.NeedsProviderChoice ? CopilotRequest.NoneChosen : CopilotRequest.StillUses(tutor.ProviderName));
+            // The way back to the provider in use is always open.
+            provider.Enabled = true;
+            provider.AccessibleDescription = CopilotRequest.Explanation;
+            UseWaitCursor = false;
+            AcceptButton = close;
+        }
+        finally { buttons.ResumeLayout(true); facts.ResumeLayout(true); layout.ResumeLayout(true); }
+        if (leaves) close.Focus();
     }
 
     private void OpenSetupGuide()
@@ -254,14 +301,17 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
     {
         if (IsDisposed || Disposing) return;
         var tutor = service.Tutor;
+        ShowCopilotSetup(withinUpdate: true);
+        if (asking) { ShowRequestAlone(); return; }
+        inUse.Visible = false;
+        accountCaption.Visible = true;
+        message.Visible = message.Text.Length != 0;
         var state = DisplayState;
         var current = tutor.Account;
         bool copilot = tutor.IsCopilot, claude = tutor.IsClaude, gemini = tutor.IsGemini, connected = state == AIConnectionState.Connected;
         bool signingIn = AwaitingBrowser || tutor.IsChatGPT && tutor.LoginUrl != null;
         bool disabled = state == AIConnectionState.Disabled, busy = working || cancelling;
         bool hasKey = claude && !disabled && tutor.HasClaudeKey;
-        ShowCopilotSetup();
-        provider.SelectedIndex = tutor.NeedsProviderChoice ? -1 : offered.IndexOf(tutor.Provider);
         provider.Enabled = !tutor.ProviderLocked && !busy && !disabled && !signingIn && state != AIConnectionState.Restoring;
         provider.AccessibleDescription = tutor.ProviderRestriction ?? (disabled ? ChatGPTTutor.PolicyMessage
             : "Changing provider keeps earlier messages on this computer and clears document sharing.");
@@ -394,7 +444,8 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
 
     private void ShowDetails()
     {
-        if (IsDisposed || Disposing) return;
+        // The rows stay out of sight while the request for IT is shown.
+        if (IsDisposed || Disposing || asking) return;
         var tutor = service.Tutor;
         var state = DisplayState;
         bool connected = (tutor.IsChatGPT || tutor.IsClaude) && state == AIConnectionState.Connected;

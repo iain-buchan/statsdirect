@@ -50,7 +50,8 @@ internal sealed partial class ChatGPTTutor
     internal bool UsesSnapshots => IsCopilot || IsClaude || IsGemini;
     internal bool NeedsProviderChoice { get { _ = Provider; return unreadableChoice; } }
     internal string ProviderChoiceReason => !NeedsProviderChoice ? null : withdrawnChoice ? AIProviderPolicy.CopilotNotSetUp : "The saved provider could not be read.";
-    /// <summary>Copilot is listed only where an organisation has set it up, or where it is the provider in use.</summary>
+    /// <summary>Copilot can be chosen only where an organisation has set it up, or where it is the provider in use. Where the
+    /// user is free to ask IT for it (CopilotSetup.Request), AI Options lists it too, and shows the request in place of a sign-in.</summary>
     internal bool OffersCopilot => IsCopilot || Policy.CopilotSetUp;
     /// <summary>Whether this computer's policy leaves the user free to ask IT for Copilot, or needs IT to correct it.</summary>
     internal CopilotSetup CopilotSetup
