@@ -65,6 +65,7 @@ internal sealed partial class ScriptAIPane : IDisposable
     internal bool IsOpen => session.IsVisible;
     private sealed class Conversation
     {
+        internal const string Unanswered = "unansweredAttempt";
         internal JsonArray Messages = new(); internal string Draft = ""; internal bool ShareScript, ExampleShared, ExampleOffered;
         // Earlier replies and follow-up questions can quote any previously shared document.
         // A narrower grant starts a new outbound history. The transcript remains available locally.
@@ -95,7 +96,7 @@ internal sealed partial class ScriptAIPane : IDisposable
             // permission exchange itself never goes out, even on a later approved turn.
             var rows = Messages.Skip(historyStart).Where(m => !ReferenceEquals(m, resumed)
                 && !m.B(ChatGPTTutor.EarlierAccount) && !m.B(ChatGPTTutor.LocalReportPermissionAcknowledgement)
-                && !m.B(LocalTurn));
+                && !m.B(LocalTurn) && !m.B(Unanswered));
             if (resumed != null && !resumed.B(LocalTurn)) rows = rows.Append(resumed);
             return new JsonArray(rows.TakeLast(currentQuestionOnly ? 1 : 40).Select(m => (JsonNode)new JsonObject
                 { ["role"] = m.S("role"), ["text"] = m.S("text") }).ToArray());
@@ -933,7 +934,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                 else if (localSummary)
                 {
                     var data = approved.Length == 1 && approved.Contains(origin) ? await context.SnapshotSelectionAsync(blockOnly: true) : null;
-                    context.CheckSnapshot();
+                    context.CheckSnapshot(blockOnly: true);
                     answer = CopilotLocalSummary.Explain(question, data);
                 }
                 else if (!approved.Contains(origin) || origin.MdiParent?.ActiveMdiChild is not frmReportWebView active
@@ -1410,6 +1411,8 @@ internal sealed partial class ScriptAIPane : IDisposable
                 sent = true;
                 if (worksheetShared) current.SentWithWorksheet = true;
                 reportPermission?.Question?.Remove(ChatGPTTutor.LocalReportPermissionAcknowledgement);
+                if (!disposed && pending == request && chat == current && context.SnapshotNotice is string omitted)
+                    Warn(omitted);
             }
             var reply = await service.Tutor.ConverseAsync(reference, outgoing, tools, true,
                 text => { if (!disposed && pending == request && chat == current) { partial = text; Render(); } },
@@ -1444,8 +1447,9 @@ internal sealed partial class ScriptAIPane : IDisposable
                 if (reportCard == null) worksheetAction = WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
                 Render();
                 // A shared workbook whose cells could not go with the question is said here, where the reply ends.
-                if (service.Tutor.TakeAllowanceWarning(recipient) is { } allowance) status.Text = allowance;
-                else if (context?.SnapshotNotice is { } unsent) Warn(unsent);
+                string allowance = service.Tutor.TakeAllowanceWarning(recipient);
+                if (context.SnapshotNotice is { } unsent) Warn(allowance == null ? unsent : unsent + " " + allowance);
+                else if (allowance != null) status.Text = allowance;
                 else status.Text = (worksheetMode
                     ? ""
                     : guidanceOnly || gemini ? "Reply received. Review suggested code before running." : "Reply received. Review suggested code before running. Earlier shared content remains in this conversation.");
@@ -1459,12 +1463,28 @@ internal sealed partial class ScriptAIPane : IDisposable
             {
                 // A rejected or cancelled draft must never be included in the next Send.
                 // A pending report question stays local until its own Yes.
-                current.Messages.Remove(asked);
+                // The composer can already contain the user's next draft. Leave a local copy
+                // in the original conversation in that case. Do not retain script or report data.
+                var draft = chat == current ? Composer.Text : current.Draft;
+                if (!accountChanged && typed && reportPermission == null && draft.Length != 0 && draft != typedAtSend)
+                {
+                    asked.Clear();
+                    asked["role"] = "user";
+                    asked["text"] = "Unsent draft\n" + typedAtSend;
+                    asked[LocalTurn] = true;
+                }
+                else current.Messages.Remove(asked);
                 if (chat != current && current.Draft.Length == 0) current.Draft = question;
             }
+            // Count every dispatch. An unanswered attempt and any worksheet receipt
+            // stay in the transcript but do not precede a manual retry in the prompt.
+            bool unanswered = sent && !accountChanged && service.Tutor.IsCopilot && partial.Length == 0;
+            if (unanswered && (reportPermission?.Question ?? asked) is { } attempt)
+                attempt[Conversation.Unanswered] = true;
             // What a question leaves behind belongs to the account it was asked as.
             void Keep(JsonObject message)
             {
+                if (unanswered) message[Conversation.Unanswered] = true;
                 if (service.Superseded(recipient)) message[ChatGPTTutor.EarlierAccount] = true;
                 current.KeepInterrupted(asked, message);
             }

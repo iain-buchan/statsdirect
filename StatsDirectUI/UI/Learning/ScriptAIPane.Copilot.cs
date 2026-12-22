@@ -111,9 +111,11 @@ internal sealed partial class ScriptAIPane
     {
         if (question.Length > 160) return null;
         string q = Regex.Replace(question.Trim().TrimEnd('?', '!', '.').ToLowerInvariant(), @"\s+", " ");
-        var match = Regex.Match(q, @"\A(?:please )?(?:what is|what's|define|explain|what does) (?:(?:a|an|the) )?(.+?)(?: mean)?\z");
+        // Only "what does … mean" has a trailing verb. "Arithmetic mean" and
+        // "standard error of the mean" need the final noun intact.
+        var match = Regex.Match(q, @"\A(?:please )?(?:(?:what is|what's|define|explain) (?:(?:a|an|the) )?(?<term>.+)|what does (?:(?:a|an|the) )?(?<term>.+) mean)\z");
         if (!match.Success) return null;
-        return match.Groups[1].Value switch
+        return match.Groups["term"].Value switch
         {
             "mean" or "arithmetic mean" => "Add the observations and divide by their number. An extreme value can shift the mean substantially.",
             "median" => "Order the observations and take the middle value. With an even number, average the two middle values.",

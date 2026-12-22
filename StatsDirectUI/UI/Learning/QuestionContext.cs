@@ -126,15 +126,15 @@ internal sealed class QuestionContext
 
     // A selected block is sent as it is. With no block selected the worksheet in view is sent whole, when it can be
     // (frmSpreadsheetGear.SnapshotRead). No tool is exposed to remote text.
-    internal void CheckSnapshot() => SnapshotRead();
+    internal void CheckSnapshot(bool blockOnly = false) => SnapshotRead(blockOnly);
 
-    private (JsonObject Read, bool WholeWorksheet) SnapshotRead()
+    private (JsonObject Read, bool WholeWorksheet) SnapshotRead(bool blockOnly)
     {
         Check();
         if (snapshotSheet == null) return (null, false);
         if (snapshotSelection != snapshotSheet.WorksheetSelectionInfo())
             throw new InvalidOperationException("The worksheet selection changed. Check the range and send your question again.");
-        var (read, whole, notice) = snapshotSheet.SnapshotRead(tutor.ProviderName);
+        var (read, whole, notice) = snapshotSheet.SnapshotRead(tutor.ProviderName, blockOnly);
         SnapshotNotice = notice;
         return (read, whole);
     }
@@ -145,9 +145,9 @@ internal sealed class QuestionContext
     /// </summary>
     internal async Task<JsonNode> SnapshotSelectionAsync(bool blockOnly = false)
     {
-        var (read, whole) = SnapshotRead();
+        var (read, whole) = SnapshotRead(blockOnly);
         if (read == null || whole && blockOnly) return null;
-        var data = await CallAsync("statsdirect_read_data", read);
+        var data = await CallAsync("statsdirect_read_data", read, localSummary: blockOnly);
         if (whole)
         {
             data["scope"] = "worksheet";
@@ -263,7 +263,9 @@ internal sealed class QuestionContext
             return tools;
         }
     }
-    internal async Task<JsonNode> CallAsync(string name, JsonObject arguments)
+    internal Task<JsonNode> CallAsync(string name, JsonObject arguments) => CallAsync(name, arguments, localSummary: false);
+
+    private async Task<JsonNode> CallAsync(string name, JsonObject arguments, bool localSummary)
     {
         Check();
         var spec = Tools.FirstOrDefault(t => t.S("name") == name);
@@ -287,12 +289,16 @@ internal sealed class QuestionContext
         if (name == "statsdirect_read_data" && doc is frmSpreadsheetGear grid)
         {
             JsonObject evidence = null;
-            var data = grid.LearningRead(arguments, trackWorksheetReads ? read => evidence = read : null);
+            // Local summaries use the same validated block but need no worksheet-wide range
+            // evidence, remote receipt or R binding. No tool argument can select this path.
+            var data = grid.LearningRead(arguments, trackWorksheetReads && !localSummary ? read => evidence = read : null,
+                snapshotFormats: tutor?.UsesSnapshots == true, localSummary: localSummary);
             Check();
             // A read outside the selection at Send is refused before anything of it is kept: no values, receipt or R binding.
             if (selectionBounds is { } bounds && bounds.DocumentId == grid.Id() && !bounds.Contains(data)
                 && (namesSelection || !IsReportSource(data)))
                 throw new InvalidOperationException(bounds.Refusal);
+            if (localSummary) return data;
             string id = Guid.NewGuid().ToString("N"); data["datasetId"] = id;
             var snapshot = (JsonObject)data.DeepClone();
             if (evidence == null) datasets[id] = (grid, snapshot);

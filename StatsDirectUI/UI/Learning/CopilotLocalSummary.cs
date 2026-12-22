@@ -57,7 +57,8 @@ internal static class CopilotLocalSummary
                 if (value.TryGetValue<string>(out string text))
                 {
                     if (string.IsNullOrWhiteSpace(text)) { blanks = true; continue; }
-                    if (i == 0 && first == 1 && text == column.S("title")) { headings = true; continue; }
+                    // LearningRead limits the title to 200 characters but preserves the original cell.
+                    if (i == 0 && first == 1 && text.Limit(200) == column.S("title")) { headings = true; continue; }
                     return invalid;
                 }
                 if (!value.TryGetValue<double>(out double x))
@@ -70,7 +71,10 @@ internal static class CopilotLocalSummary
                 numbers.Add(x);
             }
             if (numbers.Count == 0) return "At least one selected column has no numeric values. Select columns with numeric data.";
-            string result = Describe(statistic, numbers, sum.Value);
+            string unit = column.S("unit");
+            if (unit is "date1900" or "date1904" && numbers.Exists(v => WorksheetValueFormat.DateText(v, unit == "date1904") == null))
+                return $"Column {Formatting.ToExcelColumnName(index)} contains an invalid date for the workbook’s {(unit == "date1904" ? "1904" : "1900")} date system. Check the selected dates and try again.";
+            string result = Describe(statistic, numbers, sum.Value, unit);
             if (result == null) return "These numbers exceed the range of this calculation. Check their scale before trying again.";
             lines.Add($"Column {Formatting.ToExcelColumnName(index)} — {result}.");
         }
@@ -79,11 +83,27 @@ internal static class CopilotLocalSummary
         return string.Join("\n\n", lines);
     }
 
-    private static string Describe(string statistic, List<double> values, double sum)
+    private static string Describe(string statistic, List<double> values, double sum, string unit)
     {
-        static string Show(double v) => v.ToString("G15", CultureInfo.CurrentCulture);
+        static string Numeric(double v) => v.ToString("G15", CultureInfo.CurrentCulture);
         int n = values.Count;
         if (statistic == "count") return $"count = {n}";
+        bool date1904 = unit == "date1904";
+        bool dates = date1904 || unit == "date1900";
+        if (dates && statistic == "sum") return $"sum of date serial numbers = {Numeric(sum)}";
+        if (dates && !date1904)
+        {
+            // Remove the fictitious leap day for arithmetic, then restore the serial
+            // numbering only when projecting the result back onto the calendar.
+            for (int i = 0; i < n; i++)
+                if (values[i] >= 61) { values[i]--; sum--; }
+        }
+        string Show(double v)
+        {
+            if (dates) return WorksheetValueFormat.DateText(!date1904 && v >= 60 ? v + 1 : v, date1904);
+            if (unit == "percent") return double.IsFinite(v * 100) ? Numeric(v * 100) + "%" : Numeric(v) + " (fraction)";
+            return Numeric(v);
+        }
         values.Sort();
         if (statistic is "largest" or "maximum") return $"maximum = {Show(values[^1])}";
         if (statistic is "smallest" or "minimum") return $"minimum = {Show(values[0])}";
@@ -98,6 +118,6 @@ internal static class CopilotLocalSummary
         if (statistic == "sum") return $"sum = {Show(sum)}";
         if (statistic is "mean" or "average") return $"mean = {Show(sum / n)}";
         return $"count = {n}, mean = {Show(sum / n)}, median = {Show(median)}, " +
-            $"minimum = {Show(values[0])}, maximum = {Show(values[^1])}, sum = {Show(sum)}";
+            $"minimum = {Show(values[0])}, maximum = {Show(values[^1])}" + (dates ? "" : $", sum = {Show(sum)}");
     }
 }

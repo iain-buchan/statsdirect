@@ -304,5 +304,63 @@ internal static partial class Program
         finally { resume.TrySetResult(); }
         await pending;
         Check(sent == dispatched && sent == wire.Count, "concurrent turns cannot share a conversation and each dispatch has one receipt");
+
+        // The UI supplies a rolling suffix at its 40-row and 60,000-character bounds.
+        // Start at the limit so this also exercises opening a long existing chat.
+        entered = null;
+        var window = new List<string>();
+        async Task<int> WindowQuestion(string question, int size, bool malformed = false)
+        {
+            window.Add(question);
+            var rows = window.TakeLast(size).Select((text, i) =>
+                new { role = i == 0 && malformed ? "user" : i % 2 == 0 ? "assistant" : "user", text });
+            string prompt = header + "\n" + JsonSerializer.Serialize(new { pane, referenceContext = context, conversation = rows });
+            string result = await connection.AskContinuingAsync(prompt, scope, none, () => { }, () => sent++, shown.Add);
+            window.Add(result);
+            using var projected = JsonDocument.Parse(wire[^1][(wire[^1].LastIndexOf('\n') + 1)..]);
+            var transmitted = projected.RootElement.GetProperty("conversation");
+            int count = transmitted.GetArrayLength();
+            Check(transmitted.EnumerateArray().Select(row => row.GetProperty("text").GetString())
+                .SequenceEqual(window.SkipLast(1).TakeLast(count)), "Copilot sends only the exact authorised suffix");
+            return count;
+        }
+        window.AddRange(Enumerable.Range(1, 39).Select(i => "OLDER_" + i));
+        int priorOpens = created;
+        for (int i = 0; i < 23; i++)
+        {
+            bool restart = i % 10 == 0;
+            Check(await WindowQuestion("LATER_" + i, 40) == (restart ? 21 : 1) && created == priorOpens + 1 + i / 10,
+                "A rolling history restarts before the oldest retained pair falls out of approval");
+        }
+        window[^4] += "_EDIT";
+        Check(await WindowQuestion("CHANGED", 40) == 21 && created == priorOpens + 4,
+            "A change in the retained suffix requires a new service conversation");
+        scope = scope with { SharingRevision = scope.SharingRevision + 1 };
+        Check(await WindowQuestion("RESCOPED", 40) == 21 && created == priorOpens + 5,
+            "A changed sharing revision cannot reuse even an identical rolling suffix");
+        Check(await WindowQuestion("Summarise the earlier questions in this conversation.", 40) == 40 && created == priorOpens + 6,
+            "An explicit request for earlier questions receives the whole approved window in a fresh conversation");
+        Check(await WindowQuestion("BAD", 40, malformed: true) == 40 && created == priorOpens + 7,
+            "A damaged role sequence takes the ordinary fresh snapshot route");
+        context = """{"documents":[{"title":"Fictional"}]}""";
+        Check(await WindowQuestion("DOCUMENT", 40) == 40 && created == priorOpens + 8,
+            "Even a mistakenly scoped full history with a document is never compacted");
+        context = empty;
+        foreach (string recap in new[] { "What did I ask at the beginning?", "Summarise everything we discussed." })
+        {
+            int beforeRecap = created;
+            Check(await WindowQuestion(recap, 40) == 40 && created == beforeRecap + 1,
+                "A retrospective question keeps the full approved history");
+        }
+        priorOpens = created;
+        real = true;
+        sameAnswer = new string('Z', 7500);
+        window.Clear();
+        window.AddRange(Enumerable.Range(0, 7).Select(i => new string((char)('A' + i), 7500)));
+        Check(await WindowQuestion(new string('P', 7500), 8) == 3 &&
+            await WindowQuestion(new string('Q', 7500), 8) == 1 &&
+            await WindowQuestion(new string('R', 7500), 8) == 1 &&
+            await WindowQuestion(new string('S', 7500), 8) == 3 && created == priorOpens + 2 && sent == wire.Count,
+            "The character limit also restarts at complete pairs and counts every dispatch once");
     }
 }

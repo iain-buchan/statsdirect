@@ -105,10 +105,7 @@ internal sealed partial class ChatGPTTutor
                     // The whole worksheet in view, sent because no block was selected, and the cells highlighted in it.
                     foreach (string field in new[] { "scope", "highlighted" })
                         if (selection[field] is JsonNode whole) data[field] = whole.DeepClone();
-                    data["columns"] = new JsonArray(selection.A("columns").Select(column => (JsonNode)new JsonObject
-                    {
-                        ["index"] = column.I("index"), ["title"] = column.S("title"), ["values"] = column["values"].DeepClone()
-                    }).ToArray());
+                    data["columns"] = new JsonArray(selection.A("columns").Select(WorksheetValueFormat.Project).ToArray());
                     payload["selectedData"] = data;
                 }
                 if (reportResults != null) payload["approvedReportResults"] = reportResults.DeepClone();

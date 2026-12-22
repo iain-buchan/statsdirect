@@ -12,7 +12,11 @@ internal sealed partial class ChatGPTTutor
     private static readonly Regex MethodRequest = new(
         @"\b(statsdirect|menus?|methods?|choose|recommend\w*|selecting|compar\w*|analy[sz]\w*|procedures?|study design|measurement scale|independent groups|" +
         @"(?:what|which) (?:statistical )?(?:test|model|technique|approach)|test (?:for|should)|which (?:one|do I use)|where (?:can|do|is)|" +
-        @"(?:can|could|should|how do) (?:I|we) (?:do|use|select|apply|open|calculate)|run|perform|find|fit|conduct|carry out|available|supported|" +
+        @"(?:can|could|should|how do) (?:I|we) (?:do|use|select|apply|open|calculate)|perform|find|conduct|carry out|available|supported|" +
+        // Match requests to run or fit a procedure, not nouns such as "model fit" and "a run of heads".
+        @"(?:^|please |how to |(?:can|could|should|would|how do) (?:I|we|you) )(?:run|fit)|" +
+        // Also as a verb with its object anywhere in the question: "let's run a t test", "I want to fit a model".
+        @"(?:run|fit) (?:a|an|the|this|that|it|my|our|these|those|some)|" +
         @"regression|anova|friedman|kruskal|wilcoxon|mann[-– ]whitney|cochran|kaplan[-– ]meier|log[- ]?rank)\b", CopilotTerms);
     private static readonly Regex PairedRequest = new(
         @"\b(pairs?|paired|matched|within[- ](?:subject|person)s?|agreement|before and after|before minus after|after minus before|difference scores?)\b", CopilotTerms);
