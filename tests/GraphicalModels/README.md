@@ -31,6 +31,7 @@ dotnet run --project tests/GraphicalModels -c Release -- editor
 | `book-generate`, `book-mac`, `book-return`, `book-suite`, `book-changed` | Workbooks with diagrams: made here, made on the Mac, returned, edited and saved again. |
 | `book-switch` | Several diagrams in one workbook, and switching between them. |
 | `book-export` | A save to another format is refused; one worksheet saved as an RDS file leaves the diagrams alone. |
+| `book-unsaved` | Save in workbook for a workbook with no file yet: what the editor shows behind the Save As dialog, the dialog cancelled and then answered. |
 | `book-excel`, `book-excelmac` | Workbooks saved by Excel for Windows and by Excel for Mac. |
 | `book-file` | A local check where a desktop Excel is installed: the workbook named by `STATSDIRECT_GM_BOOK`, one that this build wrote and Excel then saved, opens with its diagram, is saved again and reopens. `STATSDIRECT_GM_EXPECT_A2` names the value that Excel put in Study!A2. With `STATSDIRECT_GM_KEEP` set to a file name, `book-generate` keeps a copy of the workbook it wrote, for Excel to open. |
 

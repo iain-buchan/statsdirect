@@ -61,6 +61,7 @@ internal static partial class Program
         string origin=Book("windows-origin");
         if(mode=="book-switch")await DiagramSwitch(main);
         else if(mode=="book-export")await ExportWithDiagrams(main);
+        else if(mode=="book-unsaved")await UnsavedWorkbook(main);
         else if(mode=="book-file"){
             // A local check: the workbook named by STATSDIRECT_GM_BOOK, one that this build wrote and a desktop Excel then saved.
             var given=Environment.GetEnvironmentVariable("STATSDIRECT_GM_BOOK");

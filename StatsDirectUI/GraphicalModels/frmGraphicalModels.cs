@@ -39,7 +39,7 @@ internal sealed class frmGraphicalModels : Form
     private frmSpreadsheetGear grid;
     private GraphicalHeadings.Context context;
     private string bookId = "", revision = "";
-    private bool ready, dirty, stale, dialogOpen;
+    private bool ready, dirty, stale, dialogOpen, saving;
     private readonly HashSet<(string sheet, int row, string col)> readHeadings = new();
     private frmSpreadsheetGear draftOwner;
     private Func<GraphicalHeadings.Context, object> resumeDraft;
@@ -216,12 +216,18 @@ internal sealed class frmGraphicalModels : Form
         stale = true;
         // A paste can raise a series of change notifications under the grid's lock.
         // Wait for completion before touching its sheet collection again.
-        BeginInvoke(new Action(() =>
-        {
-            if (!stale || !ready || IsDisposed || Disposing) return;
-            try { SendContext(); }
-            catch (Exception) { Unavailable(); }
-        }));
+        BeginInvoke(new Action(ReportChange));
+    }
+
+    private void ReportChange()
+    {
+        // Saving a diagram edits the workbook, and Embed describes the workbook again when that save has ended.
+        // Until then a dialog of the save, such as Save As for a workbook with no file yet, has its own message
+        // loop: the editor behind it must not show the diagram's own save as a changed worksheet. Embed makes
+        // the report due again when the save ends.
+        if (!stale || !ready || saving || IsDisposed || Disposing) return;
+        try { SendContext(); }
+        catch (Exception) { Unavailable(); }
     }
 
     private void CheckSource()
@@ -373,13 +379,17 @@ internal sealed class frmGraphicalModels : Form
             // other pending edits to the user's next explicit workbook save.
             if (!switching)
             {
-                dialogOpen = true;
+                dialogOpen = saving = true;
                 try
                 {
                     if (!target.SaveContents())
                         message = "The diagram is in the open workbook. Save the workbook as .xlsx to keep it on disk.";
                 }
-                finally { dialogOpen = false; }
+                finally
+                {
+                    dialogOpen = saving = false;
+                    if (stale && IsHandleCreated && !IsDisposed && !Disposing) BeginInvoke(new Action(ReportChange));
+                }
             }
         }
         catch (Exception ex)
