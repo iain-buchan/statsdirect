@@ -2,6 +2,25 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.13] 2026-12-22
+
+### Changed
+- With Claude, Microsoft Copilot or Google Gemini, AI Assist and Learning say as the question goes when a shared worksheet goes without its cells because it is too large or has hidden rows or columns. Learning marks that workbook "no cells sent" under the reply.
+- With Claude, Microsoft Copilot or Google Gemini, a column of dates or of percentages is sent with that unit, so that answers read the values as dates or percentages.
+- With Microsoft Copilot, the summary of selected numbers worked out on your computer shows dates as dates and percentages as percentages.
+- With Microsoft Copilot, a long conversation carries on from its latest ten questions and answers instead of starting again at each question.
+- With Microsoft Copilot, questions about one lesson in Learning continue one Copilot conversation.
+- Microsoft Copilot receives the list of StatsDirect menus only when the question asks for a method.
+- Help names Mac version 1.2.7 beside Windows version 5.4.12 for Google Gemini, Copilot's answers on your computer and the whole worksheet.
+
+### Fixed
+- Number formats far from the data no longer stop a small worksheet from being sent whole.
+- Whole columns or whole rows are no longer refused because of data elsewhere on the worksheet.
+- If you press Stop before a question has gone and have already typed the next one, the first question stays in the conversation as an unsent draft.
+- With Microsoft Copilot, a question sent again after an interrupted reply goes once, and the conversation continues.
+- With Microsoft Copilot, "What is the arithmetic mean?" and "What is the standard error of the mean?" are answered on your computer.
+- With Microsoft Copilot, the summary of selected numbers works under a heading longer than 200 characters, and no longer reads the worksheet when no block is selected.
+
 ##[v5.4.12] 2026-12-21
 
 ### Added
