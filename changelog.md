@@ -13,6 +13,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Microsoft Copilot receives the list of StatsDirect menus only when the question asks for a method.
 - Claude and Google Gemini receive the full method guidance and the list of StatsDirect menus only when the question asks for a method. Other questions go with brief instructions, as with Microsoft Copilot, and use far fewer tokens.
 - Claude receives the latest 30,000 characters of a conversation with each question, instead of 60,000.
+- With Claude or Google Gemini, StatsDirect answers on your computer what a common term means and what the selected numbers come to, as with Microsoft Copilot. Nothing is sent. More > Prepare draft for Claude, or for Gemini, sends such a question to the assistant instead.
 - Help names Mac version 1.2.7 beside Windows version 5.4.12 for Google Gemini, Copilot's answers on your computer and the whole worksheet.
 
 ### Fixed

@@ -198,7 +198,8 @@ internal static partial class Program
                 Check(!pane.Acknowledge.Checked && !pane.Send.Enabled && fixture.Frames.Count == before,
                     "sharing the changed Example requires a separate confirmation");
                 pane.ShareWorkbook.Checked = false;
-                const string plain = "What is a median?";
+                // Not a definition: StatsDirect answers what a median is on this computer.
+                const string plain = "When is a median more useful than a mean?";
                 Check(await Ask(plain) == plain && !fixture.Frames.Any(frame => frame.Contains(change)),
                     "the next question sends none of the edited workbook");
 

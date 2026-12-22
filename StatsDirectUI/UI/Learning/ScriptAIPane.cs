@@ -839,6 +839,8 @@ internal sealed partial class ScriptAIPane : IDisposable
             ? selectedGrid.LearningSelectionBounds() : null;
         RefreshWorkbooks(); SyncAcceptance();
         bool guidanceOnly = service.Tutor.DataSharingDisabled;
+        // What the organisation's policy says. For Gemini guidanceOnly also becomes true below when nothing is shared.
+        bool policyOnly = guidanceOnly;
         bool worksheetMode = WorksheetMode;
         StatsDirectForm[] approved = guidanceOnly ? [] : SharedDocuments;
         // A short request such as "help me interpret" needs a local decision before Google
@@ -851,7 +853,8 @@ internal sealed partial class ScriptAIPane : IDisposable
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))))
             ? origin.MdiParent?.ActiveMdiChild as frmReportWebView : null;
         if (gemini && approved.Length == 0 && latestReport == null) guidanceOnly = true;
-        bool localSummary = service.Tutor.IsCopilot && worksheetMode && choiceAnswer == null && CopilotLocalSummary.Matches(question);
+        // The numbers are worked out here for Claude and Gemini as for Copilot: exact, and nothing leaves the computer.
+        bool localSummary = service.Tutor.UsesSnapshots && worksheetMode && choiceAnswer == null && CopilotLocalSummary.Matches(question);
         bool localExplanation = service.Tutor.IsCopilot && (worksheetMode || ReportMode) &&
             (question.Length <= 180 && ExplainResult.IsMatch(question)
              || question.Equals(PairedOfferAnswer, StringComparison.OrdinalIgnoreCase));
@@ -922,14 +925,15 @@ internal sealed partial class ScriptAIPane : IDisposable
                 {
                     context.Check();
                     if (disposed || !IsOpen || pending != request || script != origin || chat != current
-                        || !service.Tutor.IsCopilot || recipientRevision != service.RecipientRevision
-                        || service.Tutor.Account?.Recipient != recipient || guidanceOnly != service.Tutor.DataSharingDisabled
+                        || !service.Tutor.UsesSnapshots || localExplanation && !service.Tutor.IsCopilot
+                        || recipientRevision != service.RecipientRevision
+                        || service.Tutor.Account?.Recipient != recipient || policyOnly != service.Tutor.DataSharingDisabled
                         || approved.Length > 0 && !HasSharingApproval(approved))
                         throw new OperationCanceledException();
                 }
                 CheckLocal();
                 string answer;
-                if (guidanceOnly)
+                if (policyOnly)
                     answer = "Your organisation restricts document access. Use the analysis menu or ask a general statistical question.";
                 else if (localSummary)
                 {

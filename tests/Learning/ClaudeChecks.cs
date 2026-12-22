@@ -84,6 +84,7 @@ internal static partial class Program
             await TestClaudeSwitch(main);
             await TestClaudeConcurrentChanges(main);
             await TestClaudePanes(main);
+            await TestLocalAnswers(main, AIProvider.Claude);
             await TestSnapshotReports(main, AIProvider.Claude);
         }
         finally { typeof(frmMain).GetField("learning", Members)!.SetValue(main, null); }
