@@ -162,7 +162,8 @@ internal static partial class Program
                 WithWorksheet(view, sheet => { view.RangeSelection = sheet.Cells["A2:A3"]; return true; });
                 confirmed = new QuestionContext([grid], false, CancellationToken.None, sharing, tutor);
                 bool tooLarge = false;
-                try { await Ask(SumQuestion, confirmed, new string('X', 200001)); }
+                // The list of menus goes only with a question that asks for a method.
+                try { await Ask("Which StatsDirect method should I use for the selected observations?", confirmed, new string('X', 200001)); }
                 catch (InvalidOperationException ex) { tooLarge = ex.Message.Contains("too much material"); }
                 Check(tooLarge && f.Questions.Count == 0, "The 200,000-byte limit includes instructions and data");
             }

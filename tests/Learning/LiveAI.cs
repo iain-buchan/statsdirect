@@ -174,6 +174,30 @@ internal static partial class Program
     }
 
     /// <summary>
+    /// The tokens that Claude itself reported for one reply, read from its stream: input charged in full, input written to its
+    /// cache and read from it, and output, which includes its thinking.
+    /// </summary>
+    private static (int Input, int Written, int Read, int Output) ClaudeStreamUsage(byte[] stream)
+    {
+        int input = 0, written = 0, read = 0, output = 0;
+        foreach (string line in Encoding.UTF8.GetString(stream).Split('\n'))
+        {
+            if (!line.StartsWith("data:") || JsonNode.Parse(line[5..]) is not JsonObject data) continue;
+            var usage = data.S("type") == "message_start" ? data["message"]?["usage"] : data.S("type") == "message_delta" ? data["usage"] : null;
+            if (usage == null) continue;
+            // A later event repeats or completes the figures of an earlier one.
+            input = usage.I("input_tokens", input);
+            written = usage.I("cache_creation_input_tokens", written);
+            read = usage.I("cache_read_input_tokens", read);
+            output = usage.I("output_tokens", output);
+        }
+        return (input, written, read, output);
+    }
+
+    private static string UsageText((int Input, int Written, int Read, int Output) usage) =>
+        $"input {usage.Input} tokens, written to cache {usage.Written}, read from cache {usage.Read}, output {usage.Output}";
+
+    /// <summary>
     /// Asks the real Microsoft Copilot, or Claude, for R about made-up figures, through the worksheet pane, and runs what Open in R would hold.
     /// Copilot needs the policy of this computer and one Microsoft sign-in; Claude needs the key that StatsDirect saved.
     /// Either is kept in STATSDIRECT_LIVE_STORAGE for the next run.
@@ -195,6 +219,7 @@ internal static partial class Program
             ?? throw new Exception("STATSDIRECT_LIVE_STORAGE must name the folder that keeps the test sign-in.");
         Directory.CreateDirectory(storage);
         var replies = new List<string>();
+        var usage = new List<(int Input, int Written, int Read, int Output)>();
         string live = provider == AIProvider.Claude ? "claude-live" : "copilot-live";
         string raw = Environment.GetEnvironmentVariable("STATSDIRECT_LIVE_RAW") == "1" ? artifacts : null;
         if (raw != null) Directory.CreateDirectory(raw);
@@ -203,7 +228,13 @@ internal static partial class Program
             Path.Combine(AppContext.BaseDirectory, "Tutor"), Path.Combine(AppContext.BaseDirectory, "mock-server.mjs"), "--accounts", Path.GetDirectoryName(mock.Trace))
         {
             ClaudeFactory = () => provider == AIProvider.Claude
-                ? new ClaudeClient(new StreamWatch(raw, live, stream => replies.Add(ClaudeStreamText(stream.ToArray()))))
+                ? new ClaudeClient(new StreamWatch(raw, live, stream =>
+                {
+                    byte[] bytes = stream.ToArray();
+                    replies.Add(ClaudeStreamText(bytes));
+                    usage.Add(ClaudeStreamUsage(bytes));
+                    Console.WriteLine($"LIVE USAGE {live} reply {usage.Count}: {UsageText(usage[^1])}");
+                }))
                 : throw new InvalidOperationException("Claude was not selected for this run."),
             CopilotFactory = (tenant, client, _) => copilot != null
                 ? new CopilotClient(tenant, client, storage, new StreamWatch(raw, live, stream =>
@@ -301,6 +332,9 @@ internal static partial class Program
         {
             if (copilot != null)
                 Console.WriteLine($"LIVE Copilot {part}. Conversation starts = {copilot.Starts}, question attempts = {copilot.Questions}, replies = {replies.Count}.");
+            if (usage.Count > 0)
+                Console.WriteLine($"LIVE USAGE {live} total of {usage.Count} replies: "
+                    + UsageText((usage.Sum(u => u.Input), usage.Sum(u => u.Written), usage.Sum(u => u.Read), usage.Sum(u => u.Output))));
             typeof(frmMain).GetField("learning", Members)!.SetValue(main, null);
         }
     }

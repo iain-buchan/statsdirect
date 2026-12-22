@@ -1478,7 +1478,8 @@ internal sealed partial class ScriptAIPane : IDisposable
             }
             // Count every dispatch. An unanswered attempt and any worksheet receipt
             // stay in the transcript but do not precede a manual retry in the prompt.
-            bool unanswered = sent && !accountChanged && service.Tutor.IsCopilot && partial.Length == 0;
+            // Claude and Gemini as Copilot: a question that brought no answer is not sent, and paid for, a second time.
+            bool unanswered = sent && !accountChanged && service.Tutor.UsesSnapshots && partial.Length == 0;
             if (unanswered && (reportPermission?.Question ?? asked) is { } attempt)
                 attempt[Conversation.Unanswered] = true;
             // What a question leaves behind belongs to the account it was asked as.

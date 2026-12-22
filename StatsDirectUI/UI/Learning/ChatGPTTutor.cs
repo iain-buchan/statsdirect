@@ -858,6 +858,11 @@ internal sealed partial class ChatGPTTutor : IDisposable
     internal const string LocalReportPermissionAcknowledgement = "localReportPermissionAcknowledgement";
     /// <summary>Marks a message of an AI pane that another account's conversation holds. It stays on this computer.</summary>
     internal const string EarlierAccount = "earlierAccount";
+    /// <summary>
+    /// The room for earlier messages in a question to Claude, in characters. Claude is paid for by the token and every
+    /// question carries the earlier ones again, so it gets half of what the others do.
+    /// </summary>
+    internal const int ClaudeHistoryLimit = 30_000;
 
     internal async Task<Reply> ConverseAsync(string context, JsonArray messages, JsonArray tools, bool script, Action<string> progress, Func<string, JsonObject, Task<JsonNode>> call, CancellationToken token, bool report = false, bool guidanceOnly = false, bool worksheet = false, Action<JsonNode> worksheetReadSent = null, string questionNote = null, string recipient = null, Action sent = null, Action<string> modelReported = null, QuestionContext approvedContext = null, JsonNode approvedReport = null, Action checkReport = null, string methodList = null, CopilotScope copilotScope = null)
     {
@@ -904,7 +909,7 @@ internal sealed partial class ChatGPTTutor : IDisposable
             }
             // Snapshot the choice for this question, before waiting for thread/start.
             string effort = SelectedEffort?.Id, effortModel = EffortModel?.Model;
-            var selected = new List<JsonNode>(); int remaining = 60_000;
+            var selected = new List<JsonNode>(); int remaining = IsClaude ? ClaudeHistoryLimit : 60_000;
             // Earlier replies can quote previously shared data. Do not resend those conversations.
             foreach (var row in messages.Where(row => !row.B(LocalReportPermissionAcknowledgement) && !row.B(EarlierAccount)).TakeLast(guidanceOnly ? 1 : 40).Reverse())
             {

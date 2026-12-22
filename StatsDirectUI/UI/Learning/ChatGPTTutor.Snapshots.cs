@@ -30,8 +30,8 @@ internal sealed partial class ChatGPTTutor
 
     internal const string MethodListHeading = "StatsDirect's methods, by menu:";
 
-    // Keep the complete published method, layout and R guidance for Claude and for Copilot
-    // worksheet method questions. The list comes from StatsDirect's menus, never the workbook.
+    // Keep the complete published method, layout and R guidance for worksheet method questions,
+    // whichever of the three providers is asked. The list comes from StatsDirect's menus, never the workbook.
     private static string FullSnapshotInstructions(bool copilot, bool guidanceOnly, bool includePaired, string methodList)
     {
         string instructions = SnapshotInstructions;
@@ -119,14 +119,14 @@ internal sealed partial class ChatGPTTutor
             bool explaining = google != null && worksheet && reportResults != null
                 && messages.Count == 1 && IsGeminiExplanation(messages[0].S("text"));
             string instructions, dataJson;
-            if (client != null)
-                (instructions, dataJson) = PrepareCopilotPrompt(payload, guidanceOnly, methodList);
-            else
+            if (explaining)
             {
-                instructions = explaining ? GeminiResultInstructions
-                    : FullSnapshotInstructions(false, guidanceOnly, worksheet || script || report, worksheet ? methodList : null);
+                instructions = GeminiResultInstructions;
                 dataJson = payload.ToJsonString();
             }
+            else
+                // One routing for the three providers: see PrepareSnapshotPrompt.
+                (instructions, dataJson) = PrepareSnapshotPrompt(payload, guidanceOnly, methodList, microsoft: client != null);
             if (google != null)
             {
                 if (!explaining && reportResults != null)
