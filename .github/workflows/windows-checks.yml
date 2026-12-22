@@ -204,15 +204,16 @@ jobs:
         # answers recorded from DAGitty. Plain node: no browser, no licence.
         shell: bash
         run: node tests/GraphicalModels/graph.test.cjs --exhaustive
-      - name: Graphical models validation, workbook package and saved diagrams (blocking)
-        # Diagram and library validation, the workbook part as StatsDirect and Excel write it, and the hidden names that
-        # follow each linked heading. No window is opened. They need SpreadsheetGear workbooks, so licensed runs only.
+      - name: Graphical models validation, workbook package, saved diagrams and report items (blocking)
+        # Diagram and library validation, the workbook part as StatsDirect and Excel write it, the hidden names that
+        # follow each linked heading, and what a report takes as a diagram's picture and words. No window is opened.
+        # The first three need SpreadsheetGear workbooks, so licensed runs only.
         if: steps.profile.outputs.licensed == 'true'
         shell: bash
         run: |
           BIN_WIN=$(cygpath -w "$GITHUB_WORKSPACE/StatsDirectUI/bin/Release/net10.0-windows10.0.17763.0")
           dotnet build tests/GraphicalModels -c Release -nologo -v q -p:StatsDirectBin="$BIN_WIN"
-          for mode in validation package embedding; do
+          for mode in validation package embedding report-rules; do
             dotnet run --no-build --project tests/GraphicalModels -c Release -p:StatsDirectBin="$BIN_WIN" -- "$mode"
           done
       - name: Build the window-driven test projects (blocking)
@@ -328,9 +329,9 @@ jobs:
               failed+=("$p")
             fi
           done
-          # Graphical models: the editor in the real main window, one mode per run. Its three modes without a window
+          # Graphical models: the editor in the real main window, one mode per run. Its four modes without a window
           # are blocking steps of the first job.
-          for mode in editor interop book-generate book-mac book-return book-suite book-changed book-switch book-export book-unsaved book-excel book-excelmac; do
+          for mode in editor pane report interop book-generate book-mac book-return book-suite book-changed book-switch book-export book-unsaved book-excel book-excelmac; do
             start=$(date +%s)
             if out=$(timeout 600 dotnet run --project tests/GraphicalModels -c Release -p:StatsDirectBin="$BIN_WIN" -- "$mode" 2>&1); then
               echo "tests/GraphicalModels $mode: ok, $(( $(date +%s) - start )) s: $(echo "$out" | grep -E '^PASS [0-9]+ ' | tail -1)"
@@ -360,7 +361,7 @@ jobs:
           tar -xzf "$dir/playwright-core-$version.tgz" -C "$dir"
           export STATSDIRECT_PLAYWRIGHT_PATH="$(cygpath -m "$dir/package")"
           failed=()
-          for page in editor switch; do
+          for page in editor switch report; do
             start=$(date +%s)
             if out=$(timeout 600 node "tests/GraphicalModels/$page.page.cjs" 2>&1); then
               echo "tests/GraphicalModels $page.page.cjs: ok, $(( $(date +%s) - start )) s, $(echo "$out" | grep -c '^PASS ') PASS lines"

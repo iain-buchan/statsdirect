@@ -69,7 +69,7 @@ function demo(){
 let doc=empty(), checkpoint=JSON.stringify(doc), pendingSave='', undo=[],redo=[];
 let selected='', editing=false, connecting=false, start='', cycle=null, highlighted=[], drag=null, pan={x:0,y:0},scale=1,autoFit=true;
 let context=null, tray=[],verified=new Set(),reading=false,refreshing=false;
-let origin=null, pendingEmbed=null, lastBook='', documentNumber=0, draftToken=0;
+let origin=null, pendingEmbed=null, lastBook='', documentNumber=0, draftToken=0, reporting=false;
 const node=id=>doc.nodes.find(n=>n.id===id), ids=()=>doc.nodes.map(n=>n.id);
 const edge=(u,v)=>doc.edges.some(([a,b])=>a===u&&b===v);
 const role=n=>n.hidden?'u':n.id===doc.exposure?'x':n.id===doc.outcome?'y':'other';
@@ -143,7 +143,8 @@ const stored=id=>available().find(m=>m.id===id);
 const localModel=()=>origin&&origin.bookId===context?.bookId?stored(origin.id):null;
 const working=()=>changed()||drag||$('confirm').open||$('name').value.trim()||document.activeElement?.matches('#title,#label,#group,#time');
 function renderStorage(){
-    const current=localModel(),models=available(),busy=!!pendingEmbed;
+    // One thing at a time: while a save or a report item is on its way, the actions that would cross it wait.
+    const current=localModel(),models=available(),saving=!!pendingEmbed,busy=saving||reporting;
     // A text field commits on blur. Don't let a key typed during a switch
     // land on the destination diagram when the host acknowledges the update.
     for(const area of document.querySelectorAll('header,main'))area.inert=!!pendingEmbed?.switching;
@@ -160,9 +161,10 @@ function renderStorage(){
     $('embedError').textContent=context?.embedError||'';
     $('embedError').hidden=!context?.embedError;
     for(const id of ['blank','example','try','open','save'])$(id).disabled=busy;
+    $('report').disabled=!doc.nodes.length||busy;
     $('refresh').disabled=busy||refreshing;
     const mode=origin?origin.workbook:'Causal diagram';
-    const note=busy?(pendingEmbed.switching?'Updating diagram…':'Saving workbook…'):changed()?'Unsaved changes':origin?'Workbook diagram':'Not in a workbook';
+    const note=saving?(pendingEmbed.switching?'Updating diagram…':'Saving workbook…'):changed()?'Unsaved changes':origin?'Workbook diagram':'Not in a workbook';
     $('subtitle').textContent=note+' · '+mode;
     $('subtitle').title=$('subtitle').textContent;
 }
@@ -489,6 +491,31 @@ function renderLinks(){
         });
     },'full');
 }
+// What the Total effect tab states, as data. The report item is written from the same findings, so the two cannot disagree.
+function analysed(){
+    const conflict=doc.edges.find(([a,b])=>node(a).time!=null&&node(b).time!=null&&node(a).time>node(b).time);
+    if(conflict)return {state:'time',conflict};
+    if(!doc.exposure||!doc.outcome||doc.exposure===doc.outcome)return {state:'choose'};
+    try{return {state:'checked',result:G.analyse(ids(),doc.edges,doc.exposure,doc.outcome,doc.nodes.filter(n=>n.hidden).map(n=>n.id),doc.adjust)}}
+    catch(e){return {state:'failed',message:e.message}}
+}
+const timeText=c=>name(c[0])+' occurs later than '+name(c[1])+'. Revise the arrow or the time order in Variable.';
+const noSet=r=>r.complete?'No sufficient set among measured variables.':'Search incomplete.';
+const qualifier=r=>(!r.complete?'Search limited. Other sets may exist. ':'')+(r.minimal.length>12?'Showing 12 of '+r.minimal.length+' sets. ':'')+'Under the arrows and measurement assumptions shown.'+(!r.directed?' No directed path connects exposure to outcome.':'');
+function verdict(r,z){
+    const {open,directed,bad,colliders,ok}=r;
+    if(ok){
+        let why='All non-causal paths are blocked for this total effect.';
+        if(z.length===1&&edge(z[0],doc.exposure)&&edge(z[0],doc.outcome))
+            why='Blocks '+pathText([doc.exposure,z[0],doc.outcome])+'.';
+        return {title:z.length?'Sufficient under this DAG':'No adjustment needed',why,path:[]};
+    }
+    if(bad&&directed?.includes(bad))return {title:'Blocks a causal path',why:'Adjusting for '+name(bad)+' blocks '+pathText(directed)+'.',path:directed};
+    if(open&&colliders.length)return {title:'Open collider path',why:'Conditioning on a collider or its descendant can open this path. '+pathText(open)+'.',path:open};
+    if(open)return {title:'Open non-causal path',why:pathText(open)+'.',path:open};
+    if(bad)return {title:'Invalid for the total effect',why:name(bad)+' is downstream of a variable on a causal path.',path:[]};
+    return {title:'Insufficient adjustment',why:'Check the proposed adjustment set.',path:[]};
+}
 function renderAnalysis(){
     const measured=doc.nodes.filter(n=>!n.hidden).map(n=>[n.id,name(n.id)]);
     fill('x',measured,doc.exposure,'Choose exposure');fill('y',measured,doc.outcome,'Choose outcome');
@@ -496,21 +523,19 @@ function renderAnalysis(){
     sets.replaceChildren();choices.replaceChildren();assessment.replaceChildren();
     $('qualifier').textContent='';$('choose').hidden=true;
     highlighted=[];
-    const conflict=doc.edges.find(([a,b])=>node(a).time!=null&&node(b).time!=null&&node(a).time>node(b).time);
-    if(conflict){
-        highlighted=conflict;sets.textContent='Check time order';
-        $('qualifier').textContent=name(conflict[0])+' occurs later than '+name(conflict[1])+'. Revise the arrow or the time order in Variable.';return;
+    const found=analysed();
+    if(found.state==='time'){
+        highlighted=found.conflict;sets.textContent='Check time order';
+        $('qualifier').textContent=timeText(found.conflict);return;
     }
-    if(!doc.exposure||!doc.outcome||doc.exposure===doc.outcome){
+    if(found.state==='choose'){
         sets.textContent='Choose two different measured variables.';
         $('qualifier').textContent='Select a variable to change its measurement status.';return;
     }
-    const z=doc.adjust;
-    let result;
-    try{result=G.analyse(ids(),doc.edges,doc.exposure,doc.outcome,doc.nodes.filter(n=>n.hidden).map(n=>n.id),z)}
-    catch(e){sets.textContent='Cannot check adjustment.';$('qualifier').textContent=e.message;return}
-    const {minimal,complete,open,directed,bad,colliders,ok}=result;
-    if(!minimal.length)sets.textContent=complete?'No sufficient set among measured variables.':'Search incomplete.';
+    if(found.state==='failed'){sets.textContent='Cannot check adjustment.';$('qualifier').textContent=found.message;return}
+    const z=doc.adjust,result=found.result;
+    const {minimal,ok}=result;
+    if(!minimal.length)sets.textContent=noSet(result);
     for(const s of minimal.slice(0,12)){
         const b=button(sets,'',()=>mutate(()=>{doc.adjust=[...s]}));
         el(b,'span',s.length?labels(s):'No adjustment needed');
@@ -518,7 +543,7 @@ function renderAnalysis(){
         el(b,'span',picked?'✓ In use':'Use','use');
         b.setAttribute('aria-pressed',String(picked));
     }
-    $('qualifier').textContent=(!complete?'Search limited. Other sets may exist. ':'')+(minimal.length>12?'Showing 12 of '+minimal.length+' sets. ':'')+'Under the arrows and measurement assumptions shown.'+(!directed?' No directed path connects exposure to outcome.':'');
+    $('qualifier').textContent=qualifier(result);
     $('choose').hidden=false;$('clear').disabled=!z.length;
     for(const n of doc.nodes.filter(n=>!['x','y'].includes(role(n)))){
         const l=el(choices,'label',null,'check'),box=el(l,'input');
@@ -531,20 +556,8 @@ function renderAnalysis(){
     function explain(title,why){
         el(assessment,'strong',title);el(assessment,'div',why);
     }
-    if(ok){
-        let msg='All non-causal paths are blocked for this total effect.';
-        if(z.length===1&&edge(z[0],doc.exposure)&&edge(z[0],doc.outcome))
-            msg='Blocks '+pathText([doc.exposure,z[0],doc.outcome])+'.';
-        explain(z.length?'Sufficient under this DAG':'No adjustment needed',msg);
-    }else if(bad&&directed?.includes(bad)){
-        highlighted=directed;explain('Blocks a causal path','Adjusting for '+name(bad)+' blocks '+pathText(directed)+'.');
-    }else if(open&&colliders.length){
-        highlighted=open;explain('Open collider path','Conditioning on a collider or its descendant can open this path. '+pathText(open)+'.');
-    }else if(open){
-        highlighted=open;explain('Open non-causal path',pathText(open)+'.');
-    }else if(bad){
-        explain('Invalid for the total effect',name(bad)+' is downstream of a variable on a causal path.');
-    }else explain('Insufficient adjustment','Check the proposed adjustment set.');
+    const v=verdict(result,z);
+    highlighted=v.path;explain(v.title,v.why);
 }
 function render(){
     if($('title')!==document.activeElement)$('title').value=doc.title;
@@ -876,6 +889,53 @@ $('save').onclick=()=>{
     pendingSave=JSON.stringify(doc);post('save',{data:text});
 };
 $('export').onclick=()=>post('svg',{data:new XMLSerializer().serializeToString(draw(true))});
+// The picture for a report: the drawing alone with a small margin and its corner at 0 0, as a report's pictures are.
+function picture(){
+    const root=draw(true),content=document.createElementNS(NS,'g'),paper=root.querySelector('rect'),margin=24;
+    for(const child of [...root.children])if(!['title','defs'].includes(child.localName)&&child!==paper)content.append(child);
+    root.append(content);
+    // The size comes from the layout: the picture is measured in the page and taken out again.
+    root.setAttribute('style','position:absolute;visibility:hidden');
+    document.body.append(root);
+    const box=content.getBBox();
+    root.remove();root.removeAttribute('style');
+    const w=Math.ceil(box.width)+2*margin,h=Math.ceil(box.height)+2*margin;
+    content.setAttribute('transform','translate('+(margin-Math.floor(box.x))+' '+(margin-Math.floor(box.y))+')');
+    for(const [k,v] of Object.entries({x:0,y:0,width:w,height:h}))paper.setAttribute(k,v);
+    root.setAttribute('viewBox','0 0 '+w+' '+h);root.setAttribute('width',w);root.setAttribute('height',h);
+    return new XMLSerializer().serializeToString(root);
+}
+// One report item: the picture, what the Total effect tab states, and the variables with their worksheet columns.
+function reportItem(){
+    const caption=n=>({x:'Exposure',y:'Outcome',u:'Unmeasured',other:doc.adjust.includes(n.id)?'Adjusted':'Measured'})[role(n)];
+    const pair=doc.exposure&&doc.outcome&&doc.exposure!==doc.outcome;
+    const item={title:doc.title.trim()||'Untitled diagram',svg:picture(),exposure:pair?name(doc.exposure):'',outcome:pair?name(doc.outcome):'',sets:[],own:null,notes:[],
+        unmeasured:doc.nodes.filter(n=>n.hidden).map(n=>name(n.id)),
+        variables:doc.nodes.map(n=>({name:name(n.id),role:caption(n),column:n.link?address(n.link):'',heading:n.link?n.link.heading:'',workbook:n.link?n.link.workbook:'',review:!!needsReview(n)}))};
+    const found=analysed();
+    if(found.state==='time')item.notes.push('Adjustment was not checked: an arrow runs from '+name(found.conflict[0])+' to '+name(found.conflict[1])+', but '+name(found.conflict[0])+' is later in the time order.');
+    else if(found.state==='choose')item.notes.push('Adjustment was not checked: the diagram needs two different measured variables as exposure and outcome.');
+    else if(found.state==='failed')item.notes.push('Adjustment could not be checked. '+found.message);
+    else{
+        const r=found.result;
+        item.sets=r.minimal.slice(0,12).map(s=>s.map(name));
+        if(!r.minimal.length)item.notes.push(noSet(r));
+        item.notes.push(qualifier(r));
+        if(doc.adjust.length){const v=verdict(r,doc.adjust);item.own={names:doc.adjust.map(name),title:v.title,why:v.why}}
+    }
+    const stale=doc.nodes.filter(needsReview);
+    if(stale.length)item.notes.push('Column links to review: '+stale.map(n=>name(n.id)).join(', ')+'.');
+    return item;
+}
+$('report').onclick=()=>{
+    if($('report').disabled)return;
+    let item;
+    try{item=reportItem()}
+    catch{return status('Cannot add this diagram to a report. Check variable names and positions.','error')}
+    reporting=true;renderStorage();
+    status('Adding the diagram to a report…');
+    post('report',item);
+};
 $('guide').onclick=()=>$('help').showModal();
 document.addEventListener('keydown',e=>{
     if(pendingEmbed?.switching){e.preventDefault();return}
@@ -906,6 +966,12 @@ bridge.addEventListener('message',event=>{
             verified.clear();load(d);
             status('Opened '+msg.name+'.'+(d.nodes.some(n=>n.link)?' Confirm the column links before relying on them.':''));break;
         }
+        case 'reported':
+            reporting=false;renderStorage();status('Added to '+msg.name+'.');break;
+        case 'reportFailed':
+            reporting=false;renderStorage();status(msg.message,'error');break;
+        case 'notice':
+            status(msg.message,'error');break;
         case 'saved':
             if(msg.kind==='save'&&!origin){checkpoint=pendingSave;dirty()}
             status((msg.kind==='svg'?'Exported ':'Saved ')+msg.name+'.');break;
@@ -914,5 +980,7 @@ bridge.addEventListener('message',event=>{
         }
     }catch(e){status(e instanceof SyntaxError?'Invalid diagram file.':e.message,'error')}
 });
+// Coming back to the editor is when a worksheet change that raised no event would be noticed.
+window.addEventListener('focus',()=>post('focus'));
 renderStorage();render();post('ready');
 })();

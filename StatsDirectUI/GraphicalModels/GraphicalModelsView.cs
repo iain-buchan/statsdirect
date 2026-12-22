@@ -1,6 +1,7 @@
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using StatsDirect.Configuration;
+using StatsDirect.UI.ToolWindows;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -15,59 +16,128 @@ namespace StatsDirect.UI;
 
 public partial class frmMain
 {
-    private void ShowGraphicalModels()
+    private GraphicalModelsView graphicalModels;
+
+    /// <summary>The diagram editor: one tool pane beside the workspace, made at first use and kept until StatsDirect closes.</summary>
+    internal GraphicalModelsView ShowGraphicalModels()
     {
-        if (IsDisposed || Disposing) return;
-        var existing = OwnedForms.OfType<frmGraphicalModels>().FirstOrDefault();
-        if (existing == null)
-            new frmGraphicalModels(this).Show(this);
-        else
+        if (IsDisposed || Disposing) return null;
+        // A page that could not run is not shown again: the next use starts a new one.
+        if (graphicalModels is { CouldNotRun: true }) graphicalModels.Dispose();
+        if (graphicalModels == null)
         {
-            if (existing.WindowState == FormWindowState.Minimized) existing.WindowState = FormWindowState.Normal;
-            existing.Activate();
+            var view = graphicalModels = new GraphicalModelsView(this);
+            view.Disposed += (_, _) => { if (graphicalModels == view) graphicalModels = null; };
         }
+        graphicalModels.ShowPane();
+        return graphicalModels;
     }
+
+    /// <summary>False when the user keeps unsaved diagram edits, so that the main window stays open.</summary>
+    internal bool DiagramEditsMayGo() => graphicalModels?.MayClose() != false;
 }
 
-internal sealed class frmGraphicalModels : Form
+/// <summary>The diagram editor: a tool pane docked at the right of the workspace, which the user can pop out as a window.</summary>
+internal sealed class GraphicalModelsView : UserControl
 {
     private const string Caption = "Graphical models";
+    private const string HelpTopic = "1407";   // graphics/graphical_models.htm
     private const int FileLimit = 4 * 1024 * 1024;
     private readonly frmMain main;
-    private readonly WebView2 browser = new() { Name = "browser", Dock = DockStyle.Fill, AllowExternalDrop = false };
+    private readonly WebView2 browser = new() { Name = "browser", Dock = DockStyle.Fill, AllowExternalDrop = false, TabIndex = 1 };
     private readonly Label loading = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Opening graphical models…" };
+    private readonly ToolStrip heading = new() { Name = "heading", GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top, TabStop = true, TabIndex = 0 };
+    private readonly ToolStripLabel caption = new(Caption) { Name = "caption" };
+    private readonly ToolStripButton mode = new("Pop out") { Name = "mode", Alignment = ToolStripItemAlignment.Right, Overflow = ToolStripItemOverflow.Never };
+    private readonly ToolPaneSession session;
     private frmSpreadsheetGear grid;
     private GraphicalHeadings.Context context;
     private string bookId = "", revision = "";
-    private bool ready, dirty, stale, dialogOpen, saving;
+    private bool ready, dirty, stale, dialogOpen, saving, reporting, gridClosed, discardAgreed, ending;
     private readonly HashSet<(string sheet, int row, string col)> readHeadings = new();
     private frmSpreadsheetGear draftOwner;
     private Func<GraphicalHeadings.Context, object> resumeDraft;
 
-    internal frmGraphicalModels(frmMain owner)
+    /// <summary>The page could not run. Such a pane is ended, and the next use starts a new one.</summary>
+    internal bool CouldNotRun { get; private set; }
+    internal bool IsDocked => session.IsDocked;
+    internal bool IsShowing => session.IsVisible;
+    internal ToolPaneSession Session => session;
+
+    /// <summary>The question about unsaved diagram edits. A test answers it here, where a message box cannot be answered.</summary>
+    internal static Func<IWin32Window, string, bool> Confirm = (owner, text) => MessageBox.Show(owner, text, Caption,
+        MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+
+    internal GraphicalModelsView(frmMain owner)
     {
         main = owner;
-        Name = nameof(frmGraphicalModels);
-        Text = Caption;
-        Icon = owner.Icon;
+        Name = nameof(GraphicalModelsView);
+        AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        StartPosition = FormStartPosition.Manual;
-        Rectangle screen = Screen.FromControl(owner).WorkingArea;
-        int width = Math.Min(screen.Width, owner.LogicalToDeviceUnits(1460));
-        int height = Math.Min(screen.Height, owner.LogicalToDeviceUnits(950));
-        MinimumSize = new Size(Math.Min(width, 850), Math.Min(height, 560));
-        Bounds = new Rectangle(screen.Left + (screen.Width - width) / 2, screen.Top + (screen.Height - height) / 2, width, height);
-        Controls.Add(browser);
+        Dock = DockStyle.Fill;
+        var close = new ToolStripButton("Close", null, (_, _) => ClosePane())
+        {
+            Name = "close", Alignment = ToolStripItemAlignment.Right, Overflow = ToolStripItemOverflow.Never,
+            ToolTipText = "Close Graphical models. The diagram is kept until StatsDirect closes."
+        };
+        var help = new ToolStripButton("Help", null, (_, _) => SdApplication.SoleInstance.ShowHelp(main, HelpTopic))
+        {
+            Name = "help", Alignment = ToolStripItemAlignment.Right, Overflow = ToolStripItemOverflow.Never,
+            ToolTipText = "Open the Help page on Graphical models"
+        };
+        // Items at the right are placed from the edge inwards: Help, Pop out, Close.
+        heading.Items.AddRange([caption, close, mode, help]);
         Controls.Add(loading);
-        loading.BringToFront();
-        Shown += OpenEditor;
-        Activated += (_, _) => CheckSource();
-        main.MdiChildActivate += SourceChanged;
+        Controls.Add(browser);
+        Controls.Add(heading);
+        // Half the window, and where the window has it the width at which the page shows its three columns. The dock keeps the
+        // workspace its room, and below that width the page stacks the diagram above the worksheet and effect panels.
+        int half = owner.ClientSize.Width * 96 / Math.Max(96, owner.DeviceDpi) / 2;
+        session = new ToolPaneSession(owner, this, Caption, DockStyle.Right, Math.Max(half, 860), new Size(1460, 950),
+            (floating, _) =>
+            {
+                mode.Text = floating ? "Dock" : "Pop out";
+                mode.ToolTipText = floating ? "Dock Graphical models beside the workspace" : "Open Graphical models in a separate window";
+            },
+            () => browser.Focus(), text => Post(new { type = "notice", message = text }),
+            minimumDockLength: 420, minimumWindowSize: new Size(owner.LogicalToDeviceUnits(420), owner.LogicalToDeviceUnits(360)),
+            staysWithHost: true);
+        session.SetTitle(Caption);
+        mode.Click += async (_, _) => await session.ToggleModeAsync();
+        Load += OpenEditor;
+        main.MdiChildActivate += ActiveChildChanged;
+    }
+
+    internal void ShowPane()
+    {
+        session.Show(true);
+        CheckSource();
+    }
+
+    private void ClosePane()
+    {
+        if (CouldNotRun) Dispose();
+        else session.Hide();
+    }
+
+    /// <summary>
+    /// Asked when the main window closes. Closing the pane only hides it and keeps the diagram, so this is where unsaved edits
+    /// would be lost. An answer of yes holds for a close that takes more than one step, until the diagram changes again.
+    /// </summary>
+    internal bool MayClose()
+    {
+        if (!dirty || discardAgreed) return true;
+        if (!Confirm(FindForm() ?? main, "Discard your unsaved diagram changes and close? Choose No to return to the diagram and save it."))
+        {
+            session.Show(true);
+            return false;
+        }
+        return discardAgreed = true;
     }
 
     private static string Asset(string file)
     {
-        using var stream = typeof(frmGraphicalModels).Assembly.GetManifestResourceStream("GraphicalModels." + file);
+        using var stream = typeof(GraphicalModelsView).Assembly.GetManifestResourceStream("GraphicalModels." + file);
         using var reader = new StreamReader(stream ?? throw new IOException("The diagram editor is incomplete."));
         return reader.ReadToEnd();
     }
@@ -80,10 +150,7 @@ internal sealed class frmGraphicalModels : Form
                 .Replace("<!--STYLE-->", "<style>" + Asset("editor.css") + "</style>")
                 .Replace("<!--GRAPH-->", "<script>" + Asset("graph.js") + "</script>")
                 .Replace("<!--EDITOR-->", "<script>" + Asset("editor.js") + "</script>");
-            string userData = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("STATSDIRECT_USER_DATA_ROOT"))
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatsDirect")
-                : SDConfiguration.MyStatsDirectFolder;
-            var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(userData, "GraphicalModels", "WebView"));
+            var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(SDConfiguration.LocalDataFolder, "GraphicalModels", "WebView"));
             if (IsDisposed || Disposing) return;
             await browser.EnsureCoreWebView2Async(env);
             if (IsDisposed || Disposing) return;
@@ -127,6 +194,7 @@ internal sealed class frmGraphicalModels : Form
     {
         if (IsDisposed || Disposing) return;
         ready = false;
+        CouldNotRun = true;
         loading.Text = "The diagram editor could not run. Close and reopen Graphical models. Check the WebView2 runtime if this continues.";
         loading.Visible = true;
         loading.BringToFront();
@@ -176,8 +244,17 @@ internal sealed class frmGraphicalModels : Form
                     break;
                 case "dirty":
                     dirty = request.GetProperty("value").GetBoolean();
+                    discardAgreed = false;
                     TrackDraft(request);
-                    Text = dirty ? Caption + " *" : Caption;
+                    caption.Text = dirty ? Caption + " *" : Caption;
+                    session.SetTitle(caption.Text);
+                    break;
+                case "focus":
+                    CheckSource();
+                    break;
+                case "report":
+                    var item = request.Clone();
+                    BeginInvoke(new Action(() => AddToReport(item)));
                     break;
                 case "open" or "save" or "svg" when !dialogOpen:
                     string data = type == "open" ? null : request.GetProperty("data").GetString();
@@ -190,7 +267,26 @@ internal sealed class frmGraphicalModels : Form
         catch (Exception) { Post(new { type = "error", message = "Could not complete that request. Refresh the worksheet and try again." }); }
     }
 
-    private frmSpreadsheetGear Current => main.ActiveMdiChild is frmSpreadsheetGear { IsDisposed: false, Disposing: false } current ? current : null;
+    // The worksheet the editor works with: the one in front or, while a report or a script is in front, the one it was following.
+    // So adding the diagram to a report, or looking at that report, does not take the worksheet and its column links away.
+    private frmSpreadsheetGear Current
+    {
+        get
+        {
+            if (main.ActiveMdiChild is frmSpreadsheetGear active) return active is { IsDisposed: false, Disposing: false } ? active : null;
+            return main.ActiveMdiChild != null && !gridClosed && grid is { IsDisposed: false, Disposing: false } ? grid : null;
+        }
+    }
+
+    // Another window coming to the front is a change only when it brings another worksheet, or this one has changed.
+    private void ActiveChildChanged(object sender, EventArgs e) => CheckSource();
+
+    private void FollowedClosed(object sender, FormClosedEventArgs e)
+    {
+        if (sender != grid) return;
+        gridClosed = true;
+        SourceChanged(sender, e);
+    }
 
     private void Follow(frmSpreadsheetGear next)
     {
@@ -200,13 +296,16 @@ internal sealed class frmGraphicalModels : Form
             grid.WorkbookContentsChanged -= SourceChanged;
             grid.TextChanged -= SourceChanged;
             grid.workbookView.ActiveTabChanged -= SourceChanged;
+            grid.FormClosed -= FollowedClosed;
         }
         grid = next;
+        gridClosed = false;
         if (grid != null)
         {
             grid.WorkbookContentsChanged += SourceChanged;
             grid.TextChanged += SourceChanged;
             grid.workbookView.ActiveTabChanged += SourceChanged;
+            grid.FormClosed += FollowedClosed;
         }
     }
 
@@ -358,7 +457,7 @@ internal sealed class frmGraphicalModels : Form
         string message = "";
         try
         {
-            if (dialogOpen || stale || target == null || context == null || target != Current || !target.CanEmbedModels ||
+            if (dialogOpen || reporting || stale || target == null || context == null || target != Current || !target.CanEmbedModels ||
                 request.GetProperty("bookId").GetString() != bookId || request.GetProperty("revision").GetString() != revision)
                 throw new ArgumentException("The workbook changed. Refresh and check the links before saving.");
             var verified = request.GetProperty("verified").EnumerateArray().Select(e=>e.GetString()).ToHashSet(StringComparer.Ordinal);
@@ -416,7 +515,7 @@ internal sealed class frmGraphicalModels : Form
 
     private void ChooseFile(string kind, string data)
     {
-        if (IsDisposed || Disposing || dialogOpen) return;
+        if (IsDisposed || Disposing || dialogOpen || reporting) return;
         dialogOpen = true;
         try
         {
@@ -424,7 +523,7 @@ internal sealed class frmGraphicalModels : Form
             if (kind == "open")
             {
                 using var open = new OpenFileDialog { Title = "Open graphical model", Filter = models, RestoreDirectory = true };
-                if (open.ShowDialog(this) != DialogResult.OK) { Post(new { type = "cancelled", kind }); return; }
+                if (open.ShowDialog(FindForm() ?? main) != DialogResult.OK) { Post(new { type = "cancelled", kind }); return; }
                 data = ReadModelFile(open.FileName);
                 Post(new { type = "opened", data, name = open.SafeFileName });
                 return;
@@ -448,7 +547,7 @@ internal sealed class frmGraphicalModels : Form
                 Filter = svg ? "SVG picture (*.svg)|*.svg" : models,
                 AddExtension = true, DefaultExt = ext, OverwritePrompt = true, RestoreDirectory = true
             };
-            if (save.ShowDialog(this) != DialogResult.OK) { Post(new { type = "cancelled", kind }); return; }
+            if (save.ShowDialog(FindForm() ?? main) != DialogResult.OK) { Post(new { type = "cancelled", kind }); return; }
             WriteDiagramFile(save.FileName, data, svg);
             Post(new { type = "saved", kind, name = Path.GetFileName(save.FileName) });
         }
@@ -490,23 +589,50 @@ internal sealed class frmGraphicalModels : Form
             throw new InvalidDataException("Choose a graphical model JSON file.");
     }
 
-    protected override void OnFormClosing(FormClosingEventArgs e)
+    // The picture, the adjustment check and the variables go into the report that receives results, as one item.
+    // Every request is answered, with "reported" or "reportFailed", so that the page's button never waits for nothing.
+    private async void AddToReport(JsonElement request)
     {
-        if (dirty && !e.Cancel && MessageBox.Show(this,
-            "Discard your unsaved diagram changes and close? Choose No to return to the diagram and save it.",
-            Caption, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-            e.Cancel = true;
-        base.OnFormClosing(e);
+        if (IsDisposed || Disposing) return;
+        // One thing at a time: a save or a file dialog that is open, or an item on its way, is finished first.
+        if (dialogOpen || reporting)
+        {
+            Post(new { type = "reportFailed", message = "Finish what is in progress, then add the diagram to the report." });
+            return;
+        }
+        reporting = true;
+        try
+        {
+            string html = GraphicalReport.Html(request);
+            var report = main.SelectedReportWindow as frmReportWebView
+                ?? throw new InvalidOperationException("Open a report to receive the diagram.");
+            string name = report.Text;
+            await report.AppendDiagramAsync(html);
+            Post(new { type = "reported", name });
+        }
+        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or TimeoutException)
+        {
+            Post(new { type = "reportFailed", message = ex.Message });
+        }
+        catch (Exception)
+        {
+            Post(new { type = "reportFailed", message = "The diagram could not be added to the report. Check the report and try again." });
+        }
+        finally { reporting = false; }
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            // The session disposes its view, and the view its session: the first call does the work.
+            if (ending) return;
+            ending = true;
             ForgetDraft();
             ready = false;
-            main.MdiChildActivate -= SourceChanged;
+            main.MdiChildActivate -= ActiveChildChanged;
             Follow(null);
+            session?.Dispose();
         }
         base.Dispose(disposing);
     }

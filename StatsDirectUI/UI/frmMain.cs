@@ -1217,6 +1217,9 @@ namespace StatsDirect.UI
                     if (child is StatsDirectForm && !((StatsDirectForm)child).SafeToClose)
                         cancel = true;
                 }
+                // The diagram editor is asked last, once every document is ready to close: its unsaved edits end with StatsDirect.
+                if (!cancel && !DiagramEditsMayGo())
+                    cancel = true;
                 if (cancel)
                 {
                     e.Cancel = true;

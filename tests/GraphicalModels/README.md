@@ -26,7 +26,10 @@ dotnet run --project tests/GraphicalModels -c Release -- editor
 | `validation` | The rules for a diagram and for a workbook's library of diagrams. No window. |
 | `package` | The workbook part that holds the diagrams, as StatsDirect and Excel write it. No window. |
 | `embedding` | Diagrams and their hidden names in a workbook, through an inserted column. No window. |
+| `report-rules` | What a report takes from the editor: the picture, element by element, and the item's words. No window. |
 | `editor` (the default) | The editor page in the real main window, with a workbook. |
+| `pane` | The editor as a pane of the main window: Help, Pop out and Dock, Close, the question when StatsDirect closes, and the width shared with the Help pane. |
+| `report` | Add to report: the item in a real report, a second item beside it, the refusals, and the report saved as Word, HTML and PDF. With `STATSDIRECT_GM_KEEP_REPORT` set to a folder, the three saved files are kept there. |
 | `interop` | Diagram files exchanged with the Mac, in both directions. |
 | `book-generate`, `book-mac`, `book-return`, `book-suite`, `book-changed` | Workbooks with diagrams: made here, made on the Mac, returned, edited and saved again. |
 | `book-switch` | Several diagrams in one workbook, and switching between them. |
@@ -41,12 +44,14 @@ dotnet run --project tests/GraphicalModels -c Release -- editor
 $env:STATSDIRECT_PLAYWRIGHT_PATH = '<folder of the playwright-core package>'
 node tests/GraphicalModels/editor.page.cjs
 node tests/GraphicalModels/switch.page.cjs
+node tests/GraphicalModels/report.page.cjs
 ```
 
-The two page tests put the four editor files together as the application does and drive the page in the installed
+The three page tests put the four editor files together as the application does and drive the page in the installed
 Microsoft Edge, with a mock host in place of StatsDirect. They cover what the native modes do not reach: dragging,
-time order, groups, the guide, narrow windows, long and non-ASCII headings, late answers from the host, and switching
-between diagrams while edits are unsaved. Without `STATSDIRECT_PLAYWRIGHT_PATH` they say SKIP and pass, as
+time order, groups, the guide, narrow windows, long and non-ASCII headings, late answers from the host, switching
+between diagrams while edits are unsaved, what the page sends for a report item, and the layout at the widths of a
+docked pane. Without `STATSDIRECT_PLAYWRIGHT_PATH` they say SKIP and pass, as
 `Learning/authored-build.test.mjs` does. `STATSDIRECT_GM_SHOTS` names a folder for screenshots of the editor page test.
 
 The window modes run the real main window off screen, with the scratch profile of `tests/TestUserDataIsolation.cs`.

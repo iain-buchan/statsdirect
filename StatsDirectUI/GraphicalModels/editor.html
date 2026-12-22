@@ -17,6 +17,7 @@
   <span class="sep"></span><button id="open" title="Open a separate JSON diagram (Ctrl+O)">Open JSON</button>
   <button id="save" title="Save an editable JSON copy (Ctrl+Shift+S)">Save JSON</button>
   <button id="export" title="Export a picture of the diagram">Export SVG</button>
+  <button id="report" title="Add the picture, the adjustment check and the variables to a report" disabled>Add to report</button>
   <button id="embed" class="primary" disabled>Save in workbook</button>
  </div>
 </header>
@@ -135,9 +136,11 @@
   <p><b>Review.</b> Choose one exposure and one outcome. Each minimal set is an alternative for the total effect under your assumptions. Use Adjust for to check another choice. The graph cannot establish which assumptions are true.</p>
   <p><b>Arrange.</b> Drag a variable to move it or drag empty space to pan. Groups affect only the picture. Set time order separately.</p>
   <p><b>Workbook diagrams.</b> Select a diagram to open it, or choose New to start another. If the current diagram has edits, choose Update in workbook to keep them, Discard to drop them, or Cancel to stay here. Update changes the open workbook. Save the workbook to keep those changes on disk.</p>
-  <p><b>Save in workbook.</b> Click the title to name your diagram. Save in workbook (Ctrl+S) saves the diagram and all other changes to the .xlsx workbook. File → Save also includes edits to an attached diagram. The diagram selected at save time reopens with its linked columns on Windows and Mac.</p>
+  <p><b>Save in workbook.</b> Click the title to name your diagram. Save in workbook (Ctrl+S) saves the diagram and all other changes to the .xlsx workbook. File → Save also includes edits to an attached diagram. The diagram selected at save time reopens with its linked columns in StatsDirect for Windows. StatsDirect for Mac does not show diagrams yet.</p>
+  <p><b>Add to report.</b> Add to report puts the picture, the minimal adjustment sets, your Adjust for check and the variables with their worksheet columns into the report that receives results. Use Save in workbook to keep the diagram itself for later editing.</p>
   <p><b>Check links.</b> For a missing or changed link, choose Read headings, then select the variable and link it to the correct column. A display name can differ from the heading.</p>
   <p><b>Keep a separate copy.</b> Save JSON (Ctrl+Shift+S) keeps an editable diagram with heading details. Open JSON requires you to confirm the links again. Export SVG creates a picture. Both formats exclude worksheet observations.</p>
+  <p><b>The pane.</b> Drag the pane's left edge to resize it. Pop out opens it as a separate window and Dock returns it. Close keeps your diagram until StatsDirect closes. Help opens the full Help page.</p>
   <div class="tools"><button class="primary" autofocus>Close</button></div>
  </form>
 </dialog>
