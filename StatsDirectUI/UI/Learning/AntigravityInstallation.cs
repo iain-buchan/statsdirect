@@ -78,6 +78,15 @@ internal sealed class AntigravityInstallation
         && (uri.Host is ReleaseHost or "storage.googleapis.com" or "dl.google.com" or "antigravity.google"
             || new[] { ".storage.googleapis.com", ".antigravity.google", ".gvt1.com" }.Any(end => uri.Host.EndsWith(end, StringComparison.Ordinal)));
 
+    /// <summary>The set-up window for Google's Antigravity CLI: the window in which the ChatGPT component is got.</summary>
+    internal frmInstallTutor SetupWindow() => new(async (updates, token) =>
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromMinutes(60));
+        try { await Task.Run(() => InstallAsync(updates, limit.Token), limit.Token); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new TimeoutException("The download took too long. Check your connection and retry."); }
+    }, "Set up Google Gemini", frmInstallTutor.GeminiIntro, "Preparing the Antigravity CLI…", "Google Gemini setup could not finish: ");
+
     internal async Task InstallAsync(IProgress<TutorInstallProgress> progress, CancellationToken token)
     {
         if (IsInstalled) return;

@@ -8,6 +8,7 @@ using StatsDirect.UI.ToolWindows;
 
 namespace StatsDirect.UI.Learning;
 
+// tests/TutorRuntime compiles this file with TutorRuntimeInstallation.cs alone: keep other StatsDirect types out of it.
 internal sealed class frmInstallTutor : Form, IKeepsToolsInPlace
 {
     private readonly Label status = new() { Name = "installStatus", AutoSize = true, MaximumSize = new Size(490, 0), Margin = new Padding(0, 14, 0, 12) };
@@ -28,15 +29,6 @@ internal sealed class frmInstallTutor : Form, IKeepsToolsInPlace
         try { await Task.Run(() => runtime.InstallAsync(client, updates, timeout.Token), timeout.Token); }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new TimeoutException("The download took too long. Check your connection and retry."); }
     }) { }
-
-    /// <summary>The same window for Google's Antigravity CLI, which Google Gemini works through.</summary>
-    internal static frmInstallTutor ForGemini(AntigravityInstallation google) => new(async (updates, token) =>
-    {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
-        limit.CancelAfter(TimeSpan.FromMinutes(60));
-        try { await Task.Run(() => google.InstallAsync(updates, limit.Token), limit.Token); }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new TimeoutException("The download took too long. Check your connection and retry."); }
-    }, "Set up Google Gemini", GeminiIntro, "Preparing the Antigravity CLI…", "Google Gemini setup could not finish: ");
 
     internal frmInstallTutor(Func<IProgress<TutorInstallProgress>, CancellationToken, Task> install, string title = "Set up ChatGPT",
         string intro = "Setting up ChatGPT for first use. This downloads about 160 MB from OpenAI's official GitHub release and installs it for your Windows account. Your work stays open. Sign-in follows setup.",

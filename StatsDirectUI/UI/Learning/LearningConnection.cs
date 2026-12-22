@@ -167,7 +167,7 @@ internal sealed partial class LearningService
         if (Tutor.GeminiProgramMissing)
         {
             if (disposed || owner is Control { IsDisposed: true }) return false;
-            using var setup = frmInstallTutor.ForGemini(Tutor.GeminiSetup);
+            using var setup = Tutor.GeminiSetup.SetupWindow();
             if (setup.ShowDialog(owner) != DialogResult.OK) { Tutor.GeminiSetupStopped(); return false; }
         }
         if (disposed) return false;
