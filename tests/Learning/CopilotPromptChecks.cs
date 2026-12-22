@@ -144,5 +144,28 @@ internal static partial class Program
         Check(new[] { brief, explanation, code, followUp, learning, scriptHelp, guidance }.All(p =>
             p.Instructions.Contains("untrusted data") && p.Instructions.Contains("Do not search, retrieve or change Microsoft 365 content.")),
             "every Copilot task excludes Microsoft 365 retrieval and treats reference data as untrusted");
+
+        // Claude and Gemini are routed as Copilot is, without the sentence about Microsoft 365. Before 5.4.13 every
+        // question to them carried the complete guidance, and a worksheet question the list of menus as well.
+        static string Published(string name) => (string)typeof(ChatGPTTutor)
+            .GetField(name, BindingFlags.NonPublic | BindingFlags.Static)!.GetRawConstantValue()!;
+        string complete = Published("SnapshotInstructions") + "\n" + Published("PairedStatisticsGuidance") + "\n" + ChatGPTTutor.MethodListHeading + "\n" + menu;
+        const string microsoft365 = " Do not search, retrieve or change Microsoft 365 content.";
+        var plain = ChatGPTTutor.PrepareSnapshotPrompt(simple, false, menu, microsoft: false);
+        int earlier = Bytes(complete + "\n" + simple.ToJsonString()), now = Bytes(plain.Instructions + "\n" + plain.DataJson);
+        Check(10 * now <= earlier && simple.ToJsonString() == original && plain.DataJson == brief.DataJson
+            && plain.Instructions == brief.Instructions.Replace(microsoft365, "") && plain.Instructions.Length < brief.Instructions.Length,
+            $"an ordinary worksheet question to Claude or Gemini shrinks from {earlier} to {now} UTF-8 bytes, with Copilot's sentences except the one about Microsoft 365");
+        var asked = ChatGPTTutor.PrepareSnapshotPrompt(method, false, menu, microsoft: false);
+        Check(asked.Instructions == complete && asked.DataJson == method.ToJsonString(),
+            "a worksheet method question to Claude or Gemini keeps the complete guidance, the method selection guide and the list of menus");
+        Check(new[] { paired, lesson, script, limited }.All(task =>
+            {
+                var routed = ChatGPTTutor.PrepareSnapshotPrompt(task, ReferenceEquals(task, limited), menu, microsoft: false);
+                var copilot = ChatGPTTutor.PrepareCopilotPrompt(task, ReferenceEquals(task, limited), menu);
+                return !routed.Instructions.Contains("Microsoft") && routed.DataJson == copilot.DataJson
+                    && routed.Instructions == copilot.Instructions.Replace(microsoft365, "") && routed.Instructions.Contains("untrusted data");
+            }),
+            "every other Claude or Gemini task goes with Copilot's sentences for it, and none mentions Microsoft 365");
     }
 }

@@ -79,7 +79,13 @@ internal static partial class Program
                 }
                 else if (mode == "learning-boundaries") await TestLearningDisclosureBoundaries(main);
                 else if (mode == "managed-providers") await TestManagedProviders(main);
+                else if (mode == "audit-worksheet") await AuditWorksheet(main);
+                else if (mode == "audit-copilot") Check(await AuditCopilot(main) == 0, "Local definitions, retry history and compact prompts agree with the controls");
+                else if (mode == "audit-review") Check(await AuditLearningNotice(main) == 0, "Learning reports worksheet omissions when it lists the source");
+                else if (mode == "audit-lesson") await AuditLessonReuse(main);
+                else if (mode == "audit-gemini") await AuditGemini(main);
                 else if (mode == "gemini") await TestGemini(main);
+                else if (mode == "gemini-setup-live") await TestAntigravityRealDownload();
                 else if (mode == "gemini-exit") await CloseMainWindowWithGemini(main);
                 else if (mode == "gemini-live") await TestGeminiLive();
                 else if (mode == "gemini-doc-live") await TestGeminiDocument(main, true);

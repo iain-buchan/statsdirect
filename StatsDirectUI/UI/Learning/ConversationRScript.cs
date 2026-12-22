@@ -79,6 +79,7 @@ internal static class ConversationRScript
             ? "# Includes the fixed worksheet values read for this reply.\n"
             : "# Source snapshots and earlier R blocks are included in conversation order.\n# Review earlier examples too: running this script will run all included code.\n");
         string previousSource = "";
+        var keys = new HashSet<string>(StringComparer.Ordinal);
         void Append(string label, string code)
         {
             if (string.IsNullOrWhiteSpace(code)) return;
@@ -91,10 +92,12 @@ internal static class ConversationRScript
             string source = message.S("rSource");
             if (source.Length > 0 && source != previousSource) { Append("Source script snapshot shared for this question", source); previousSource = source; }
             Append("Worksheet values read for this reply (fixed snapshot)", message.S("rData"));
+            AddKeys(keys, message.S("rData"));
             if (message.S("role") is not ("assistant" or "user")) continue;
             var blocks = i == messageIndex ? selected : Blocks(message.S("text"));
             int count = i == messageIndex && blockIndex >= 0 ? blockIndex + 1 : blocks.Length;
-            for (int b = 0; b < count; b++) Append(i == messageIndex ? "Selected reply — R block " + (b + 1) : "Earlier conversation — R block " + (b + 1), blocks[b]);
+            for (int b = 0; b < count; b++)
+                Append(i == messageIndex ? "Selected reply — R block " + (b + 1) : "Earlier conversation — R block " + (b + 1), CorrectKeys(blocks[b], keys));
         }
         return result.ToString();
     }
@@ -113,9 +116,14 @@ internal static class ConversationRScript
 
         // Restore only the app-generated worksheet bindings. The existing R session
         // already owns its variables and may have run a different version of the script.
-        for (int i = FirstInConversation(messages, messageIndex); i <= messageIndex; i++) Append(messages[i].S("rData"));
-        if (blockIndex >= 0) Append(blocks[blockIndex]);
-        else foreach (string block in blocks) Append(block);
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = FirstInConversation(messages, messageIndex); i <= messageIndex; i++)
+        {
+            Append(messages[i].S("rData"));
+            AddKeys(keys, messages[i].S("rData"));
+        }
+        if (blockIndex >= 0) Append(CorrectKeys(blocks[blockIndex], keys));
+        else foreach (string block in blocks) Append(CorrectKeys(block, keys));
         return result.ToString();
     }
 
@@ -129,6 +137,10 @@ internal static class ConversationRScript
     {
         var (usesData, ids) = ReferencedDatasets([code]);
         if (!usesData || messages == null || messageIndex < 0 || messageIndex >= messages.Count) return code;
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = FirstInConversation(messages, messageIndex); i <= messageIndex; i++) AddKeys(keys, messages[i].S("rData"));
+        string corrected = CorrectKeys(code, keys);
+        if (corrected != code) (code, ids) = (corrected, ReferencedDatasets([corrected]).Ids);
         var data = new StringBuilder();
         var copied = new HashSet<string>(StringComparer.Ordinal);
         for (int i = FirstInConversation(messages, messageIndex); i <= messageIndex; i++)
@@ -161,6 +173,67 @@ internal static class ConversationRScript
             }
             start = end;
         }
+    }
+
+    private static void AddKeys(HashSet<string> keys, string rData)
+    {
+        foreach (var (id, _) in Snapshots(rData)) if (id != null) keys.Add(id);
+    }
+
+    internal const string CorrectedKeyNote = "# Corrected here: the assistant miscopied the name of the worksheet values that this code reads.";
+    private static readonly Regex Lookup = new("""\.statsdirect_data\s*\[\[\s*(["'])([^"'\\\r\n]{1,64})\1\s*\]\s*\]""", RegexOptions.CultureInvariant);
+
+    /// <summary>The code with the key of a worksheet lookup corrected where the assistant miscopied it, under a line that says so.
+    /// A key is 32 characters that mean nothing, and an assistant now and then drops or changes one (the real Microsoft Copilot,
+    /// 22 December 2026): the lookup then gives NULL and the script stops far from the cause. A key that is none of the snapshots'
+    /// keys is corrected only when exactly one of them can be meant: that key in capitals or with a GUID's dashes, its beginning
+    /// of eight characters or more, or the key with up to three characters dropped, added or changed. Two keys differ nearly
+    /// everywhere, so a near miss cannot belong to another snapshot. Every other key, and all other code, is left as it is.</summary>
+    internal static string CorrectKeys(string code, IReadOnlyCollection<string> keys)
+    {
+        if (keys.Count == 0 || !code.Contains(".statsdirect_data", StringComparison.Ordinal)) return code;
+        bool changed = false;
+        string result = Lookup.Replace(code, lookup =>
+        {
+            var written = lookup.Groups[2];
+            if (Meant(written.Value, keys) is not string key) return lookup.Value;
+            changed = true;
+            int start = written.Index - lookup.Index;
+            return lookup.Value[..start] + key + lookup.Value[(start + written.Length)..];
+        });
+        return changed ? CorrectedKeyNote + "\n" + result : code;
+    }
+
+    private static string Meant(string written, IReadOnlyCollection<string> keys)
+    {
+        if (keys.Contains(written)) return null;
+        // Capitals, a GUID's dashes and braces, and spaces say nothing about which key is meant.
+        string plain = string.Concat(written.Where(c => c is not ('-' or '{' or '}' or ' '))).ToLowerInvariant();
+        if (plain.Length < 8) return null;
+        string meant = null;
+        foreach (string key in keys)
+        {
+            if (!key.StartsWith(plain, StringComparison.Ordinal) && Slips(plain, key) > 3) continue;
+            if (meant != null) return null;
+            meant = key;
+        }
+        return meant;
+    }
+
+    // How many characters must be dropped, added or changed to make one text of the other; more than three is not counted further.
+    private static int Slips(string a, string b)
+    {
+        if (Math.Abs(a.Length - b.Length) > 3) return int.MaxValue;
+        int[] previous = new int[b.Length + 1], current = new int[b.Length + 1];
+        for (int j = 0; j <= b.Length; j++) previous[j] = j;
+        for (int i = 1; i <= a.Length; i++)
+        {
+            current[0] = i;
+            for (int j = 1; j <= b.Length; j++)
+                current[j] = Math.Min(Math.Min(current[j - 1], previous[j]) + 1, previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+            (previous, current) = (current, previous);
+        }
+        return previous[b.Length];
     }
 
     private static int FirstInConversation(JsonArray messages, int messageIndex)

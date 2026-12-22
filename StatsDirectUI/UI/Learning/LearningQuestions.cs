@@ -20,8 +20,10 @@ internal sealed partial class LearningService
     private sealed record TutorScope(HashSet<string> Documents, int Revision, string FirstMessage);
     private readonly Dictionary<string, TutorScope> tutorScopes = new();
 
-    private JsonArray LessonHistory(JsonArray messages, string lessonId, string currentId, StatsDirectForm[] approved)
+    private JsonArray LessonHistory(JsonArray messages, string lessonId, string currentId, StatsDirectForm[] approved,
+        out CopilotScope copilotScope)
     {
+        copilotScope = null;
         if (messages.Count == 0) return messages;
         var ids = approved.Select(d => d.Id()).ToHashSet();
         var lessonRows = State.A("conversation").Where(row => row.S("lessonId") == lessonId ||
@@ -45,7 +47,14 @@ internal sealed partial class LearningService
         else retired = previous.Documents.Count != 0 &&
             (previous.Revision != Sharing.Revision || !previous.Documents.IsSubsetOf(ids));
         string first = retired ? currentId : previous?.FirstMessage;
-        tutorScopes[lessonId] = new(ids, Sharing.Revision, first);
+        // Keep the in-memory lesson identity only while the same document-free
+        // scope is active. The transport also checks the whole lesson context
+        // and previous turns before it can reuse a Microsoft conversation.
+        var current = ids.Count == 0 && previous?.Documents.Count == 0 && previous.Revision == Sharing.Revision
+            ? previous : new TutorScope(ids, Sharing.Revision, first);
+        tutorScopes[lessonId] = current;
+        if (Tutor.IsCopilot && ids.Count == 0 && lessonId.Length != 0)
+            copilotScope = new CopilotScope(current, Sharing.Revision, RecipientRevision);
         int start = first == null ? 0 : Array.FindLastIndex(lessonRows, row => row.S("id") == first);
         if (start < 0) start = lessonRows.Length - 1;
         // The page saves each question before the user can cancel sharing. An earlier
@@ -56,7 +65,26 @@ internal sealed partial class LearningService
         {
             if (i < messages.Count - 1 && messages[i].S("role") == "user"
                 && (messages[i + 1].S("role") != "assistant" || lessonRows[offset + i + 1].B("lessonPrompt"))) continue;
-            outgoing.Add(messages[i].DeepClone());
+            var message = messages[i].DeepClone();
+            if (copilotScope != null)
+            {
+                // The page repeats the lesson title on each turn. The exact title and
+                // opening challenge already travel in TeachingContext. Remove only
+                // confirmed duplicates, leaving the saved transcript unchanged.
+                var saved = lessonRows[offset + i];
+                string text = saved.S("text"), title = saved.S("lessonTitle");
+                if (title.Length > 0 && saved.S("role") == message.S("role") &&
+                    message.S("text") == $"[Lesson context: {title}]\n{text}")
+                    message["text"] = text;
+                // The first lesson's rows begin with the page's welcome, before the opening challenge. It is the page's own
+                // text, not a turn of this conversation. Left in, it keeps the roles from alternating, and every question of
+                // that lesson then starts a new conversation with all the earlier turns again.
+                if (outgoing.Count == 0 && i < messages.Count - 1 && message.S("role") == "assistant" &&
+                    (saved.B("lessonPrompt") ? message.S("text") == Lesson(lessonId)?.S("challenge")
+                        : saved.S("source") == "Study guide" && saved.S("lessonId").Length == 0 && message.S("text") == saved.S("text")))
+                    continue;
+            }
+            outgoing.Add(message);
         }
         return outgoing;
     }
@@ -138,8 +166,9 @@ internal sealed partial class LearningService
                 }
             }
             if (Tutor.IsGemini && approved.Length == 0) guidanceOnly = true;
+            CopilotScope copilotScope = null;
             if (guidanceOnly || Tutor.IsGemini) tutorScopes.Clear();
-            else messages = LessonHistory(messages, body.S("lesson"), userMessageId, approved);
+            else messages = LessonHistory(messages, body.S("lesson"), userMessageId, approved, out copilotScope);
             workspace = new QuestionContext(approved, false, pending.Token, Sharing, Tutor, guidanceOnly);
             await workspace.CaptureReportsAsync();
             string context = Tutor.IsGemini ? "" : TeachingContext(lesson, body, guidanceOnly);
@@ -150,13 +179,20 @@ internal sealed partial class LearningService
                 context += "\nCURRENT APPROVED WORKSPACE (separate from teaching examples):\n" + metadata;
             }
             RememberRContext(id, userMessageId, workspace);
+            void Dispatched()
+            {
+                sent = true;
+                if (question == pending && !view.IsDisposed && workspace.SnapshotNotice is string omitted)
+                    _ = view.CallAsync("notice", JsonValue.Create(omitted));
+            }
             var reply = await Tutor.ConverseAsync(context, messages, workspace.Tools, false,
                 text => { if (question == pending && !view.IsDisposed) _ = view.CallAsync("partial", new JsonObject { ["id"] = id, ["text"] = text }); },
                 async (name, arguments) =>
                 {
                     if (question == pending && !view.IsDisposed) _ = view.CallAsync("toolActivity", new JsonObject { ["id"] = id, ["text"] = "The tutor is reading " + name.Replace('_', ' ') + "…" });
                     var result = await workspace.CallAsync(name, arguments); if (!view.IsDisposed) RememberRContext(id, userMessageId, workspace); return result;
-                }, pending.Token, guidanceOnly: guidanceOnly, recipient: recipient, sent: () => sent = true, approvedContext: workspace);
+                }, pending.Token, guidanceOnly: guidanceOnly, recipient: recipient, sent: Dispatched,
+                approvedContext: workspace, copilotScope: copilotScope);
             workspace.Check();
             if (view.IsDisposed) return;
             RememberRContext(id, userMessageId, workspace);
@@ -166,9 +202,18 @@ internal sealed partial class LearningService
             var courseSources = new JsonArray();
             if (!Tutor.IsGemini && (!guidanceOnly || !lesson.B("providerCourse")))
                 courseSources.Add(new JsonObject { ["id"] = "library:" + lesson.S("id"), ["title"] = lesson.S("title") + " · " + lesson.S("contentVersion") });
-            await view.CallAsync("reply", new JsonObject { ["id"] = id, ["text"] = reply.Text, ["model"] = reply.Model, ["responseID"] = reply.ResponseID, ["promptVersion"] = Tutor.PromptVersion, ["workspaceSources"] = new JsonArray(approved.Select(d => (JsonNode)JsonValue.Create(d.Text)).ToArray()), ["courseSources"] = courseSources, ["recipient"] = recipient });
-            if (!view.IsDisposed && Tutor.TakeAllowanceWarning(recipient) is string warning)
-                await view.CallAsync("notice", JsonValue.Create(warning));
+            // Keep the receipt even if the approved workbook contributed only its name.
+            // History retirement relies on this marker when sharing later narrows.
+            string omitted = workspace.SnapshotNotice;
+            var sources = new JsonArray(approved.Select(d => (JsonNode)JsonValue.Create(
+                omitted != null && d is frmSpreadsheetGear ? d.Text + " (no cells sent)" : d.Text)).ToArray());
+            await view.CallAsync("reply", new JsonObject { ["id"] = id, ["text"] = reply.Text, ["model"] = reply.Model, ["responseID"] = reply.ResponseID, ["promptVersion"] = Tutor.PromptVersion, ["workspaceSources"] = sources, ["courseSources"] = courseSources, ["recipient"] = recipient });
+            if (!view.IsDisposed)
+            {
+                string warning = Tutor.TakeAllowanceWarning(recipient);
+                if (omitted != null) warning = warning == null ? omitted : omitted + " " + warning;
+                if (warning != null) await view.CallAsync("notice", JsonValue.Create(warning));
+            }
         }
         catch (Exception ex)
         {

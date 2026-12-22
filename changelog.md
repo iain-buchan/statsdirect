@@ -2,6 +2,33 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.13] 2026-12-22
+
+### Changed
+- With Claude, Microsoft Copilot or Google Gemini, AI Assist and Learning say as the question goes when a shared worksheet goes without its cells because it is too large or has hidden rows or columns. Learning marks that workbook "no cells sent" under the reply.
+- With Claude, Microsoft Copilot or Google Gemini, a column of dates or of percentages is sent with that unit, so that answers read the values as dates or percentages.
+- With Microsoft Copilot, the summary of selected numbers worked out on your computer shows dates as dates and percentages as percentages.
+- With Microsoft Copilot, a long conversation carries on from its latest ten questions and answers instead of starting again at each question.
+- With Microsoft Copilot, questions about one lesson in Learning continue one Copilot conversation.
+- Microsoft Copilot receives the list of StatsDirect menus only when the question asks for a method.
+- Claude and Google Gemini receive the full method guidance and the list of StatsDirect menus only when the question asks for a method. Other questions go with brief instructions, as with Microsoft Copilot, and use far fewer tokens.
+- Claude receives the latest 30,000 characters of a conversation with each question, instead of 60,000.
+- With Claude or Google Gemini, StatsDirect answers on your computer what a common term means and what the selected numbers come to, as with Microsoft Copilot. Nothing is sent. More > Prepare draft for Claude, or for Gemini, sends such a question to the assistant instead.
+- With Google Gemini, Continue with Google installs Google's Antigravity CLI when it is missing, as the ChatGPT component is installed: StatsDirect downloads the program from Google, checks Google's checksum and signature, and goes on to the sign-in. Before, you had to install it yourself, and the wording could lead to the Antigravity app, which StatsDirect cannot use.
+- Help names Mac version 1.2.7 beside Windows version 5.4.12 for Google Gemini, Copilot's answers on your computer and the whole worksheet.
+
+### Fixed
+- Number formats far from the data no longer stop a small worksheet from being sent whole.
+- Whole columns or whole rows are no longer refused because of data elsewhere on the worksheet.
+- If you press Stop before a question has gone and have already typed the next one, the first question stays in the conversation as an unsent draft.
+- With Microsoft Copilot, a question sent again after an interrupted reply goes once, and the conversation continues.
+- With Claude, a question sent again after an interrupted reply goes once.
+- Google Gemini is no longer stopped after a minute without reply text while it reports that it is still thinking. The three-minute limit still applies.
+- Claude, Microsoft Copilot and Google Gemini no longer receive an internal header-row marker with the selected cells. Google Gemini had remarked on it in its answers.
+- With Microsoft Copilot, "What is the arithmetic mean?" and "What is the standard error of the mean?" are answered on your computer.
+- With Microsoft Copilot, the summary of selected numbers works under a heading longer than 200 characters, and no longer reads the worksheet when no block is selected.
+- R code from an AI assistant that miscopied its reference to the worksheet values now runs: Open in R, Run and Copy correct the reference, and the script says so.
+
 ##[v5.4.12] 2026-12-21
 
 ### Added

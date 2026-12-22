@@ -30,8 +30,8 @@ internal sealed partial class ChatGPTTutor
 
     internal const string MethodListHeading = "StatsDirect's methods, by menu:";
 
-    // Keep the complete published method, layout and R guidance for Claude and for Copilot
-    // worksheet method questions. The list comes from StatsDirect's menus, never the workbook.
+    // Keep the complete published method, layout and R guidance for worksheet method questions,
+    // whichever of the three providers is asked. The list comes from StatsDirect's menus, never the workbook.
     private static string FullSnapshotInstructions(bool copilot, bool guidanceOnly, bool includePaired, string methodList)
     {
         string instructions = SnapshotInstructions;
@@ -97,18 +97,17 @@ internal sealed partial class ChatGPTTutor
                 {
                     // Coverage and omitted-row metadata can describe data outside the chosen cells.
                     // Only the selected rows and headings travel. Local receipts and R keep the full snapshot.
+                    // The read's headerRow stays behind as well. It is false for every read, and a real Gemini told
+                    // the user of it as a fault in the data ("headerRow is marked false") beside a heading in row 1.
                     var data = new JsonObject();
                     foreach (string field in new[] { "datasetId", "workbook", "sheet", "range", "firstRow", "lastRow",
-                        "rowCount", "hasErrors", "hasStaleFormulas", "headerRow" })
+                        "rowCount", "hasErrors", "hasStaleFormulas" })
                         data[field] = selection[field]?.DeepClone();
                     if (selection["columnTitles"] is JsonNode positions) data["columnTitles"] = positions.DeepClone();
                     // The whole worksheet in view, sent because no block was selected, and the cells highlighted in it.
                     foreach (string field in new[] { "scope", "highlighted" })
                         if (selection[field] is JsonNode whole) data[field] = whole.DeepClone();
-                    data["columns"] = new JsonArray(selection.A("columns").Select(column => (JsonNode)new JsonObject
-                    {
-                        ["index"] = column.I("index"), ["title"] = column.S("title"), ["values"] = column["values"].DeepClone()
-                    }).ToArray());
+                    data["columns"] = new JsonArray(selection.A("columns").Select(WorksheetValueFormat.Project).ToArray());
                     payload["selectedData"] = data;
                 }
                 if (reportResults != null) payload["approvedReportResults"] = reportResults.DeepClone();
@@ -122,14 +121,14 @@ internal sealed partial class ChatGPTTutor
             bool explaining = google != null && worksheet && reportResults != null
                 && messages.Count == 1 && IsGeminiExplanation(messages[0].S("text"));
             string instructions, dataJson;
-            if (client != null)
-                (instructions, dataJson) = PrepareCopilotPrompt(payload, guidanceOnly, methodList);
-            else
+            if (explaining)
             {
-                instructions = explaining ? GeminiResultInstructions
-                    : FullSnapshotInstructions(false, guidanceOnly, worksheet || script || report, worksheet ? methodList : null);
+                instructions = GeminiResultInstructions;
                 dataJson = payload.ToJsonString();
             }
+            else
+                // One routing for the three providers: see PrepareSnapshotPrompt.
+                (instructions, dataJson) = PrepareSnapshotPrompt(payload, guidanceOnly, methodList, microsoft: client != null);
             if (google != null)
             {
                 if (!explaining && reportResults != null)

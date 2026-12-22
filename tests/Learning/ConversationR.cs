@@ -357,6 +357,7 @@ internal static partial class Program
         var literal=new JsonObject{["datasetId"]="escaped",["columns"]=new JsonArray(new JsonObject{["index"]=3,["values"]=new JsonArray("quoted\"\\\ntext",null,"plain")},new JsonObject{["index"]=7,["values"]=new JsonArray(2,null,4)})};
         await RunConversationR(ConversationRScript.Dataset(literal),"ai-literal-data","stopifnot(identical(.statsdirect_data[['escaped']][['column_3']],c(\"quoted\\\"\\\\\\ntext\",NA,\"plain\")),identical(.statsdirect_data[['escaped']][['column_7']],c(2,NA,4)))\ncat('LITERAL_CONTEXT_OK\\n')","LITERAL_CONTEXT_OK");
         await TestSnapshotMetadata();
+        await TestMiscopiedDataKey(grid);
         Check(ConversationRScript.Blocks("```python\nno_r()\n```\n~~~RSCRIPT\nx <- 1\n~~~\n```r\nincomplete <-").SequenceEqual(new[]{"x <- 1"}),"R extraction accepts Rscript and tilde fences but excludes other languages and unfinished blocks");
         Check(ConversationRScript.Build(new JsonArray(new JsonObject{["role"]="user",["rSource"]=source,["text"]="```r\nmean(before)\n```"}),0,0).Contains(source),"R blocks in the user's own question still open with their source context");
     }
@@ -390,6 +391,94 @@ internal static partial class Program
             "identical(attr(x,'statsdirect'),list(documentId='StatsDirectForm:999',workbook='Workbook 999',sheet='Sheet 999',range='A2:B3')))\ncat('SNAPSHOT_METADATA_OK\\n')",
             "SNAPSHOT_METADATA_OK");
     }
+    // 22 December 2026: the real Microsoft Copilot wrote the lookup of the selected values with the last character of its key
+    // missing, and its paired t test stopped in complete.cases() with "no input has determined the number of cases". The code
+    // below is that reply's, with the made-up values it was given.
+    static async Task TestMiscopiedDataKey(frmSpreadsheetGear grid)
+    {
+        const string key = "df1203ddc74249d0adf8e88353479fcf", other = "0123456789abcdef0123456789abcdef";
+        const string note = ConversationRScript.CorrectedKeyNote;
+        static string Data(string id) => ConversationRScript.Dataset(new JsonObject
+        {
+            ["datasetId"] = id, ["documentId"] = "StatsDirectForm:1", ["workbook"] = "Made-up peak flow", ["sheet"] = "Fictional data", ["range"] = "$A$2:$B$10",
+            ["columns"] = new JsonArray(
+                new JsonObject { ["index"] = 0, ["values"] = new JsonArray(310, 242, 340, 388, 294, 253, 391, 401, 287) },
+                new JsonObject { ["index"] = 1, ["values"] = new JsonArray(212, 188, 260, 371, 271, 238, 285, 310, 266) })
+        });
+        static string Code(string written, string quote = "\"") => "# Selected worksheet data\nd <- .statsdirect_data[[" + quote + written + quote + "]]\n\nbefore <- d$column_0\nafter <- d$column_1\n\n"
+            + "complete <- complete.cases(before, after)\nbefore <- before[complete]\nafter <- after[complete]\n\nresult <- t.test(\n  before,\n  after,\n  paired = TRUE,\n  conf.level = 0.95\n)\n\nprint(result)";
+        static JsonArray Reply(string code, string rData) => new(new JsonObject { ["role"] = "assistant", ["rData"] = rData, ["text"] = "```r\n" + code + "\n```" });
+        string Opened(string written, string rData = null) => ConversationRScript.Build(Reply(Code(written), rData ?? Data(key)), 0, currentReplyOnly: true);
+
+        string miscopied = key[..^1];
+        string script = Opened(miscopied);
+        Check(script.Contains(note + "\n" + Code(key) + "\n", StringComparison.Ordinal) && !script.Contains(miscopied + "\"", StringComparison.Ordinal),
+            "Open in R corrects a worksheet lookup whose key the assistant miscopied by one character, and says so above the code");
+        await RunConversationR(script, "ai-miscopied-data-key",
+            "stopifnot(identical(before, c(310, 242, 340, 388, 294, 253, 391, 401, 287)), abs(unname(result$estimate) - 505 / 9) < 1e-9)\ncat('MISCOPIED_KEY_OK\\n')", "MISCOPIED_KEY_OK");
+        string dashed = key[..8] + "-" + key[8..12] + "-" + key[12..16] + "-" + key[16..20] + "-" + key[20..];
+        foreach (var (written, how) in new[]
+        {
+            (key.ToUpperInvariant(), "in capitals"), (dashed, "with a GUID's dashes"), ("{" + dashed.ToUpperInvariant() + "}", "as a GUID in braces"),
+            (key[..8], "cut to its first eight characters"), (key[..20], "cut to its first twenty characters"),
+            (key[..10] + "0" + key[11..], "with one character changed"), (key[..5] + key[4..], "with one character doubled"),
+            (key[1..9] + key[10..20] + key[21..], "with three characters dropped"), (key[..12] + "xyz" + key[12..], "with three characters added")
+        })
+            Check(Opened(written).Contains(note + "\n" + Code(key) + "\n", StringComparison.Ordinal), "a worksheet lookup whose key is written " + how + " is corrected");
+        Check(ConversationRScript.CorrectKeys(Code(miscopied, "'"), new HashSet<string> { key }) == note + "\n" + Code(key, "'"),
+            "a miscopied key between single quotes is corrected, and the quotes stay");
+        Check(Opened(key) == "# AI suggestion — review before running. Nothing has run automatically.\n# Includes the fixed worksheet values read for this reply.\n"
+            + "\n# Worksheet values read for this reply (fixed snapshot)\n" + Data(key) + "\n\n# Selected reply — R block 1\n" + Code(key) + "\n",
+            "code that names its worksheet values correctly opens exactly as before, with no note");
+        foreach (var (written, why) in new[]
+        {
+            (key[..7], "a beginning of seven characters"), (key[4..], "a key with four characters dropped"), ("paired_data", "another name"),
+            ("<datasetId>", "the placeholder"), (other, "the key of values that were not read")
+        })
+            Check(Opened(written).Contains("\n" + Code(written) + "\n", StringComparison.Ordinal) && !Opened(written).Contains(note, StringComparison.Ordinal),
+                "a worksheet lookup by " + why + " is left as the assistant wrote it");
+        string twin = key[..^1] + "0";
+        Check(!Opened(miscopied, Data(key) + "\n" + Data(twin)).Contains(note, StringComparison.Ordinal),
+            "a miscopied key that could mean either of two snapshots is left as the assistant wrote it");
+        string positional = "x <- .statsdirect_data[[1]]$column_0\ny <- get(\".statsdirect_data\")";
+        Check(ConversationRScript.CorrectKeys(positional, new HashSet<string> { key }) == positional
+            && ConversationRScript.CorrectKeys(Code(miscopied), new HashSet<string>()) == Code(miscopied),
+            "a lookup by position, an indirect lookup and code in a conversation without snapshots are left as they are");
+
+        var conversation = new JsonArray(
+            new JsonObject { ["role"] = "assistant", ["rData"] = Data(other), ["text"] = "```r\nfirst <- .statsdirect_data[[\"" + other[..^2] + "\"]]$column_0\n```" },
+            new JsonObject { ["role"] = "assistant", ["rData"] = Data(key), ["text"] = "```r\n" + Code(miscopied) + "\n```" });
+        string whole = ConversationRScript.Build(conversation, 1);
+        Check(whole.Contains(note + "\nfirst <- .statsdirect_data[[\"" + other + "\"]]$column_0\n", StringComparison.Ordinal)
+            && whole.Contains(note + "\n" + Code(key) + "\n", StringComparison.Ordinal),
+            "a script of the whole conversation corrects the miscopied key of an earlier reply's code and of the selected reply's code");
+        string session = ConversationRScript.BuildForCurrentSession(conversation, 1, 0);
+        Check(session.Contains(note + "\n" + Code(key) + "\n", StringComparison.Ordinal) && session.Contains(Data(other), StringComparison.Ordinal),
+            "Run in this R session corrects a miscopied key");
+        string copied = ConversationRScript.ForClipboard(conversation, 1, Code(miscopied));
+        Check(copied == "# Worksheet values read for this code (fixed snapshot)\n" + Data(key) + "\n" + note + "\n" + Code(key),
+            "Copy corrects a miscopied key and takes only the worksheet values that the code means");
+        await RunConversationR(copied, "ai-copied-miscopied-data-key", "stopifnot(length(.statsdirect_data) == 1, abs(unname(result$estimate) - 505 / 9) < 1e-9)\ncat('COPIED_MISCOPIED_KEY_OK\\n')", "COPIED_MISCOPIED_KEY_OK");
+
+        // One question, two reads, and code that names one read correctly and miscopies the key of the other.
+        grid.LoadLearningExample(JsonNode.Parse("""[{"title":"Before","values":[312,242,340]},{"title":"After","values":[300,201,232]}]""")!.AsArray());
+        var context = new QuestionContext([grid], true, CancellationToken.None);
+        async Task<string> Read(int column) => (await context.CallAsync("statsdirect_read_data",
+            new JsonObject { ["documentId"] = grid.Id(), ["firstRow"] = 2, ["lastRow"] = 4, ["columns"] = new JsonArray(column) })).S("datasetId");
+        string first = await Read(0), second = await Read(1);
+        var both = new JsonObject { ["role"] = "assistant", ["text"] = "```r\nbefore <- .statsdirect_data[[\"" + first + "\"]]$column_0\nafter <- .statsdirect_data[[\"" + second[..^1] + "\"]]$column_1\n```" };
+        context.AttachWorksheetReads(both);
+        Check(first != second && both.S("rData").Contains(first, StringComparison.Ordinal) && both.S("rData").Contains(second, StringComparison.Ordinal),
+            "a reply whose code names one read correctly and miscopies the key of another keeps both snapshots");
+        await RunConversationR(ConversationRScript.Build(new JsonArray(both), 0, currentReplyOnly: true), "ai-two-reads-one-miscopied",
+            "stopifnot(identical(before, c(312, 242, 340)), identical(after, c(300, 201, 232)))\ncat('TWO_READS_ONE_MISCOPIED_OK\\n')", "TWO_READS_ONE_MISCOPIED_OK");
+        var one = new JsonObject { ["role"] = "assistant", ["text"] = "```r\nafter <- .statsdirect_data[[\"" + second[..^1] + "\"]]$column_1\n```" };
+        context.AttachWorksheetReads(one);
+        Check(one.S("rData").Contains(second, StringComparison.Ordinal) && !one.S("rData").Contains(first, StringComparison.Ordinal),
+            "a reply whose code miscopies the key of one read keeps only the snapshot that the code means");
+        grid.LoadLearningExample(JsonNode.Parse("""[{"title":"Replaced","values":[999]}]""")!.AsArray());
+    }
+
     static async Task RunConversationR(string code,string name,string assertions,string marker)
     {
         string folder=Path.Combine(artifacts,name);Directory.CreateDirectory(folder);

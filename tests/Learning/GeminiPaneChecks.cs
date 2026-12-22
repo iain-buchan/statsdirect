@@ -92,6 +92,8 @@ internal static partial class Program
                 && columns[0].A("values").Select(v => v.GetValue<double>()).SequenceEqual([312, 242, 340, 388, 296, 254, 391, 402, 290])
                 && columns[1].A("values").Select(v => v.GetValue<double>()).SequenceEqual([300, 201, 232, 312, 220, 256, 328, 330, 231])
                 && !examplePrompt.Contains("Systolic BP") && !examplePrompt.Contains("PRIVATE_GEMINI")
+                && !examplePrompt.Contains(ChatGPTTutor.MethodListHeading) && !examplePrompt.Contains("Microsoft 365")
+                && examplePrompt.StartsWith("Answer the last user question briefly", StringComparison.Ordinal)
                 && !await LatestReplyOmitsWorksheetEvidence(pane) && PublicExampleOnly(example),
                 "explicit Send shares only the bounded public PEFR selection and headings, with a local receipt");
 
@@ -196,7 +198,8 @@ internal static partial class Program
                 Check(!pane.Acknowledge.Checked && !pane.Send.Enabled && fixture.Frames.Count == before,
                     "sharing the changed Example requires a separate confirmation");
                 pane.ShareWorkbook.Checked = false;
-                const string plain = "What is a median?";
+                // Not a definition: StatsDirect answers what a median is on this computer.
+                const string plain = "When is a median more useful than a mean?";
                 Check(await Ask(plain) == plain && !fixture.Frames.Any(frame => frame.Contains(change)),
                     "the next question sends none of the edited workbook");
 
@@ -283,14 +286,16 @@ internal static partial class Program
                 Check(pane.Send.Enabled && service.Sharing.Accepts([document.Id()]), surface + " requires explicit consent");
                 if (document == grid) await CheckSelectionCards();
 
-                string question = $"Describe this approved {surface} example.";
+                // A worksheet question that asks for a method carries the guidance and the list of menus. Any other goes with a few sentences.
+                string question = worksheet ? $"Which StatsDirect method fits this approved {surface} example?" : $"Describe this approved {surface} example.";
                 string prompt = await Ask(question);
                 var payload = Payload(prompt);
                 Check(payload.S("pane") == (worksheet ? "Worksheet" : surface)
                     && payload.A("conversation").Single().S("text") == question && !prompt.Contains(first)
                     && !prompt.Contains("Synthetic answer.") && !prompt.Contains("Waiting for consent")
-                    && prompt.Contains(ChatGPTTutor.MethodListHeading) == worksheet,
-                    surface + " sends one current question and reserves the method list for approved worksheets");
+                    && prompt.Contains(ChatGPTTutor.MethodListHeading) == worksheet
+                    && prompt.StartsWith("Answer the last user question briefly", StringComparison.Ordinal) != worksheet,
+                    surface + " sends one current question and reserves the guidance and the method list for a method question on an approved worksheet");
                 if (document == grid)
                 {
                     var selected = payload["selectedData"];
@@ -298,7 +303,7 @@ internal static partial class Program
                     Check(column.S("title") == "PRIVATE_GEMINI_HEADING"
                         && column.A("values").Select(v => v.GetValue<double>()).SequenceEqual([314151, 271824])
                         && new[] { "161803", "EXCLUDED_HEADING", "903428", "590302", "750326", "private_gemini_value",
-                            "PRIVATE_GEMINI_RESULT", "rowCoverage", "lastDataRow", "hasLaterRows" }.All(marker => !prompt.Contains(marker))
+                            "PRIVATE_GEMINI_RESULT", "rowCoverage", "lastDataRow", "hasLaterRows", "headerRow" }.All(marker => !prompt.Contains(marker))
                         && !await LatestReplyOmitsWorksheetEvidence(pane),
                         "Gemini gets A2:A3 and the heading, excluding adjacent rows, columns and other documents");
                     await WorksheetReportPermission();

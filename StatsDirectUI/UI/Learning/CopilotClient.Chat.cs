@@ -32,6 +32,7 @@ internal sealed partial class CopilotClient
         if (followUp == null)
         {
             previous = null;
+            if (projection != null) prompt = projection.FirstPrompt(prompt);
             var created = await PostAsync(Conversations, "{}", bearer, token, checkBeforeSend);
             id = created?.id;
             if (string.IsNullOrWhiteSpace(id) || id is "." or ".." || id.Length > 512 ||

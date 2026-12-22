@@ -67,5 +67,79 @@ internal static partial class Program
             change(invalid);
             Check(Guidance(invalid), "invalid data or incomplete range returns guidance without partial calculations or cell text");
         }
+        CheckCopilotNumberFormats();
+    }
+
+    private static void CheckCopilotNumberFormats()
+    {
+        const string ask = "Summarise my selection";
+        static JsonObject Selection(string unit, double first, double second)
+        {
+            var column = new JsonObject
+            {
+                ["index"] = 0, ["title"] = new string('x', 200), ["unit"] = unit,
+                ["values"] = new JsonArray(new string('x', 201), first, null, second),
+                ["text"] = new JsonArray("PRIVATE_DISPLAY"), ["isoDates"] = new JsonArray("PRIVATE_DATE")
+            };
+            return new JsonObject
+            {
+                ["complete"] = true, ["firstRow"] = 1, ["lastRow"] = 4, ["rowCount"] = 4,
+                ["columns"] = new JsonArray(column)
+            };
+        }
+        var plain = Selection("PRIVATE_UNKNOWN", 2, 4);
+        var result = CopilotLocalSummary.Explain(ask, plain);
+        Check(result.Contains("mean = 3, median = 3") && !result.Contains("PRIVATE")
+            && !WorksheetValueFormat.Project(plain["columns"][0]).ToJsonString().Contains("PRIVATE"),
+            "a heading longer than its 200-character title is excluded, unknown unit and cached text stay local");
+        plain["columns"][0]["title"] = new string('y', 200);
+        Check(!CopilotLocalSummary.Explain(ask, plain).Contains("mean ="), "unrelated row-one text is not discarded");
+        plain["firstRow"] = 2;
+        plain["lastRow"] = 5;
+        plain["columns"][0]["title"] = new string('x', 200);
+        Check(!CopilotLocalSummary.Explain(ask, plain).Contains("mean ="), "a matching title in a data row is not discarded");
+
+        var percent = Selection("percent", .25, .50);
+        result = CopilotLocalSummary.Explain(ask, percent);
+        var projected = WorksheetValueFormat.Project(percent["columns"][0]);
+        Check(result.Contains($"mean = {37.5:G15}%") && result.Contains("minimum = 25%") && result.Contains("sum = 75%")
+            && result.Contains("count = 2,") && projected.S("unit") == "percent" && projected.B("valuesAreFractions")
+            && JsonNode.DeepEquals(projected["values"], percent["columns"][0]["values"]) && !projected.ToJsonString().Contains("PRIVATE"),
+            "local percent display retains fractional values and explicit units for the remote request");
+        Check(!CopilotLocalSummary.Explain(ask, Selection("percent", 1e307, 1e307)).Contains("Infinity"),
+            "scaling an extreme percentage never renders infinity");
+
+        foreach (var (unit, start) in new[] { ("date1900", 45293d), ("date1904", 43831d) })
+        {
+            var dates = Selection(unit, start, start + 2);
+            result = CopilotLocalSummary.Explain(ask, dates);
+            projected = WorksheetValueFormat.Project(dates["columns"][0]);
+            Check(result.Contains("mean = 2024-01-03, median = 2024-01-03, minimum = 2024-01-02, maximum = 2024-01-04.")
+                && !result.Contains("sum") && !result.Contains("PRIVATE")
+                && projected.S("unit") == "dateSerial" && projected.S("dateSystem") == unit[4..] && !projected.B("hasInvalidDates")
+                && JsonNode.DeepEquals(projected["isoDates"], new JsonArray(null, "2024-01-02", null, "2024-01-04"))
+                && JsonNode.DeepEquals(projected["values"], dates["columns"][0]["values"]) && !projected.ToJsonString().Contains("PRIVATE"),
+                "derived dates align with the original rows and omit cached display text for " + unit);
+            Check(CopilotLocalSummary.Explain("Mean of my selection", Selection(unit, start, start + 1)).Contains("2024-01-02 12:00:00")
+                && CopilotLocalSummary.Explain("Sum of my selection", dates).Contains("sum of date serial numbers"),
+                "midday is preserved and an explicit serial sum is labelled for " + unit);
+        }
+        Check(CopilotLocalSummary.Explain(ask, Selection("date1900", 59, 61)).Contains("mean = 1900-02-28 12:00:00")
+            && CopilotLocalSummary.Explain(ask, Selection("date1904", 0, 2)).Contains("mean = 1904-01-02"),
+            "the 1900 gap is skipped and the 1904 epoch starts on day zero");
+        foreach (var (unit, invalid) in new[] { ("date1900", 60), ("date1900", 0), ("date1904", -1), ("date1904", 2957004) })
+        {
+            var dates = Selection(unit, 61, invalid);
+            var column = dates["columns"][0];
+            column["values"][3] = invalid;
+            projected = WorksheetValueFormat.Project(column);
+            result = CopilotLocalSummary.Explain(ask, dates);
+            Check(result.Contains("invalid date") && result.Contains(unit[4..]) && !result.Contains("mean =") && !result.Contains("PRIVATE")
+                && !CopilotLocalSummary.Explain("Mean of my selection", dates).Contains("mean =")
+                && projected.S("unit") == "dateSerial" && projected.S("dateSystem") == unit[4..]
+                && projected.B("hasInvalidDates") && projected["isoDates"] == null && !projected.ToJsonString().Contains("PRIVATE")
+                && JsonNode.DeepEquals(projected["values"], column["values"]),
+                $"invalid serial {invalid} in {unit} gives local guidance, explicit remote units and no partial ISO list");
+        }
     }
 }

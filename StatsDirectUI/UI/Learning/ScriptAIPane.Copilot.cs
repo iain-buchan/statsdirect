@@ -12,7 +12,16 @@ internal sealed partial class ScriptAIPane
     private const string LocalTurn = "statsDirectOnly";
     private const string QuickNotice = "Press Send for a local answer. This question will stay on this computer.";
     private const string ChangedNotice = "This draft has changed. Press Send again only if you want to use the selected provider.";
-    private const string LocalNotice = "Answered on this computer. Nothing was sent to Copilot.";
+    // Claude and Gemini answer on this computer what Copilot does, with two things that stay Copilot's: the explanation
+    // of a paired t test, because Claude and Gemini explain a result of any kind themselves and a fixed text in its
+    // place would be a loss, and the line about the organisation's Copilot credits.
+    private string LocalProvider => service.Tutor.IsCopilot ? "Copilot" : service.Tutor.IsClaude ? "Claude" : "Gemini";
+    private string LocalNotice => $"Answered on this computer. Nothing was sent to {LocalProvider}.";
+    private string ProviderPrefix => $"Ask {LocalProvider}: ";
+    private string DraftCost => service.Tutor.IsCopilot ? "A Copilot request can use credits."
+        : service.Tutor.IsClaude ? "A Claude request is charged to your API key." : "A Gemini request counts towards Google's usage limits.";
+    private string RequestCost => service.Tutor.IsCopilot ? "This request can use Copilot credits."
+        : service.Tutor.IsClaude ? "This request is charged to your Claude API key." : "This request counts towards Google's usage limits.";
     private const string CopilotPrefix = "Ask Copilot: ";
     private const string LocalHeading = "**StatsDirect · on this computer**\n\n";
     private static readonly Regex ExplainResult = new(
@@ -69,28 +78,30 @@ internal sealed partial class ScriptAIPane
         more.DropDownOpening += (_, _) =>
         {
             var tutor = service.Tutor;
-            bool show = tutor.IsCopilot && !tutor.Disabled;
-            quick.Available = online.Available = usage.Available = show;
+            bool show = tutor.UsesSnapshots && !tutor.Disabled;
+            quick.Available = online.Available = show;
+            usage.Available = show && tutor.IsCopilot;
             if (!show) return;
-            usage.Text = tutor.CopilotUsageText;
+            if (tutor.IsCopilot) usage.Text = tutor.CopilotUsageText;
+            online.Text = "Prepare draft for " + LocalProvider;
             summary.Available = WorksheetMode && tutor.Connected && !tutor.DataSharingDisabled;
-            result.Available = (WorksheetMode || ReportMode) && tutor.Connected && !tutor.DataSharingDisabled;
+            result.Available = tutor.IsCopilot && (WorksheetMode || ReportMode) && tutor.Connected && !tutor.DataSharingDisabled;
             quick.Enabled = pending == null && Composer.TextLength == 0;
             online.Enabled = pending == null && Composer.Text.Trim().Length > 0
-                && !Composer.Text.TrimStart().StartsWith(CopilotPrefix, StringComparison.OrdinalIgnoreCase);
-            online.ToolTipText = "Review the draft and sharing choices before sending. A Copilot request can use credits.";
+                && !Composer.Text.TrimStart().StartsWith(ProviderPrefix, StringComparison.OrdinalIgnoreCase);
+            online.ToolTipText = "Review the draft and sharing choices before sending. " + DraftCost;
         };
         online.Click += (_, _) =>
         {
-            if (!service.Tutor.IsCopilot || service.Tutor.Disabled || pending != null || Composer.Text.Trim().Length == 0) return;
+            if (!service.Tutor.UsesSnapshots || service.Tutor.Disabled || pending != null || Composer.Text.Trim().Length == 0) return;
             if (chat != null) chat.QuickDraft = null;
-            Composer.Text = CopilotPrefix + Composer.Text;
+            Composer.Text = ProviderPrefix + Composer.Text;
             Composer.Focus();
-            status.Text = "Review sharing before pressing Send. This request can use Copilot credits.";
+            status.Text = "Review sharing before pressing Send. " + RequestCost;
         };
         ToolStripMenuItem Draft(string label, string question) => new(label, null, (_, _) =>
         {
-            if (!service.Tutor.IsCopilot || service.Tutor.Disabled || pending != null || Composer.TextLength != 0) return;
+            if (!service.Tutor.UsesSnapshots || service.Tutor.Disabled || pending != null || Composer.TextLength != 0) return;
             Composer.Text = question;
             Composer.Focus();
             if (chat != null) chat.QuickDraft = question;
@@ -100,7 +111,7 @@ internal sealed partial class ScriptAIPane
 
     private bool ConfirmEditedQuickDraft()
     {
-        if (chat.QuickDraft == null || (service.Tutor.IsCopilot && Composer.Text == chat.QuickDraft)) return false;
+        if (chat.QuickDraft == null || (service.Tutor.UsesSnapshots && Composer.Text == chat.QuickDraft)) return false;
         chat.QuickDraft = null;
         status.Text = ChangedNotice;
         return true;
@@ -111,9 +122,11 @@ internal sealed partial class ScriptAIPane
     {
         if (question.Length > 160) return null;
         string q = Regex.Replace(question.Trim().TrimEnd('?', '!', '.').ToLowerInvariant(), @"\s+", " ");
-        var match = Regex.Match(q, @"\A(?:please )?(?:what is|what's|define|explain|what does) (?:(?:a|an|the) )?(.+?)(?: mean)?\z");
+        // Only "what does … mean" has a trailing verb. "Arithmetic mean" and
+        // "standard error of the mean" need the final noun intact.
+        var match = Regex.Match(q, @"\A(?:please )?(?:(?:what is|what's|define|explain) (?:(?:a|an|the) )?(?<term>.+)|what does (?:(?:a|an|the) )?(?<term>.+) mean)\z");
         if (!match.Success) return null;
-        return match.Groups[1].Value switch
+        return match.Groups["term"].Value switch
         {
             "mean" or "arithmetic mean" => "Add the observations and divide by their number. An extreme value can shift the mean substantially.",
             "median" => "Order the observations and take the middle value. With an even number, average the two middle values.",
@@ -138,13 +151,15 @@ internal sealed partial class ScriptAIPane
 
     private bool TryCopilotShortcut(string question)
     {
-        if (!service.Tutor.IsCopilot || question.Length == 0) return false;
-        if (!WorksheetMode && CopilotLocalSummary.Matches(question))
+        if (!service.Tutor.UsesSnapshots || question.Length == 0) return false;
+        // Outside the worksheet pane Claude and Gemini are asked as before: only Copilot is spared the request.
+        if (service.Tutor.IsCopilot && !WorksheetMode && CopilotLocalSummary.Matches(question))
         {
             status.Text = "Select the numeric cells and ask in the worksheet pane.";
             return true;
         }
-        if (WorksheetMode && !service.Tutor.DataSharingDisabled && question.Length <= 100
+        // Gemini's typed start of the method guide is its own (TryStartGeminiGuide).
+        if (WorksheetMode && !service.Tutor.IsGemini && !service.Tutor.DataSharingDisabled && question.Length <= 100
             && Regex.IsMatch(question, @"\A(?:please )?help me choose (?:a )?(?:statistical )?(?:method|test)[.?!]*\z",
                 RegexOptions.CultureInvariant | RegexOptions.IgnoreCase))
         {

@@ -18,7 +18,8 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
     // The same sentences as on the Mac, so both apps describe the account in one way.
     internal const string AccountUse = "Sign in with your own account in your browser. No API key is needed. StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons, practice, local analysis, R and help are available without signing in.";
     private const string ClaudeUse = "Claude uses a workspace API key. Anthropic bills API usage separately from Claude chat. Check credits and spending limits in Claude Console.";
-    private const string GeminiUse = "Google Gemini works through Google Antigravity, which you install yourself from Google (see Help). If you are 18 or over, sign in with a free personal Google account. Continue with Google opens your usual browser. No API key or billing setup is needed. Google’s usage limits apply.";
+    private const string GeminiUse = "Google Gemini works through the Antigravity CLI, a program from Google. If it is not installed for your Windows account, Continue with Google first downloads it from Google, over 300 MB, and installs it. If you are 18 or over, sign in with a free personal Google account. Continue with Google opens your usual browser. No API key or billing setup is needed. Google’s usage limits apply.";
+    internal const string GetCli = "&Get Antigravity CLI…";
     private const string GeminiPrivacy = "Google may review what you share and the replies to improve its services. Disconnect ends the StatsDirect connection. Google may keep you signed in.";
     private const string DocumentSharing = "Send includes your question and recent chat. Learning can add course material. You choose which documents to share. Workbook sharing includes selected cells and headings. Leave out identifying information.";
     private const string DocumentPrivacy = "Worksheet AI shares the unchanged public Example workbook automatically and asks before reading a report. Switching account or provider clears sharing permissions and keeps previous messages local.";
@@ -338,6 +339,9 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
             _ when claude && (connected || hasKey) => ("&Remove key", (Func<Task>)tutor.SignOutAsync),
             _ when claude => ("", null),
             _ when signingIn => ("&Cancel sign-in", (Func<Task>)(() => tutor.CancelSignInAsync())),
+            // The Antigravity CLI is missing and its set-up was stopped or could not finish. Google's page with the steps
+            // for doing it by hand is one click away.
+            _ when gemini && !connected && tutor.Detail == AntigravityProcess.Missing => (GetCli, (Func<Task>)OpenAntigravityPage),
             AIConnectionState.Connected when gemini => ("", null),
             AIConnectionState.Connected => ("Sign &out", tutor.SignOutAsync),
             AIConnectionState.Offline => ("Sign in &again…", () => service.SignInAsync(this, useSaved: false)),
@@ -345,9 +349,10 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         };
         Show(primary, first); Show(secondary, second);
         primary.AccessibleDescription = secondary.AccessibleDescription = connection.Text;
-        string removal = claude && second.Length != 0 ? "Forget this key in StatsDirect. To revoke it, use Claude Console." : null;
-        if (removal != null) secondary.AccessibleDescription = removal;
-        modelHelp.SetToolTip(secondary, removal);
+        string about = second == GetCli ? "Opens Google's Get started page in your browser. Choose Antigravity CLI there."
+            : claude && second.Length != 0 ? "Forget this key in StatsDirect. To revoke it, use Claude Console." : null;
+        if (about != null) secondary.AccessibleDescription = about;
+        modelHelp.SetToolTip(secondary, about);
         AcceptButton = connected || first.Length == 0 ? close : primary;
 
         void Show(Button button, string text)
@@ -358,6 +363,13 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
             // A button that goes away or changes under the keyboard leaves the focus on Close, never on another action.
             if (focused && (!button.Visible || !button.Enabled)) close.Focus();
         }
+    }
+
+    /// <summary>Google's page with the steps for the Antigravity CLI, in the user's browser. StatsDirect installs nothing.</summary>
+    private Task OpenAntigravityPage()
+    {
+        service.OpenSignInPage(new Uri(AntigravityProcess.GetStarted));
+        return Task.CompletedTask;
     }
 
     private Task SetUpClaudeAsync()

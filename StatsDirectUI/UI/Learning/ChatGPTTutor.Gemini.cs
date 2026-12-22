@@ -17,6 +17,17 @@ internal sealed partial class ChatGPTTutor
     private bool geminiRestoreTried;
     /// <summary>The checks give a stand-in, or their own copy of Google's program. StatsDirect itself uses the installed one.</summary>
     internal Func<IAntigravityPipe> GeminiPipe { private get; init; }
+    /// <summary>How Google's program is got when it is missing. Null where a check stands in for the program.</summary>
+    internal AntigravityInstallation GeminiSetup { get; init; }
+    /// <summary>Google Gemini is chosen and Google's program has still to be got. Looking never downloads.</summary>
+    internal bool GeminiProgramMissing => IsGemini && GeminiSetup is { IsInstalled: false };
+    /// <summary>The set-up of Google's program was stopped or could not finish: the state says how to go on.</summary>
+    internal void GeminiSetupStopped()
+    {
+        if (disposed || !IsGemini || Account != null) return;
+        Detail = AntigravityProcess.Missing;
+        Changed?.Invoke();
+    }
     private GeminiSignInStore GeminiSignIn => new(recordFolder);
     internal const string GeminiSignInNotRemoved = "Disconnected from Google Gemini, but the saved Google sign-in could not be removed from this computer. Connect and disconnect again to remove it.";
 

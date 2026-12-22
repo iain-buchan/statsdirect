@@ -84,6 +84,7 @@ internal static partial class Program
             await TestClaudeSwitch(main);
             await TestClaudeConcurrentChanges(main);
             await TestClaudePanes(main);
+            await TestLocalAnswers(main, AIProvider.Claude);
             await TestSnapshotReports(main, AIProvider.Claude);
         }
         finally { typeof(frmMain).GetField("learning", Members)!.SetValue(main, null); }
@@ -565,7 +566,12 @@ internal static partial class Program
             await Ask("FIRST_KEY general question", "Worksheet");
             Check(!fixture.Prompts.Last().Contains("PRIVATE_CELL_") && !fixture.Prompts.Last().Contains("312123"),
                 "an unshared worksheet stays out of the request");
-            // Claude has no tool to look a method up: a worksheet question carries StatsDirect's own list, in the menus' words.
+            Check(!fixture.Bodies.Last().S("system").Contains(ChatGPTTutor.MethodListHeading, StringComparison.Ordinal)
+                && fixture.Bodies.Last().S("system").StartsWith("Answer the last user question briefly", StringComparison.Ordinal)
+                && fixture.Bodies.Last().S("system").Length < 1000 && !fixture.Bodies.Last().S("system").Contains("Microsoft", StringComparison.Ordinal),
+                "a worksheet question to Claude that asks for no method goes with a few sentences, not the guidance and the list of menus");
+            await Ask("FIRST_KEY Which StatsDirect method should I use?", "Worksheet");
+            // Claude has no tool to look a method up: a worksheet question that asks for a method carries StatsDirect's own list, in the menus' words.
             string methodList = fixture.Bodies.Last().S("system");
             methodList = methodList[(methodList.IndexOf(ChatGPTTutor.MethodListHeading, StringComparison.Ordinal) + ChatGPTTutor.MethodListHeading.Length)..];
             Check(fixture.Bodies.Last().S("system").Contains(ChatGPTTutor.MethodListHeading + "\nAnalysis › ", StringComparison.Ordinal)
@@ -573,11 +579,11 @@ internal static partial class Program
                 && methodList.Contains("\nAnalysis › Parametric: Paired t; Single Sample t; Unpaired t; ", StringComparison.Ordinal)
                 && methodList.Contains("Split Combined Groups", StringComparison.Ordinal) && methodList.Contains("\nGraphics: ", StringComparison.Ordinal)
                 && !methodList.Contains("...", StringComparison.Ordinal) && !methodList.Contains("PRIVATE_", StringComparison.Ordinal) && methodList.Length is > 3000 and < 9000,
-                "a worksheet question to Claude carries the list of StatsDirect's methods by menu, and nothing of the user's is in it");
+                "a worksheet method question to Claude carries the list of StatsDirect's methods by menu, and nothing of the user's is in it");
             pane.ShareWorkbook.Checked = true;
             pane.Acknowledge.Checked = true;
             var cells = await Ask("FIRST_KEY describe the selected values", "Worksheet");
-            Check(new[] { "rowCoverage", "lastDataRow", "hasLaterRows", "blankRowsOmitted", "documentId", "rCode" }
+            Check(new[] { "rowCoverage", "lastDataRow", "hasLaterRows", "blankRowsOmitted", "documentId", "rCode", "headerRow" }
                 .All(field => cells["selectedData"][field] == null), "Claude receives no information on rows outside the selection or internal replay metadata");
             var column = cells["selectedData"].A("columns").Single();
             Check(column.S("title") == "PRIVATE_CELL_HEADING" && cells["selectedData"]["columnTitles"] == null && column.A("values").Select(v => v.GetValue<double>()).SequenceEqual([312123, 480147])
@@ -595,6 +601,29 @@ internal static partial class Program
             Check(!pane.StatusWarns, "the warning goes when the next question is sent");
             Check(!fixture.Prompts.Last().Contains("HIDDEN_REFUSED") && fixture.Prompts.Last().Contains("FIRST_KEY describe"),
                 "a failed Claude question stays out of future messages while earlier delivered questions remain");
+            // A question that was sent and brought no answer is not sent, and paid for, a second time in front of the retry.
+            fixture.Next = new Streamed(held: false) { Events = (_, _) => ClaudeSteps([], complete: false), Failure = new System.IO.IOException("PRIVATE_NETWORK_DETAIL") };
+            int lost = fixture.Prompts.Count;
+            pane.Composer.Text = "FIRST_KEY lost question";
+            await pane.SendAsync();
+            Check(fixture.Prompts.Count == lost + 1 && pane.Composer.Text == "FIRST_KEY lost question"
+                && !(await pane.Transcript.TextAsync()).Contains("PRIVATE_NETWORK_DETAIL"),
+                "a question whose reply from Claude was lost is put back in the box to send again");
+            var retried = await Ask("FIRST_KEY lost question", "Worksheet");
+            Check(retried.A("conversation").Count(m => m.S("text") == "FIRST_KEY lost question") == 1
+                && !fixture.Prompts.Last().Contains("No reply was received") && fixture.Prompts.Last().Contains("FIRST_KEY describe"),
+                "the question that Claude never answered goes once with the retry, not twice, and the earlier exchanges still go");
+            // Claude is paid for by the token, and every question carries the earlier ones again: they get half the room.
+            var longTalk = new JsonArray();
+            for (int i = 0; i < 12; i++)
+                longTalk.Add(new JsonObject { ["role"] = i % 2 == 0 ? "user" : "assistant", ["text"] = $"ROW_{i:00} " + new string('x', 6993) });
+            longTalk.Add(new JsonObject { ["role"] = "user", ["text"] = "FIRST_KEY latest question" });
+            await tutor.ConverseAsync("", longTalk, new JsonArray(), false, null, null, CancellationToken.None);
+            var kept = JsonNode.Parse(fixture.Prompts.Last()).A("conversation");
+            int room = kept.Sum(m => m.S("text").Length);
+            Check(ChatGPTTutor.ClaudeHistoryLimit == 30_000 && kept[^1].S("text") == "FIRST_KEY latest question" && room == ChatGPTTutor.ClaudeHistoryLimit
+                && kept[^2].S("text").StartsWith("ROW_11 ", StringComparison.Ordinal) && kept.Count == 6 && !fixture.Prompts.Last().Contains("ROW_06"),
+                "Claude is sent the latest 30,000 characters of a long conversation, the question first, and no more");
             pane.ShareWorkbook.Checked = false;
             await Ask("FIRST_KEY Follow-up one", "Worksheet");
             var followUp = await Ask("FIRST_KEY Follow-up two", "Worksheet");

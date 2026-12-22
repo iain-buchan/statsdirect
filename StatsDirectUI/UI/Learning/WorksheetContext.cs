@@ -42,41 +42,32 @@ internal partial class frmSpreadsheetGear
     /// "just send the whole workbook and allow Gemini to work out what the user wants"). A worksheet that cannot be sent
     /// whole sends no cells, as a lone cell always did, and Notice says why. Read is null when no cells are to be sent.
     /// </summary>
-    internal (JsonObject Read, bool WholeWorksheet, string Notice) SnapshotRead(string provider) => workbookView.WithLock(() =>
+    internal (JsonObject Read, bool WholeWorksheet, string Notice) SnapshotRead(string provider, bool blockOnly = false) => workbookView.WithLock(() =>
     {
         if (workbookView.ActiveWorksheet is not IWorksheet sheet) return ((JsonObject)null, false, (string)null);
         if (workbookView.RangeSelection is IRange range && range.AreaCount == 1 && (range.RowCount > 1 || range.ColumnCount > 1))
         {
-            CheckSnapshotBlock(sheet, range, provider);
-            return (new JsonObject { ["documentId"] = Id() }, false, null);
+            var read = new JsonObject { ["documentId"] = Id() };
+            CheckSnapshotBlock(sheet, range, provider, read);
+            return (read, false, null);
         }
-        if (sheet.Visible != SheetVisibility.Visible) return (null, false, null);
+        // A local selection request has no fallback to the active sheet. Do this before
+        // recalculating or looking for populated cells, including on subsequent checks.
+        if (blockOnly || sheet.Visible != SheetVisibility.Visible) return (null, false, null);
         // Formula cells count by their current results, as in the read.
         if (workbookView.ActiveWorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic)
             workbookView.ActiveWorkbookSet.Calculate();
         var used = sheet.UsedRange;
-        int rows = used.RowCount, width = used.ColumnCount;
-        // Ten times what can be sent: not worth reading, at every check of a reply as it arrives, to find how much is blank.
-        if ((long)rows * width > 40_000) return (null, true, SnapshotTooLarge);
-        object all = used.Value;
-        var cells = all as object[,];
-        var columns = new List<int>();
-        int first = int.MaxValue, last = -1;
-        for (int column = 0; column < width; column++)
-        {
-            bool any = false;
-            for (int row = 0; row < rows; row++)
-            {
-                if ((cells != null ? cells[row, column] : all) == null) continue;
-                any = true;
-                if (row < first) first = row;
-                if (row > last) last = row;
-            }
-            if (any) columns.Add(used.Column + column);
-        }
+        // UsedRange can include formatting down to the last worksheet row. Find by
+        // column skips those empty stretches without materialising a sheet-sized array.
+        // With AutoFilter on, Find skips hidden rows. Never infer a visible subset.
+        if (FilteredOut(used)) return (null, true, SnapshotHidden);
+        var columns = PopulatedColumns(used);
         if (columns.Count == 0) return (null, false, null);
-        if (columns.Count > 32 || (long)(last - first + 1) * columns.Count > 4000) return (null, true, SnapshotTooLarge);
-        int top = used.Row + first, bottom = used.Row + last;
+        if (columns.Count > 32) return (null, true, SnapshotTooLarge);
+        int top = EndOfData(used, SearchOrder.ByRows, SearchDirection.Next).Row;
+        int bottom = EndOfData(used, SearchOrder.ByRows, SearchDirection.Previous).Row;
+        if ((long)(bottom - top + 1) * columns.Count > 4000) return (null, true, SnapshotTooLarge);
         if (!VisibleRows(sheet.Cells, top, bottom) || !VisibleRows(sheet.Cells, 0, 0)
             || columns.Any(column => sheet.Cells[0, column].EntireColumn.Hidden))
             return (null, true, SnapshotHidden);
@@ -88,15 +79,59 @@ internal partial class frmSpreadsheetGear
         }, true, null);
     });
 
-    private static void CheckSnapshotBlock(IWorksheet sheet, IRange range, string provider)
+    private static bool FilteredOut(IRange range) => range.Worksheet.AutoFilterMode
+        && !VisibleRows(range.Worksheet.Cells, range.Row, range.Row + range.RowCount - 1);
+
+    // Same search as WorksheetRImport.FoundBounds, limited to the requested range.
+    private static IRange EndOfData(IRange range, SearchOrder order, SearchDirection direction)
+    {
+        var after = direction == SearchDirection.Next ? range[range.RowCount - 1, range.ColumnCount - 1] : range[0, 0];
+        return range.Find("*", after, FindLookIn.Formulas, LookAt.Part, order, direction, false);
+    }
+
+    private static List<int> PopulatedColumns(IRange range)
+    {
+        var columns = new List<int>();
+        var next = EndOfData(range, SearchOrder.ByColumns, SearchDirection.Next);
+        while (next != null && (columns.Count == 0 || next.Column > columns[^1]))
+        {
+            columns.Add(next.Column);
+            if (columns.Count > 32 || next.Column == range.Column + range.ColumnCount - 1) break;
+            var after = range[range.RowCount - 1, next.Column - range.Column];
+            next = range.Find("*", after, FindLookIn.Formulas, LookAt.Part, SearchOrder.ByColumns, SearchDirection.Next, false);
+        }
+        return columns;
+    }
+
+    private static void CheckSnapshotBlock(IWorksheet sheet, IRange range, string provider, JsonObject read)
     {
         var used = sheet.UsedRange;
         // Whole rows are their used columns, as in the read.
         bool wholeRows = range.ColumnCount == sheet.Cells.ColumnCount;
         int left = wholeRows ? used.Column : range.Column, width = wholeRows ? used.ColumnCount : range.ColumnCount;
+        // Keep the normal whole-row projection when it fits. If distant columns
+        // used on other rows would prevent it, bound this rectangle by its own data.
+        if (wholeRows && (width > 32 || (long)width * range.RowCount > 4000) && range.RowCount <= 4000
+            && !FilteredOut(range) && EndOfData(range, SearchOrder.ByColumns, SearchDirection.Next) is { } start)
+        {
+            left = start.Column;
+            width = EndOfData(range, SearchOrder.ByColumns, SearchDirection.Previous).Column - left + 1;
+            if (width <= 32)
+                read["columns"] = new JsonArray(Enumerable.Range(left, width).Select(c => (JsonNode)c).ToArray());
+        }
         if (sheet.Visible != SheetVisibility.Visible || width > 32)
             throw new ArgumentException($"Select a visible block of up to 32 columns to share with {provider}.");
         int last = range.RowCount == sheet.Cells.RowCount ? used.Row + used.RowCount - 1 : range.Row + range.RowCount - 1;
+        if (range.RowCount == sheet.Cells.RowCount && (long)(last + 1) * width > 4000)
+        {
+            var selected = sheet.Cells[0, left, last, left + width - 1];
+            if (FilteredOut(selected))
+                throw new ArgumentException("The selection or its headings include hidden cells. Select visible data before sending.");
+            // Trim only the empty tail inside the selected columns. Pass this exact
+            // limit to LearningRead too, avoiding a scan down unrelated columns.
+            last = EndOfData(selected, SearchOrder.ByRows, SearchDirection.Previous)?.Row ?? 0;
+            read["lastRow"] = last + 1;
+        }
         if ((long)(last - range.Row + 1) * width > 4000)
             throw new ArgumentException($"Select at most 4,000 cells to share with {provider}.");
         if (!VisibleRows(sheet.Cells, range.Row, last) || !VisibleRows(sheet.Cells, 0, 0)
@@ -165,7 +200,8 @@ internal partial class frmSpreadsheetGear
         return VisibleRows(cells, top, middle) && VisibleRows(cells, middle + 1, bottom);
     }
 
-    internal JsonObject LearningRead(JsonObject options, Action<JsonObject> captureEvidence = null) => workbookView.WithLock(() =>
+    internal JsonObject LearningRead(JsonObject options, Action<JsonObject> captureEvidence = null,
+        bool snapshotFormats = false, bool localSummary = false) => workbookView.WithLock(() =>
     {
         // Formula cells send their current results: a workbook that calculates manually can hold results older than the cells they
         // come from, or none, so it is calculated first, as F9 does. It keeps calculating manually.
@@ -201,22 +237,26 @@ internal partial class frmSpreadsheetGear
         foreach (int column in columns)
         {
             var values = new JsonArray(); var texts = new JsonArray();
+            var format = snapshotFormats ? new WorksheetValueFormat() : null;
             for (int row = first - 1; row < last; row++)
             {
                 var cell = sheet.Cells[row, column];
                 if (cell.ValueType == SpreadsheetGear.ValueType.Error) errors = true;
                 object value = cell.Value;
+                format?.Observe(cell, value);
                 if (value is double number && !double.IsFinite(number)) { value = null; errors = true; }
                 values.Add(value == null ? null : JsonSerializer.SerializeToNode(value));
                 texts.Add(cell.Text);
             }
             // Titles are descriptive metadata only: row 1 is not silently discarded from the requested range.
-            string heading = sheet.Cells[0, column].Value as string;
+            string heading = localSummary && first > 1 ? null : sheet.Cells[0, column].Value as string;
             if (heading != null) headingColumns?.Add(column);
             // Without a text heading the title is only the column's position, by its worksheet letter as on the Mac.
             positions |= heading == null;
             string title = heading?.Limit(200) ?? "Column " + Formatting.ToExcelColumnName(column);
-            data.Add(new JsonObject { ["index"] = column, ["title"] = title, ["values"] = values, ["text"] = texts });
+            var columnNode = new JsonObject { ["index"] = column, ["title"] = title, ["values"] = values, ["text"] = texts };
+            format?.Apply(columnNode, sheet.Workbook.Date1904);
+            data.Add(columnNode);
         }
         JsonObject coverage = null;
         if (captureEvidence != null)
