@@ -1,8 +1,10 @@
 name: Windows checks
 
 # Builds the StatsDirect application (unsigned, no installers) and runs the deterministic test
-# projects, the program's own sanity and operations checks, and the Learning JavaScript tests.
-# The window-driven suites run in a second, advisory job. Signed builds, installers and the
+# projects, the program's own sanity and operations checks, the Learning JavaScript tests and the
+# Graphical models graph engine.
+# The window-driven suites run in a second, advisory job, with the Graphical models editor page in
+# the runner's own Microsoft Edge. Signed builds, installers and the
 # full release run stay on the release machine, as BUILDING.md describes.
 # Forks and Dependabot run all headless numerical/replay checks without the licence.
 # Native worksheet/window checks stay on trusted runs; no privileged PR event is used.
@@ -197,6 +199,32 @@ jobs:
         run: |
           node tests/Learning/run-shared.mjs
           cd Learning && node --test ./*.test.mjs
+      - name: Graphical models graph engine and DAGitty comparison (blocking)
+        # The adjustment-set engine against the design cases, an independent check of every five-variable diagram and
+        # answers recorded from DAGitty. Plain node: no browser, no licence.
+        shell: bash
+        run: node tests/GraphicalModels/graph.test.cjs --exhaustive
+      - name: Graphical models validation, workbook package and saved diagrams (blocking)
+        # Diagram and library validation, the workbook part as StatsDirect and Excel write it, and the hidden names that
+        # follow each linked heading. No window is opened. They need SpreadsheetGear workbooks, so licensed runs only.
+        if: steps.profile.outputs.licensed == 'true'
+        shell: bash
+        run: |
+          BIN_WIN=$(cygpath -w "$GITHUB_WORKSPACE/StatsDirectUI/bin/Release/net10.0-windows10.0.17763.0")
+          dotnet build tests/GraphicalModels -c Release -nologo -v q -p:StatsDirectBin="$BIN_WIN"
+          for mode in validation package embedding; do
+            dotnet run --no-build --project tests/GraphicalModels -c Release -p:StatsDirectBin="$BIN_WIN" -- "$mode"
+          done
+      - name: Build the window-driven test projects (blocking)
+        # Their suites run in the advisory job below, where a slow runner can fail them. A test project that no longer
+        # builds is another matter (tests/TutorRuntime went unbuilt through 5.4.13): it fails here.
+        if: steps.profile.outputs.licensed == 'true'
+        shell: bash
+        run: |
+          BIN_WIN=$(cygpath -w "$GITHUB_WORKSPACE/StatsDirectUI/bin/Release/net10.0-windows10.0.17763.0")
+          for p in Calculator Crosstabs Distributions HtmlHelp ReportRendering TutorRuntime WorksheetOutput WebReports InteractiveRWindows UpdateDownloadRegression; do
+            dotnet build "tests/$p" -c Release -nologo -v q -p:StatsDirectBin="$BIN_WIN"
+          done
       - name: Keep the check results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -298,6 +326,48 @@ jobs:
               echo "--- the last 40 lines of tests/$p"
               echo "$out" | tail -40
               failed+=("$p")
+            fi
+          done
+          # Graphical models: the editor in the real main window, one mode per run. Its three modes without a window
+          # are blocking steps of the first job.
+          for mode in editor interop book-generate book-mac book-return book-suite book-changed book-switch book-export book-unsaved book-excel book-excelmac; do
+            start=$(date +%s)
+            if out=$(timeout 600 dotnet run --project tests/GraphicalModels -c Release -p:StatsDirectBin="$BIN_WIN" -- "$mode" 2>&1); then
+              echo "tests/GraphicalModels $mode: ok, $(( $(date +%s) - start )) s: $(echo "$out" | grep -E '^PASS [0-9]+ ' | tail -1)"
+            else
+              echo "tests/GraphicalModels $mode: FAILED, $(( $(date +%s) - start )) s"
+              echo "$out" | grep -E '^FAIL|rror|xception' | head -20 || true
+              echo "--- the last 40 lines of tests/GraphicalModels $mode"
+              echo "$out" | tail -40
+              failed+=("GraphicalModels-$mode")
+            fi
+          done
+          if [ ${#failed[@]} -ne 0 ]; then echo "Failed: ${failed[*]}"; exit 1; fi
+      - name: Graphical models editor page in Microsoft Edge
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          # The page tests drive the editor page, with a mock host in place of StatsDirect, in the runner's own
+          # Microsoft Edge. They need only the Playwright library: it has no dependencies, runs no install script and
+          # downloads no browser. Pinned by version and by the SHA-512 of the registry's package file.
+          version=1.62.1
+          sha512=c0f612c0404963d187ada2125eacaab71d276b42e93b75c45fb8cd0e19ed6dec7bb73512ee42e766c3a516bb85241e078bfae10cc8d71aa1dec0367af2761957
+          dir="$(cygpath -u "$RUNNER_TEMP")/playwright-core"
+          mkdir -p "$dir"
+          ( cd "$dir" && npm pack "playwright-core@$version" --ignore-scripts --silent > /dev/null )
+          actual=$(sha512sum "$dir/playwright-core-$version.tgz" | cut -d' ' -f1)
+          if [ "$actual" != "$sha512" ]; then echo "The downloaded Playwright package does not match the pinned hash."; exit 1; fi
+          tar -xzf "$dir/playwright-core-$version.tgz" -C "$dir"
+          export STATSDIRECT_PLAYWRIGHT_PATH="$(cygpath -m "$dir/package")"
+          failed=()
+          for page in editor switch; do
+            start=$(date +%s)
+            if out=$(timeout 600 node "tests/GraphicalModels/$page.page.cjs" 2>&1); then
+              echo "tests/GraphicalModels $page.page.cjs: ok, $(( $(date +%s) - start )) s, $(echo "$out" | grep -c '^PASS ') PASS lines"
+            else
+              echo "tests/GraphicalModels $page.page.cjs: FAILED, $(( $(date +%s) - start )) s"
+              echo "$out" | tail -40
+              failed+=("$page")
             fi
           done
           if [ ${#failed[@]} -ne 0 ]; then echo "Failed: ${failed[*]}"; exit 1; fi

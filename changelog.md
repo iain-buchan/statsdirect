@@ -2,6 +2,22 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.14] 2026-12-22
+
+### Added
+- Graphics > Graphical models: draw a causal diagram and see the minimal sets of variables to adjust for when estimating the total effect of an exposure on an outcome. An arrow that would close a loop is refused.
+- In Graphical models, check an adjustment set of your own choice against the diagram.
+- Variables in a diagram can be linked to worksheet column headings. Only the headings are read; the observations stay in the worksheet.
+- Diagrams are saved in the Excel workbook (.xlsx), up to 32 in one workbook, and reopen with their column links, also after the workbook has been saved in Excel.
+- A diagram can be saved as a separate JSON file, opened from one, and exported as an SVG picture.
+
+### Changed
+- A workbook that holds graphical models is saved only as an Excel workbook (.xlsx), so that its diagrams are kept. One worksheet of several can still be saved as an R data file (.rds).
+- In AI Options, the reason why an action such as Continue with Google failed is shown in a strong colour.
+
+### Fixed
+- Google Gemini: Continue with Google no longer stops with "The temporary folder inherits project instructions" on a computer where Google's Antigravity app or another tool keeps a .gemini or .agents folder in your Windows profile folder.
+
 ##[v5.4.13] 2026-12-22
 
 ### Changed

@@ -11,6 +11,8 @@ StatsDirectUI/Assets/Licenses/OpenAI/** -text
 StatsDirectUI/Assets/R/data-files.R -text
 # Preserve the generated desktop help bytes recorded by its delivery receipt.
 StatsDirectUI/Assets/Help/** -text
+# Graphical models fixtures: diagram files and workbooks as each platform wrote them, byte for byte.
+tests/GraphicalModels/fixtures/** -text
 
 # R session test files are ZIP archives
 *.sdrsession binary

@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Graphical models</title>
+<!--STYLE-->
+</head>
+<body>
+<header>
+ <svg width="34" height="34" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 9 7 22M18 9l7 13M11 25h10"/><circle cx="16" cy="6" r="4"/><circle cx="7" cy="25" r="4"/><circle cx="25" cy="25" r="4"/></svg>
+ <div class="title"><input id="title" aria-label="Diagram name" title="Click to name your diagram" maxlength="100" value="Untitled diagram"><div id="subtitle">Causal diagram</div></div>
+ <div class="tools">
+  <button id="guide" title="Using Graphical models (F1)">How to</button>
+  <button id="blank" title="Start an empty diagram (Ctrl+N)">New</button>
+  <button id="example" title="Try a small causal diagram with no workbook links">Example</button>
+  <span class="sep"></span><button id="open" title="Open a separate JSON diagram (Ctrl+O)">Open JSON</button>
+  <button id="save" title="Save an editable JSON copy (Ctrl+Shift+S)">Save JSON</button>
+  <button id="export" title="Export a picture of the diagram">Export SVG</button>
+  <button id="embed" class="primary" disabled>Save in workbook</button>
+ </div>
+</header>
+<main>
+ <aside id="left">
+  <section>
+   <div class="row"><h2>Workbook</h2><button id="refresh" title="Use the current StatsDirect workbook and selection">Refresh</button></div>
+   <div id="book" class="sub"></div>
+   <label id="modelList" hidden>Workbook diagrams<select id="modelPick"></select></label>
+   <div id="embedError" class="hint" hidden></div>
+   <div id="reader">
+    <label>Worksheet<select id="sheet"></select></label>
+    <div class="fields">
+     <label>Row<input type="number" min="0" max="1048576" id="row" value="1" title="Heading row. Use 0 for column letters only."></label>
+     <label>From<input id="first" maxlength="3" value="A" spellcheck="false" aria-label="First column"></label>
+     <label>To<input id="last" maxlength="3" value="E" spellcheck="false" aria-label="Last column"></label>
+    </div>
+    <button id="read" class="full blue">Read headings</button>
+    <div class="sub" id="scope">Row 0 uses letters only.</div>
+   </div>
+  </section>
+  <section class="traySection">
+   <h3 id="headingListTitle">Column headings</h3>
+   <div class="hint" id="emptyTray">Choose columns to read. Observations stay in the worksheet.</div>
+   <div id="savedLinks" hidden></div>
+   <div id="tray"></div>
+   <button id="addall" class="full" hidden>Add remaining</button>
+  </section>
+  <section>
+   <h3>Other variables</h3>
+   <form id="addform">
+    <input id="name" placeholder="Variable name" maxlength="160" aria-label="New variable name" required>
+    <label class="check"><input type="checkbox" id="unmeasured"> Unmeasured</label>
+    <button class="full" id="add">Add variable</button>
+   </form>
+  </section>
+ </aside>
+ <div id="middle">
+  <div class="bar">
+   <button id="undo" aria-label="Undo" title="Undo (Ctrl+Z)">↶</button><button id="redo" aria-label="Redo" title="Redo (Ctrl+Y)">↷</button>
+   <span class="sep"></span>
+   <button id="connect" aria-pressed="false" title="Click a cause and then its effect">Connect</button>
+   <button id="tidy" title="Arrange from causes to effects, retaining pinned positions">Arrange</button>
+   <button id="groups" aria-pressed="true" title="Show or hide display groups">Groups</button>
+   <span class="grow"></span>
+   <button id="out" title="Zoom out" aria-label="Zoom out">−</button><button id="fit" title="Fit diagram to window">Fit</button><button id="in" title="Zoom in" aria-label="Zoom in">+</button>
+  </div>
+  <div id="stage">
+   <svg xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Causal diagram" id="map"></svg>
+   <div id="welcome">
+    <h1>Start a causal diagram</h1>
+    <p>Add a workbook heading or type a variable name. Connect each cause to its effect.</p>
+    <button class="primary" id="try">Try the example</button>
+   </div>
+  </div>
+  <div id="activity" role="status" aria-live="polite"></div>
+  <div class="composer">
+   <div class="fields">
+    <label>Cause<select id="from"></select></label>
+    <span class="arrow">→</span>
+    <label>Effect<select id="to"></select></label>
+    <button id="edge" class="primary">Add arrow</button>
+   </div>
+   <div class="sub" id="hint">Drag to move. Select a variable to edit its details.</div>
+  </div>
+ </div>
+ <aside id="right">
+  <div class="tabs"><button id="showEffect" aria-pressed="true">Total effect</button><button id="showNode" aria-pressed="false">Variable</button></div>
+  <div id="analysis">
+   <section>
+    <label>Exposure<select id="x"></select></label>
+    <label>Outcome<select id="y"></select></label>
+   </section>
+   <section id="answer" aria-live="polite">
+    <h3>Minimal adjustment</h3>
+    <div id="sets"></div>
+    <div id="qualifier" class="sub"></div>
+   </section>
+   <section id="choose">
+    <div class="row"><h3>Adjust for</h3><button id="clear">Clear</button></div>
+    <div id="choices"></div>
+    <div id="assessment" aria-live="polite"></div>
+   </section>
+   <section id="reviewArea" hidden><h3>Workbook links</h3><div id="review" class="hint"></div></section>
+  </div>
+  <div id="inspector" hidden>
+   <section>
+    <label>Variable<select id="nodePick"></select></label>
+    <div id="detail">
+     <label>Display name<input id="label" maxlength="160"></label>
+     <label>Role<select id="role"><option value="other">Other variable</option><option value="x">Exposure</option><option value="y">Outcome</option><option value="u">Unmeasured</option></select></label>
+     <label>Display group<input id="group" maxlength="40" placeholder="e.g. Baseline" list="groupList"></label><datalist id="groupList"></datalist>
+     <label>Time order<input id="time" type="number" min="0" max="999" step="1" placeholder="Unspecified"></label>
+     <div class="sub">Earlier measurements have smaller numbers. Leave blank if unknown.</div>
+     <label class="check"><input type="checkbox" id="pin"> Pin when arranging</label>
+    </div>
+   </section>
+   <section id="binding">
+    <h3>Column link</h3>
+    <div class="hint" id="bound"></div>
+    <label>Link to heading<select id="column"></select></label>
+    <div class="fields"><button id="link" class="blue">Link</button><button id="unlink">Unlink</button></div>
+   </section>
+   <section><button id="delete" class="danger full">Remove variable</button></section>
+  </div>
+ </aside>
+</main>
+<footer><span id="stats"></span><span class="grow"></span><span>Local only · No AI or R connection</span></footer>
+<dialog id="help">
+ <form method="dialog">
+  <h2>Drawing a causal diagram</h2>
+  <p><b>Try the example.</b> Add Exam score → Coaching to see the circular path. Tick Practice or Survey reply under Adjust for and see why the choice changes the answer.</p>
+  <p><b>Start your own.</b> Choose New. Activate a workbook in StatsDirect and return here. Choose Refresh, check the sheet, heading row and column letters, then Read headings. Row 0 uses column letters only. Hidden, merged and formula headings are skipped.</p>
+  <p><b>Add or link.</b> Click a heading to add it, or drag it onto an existing variable to link it. You can also choose a heading on the Variable tab. Edit a display name without renaming a worksheet column. Mark unmeasured causes explicitly.</p>
+  <p><b>Connect.</b> Drag from a circle on a variable to its effect, use Connect and click the two variables, or use the Cause and Effect lists. Select an arrow to remove it. Undo works with Ctrl+Z.</p>
+  <p><b>Review.</b> Choose one exposure and one outcome. Each minimal set is an alternative for the total effect under your assumptions. Use Adjust for to check another choice. The graph cannot establish which assumptions are true.</p>
+  <p><b>Arrange.</b> Drag a variable to move it or drag empty space to pan. Groups affect only the picture. Set time order separately.</p>
+  <p><b>Workbook diagrams.</b> Select a diagram to open it, or choose New to start another. If the current diagram has edits, choose Update in workbook to keep them, Discard to drop them, or Cancel to stay here. Update changes the open workbook. Save the workbook to keep those changes on disk.</p>
+  <p><b>Save in workbook.</b> Click the title to name your diagram. Save in workbook (Ctrl+S) saves the diagram and all other changes to the .xlsx workbook. File → Save also includes edits to an attached diagram. The diagram selected at save time reopens with its linked columns on Windows and Mac.</p>
+  <p><b>Check links.</b> For a missing or changed link, choose Read headings, then select the variable and link it to the correct column. A display name can differ from the heading.</p>
+  <p><b>Keep a separate copy.</b> Save JSON (Ctrl+Shift+S) keeps an editable diagram with heading details. Open JSON requires you to confirm the links again. Export SVG creates a picture. Both formats exclude worksheet observations.</p>
+  <div class="tools"><button class="primary" autofocus>Close</button></div>
+ </form>
+</dialog>
+<dialog id="confirm" aria-labelledby="ask" aria-describedby="explain"><form method="dialog"><h2 id="ask"></h2><p id="explain"></p><div class="tools"><button value="cancel" autofocus>Cancel</button><button value="ok" id="yes" class="primary">Continue</button><button value="update" id="updateSwitch" class="primary" hidden>Update in workbook</button></div></form></dialog>
+<!--GRAPH-->
+<!--EDITOR-->
+</body></html>

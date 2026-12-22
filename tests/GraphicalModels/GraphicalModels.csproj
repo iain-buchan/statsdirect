@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Graphical models: the editor in the real main window, diagrams saved in workbooks, files exchanged with the Mac,
+       workbooks saved by Excel, the package format and the validation rules.
+       One mode per run, given as the program's only argument: editor (the default), interop, embedding, validation, package,
+       book-generate, book-mac, book-return, book-suite, book-changed, book-switch, book-export, book-unsaved, book-excel, book-excelmac;
+       and book-file for a local check of the workbook named by STATSDIRECT_GM_BOOK (see README.md).
+       The graph engine and the DAGitty comparison are graph.test.cjs beside this file (node, no browser). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><AssemblyName>StatsDirect.GraphicalModelChecks</AssemblyName>
+    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings>
+    <StatsDirectBin Condition="'$(StatsDirectBin)' == ''">../../StatsDirectUI/bin/Release/net10.0-windows10.0.17763.0</StatsDirectBin>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="StatsDirect"><HintPath>$(StatsDirectBin)/StatsDirect.dll</HintPath></Reference>
+    <Reference Include="SpreadsheetGear"><HintPath>$(StatsDirectBin)/SpreadsheetGear.dll</HintPath></Reference>
+    <Reference Include="SpreadsheetGear.Windows.Forms"><HintPath>$(StatsDirectBin)/SpreadsheetGear.Windows.Forms.dll</HintPath></Reference>
+    <PackageReference Include="ExcelDataReader" Version="3.9.0" />
+    <PackageReference Include="RtfPipe" Version="2.0.7677.4303" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <Content Include="$(StatsDirectBin)/**" Exclude="$(StatsDirectBin)/TutorRuntime/**" Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RemoveUnusedWebView2WpfReference" BeforeTargets="ResolveAssemblyReferences"><ItemGroup><Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" /></ItemGroup></Target>
+</Project>

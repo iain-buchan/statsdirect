@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-12-22T12:22:31.5616852+00:00",
-  "sourceSha256": "b834718794c65fbe9430d314ca62a76fe3b4f8b95236ec027fa41c5a7cf92e72",
+  "publishedAtUtc": "2026-12-22T13:56:15.436059+00:00",
+  "sourceSha256": "1254dcc3d557d197af8c9dbc76674545b483a3d22cdf90ed28fd90d5a9d0e134",
   "entryPage": "index.html",
-  "topicCount": 406,
-  "searchDocumentCount": 405,
+  "topicCount": 407,
+  "searchDocumentCount": 406,
   "contexts": [
     {
       "name": "CONTENTS",
@@ -2031,23 +2031,28 @@
       "name": "COPILOT_SETUP",
       "link": "basics/copilot_setup.htm",
       "resolvedId": "1406"
+    },
+    {
+      "name": "GRAPHICAL_MODELS",
+      "link": "graphics/graphical_models.htm",
+      "resolvedId": "1407"
     }
   ],
-  "aliasSourceSha256": "3838e1f7f8b8b356fa8c4217cd917780e84d3c0fcb252197ebb3c7c33753b314",
-  "contextHeaderSha256": "ed11cea35be1cd2127fc3d25f044a029d904887c977c5092dfb3b2de4a586f1b",
+  "aliasSourceSha256": "14a62669ef54eba17d6fde56d1740171635645ef545b9ce9b7802fbaeda6f81f",
+  "contextHeaderSha256": "6d9b53ab4c31116281a8c50fabe1c2b3a5eb6747a42baa58fe4c5d908771f0f2",
   "previousKind": "PortableArtifact",
   "previousSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "adoptedFlareOutput": false,
   "files": [
     {
       "path": ".statsdirect-help-output.json",
-      "bytes": 55173,
-      "sha256": "cf259b1f90d9ffad5f2a56d95813ff7fd688be95d059d9f79401fb96b1b3fe9b"
+      "bytes": 55205,
+      "sha256": "34d5cfeae88c64e92ced9a7578b544c3b54b5ad17b4828348faa27d16cca3d3e"
     },
     {
       "path": "Data/Alias.xml",
-      "bytes": 36712,
-      "sha256": "3d3c21ec1b7a2aa58f7061041c8b6cc4aa93d4dece25867e757a931b930685f2"
+      "bytes": 36801,
+      "sha256": "ae8efd21c23850c71b3e268b0ab69ba394a9e280a6f11dae596881c5fee38cad"
     },
     {
       "path": "agreement/agreement_analyses.htm",
@@ -2291,8 +2296,8 @@
     },
     {
       "path": "basics/script_ai.htm",
-      "bytes": 24403,
-      "sha256": "a94930d3b15b6be91f922241fa1d736f2f23a2981228f3df9224fbab89458f62"
+      "bytes": 24450,
+      "sha256": "08bd472973ed0faf2d75a112380f102c0e1d1cbca3aff35395740d76e027b734"
     },
     {
       "path": "basics/statistics.htm",
@@ -2322,7 +2327,7 @@
     {
       "path": "build-info.json",
       "bytes": 220,
-      "sha256": "df34c17f8d6ede61841c8db78bc9bc391f79ee1d31ce4b5f6759403f39e07bf1"
+      "sha256": "43091e64202b3b38cb8ce7be5cb19c512c2a0f4a2fad3a3249562abe160b7d44"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -2401,8 +2406,8 @@
     },
     {
       "path": "contents-data.js",
-      "bytes": 23785,
-      "sha256": "560dce9a14a693051e9ddb6657946fc9165d534af67b85dc2fe62a5498102c62"
+      "bytes": 23867,
+      "sha256": "d65ffc317afc2a7ec79c707153ff3c4ced3ea491b8d96b311c7787571fd4a35e"
     },
     {
       "path": "contents.htm",
@@ -2775,9 +2780,14 @@
       "sha256": "d6806aed30584b7b3df24f13381fe4167ad4f347de7731e0fd6a11c31b56183f"
     },
     {
+      "path": "graphics/graphical_models.htm",
+      "bytes": 15275,
+      "sha256": "b30c7de56697eac34ba90500d0f9674030582e2fea2bad4ec572c5bd6d15d5d2"
+    },
+    {
       "path": "graphics/graphics.htm",
-      "bytes": 10085,
-      "sha256": "12fa0453234ca386505c8b6f5486f536092528785889bc068c9765e395b02bec"
+      "bytes": 10216,
+      "sha256": "365812475638b4ecd672c9530f3814db4d19ff5d343c7393724243a6547cbc19"
     },
     {
       "path": "graphics/histogram.htm",
@@ -2851,13 +2861,13 @@
     },
     {
       "path": "keyword-index.js",
-      "bytes": 135519,
-      "sha256": "12d0b430c8991afddccaea80715b78c5f337c151a30c0e6b366beea8ae7f5ffb"
+      "bytes": 136476,
+      "sha256": "98b99e0101d790bb4eed650f4013f98a11648cfd9ad2a702172c6b761fe45a28"
     },
     {
       "path": "keyword-index.json",
-      "bytes": 98387,
-      "sha256": "e8d90f4410a4dbaed5f75809a2d74297116997d307b0199a2bd788efc7b1586a"
+      "bytes": 99245,
+      "sha256": "5e4ce61fbd6f0196a0ebe32c04da1244f050c3df04e3f61160c648b6d69e7300"
     },
     {
       "path": "menus/about.htm",
@@ -5517,7 +5527,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "04bd9a6070cf71d843a512d4484882576b3dba6e62d5f58a46e2b5d3e5d1ceb9"
+      "sha256": "ac634e99b096b275d2c522557a5d586a0e57acb9451a18189c46814899995852"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6096,8 +6106,8 @@
     },
     {
       "path": "search-index.js",
-      "bytes": 894174,
-      "sha256": "7c3a2bfc356c39ffdb616a4b0ff25d5ad462d09ce4b1839277cdb0a360b29ee4"
+      "bytes": 897275,
+      "sha256": "b2d7d091c15a01bf8e81fc1b554e3827adf7855584a595ae2e5ee8c4c5d2dae2"
     },
     {
       "path": "survival_analysis/abridged_life_table.htm",
@@ -6435,5 +6445,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "6254ac571b61cfc5d73522fd074fa99001f2b494a0e36da92bb3771644fa391b"
+  "publicationSnapshotSha256": "4276dcce975ac45e8147c2cde6e0d0df2653988057eb70d47325af678e6c92de"
 }

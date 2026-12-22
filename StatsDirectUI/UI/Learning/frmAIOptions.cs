@@ -81,6 +81,10 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
     private bool shown;
     private Func<Task> primaryAction, secondaryAction;
     private bool working, cancelling;
+    // What the message line says about the action that just failed. It stands out while it is shown: a user took a
+    // refused Continue with Google for a button that did nothing (22 December 2026).
+    private string failed;
+    internal static readonly Color FailedAction = Color.FromArgb(176, 0, 32);
 
     internal frmAIOptions(LearningService service)
     {
@@ -298,6 +302,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         if (!busy || tutor.Detail != null)
             Say(message, connected || state is AIConnectionState.Restoring or AIConnectionState.Disabled || tutor.Detail == connection.Text || tutor.Detail == policy
                 ? "" : tutor.Detail ?? "");
+        MarkFailedAction();
         string signing = tutor.Provider switch
         {
             AIProvider.MicrosoftCopilot => AIConnectionText.CopilotContext,
@@ -548,7 +553,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         // Microsoft and Google sign-in await the browser. Cancel must stay usable during that await.
         if (cancelling || working && !cancelSignIn || action == null) return;
         if (cancelSignIn) cancelling = true; else working = true;
-        message.Text = ""; UpdateConnection();
+        message.Text = ""; failed = null; UpdateConnection();
         string failure = null;
         try { await action(); }
         catch (OperationCanceledException) when (service.Tutor.IsCopilot || service.Tutor.IsGemini) { }
@@ -558,5 +563,10 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
         UpdateConnection();
         if (failure != null && message.Text.Length == 0 && failure != connection.Text && failure != restriction.Text)
             Say(message, failure);
+        if (failure != null && message.Text.Length != 0) failed = message.Text;
+        MarkFailedAction();
     }
+
+    private void MarkFailedAction() => message.ForeColor = failed != null && message.Text == failed && !SystemInformation.HighContrast
+        ? FailedAction : SystemColors.ControlText;
 }

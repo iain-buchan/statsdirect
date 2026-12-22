@@ -1,0 +1,185 @@
+{
+  "format": "StatsDirect design examples 1",
+  "purpose": "Graph logic only. Each two-letter string gives source then target. B is the exposure, D is the outcome. No time constraints are implied by the identifiers. A, C and E are eligible when measured. [] means no sufficient measured set. [[]] means the empty set suffices.",
+  "nodes": ["A", "B", "C", "D", "E"],
+  "exposure": "B",
+  "outcome": "D",
+  "effect": "total",
+  "cases": [
+    {
+      "example": "Synthetic study",
+      "arrows": ["AB", "AD", "BC", "CD", "BE", "DE"],
+      "minimal": [
+        ["A"]
+      ],
+      "accepted": [
+        ["A"]
+      ],
+      "rejected": [
+        [],
+        ["A", "C"],
+        ["A", "E"]
+      ],
+      "attempt": "DB",
+      "cycle": ["D", "B", "C", "D"]
+    },
+    {
+      "example": "Prior score unmeasured",
+      "arrows": ["AB", "AD", "BC", "CD", "BE", "DE"],
+      "unmeasured": ["A"],
+      "minimal": [],
+      "rejected": [
+        [],
+        ["E"],
+        ["C"],
+        ["C", "E"]
+      ]
+    },
+    {
+      "example": "No arrow from prior score to coaching",
+      "arrows": ["AD", "BC", "CD", "BE", "DE"],
+      "unmeasured": ["A"],
+      "minimal": [
+        []
+      ],
+      "accepted": [
+        []
+      ],
+      "rejected": [
+        ["C"],
+        ["E"]
+      ]
+    },
+    {
+      "example": "Direct and indirect causal routes",
+      "arrows": ["BD", "BC", "CD"],
+      "minimal": [
+        []
+      ],
+      "rejected": [
+        ["C"]
+      ],
+      "attempt": "DB",
+      "cycle": ["D", "B", "D"]
+    },
+    {
+      "example": "Alternative minimal sets",
+      "arrows": ["AB", "AC", "CD", "BD"],
+      "minimal": [
+        ["A"],
+        ["C"]
+      ],
+      "accepted": [
+        ["A", "C"]
+      ],
+      "rejected": [
+        []
+      ]
+    },
+    {
+      "example": "Two common causes",
+      "arrows": ["AB", "AD", "CB", "CD", "BD"],
+      "minimal": [
+        ["A", "C"]
+      ],
+      "rejected": [
+        ["A"],
+        ["C"]
+      ]
+    },
+    {
+      "example": "Collider and its descendant",
+      "arrows": ["BA", "CA", "CD", "AE", "BD"],
+      "minimal": [
+        []
+      ],
+      "accepted": [
+        [],
+        ["C", "E"]
+      ],
+      "rejected": [
+        ["A"],
+        ["E"]
+      ]
+    },
+    {
+      "example": "Descendant of a mediator",
+      "arrows": ["BC", "CD", "CE"],
+      "minimal": [
+        []
+      ],
+      "rejected": [
+        ["C"],
+        ["E"]
+      ]
+    },
+    {
+      "example": "One of two alternative blockers unmeasured",
+      "arrows": ["AB", "AC", "CD", "BD"],
+      "unmeasured": ["A"],
+      "minimal": [
+        ["C"]
+      ],
+      "accepted": [
+        ["C"]
+      ],
+      "rejected": [
+        []
+      ]
+    },
+    {
+      "example": "Collapsed display shows a spurious loop between groups",
+      "arrows": ["AB", "BD", "DE"],
+      "groups": [
+        ["A", "E"],
+        ["B", "D"]
+      ],
+      "minimal": [
+        []
+      ],
+      "accepted": [
+        []
+      ]
+    },
+    {
+      "example": "Self-loop",
+      "arrows": ["BD"],
+      "minimal": [
+        []
+      ],
+      "attempt": "CC",
+      "cycle": ["C", "C"]
+    },
+    {
+      "example": "Five-node loop",
+      "arrows": ["AB", "BC", "CD", "DE"],
+      "minimal": [
+        []
+      ],
+      "attempt": "EA",
+      "cycle": ["E", "A", "B", "C", "D", "E"]
+    },
+    {
+      "example": "Allow link when there is no return path",
+      "arrows": ["AB", "AD", "BC", "CD", "BE", "DE"],
+      "minimal": [
+        ["A"]
+      ],
+      "attempt": "BD",
+      "cycle": null
+    },
+    {
+      "example": "Minimal sets of different sizes",
+      "arrows": ["AB", "AC", "AE", "CD", "ED", "BD"],
+      "minimal": [
+        ["A"],
+        ["C", "E"]
+      ],
+      "rejected": [
+        [],
+        ["C"],
+        ["E"]
+      ]
+    }
+  ]
+}

@@ -128,6 +128,7 @@ internal static partial class Program
                 await Wait(() => tutor.State == AIConnectionState.SignedOut && primary.Enabled, "signing out from AI Options");
                 await Shows("Not signed in", "", "Sign in to ChatGPT…", "", "leaves nobody connected");
                 Check(Text("aiMessage") == "Signed out of ChatGPT" && provider.Requests("account/logout") == 1, "and says so");
+                Check(Part<Label>(form, "aiMessage").ForeColor != frmAIOptions.FailedAction, "in the ordinary colour, because nothing failed");
 
                 provider.Saved = Ada with { Email = null, WorkspaceName = null };
                 provider.Set("read", "unreachable");

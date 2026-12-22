@@ -28,6 +28,29 @@ namespace StatsDirect.UI
         /// </summary>
         private CellSelection mostRecentCellSelectionDuringBatch;
         private RDataFiles.Metadata rDataMetadata = new();
+        internal GraphicalWorkbook GraphicalModels { get; private set; } = new();
+        private Action applyDiagramDraft;
+        private bool onlyDiagramDirty;
+
+        internal void TrackDiagram(Action apply)
+        {
+            applyDiagramDraft = apply;
+            if (apply == null)
+            {
+                if (onlyDiagramDirty) Dirty = false;
+                onlyDiagramDirty = false;
+            }
+            else if (!Dirty) { onlyDiagramDirty = true; Dirty = true; }
+        }
+        internal bool CanEmbedModels => string.IsNullOrEmpty(path) ||
+            string.Equals(System.IO.Path.GetExtension(path), ".xlsx", StringComparison.OrdinalIgnoreCase);
+
+        internal void ModelEdited()
+        {
+            applyDiagramDraft = null;
+            LearningVersion++;
+            MarkWorkbookEdited();
+        }
 
         public frmSpreadsheetGear()
         {
@@ -102,6 +125,7 @@ namespace StatsDirect.UI
 
         private void MarkWorkbookEdited()
         {
+            onlyDiagramDirty = false;
             distributedExampleSheets = null;
             Dirty = true;
             WorkbookContentsChanged?.Invoke(this, EventArgs.Empty);
@@ -181,10 +205,17 @@ namespace StatsDirect.UI
             return workbookView.WithLock(() =>
             {
                 var book = workbookView.ActiveWorkbook;
+                bool wholeDocument = extension != ".rds" || book.Worksheets.Count == 1;
+                // A document that moves to another format would leave its diagrams behind. One sheet of several
+                // exported to an RDS file leaves the workbook, its diagrams and an unsaved diagram as they are.
+                if (GraphicalModels.HasModels && extension != ".xlsx" && wholeDocument)
+                    throw new IOException("This workbook contains graphical models. Choose Excel Workbook (.xlsx) to keep them and their column links.");
+                // An attached editor contributes its current validated draft
+                // to File > Save and Save As, even when the editor lacks focus.
+                if (wholeDocument) applyDiagramDraft?.Invoke();
                 if (RDataFiles.IsRData(extension) && book.WorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic)
                     book.WorkbookSet.Calculate();   // formula cells go to R with their current results, as F9 gives them
                 var revision = LearningVersion;
-                bool wholeDocument = extension != ".rds" || book.Worksheets.Count == 1;
                 WorkbookSource written = DocumentWrite.SaveWorkbook(destination, temp =>
                 {
                     if (RDataFiles.IsRData(extension))
@@ -199,8 +230,11 @@ namespace StatsDirect.UI
                             _ => throw new InvalidOperationException("Choose an Excel, RDS or RData filename.")
                         };
                         // The staged file may already exist, holding the document's own access rules (R5)
-                        using var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None);
+                        using var stream = new FileStream(temp, FileMode.Create,
+                            GraphicalModels.HasModels ? FileAccess.ReadWrite : FileAccess.Write, FileShare.None);
                         book.SaveToStream(stream, format);
+                        if (GraphicalModels.HasModels)
+                            GraphicalModels.Write(stream, book, System.IO.Path.GetFileName(destination));
                     }
                     if (LearningVersion != revision || workbookView.ActiveWorkbook != book)
                         throw new IOException("The workbook changed during the save. Please save it again.");
@@ -230,6 +264,17 @@ namespace StatsDirect.UI
             // Excel keeps a workbook it has open locked against writing, so read it without denying others write access.
             using var original = track ? new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete) : null;
             var openedVersion = track ? new WorkbookSource(original) : null;
+            // Use the same file handle for the package and its named worksheet
+            // references. Keep the ordinary import path for other formats.
+            using var temporary = original == null && extension == ".xlsx" ? File.OpenRead(filename) : null;
+            var input = original ?? temporary;
+            var models = new GraphicalWorkbook();
+            if (extension == ".xlsx" && input != null)
+            {
+                input.Position = 0;
+                if (input.ReadByte() == 'P' && input.ReadByte() == 'K') models = GraphicalWorkbook.Open(input);
+                input.Position = 0;
+            }
             return workbookView.WithLock(() =>
             {
                 var old = workbookView.ActiveWorkbook;
@@ -249,7 +294,13 @@ namespace StatsDirect.UI
                     }
                     isBundledExample = wb != null;
                 }
+                if (wb == null && models.HasModels)
+                {
+                    wb = workbookView.ActiveWorkbookSet.Workbooks.OpenFromStream(input);
+                    if (!isTempFile) wb.FullName = System.IO.Path.GetFullPath(filename);
+                }
                 wb ??= rExecutable != null ? RDataFiles.Read(workbookView.ActiveWorkbookSet, filename, rExecutable, out metadata, workbookView) : SpreadsheetFiles.Open(workbookView.ActiveWorkbookSet, filename, DelimitedData.Choose);
+                GraphicalModels = models;
                 rDataMetadata = metadata;
                 bool incomplete = rExecutable != null && RDataFiles.LastWarnings.Length > 0;
                 bool imported = SpreadsheetFiles.Imported(extension) || incomplete;
@@ -306,6 +357,7 @@ namespace StatsDirect.UI
             int rowsMinusOne = values.GetUpperBound(0) - values.GetLowerBound(0);
             int colsMinusOne = values.GetUpperBound(1) - values.GetLowerBound(1);
             workbookView.WithLock(() => workbookView.ActiveWorksheet.Cells[top, left, top + rowsMinusOne, left + colsMinusOne].Value = values);
+            onlyDiagramDirty = false;
             Dirty = true;
         }
 
@@ -637,6 +689,7 @@ namespace StatsDirect.UI
                 insertedRange.Select();
                 insertedRange.NumberFormat = string.Empty;
                 insertedRange.Columns.AutoFit();
+                onlyDiagramDirty = false;
                 Dirty = true;
             });
         }

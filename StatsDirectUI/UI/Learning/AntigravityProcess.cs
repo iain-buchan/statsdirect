@@ -33,6 +33,13 @@ internal sealed class AntigravityProcess : IAntigravityPipe
          "permissions":{"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","command(*)","mcp(*)"]}}
         """;
     private const string FolderPrefix = "StatsDirect-Gemini-", OwnerFile = "owner.lock";
+    // What Google's program reads from the folders above its working folder, by the documentation built into it:
+    // GEMINI.md and AGENTS.md, from the working folder up to the top of a Git repository. Its own folders (.gemini,
+    // .agents) count in the user's home, which is private here, and at the top of the workspace, which is new and
+    // empty. Google's Antigravity app and other tools keep such folders in the user's profile, above every temporary
+    // folder, and they are no obstacle. Until 5.4.13 they were: Continue with Google refused every such user, in words
+    // that told them nothing they could do (a user's report of 22 December 2026).
+    private static readonly string[] Inherited = ["AGENTS.md", "GEMINI.md", ".git"];
     private Process child;
     private bool runningServer, signedIn, kept, savedOnly;
     // Where the sign-in is kept between sessions; null for a connection that keeps none.
@@ -61,10 +68,7 @@ internal sealed class AntigravityProcess : IAntigravityPipe
             owner = new FileStream(Path.Combine(folder.FullName, OwnerFile), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
             Workspace = folder.CreateSubdirectory("empty").FullName;
             // Never run in a document directory or under a development project.
-            for (var parent = folder.Parent; parent != null; parent = parent.Parent)
-                foreach (string name in new[] { "AGENTS.md", "GEMINI.md", ".agents", ".gemini", ".agent", ".git" })
-                    if (File.Exists(Path.Combine(parent.FullName, name)) || Directory.Exists(Path.Combine(parent.FullName, name)))
-                        throw new InvalidOperationException("The temporary folder inherits project instructions. Choose an isolated temporary folder.");
+            if (InheritedInstructions(folder) is string found) throw new InvalidOperationException(Inherits(found));
             Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile));
             File.WriteAllText(SettingsFile, Settings);
             StartInfo = new ProcessStartInfo(executable)
@@ -93,6 +97,27 @@ internal sealed class AntigravityProcess : IAntigravityPipe
             env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "true";
         }
         catch { Dispose(); throw; }
+    }
+
+    /// <summary>The first instruction file or Git repository above this folder that Google's program would read. Null when there is none.</summary>
+    internal static string InheritedInstructions(DirectoryInfo folder)
+    {
+        for (var parent = folder.Parent; parent != null; parent = parent.Parent)
+            foreach (string name in Inherited)
+            {
+                string path = Path.Combine(parent.FullName, name);
+                if (File.Exists(path) || Directory.Exists(path)) return path;
+            }
+        return null;
+    }
+
+    /// <summary>What the user is told when Google's program would read instructions from above the temporary folder.</summary>
+    internal static string Inherits(string found)
+    {
+        string place = Path.GetDirectoryName(found);
+        return Path.GetFileName(found) == ".git"
+            ? $"Google Gemini was not started, because the Windows temporary folder is inside the Git repository {place}, and Google's program would read that project's instructions. Set the Windows temporary folder (TEMP) outside it, then choose Continue with Google again."
+            : $"Google Gemini was not started, because Google's program would read {found} as instructions for StatsDirect's conversations. Move or rename that file, or set the Windows temporary folder (TEMP) outside {place}, then choose Continue with Google again.";
     }
 
     /// <summary>
