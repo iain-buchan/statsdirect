@@ -2,6 +2,23 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.15] 2026-12-22
+
+### Added
+- Graphical models: Add to report puts the diagram into the report as a picture, with its exposure and outcome, the minimal adjustment sets, your own adjustment set if you ticked one, and the variables with their column links.
+- The Graphical models editor has a Help button, which opens its Help page.
+
+### Changed
+- The Graphical models editor is a pane at the right of the main window, as Help is. Pop out makes it a window of its own and Dock brings it back. Close hides the pane and keeps the diagram; StatsDirect asks about unsaved diagram changes when it closes.
+- In a narrow Graphical models pane the diagram is shown above the worksheet and effect panels.
+- Side panes share the width of the window, each keeping a usable width, and keep the widths you give them by dragging.
+- In AI Options, the request to IT for Microsoft Copilot is shown only when Microsoft Copilot is chosen as the AI provider. Microsoft Copilot (work or school) is listed also where an organisation has not yet set it up: choosing it there shows the request and leaves your AI provider as it is.
+- With ChatGPT, columns that are selected apart, for example with Ctrl, are read as they are selected, without the columns between them.
+
+### Fixed
+- The Graphical models How-to guide said that a saved diagram reopens on Windows and Mac. StatsDirect for Mac does not show diagrams yet.
+- After Help or another side pane has been closed, the edge of a remaining side pane can again be dragged as far as the window allows.
+
 ##[v5.4.14] 2026-12-22
 
 ### Added
