@@ -8,9 +8,9 @@ namespace StatsDirect.UI.Learning;
 
 internal static class ReportAIContext
 {
-    internal static async Task<JsonObject> AnalysisResultsAsync(frmReportWebView report, int offset, bool includeResultIds = false)
+    internal static async Task<JsonObject> AnalysisResultsAsync(frmReportWebView report, int offset, bool includeResultIds = false, bool latestOnly = false)
     {
-        var results = await report.LearningReport.CallAsync("analysisResults", new { offset, includeResultIds });
+        var results = await report.LearningReport.CallAsync("analysisResults", new { offset, includeResultIds, latestOnly });
         var page = JsonNode.Parse(results.GetRawText()) as JsonObject
             ?? throw new InvalidOperationException("The analysis results could not be read.");
         foreach (var result in page.A("results").OfType<JsonObject>()) AddPairedConfidenceLevels(result);

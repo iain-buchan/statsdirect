@@ -34,7 +34,10 @@ internal sealed partial class LearningService : IDisposable
     internal LearningService(frmMain main, string storage = null, ChatGPTTutor tutor = null)
     {
         this.main = main;
-        Storage = storage ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatsDirect", "Learning");
+        // Keep the AI provider and Learning files inside the same isolated profile as the workbook settings.
+        Storage = storage ?? (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("STATSDIRECT_USER_DATA_ROOT"))
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatsDirect", "Learning")
+            : Path.Combine(SDConfiguration.MyStatsDirectFolder, "Learning"));
         Tutor = tutor ?? ChatGPTTutor.OnDemand(Storage);
         Tutor.Changed += UpdateConnection;
         lessons = LearningJson.Read(Path.Combine(SDConfiguration.InstallationDirectory, "Learn", "lessons.json"), 2_000_000) as JsonArray ?? new();
@@ -62,17 +65,25 @@ internal sealed partial class LearningService : IDisposable
     // Keep the worksheet conversation bound when a local analysis activates its result.
     internal void ActiveReportChanged(frmReportWebView report) { if (ai is { IsOpen: true, WorksheetMode: false }) ai.Open(report); }
     internal void RevokeAISharing() { Sharing.Revoke(); CancelQuestion(); ai?.SessionSharingChanged(); RefreshWorkspace(); }
+    private bool geminiRestricted;
     internal void RefreshWorkspace()
     {
         ai?.RefreshWorkbooks();
         if (View == null || View.IsDisposed || !View.Ready.Task.IsCompletedSuccessfully || question != null) return;
         var securityLevel = Tutor.SecurityLevel;
         bool sharingRestricted = securityLevel != AISecurityLevel.Unrestricted;
+        if (Tutor.IsGemini && sharingRestricted && !geminiRestricted)
+        {
+            geminiRestricted = true;
+            RevokeAISharing();
+            return;
+        }
+        geminiRestricted = Tutor.IsGemini && sharingRestricted;
         if (sharingRestricted) View.SourceId = "__none__";
         var choices = new JsonArray(Documents.Select(d => (JsonNode)new JsonObject { ["id"] = d.Id(), ["title"] = d.Text, ["kind"] = Kind(d) }).ToArray());
         string label = securityLevel == AISecurityLevel.AIRestricted ? Tutor.ProviderRestriction ?? ChatGPTTutor.PolicyMessage
             : sharingRestricted ? AIConnectionText.SharingPolicy(Tutor.Provider)
-            : View.SourceId == "__none__" ? "Lessons only · open documents are not shared"
+            : View.SourceId == "__none__" ? Tutor.IsGemini ? "Question only · no documents" : "Lessons only · open documents are not shared"
             : View.SourceId == "" ? "All open documents · session acceptance required"
             : "Selected context: " + Documents.FirstOrDefault(d => d.Id() == View.SourceId)?.Text;
         _ = View.CallAsync("workspace", new JsonObject { ["choice"] = View.SourceId, ["choices"] = choices, ["label"] = label, ["guidanceOnly"] = sharingRestricted });
@@ -304,5 +315,7 @@ internal sealed partial class LearningService : IDisposable
         main.OpenLearningAnalysis(lesson.S("operation"), source);
     }
     internal void CancelQuestion() { question?.Cancel(); }
+    /// <summary>StatsDirect is closing: nothing of a Gemini connection stays in the temporary folder. The saved sign-in stays.</summary>
+    internal void CloseAtExit() => Tutor.CloseGeminiAtExit();
     public void Dispose() { disposed = true; question?.Cancel(); ai?.Dispose(); Tutor.Changed -= UpdateConnection; Tutor.Dispose(); }
 }

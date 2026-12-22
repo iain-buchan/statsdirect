@@ -22,6 +22,49 @@ internal sealed class QuestionContext
     private readonly Dictionary<string, string> reportSourceNotes = new();
     private readonly AISharingConsent sharing;
     private readonly int sharingRevision;
+    private readonly string geminiRecipient;
+
+    // An explicit Yes to the latest analysis is separate from session-wide document sharing.
+    // Bind the actual result to this question and revalidate the card before each transport step.
+    private JsonObject latestGeminiResult;
+    private Action checkLatestGeminiResult;
+
+    internal async Task<JsonObject> CaptureLatestGeminiResultAsync(frmReportWebView report, Action validate)
+    {
+        if (tutor?.IsGemini != true || guidanceOnly || sharing == null || documents.Length != 0
+            || !trackWorksheetReads || latestGeminiResult != null || validate == null)
+            throw new InvalidOperationException("Confirm the latest result for this question first.");
+        Check();
+        validate();
+        var page = await ReportAIContext.AnalysisResultsAsync(report, 0, latestOnly: true);
+        Check();
+        validate();
+        if (page.A("results") is not [JsonObject result] || string.IsNullOrWhiteSpace(result.S("text")))
+            throw new InvalidOperationException("The report has no readable analysis result. Nothing was sent.");
+        // No counts of earlier entries, document identifiers, source notes or cell ranges.
+        latestGeminiResult = new JsonObject { ["results"] = new JsonArray(result.DeepClone()), ["chartImagesIncluded"] = false };
+        checkLatestGeminiResult = validate;
+        return latestGeminiResult;
+    }
+
+    internal void CheckGeminiConsent(ChatGPTTutor owner, string recipient, JsonNode approvedReport = null)
+    {
+        // The public Example is approved only in its own worksheet conversation. It must
+        // be the sole document. CheckSnapshot rechecks its identity and version on every turn.
+        bool confirmed;
+        if (automaticExample != null)
+            confirmed = scriptOnly && trackWorksheetReads && sharing != null && documents.Length == 1
+                && ReferenceEquals(documents[0], automaticExample) && automaticExample.IsDistributedExample;
+        else if (documents.Length != 0)
+            confirmed = sharing?.Accepts(documents.Select(d => d.Id())) == true;
+        else
+            confirmed = latestGeminiResult != null && ReferenceEquals(latestGeminiResult, approvedReport) && checkLatestGeminiResult != null;
+        if (tutor != owner || !owner.IsGemini || guidanceOnly || recipient == null || geminiRecipient != recipient ||
+            owner.Account?.Recipient != recipient || !confirmed)
+            throw new InvalidOperationException("Confirm sharing with Google Gemini for the selected documents.");
+        CheckSnapshot();
+        checkLatestGeminiResult?.Invoke();
+    }
     private readonly ChatGPTTutor tutor;
     private readonly bool guidanceOnly;
     private readonly CancellationToken token;
@@ -47,7 +90,8 @@ internal sealed class QuestionContext
     internal QuestionContext(IEnumerable<StatsDirectForm> documents, bool scriptOnly, CancellationToken token, AISharingConsent sharing = null, ChatGPTTutor tutor = null, bool guidanceOnly = false, bool trackWorksheetReads = false, frmSpreadsheetGear automaticExample = null)
     {
         tutor?.CheckPolicy(mayShareData: !guidanceOnly);
-        this.tutor = tutor; this.guidanceOnly = guidanceOnly; this.trackWorksheetReads = trackWorksheetReads;
+        this.tutor = tutor; this.guidanceOnly = guidanceOnly;
+        geminiRecipient = tutor?.IsGemini == true ? tutor.Account?.Recipient : null; this.trackWorksheetReads = trackWorksheetReads;
         this.automaticExample = automaticExample;
         this.documents = guidanceOnly ? [] : documents.ToArray(); this.token = token; this.scriptOnly = scriptOnly;
         this.sharing = guidanceOnly ? null : sharing; sharingRevision = this.sharing?.Revision ?? 0;
@@ -77,21 +121,39 @@ internal sealed class QuestionContext
     private static bool CutsLine(string text, int index) => index > 0 && index < text.Length
         && text[index - 1] is not ('\r' or '\n') && text[index] is not ('\r' or '\n');
 
-    // Never expand a cursor or a disjoint selection to an entire worksheet. No tool is exposed to remote text.
-    internal void CheckSnapshot()
+    /// <summary>Why a question went without cells though its workbook is shared: for the pane to show. Null otherwise.</summary>
+    internal string SnapshotNotice { get; private set; }
+
+    // A selected block is sent as it is. With no block selected the worksheet in view is sent whole, when it can be
+    // (frmSpreadsheetGear.SnapshotRead). No tool is exposed to remote text.
+    internal void CheckSnapshot() => SnapshotRead();
+
+    private (JsonObject Read, bool WholeWorksheet) SnapshotRead()
     {
         Check();
-        if (snapshotSheet != null && snapshotSelection != snapshotSheet.WorksheetSelectionInfo())
+        if (snapshotSheet == null) return (null, false);
+        if (snapshotSelection != snapshotSheet.WorksheetSelectionInfo())
             throw new InvalidOperationException("The worksheet selection changed. Check the range and send your question again.");
-        if (snapshotSheet != null && !snapshotSelection.SingleCell && snapshotSelection.Range.Length != 0)
-            snapshotSheet.CheckSnapshotRange(tutor.ProviderName);
+        var (read, whole, notice) = snapshotSheet.SnapshotRead(tutor.ProviderName);
+        SnapshotNotice = notice;
+        return (read, whole);
     }
 
-    internal async Task<JsonNode> SnapshotSelectionAsync()
+    /// <summary>
+    /// The cells that go with this question. A whole worksheet is marked as that, with the cells the user has highlighted
+    /// when they are more than the lone cell. blockOnly gives null unless a block is selected.
+    /// </summary>
+    internal async Task<JsonNode> SnapshotSelectionAsync(bool blockOnly = false)
     {
-        CheckSnapshot();
-        if (snapshotSheet == null || snapshotSelection.SingleCell || snapshotSelection.Range.Length == 0) return null;
-        return await CallAsync("statsdirect_read_data", new JsonObject { ["documentId"] = snapshotSheet.Id() });
+        var (read, whole) = SnapshotRead();
+        if (read == null || whole && blockOnly) return null;
+        var data = await CallAsync("statsdirect_read_data", read);
+        if (whole)
+        {
+            data["scope"] = "worksheet";
+            if (!snapshotSelection.SingleCell) data["highlighted"] = snapshotSelection.Range;
+        }
+        return data;
     }
 
     internal void Check()

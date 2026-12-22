@@ -23,6 +23,7 @@ internal static partial class Program
         // The real connection over an in-memory service, when a check needs the real reading of a stream.
         internal Func<string, string, string, ICopilotClient> Connection;
 
+        internal Func<object> RequestLimit = () => null;
         internal Func<ClaudeClient> ClaudeEndpoint = () => throw new Exception("Unexpected Claude connection");
         internal ChatGPTTutor Start() => new(Environment.GetEnvironmentVariable("STATSDIRECT_TEST_NODE"),
             ChatGPT.Storage, Path.Combine(AppContext.BaseDirectory, "Tutor"),
@@ -31,6 +32,7 @@ internal static partial class Program
             ReadSecurityLevel = () => Level,
             ReadWorkspaceId = () => Workspace,
             ReadProviderPolicy = () => Policy,
+            ReadCopilotRequestLimit = RequestLimit,
             ClaudeFactory = ClaudeEndpoint,
             CopilotFactory = (tenant, client, storage) =>
             {
@@ -136,7 +138,7 @@ internal static partial class Program
                 var signIn = Part<Button>(form, "aiPrimary");
                 await Wait(() => tutor.Checked && combo.Enabled, "AI Options checks the initial ChatGPT connection before a provider change");
                 Check(combo.DropDownStyle == ComboBoxStyle.DropDownList && combo.Text == "ChatGPT"
-                    && combo.Items.Count == 3 && !tutor.ProviderLocked, "AI Options offers a choice of three providers");
+                    && combo.Items.Count == 4 && !tutor.ProviderLocked, "AI Options offers a choice of four providers");
                 combo.SelectedIndex = combo.FindStringExact("Microsoft Copilot (work or school)");
                 Check(combo.Text == "Microsoft Copilot (work or school)", "the provider picker identifies the work or school account requirement");
                 await Wait(() => tutor.IsCopilot && tutor.State == AIConnectionState.SignedOut && signIn.Enabled
@@ -197,7 +199,7 @@ internal static partial class Program
             {
                 await Wait(() => Part<Label>(form, "aiGuidance").Text.Length != 0, "AI Options explains the missing provider");
                 var combo = Part<ComboBox>(form, "aiProvider");
-                Check(combo.Items.Count == 2 && combo.FindStringExact("Microsoft Copilot (work or school)") < 0 && combo.SelectedIndex < 0
+                Check(combo.Items.Count == 3 && combo.FindStringExact("Microsoft Copilot (work or school)") < 0 && combo.SelectedIndex < 0
                     && Part<Label>(form, "aiGuidance").Text == AIProviderPolicy.CopilotNotSetUp + " Choose a provider above.",
                     "without an organisation's set-up Copilot is not listed, and a saved Copilot choice asks for another provider");
             });
@@ -350,13 +352,17 @@ internal static partial class Program
 
             Select("A4");
             EnsureWorksheetMethodMenus(main);
-            string cursor = await Ask("COPILOT_ONLY Explain a standard error.");
+            string cursor = await Ask("COPILOT_ONLY Which StatsDirect method should I use?");
             Check(cursor.Contains(ChatGPTTutor.MethodListHeading + "\nAnalysis › ", StringComparison.Ordinal)
                 && cursor.Contains("\nAnalysis › Analysis of Variance: One Way; Two Way; Replicate Two Way; Fully Nested; Latin Square; Crossover; Kruskal-Wallis; Friedman\n", StringComparison.Ordinal)
                 && Payload(cursor).S("pane") == "Worksheet",
-                "a worksheet question to Copilot carries the list of StatsDirect's methods by menu, ahead of the question's own material");
-            Check(Payload(cursor)["selectedData"] == null && !cursor.Contains("161803") && !cursor.Contains("271828") && !cursor.Contains("314159")
-                && await LatestReplyOmitsWorksheetEvidence(pane), "a lone cursor shares no cell values and adds no Data used receipt");
+                "a worksheet method question to Copilot carries the list of StatsDirect's methods by menu, ahead of the question's own material");
+            // Iain, 21 December 2026: with no block selected the whole worksheet in view goes, for the assistant to work out.
+            Check(Payload(cursor)["selectedData"] is JsonNode whole && whole.S("scope") == "worksheet" && whole["highlighted"] == null
+                && whole.I("firstRow") == 1 && cursor.Contains("161803") && cursor.Contains("271828") && cursor.Contains("314159")
+                && cursor.Contains("When its scope is \"worksheet\" the user selected no block and it holds the whole worksheet in view")
+                && !await LatestReplyOmitsWorksheetEvidence(pane) && !pane.StatusWarns,
+                "with a lone cursor the whole worksheet in view goes to Copilot, marked as that, with a Data used receipt");
 
             Select("A2:A3");
             string shared = await Ask("COPILOT_ONLY Describe the selected values.");

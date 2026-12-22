@@ -2,6 +2,24 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.12] 2026-12-21
+
+### Added
+- Google Gemini is an AI provider. It works through Google Antigravity, which you install from Google, and a free personal Google account.
+- StatsDirect keeps the Google sign-in for Gemini on this computer, protected for your Windows account, until you choose Disconnect.
+- With Microsoft Copilot, AI Assist answers routine questions on your computer without a Copilot request: what a common term means, a summary of the selected numbers and an explanation of a paired t test result.
+- More in AI Assist shows how many requests have gone to Copilot since StatsDirect started.
+- Administrators can limit the Copilot requests of one run of StatsDirect with the CopilotRequestsPerLaunch value.
+
+### Changed
+- Microsoft Copilot receives shorter instructions with each question, and follow-up questions continue one Copilot conversation.
+- The card that checks two columns accepts columns that are not side by side: hold Ctrl while you select the second.
+- With Claude, Microsoft Copilot or Google Gemini and a shared workbook, a question sent with no block of cells selected takes the whole worksheet in view, up to 4,000 cells in 32 columns. A selected block is sent as before.
+- AI Assist highlights the message that says why a question was not sent, or went without its cells.
+
+### Fixed
+- When your organisation's Copilot credit is used up, AI Assist says so and what to ask your administrator.
+
 ##[v5.4.11] 2026-12-21
 
 ### Changed

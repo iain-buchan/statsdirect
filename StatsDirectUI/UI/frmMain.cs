@@ -3240,6 +3240,17 @@ namespace StatsDirect.UI
 
         private void frmMain_FormClosed(object sender, FormClosedEventArgs e)
         {
+            // The process ends at the foot of this handler, so a handler added to FormClosed after this one never runs.
+            // The AI connection closes here, first: Gemini's private folder, with Google's own copy of the sign-in, goes now.
+            try
+            {
+                CloseLearningAtExit();
+            }
+            catch (Exception ex)
+            {
+                EatException(ex);
+            }
+
             try
             {
                 if (SdApplication.HasInstance)

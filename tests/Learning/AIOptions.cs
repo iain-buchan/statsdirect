@@ -226,8 +226,9 @@ internal static partial class Program
         close.Focus();
         var original = new byte[256];
         if (!GetKeyboardState(original)) throw new InvalidOperationException("Cannot read the test thread's keyboard state.");
-        var keys = (byte[])original.Clone();
-        keys[(int)Keys.ControlKey] = 0x80;
+        // Simulate only this shortcut on the fixture thread, regardless of other modifier keys.
+        var keys = new byte[256];
+        keys[(int)Keys.LControlKey] = keys[(int)Keys.ControlKey] = 0x80;
         try
         {
             var message = System.Windows.Forms.Message.Create(close.Handle, 0x0100 /* WM_KEYDOWN */, (IntPtr)key, (IntPtr)1);

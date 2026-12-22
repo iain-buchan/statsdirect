@@ -152,7 +152,8 @@ internal sealed partial class ScriptAIPane
 
         internal string Kind => Paired ? "paired-interval" : "independent-interval";
 
-        internal bool CanCheck => Paired ? Pairs == null : !SeparateSamples;
+        internal bool ChecksAllowed { get; init; } = true;
+        internal bool CanCheck => ChecksAllowed && (Paired ? Pairs == null : !SeparateSamples);
 
         internal bool? LargeSample => Pairs is { } pairs
             ? pairs.Count > MeasurementDistributionDiagnostics.LargeSampleThreshold
@@ -307,8 +308,12 @@ internal sealed partial class ScriptAIPane
             : "";
     }
 
-    // Only a tool request has a pending question and a revision. An interpretation offer starts a new question.
-    private sealed record ReportPermission(string Id, long? Revision = null, JsonObject Question = null);
+    // A result-only card is for one question and the report version and account shown at the time.
+    private sealed record ReportPermission(string Id, long? Revision = null, JsonObject Question = null,
+        string GeminiRecipient = null, int SharingRevision = 0)
+    {
+        internal bool LatestOnly => GeminiRecipient != null;
+    }
 
     private sealed record WorksheetAction(string Kind, WorksheetAnalysisTarget Source = null,
         WorksheetAnalysisProposal Proposal = null, string Design = null,
@@ -402,6 +407,17 @@ internal sealed partial class ScriptAIPane
             [new("yes", "Yes", "Yes, read the report."), new("no", "No", "No, do not read the report.")]))
         { Permission = new(report.Id(), revision, question) };
 
+    private WorksheetAction LatestResultCard(frmReportWebView report, long revision, JsonObject question)
+    {
+        string recipient = service.Tutor.Account?.Recipient ?? throw new AIRecipientChangedException();
+        return new("clarify", Clarification: new AnalysisClarification("report",
+            $"Share the latest analysis result in “{report.Text}” with Google Gemini for this question only? " +
+            "Check the result for personal details first. The workbook stays private.",
+            [new("yes", "Yes", "Please interpret the latest analysis result."),
+                new("no", "No", "No, do not read the report.")]))
+        { Permission = new(report.Id(), revision, question, recipient, service.Sharing.Revision) };
+    }
+
     private const string ReportPermissionChanged = "The report or its sharing changed. Bring the report to the front and send your question again.";
 
     private frmReportWebView ReportForPermission(ReportPermission permission)
@@ -411,6 +427,10 @@ internal sealed partial class ScriptAIPane
             || report.Id() != permission.Id || permission.Revision is long revision && report.LearningReport.Revision != revision)
             return null;
         var documents = SharedDocuments;
+        if (permission.LatestOnly)
+            return service.Tutor.IsGemini && service.Tutor.Connected && service.Tutor.Account?.Recipient == permission.GeminiRecipient
+                && service.Sharing.Revision == permission.SharingRevision && !ShareWorkbook.Checked && documents.Length == 0
+                ? report : null;
         return documents.Contains(script) && HasSharingApproval(documents) ? report : null;
     }
 
@@ -474,32 +494,59 @@ internal sealed partial class ScriptAIPane
         // The line is brought up to date in its conversation even when the pane has moved to another workbook meanwhile.
         bool shown = IsOpen && chat == opened.Chat && script == opened.Grid;
         bool noticeIsLast = ReferenceEquals(opened.Chat.Messages[^1], opened.Notice);
-        // The offer needs a report that AI Assist could read on a Yes: a connected assistant and this workbook shared with
-        // its sharing confirmed. It never takes the place of another card or interrupts a reply.
+        // A Gemini user can explicitly share just the latest result, without approving any worksheet.
+        var report = opened.Main.ExistingReportDestination as frmReportWebView;
+        bool latestOnly = shown && service.Tutor.IsGemini && !ShareWorkbook.Checked && opened.Main.ActiveMdiChild == report;
         bool offer = shown && pending == null && worksheetAction == null && opened.Proposal.HasReportResults
-            && opened.Main.ExistingReportDestination is frmReportWebView
-            && service.Tutor.State == AIConnectionState.Connected && !service.Tutor.DataSharingDisabled
-            && SharedDocuments is var shared && shared.Contains(opened.Grid) && HasSharingApproval(shared);
+            && report != null && service.Tutor.State == AIConnectionState.Connected && !service.Tutor.DataSharingDisabled
+            && (latestOnly || SharedDocuments is var shared && shared.Contains(opened.Grid) && HasSharingApproval(shared));
         if (!noticeIsLast && !offer) return;
         if (noticeIsLast) opened.Notice["text"] = opened.Proposal.CompletedNotice(offer);
-        if (offer)
-            worksheetAction = InterpretationOfferCard((frmReportWebView)opened.Main.ExistingReportDestination, opened.Proposal.MethodName);
+        if (offer && service.Tutor.IsGemini)
+            _ = OfferLatestResultAsync(opened, report, latestOnly);
+        else if (offer && service.Tutor.IsCopilot)
+            _ = OfferCopilotResultAsync(opened, report);
+        else if (offer)
+            worksheetAction = InterpretationOfferCard(report, opened.Proposal.MethodName);
         if (shown) Render();
+    }
+
+    private async System.Threading.Tasks.Task OfferLatestResultAsync(OpenedAnalysis opened, frmReportWebView report, bool latestOnly)
+    {
+        int sharing = service.Sharing.Revision, recipient = service.RecipientRevision;
+        try
+        {
+            // A new report can be writing its chart when AnalysisCompleted fires. Bind only once settled.
+            await report.LearningReport.SettledAsync().WaitAsync(ReportSettleLimit);
+            if (disposed || !IsOpen || opened.Main.IsDisposed || report.IsDisposed || opened.Main.ActiveMdiChild != report
+                || chat != opened.Chat || script != opened.Grid || pending != null || worksheetAction != null
+                || !ReferenceEquals(chat.Messages.LastOrDefault(), opened.Notice) || ShareWorkbook.Checked == latestOnly
+                || !service.Tutor.IsGemini || !service.Tutor.Connected || service.Tutor.DataSharingDisabled
+                || service.Sharing.Revision != sharing || service.RecipientRevision != recipient) return;
+            if (!latestOnly && !HasSharingApproval([opened.Grid])) return;
+            worksheetAction = latestOnly
+                ? LatestResultCard(report, report.LearningReport.Revision, null)
+                : InterpretationOfferCard(report, opened.Proposal.MethodName, report.LearningReport.Revision, gemini: true);
+            Render();
+        }
+        catch (Exception) { /* The offer is optional. A typed request can start a fresh review. */ }
     }
 
     /// <summary>
     /// StatsDirect's offer to interpret an analysis that has just run: its question about the report with the purpose
     /// added. Yes and No work as for that question, and Yes also asks the assistant for the interpretation.
     /// </summary>
-    private static WorksheetAction InterpretationOfferCard(frmReportWebView report, string methodName) =>
+    private static WorksheetAction InterpretationOfferCard(frmReportWebView report, string methodName, long? revision = null, bool gemini = false) =>
         new("clarify", Clarification: new AnalysisClarification("report",
             $"May I read the report “{report.Text}” and interpret the results?",
-            [new("yes", "Yes", $"Yes, read the report and interpret the results of the {methodName} analysis."),
+            [new("yes", "Yes", gemini ? "Please interpret the latest analysis result."
+                : $"Yes, read the report and interpret the results of the {methodName} analysis."),
                 new("no", "No", "No, do not read the report.")]))
-        { Permission = new(report.Id()) };
+        { Permission = new(report.Id(), revision) };
 
     private bool RefreshWorksheetContents()
     {
+        // This local check only chooses the opening card. It grants no access to the workbook.
         bool hasData = script is frmSpreadsheetGear grid && grid.HasWorkbookData();
         browseMethods.Available = WorksheetMode && hasData;
         if (WorksheetMode)
@@ -577,7 +624,17 @@ internal sealed partial class ScriptAIPane
         return current;
     }
 
-    private static WorksheetAction WithCurrentWorksheetSelection(WorksheetAction action, bool newCard = false)
+    private bool CanCheckWorksheetSelection(frmSpreadsheetGear grid)
+    {
+        if (!service.Tutor.IsGemini) return true;
+        if (service.Tutor.DataSharingDisabled || grid != script || !ShareWorkbook.Checked
+            || !HasSharingApproval([grid]) || grid.WorksheetSelectionInfo().SingleCell) return false;
+        // Only cells that Send would give Google are checked here: the selected block, or the whole worksheet in view.
+        try { return grid.SnapshotRead(service.Tutor.ProviderName).Read != null; }
+        catch (ArgumentException) { return false; }
+    }
+
+    private WorksheetAction WithCurrentWorksheetSelection(WorksheetAction action, bool newCard = false)
     {
         // Guidance is still a question. A specific proposal keeps the cells and version the user saw. The question about a
         // report does not depend on the worksheet selection.
@@ -587,12 +644,14 @@ internal sealed partial class ScriptAIPane
         try { current = CaptureCurrentGuidanceTarget(action.Source); }
         catch (InvalidOperationException) { return action; }
 
-        if (!newCard && current == action.Source) return action;
+        bool checksAllowed = action.Interval == null || CanCheckWorksheetSelection(current.Grid);
+        if (!newCard && current == action.Source && (action.Interval == null || action.Interval.ChecksAllowed == checksAllowed)) return action;
         // A delayed click belongs to the selection and evidence the user saw.
         var updated = action with { Source = current, Feedback = null, Plot = null, Token = Guid.NewGuid().ToString("N") };
         if (action.Interval == null) return updated;
 
         var interval = new IntervalDecision(action.Interval.Paired);
+        if (!checksAllowed) return updated with { Interval = interval with { ChecksAllowed = false } };
         try { interval = interval.ReadSelection(current.Grid); }
         catch (WorksheetNumberFormatException ex) { updated = updated with { Feedback = ex.Message }; }
         catch (InvalidOperationException)
@@ -625,8 +684,18 @@ internal sealed partial class ScriptAIPane
         + "If they want to compare two, ask them to select those two columns first.";
 
     /// <summary>What the card says of a selection of three or more columns of measurements; null for any other selection.</summary>
-    private static string SeveralColumnsFeedback(frmSpreadsheetGear grid, bool paired)
+    // Without a data grant, the address can rule out a two-column card but cannot tell us
+    // which columns hold measurements. Keep even the selection width out of any draft.
+    private bool SeveralSetsSelected(frmSpreadsheetGear grid) => CanCheckWorksheetSelection(grid)
+        ? grid.CountSelectedMeasurementColumns() >= SeveralMeasurementColumns
+        : grid.SelectedColumnSpan() is null or >= SeveralMeasurementColumns;
+
+    private string SeveralColumnsFeedback(frmSpreadsheetGear grid, bool paired)
     {
+        if (!CanCheckWorksheetSelection(grid))
+            return grid.SelectedColumnSpan() is null or >= SeveralMeasurementColumns
+                ? "This card compares two sets of measurements. Select the two columns to compare, or type your question below."
+                : null;
         int columns = grid.CountSelectedMeasurementColumns();
         if (columns < SeveralMeasurementColumns) return null;
         return $"{columns} columns of measurements are selected. This card compares two "
@@ -653,7 +722,7 @@ internal sealed partial class ScriptAIPane
 
     private bool TryAnswerTypedWorksheetClarification(string text)
     {
-        if (service.Tutor.DataSharingDisabled || VisibleWorksheetAction is not { Kind: "clarify", Permission: null })
+        if ((!service.Tutor.IsGemini && service.Tutor.DataSharingDisabled) || VisibleWorksheetAction is not { Kind: "clarify", Permission: null })
             return false;
 
         if (RefreshWorksheetGuidance()) Render();
@@ -668,12 +737,72 @@ internal sealed partial class ScriptAIPane
             "scale" => answer.Id == "interval" && clarification.Investigation is null or "independent" or "within",
             _ => false
         };
-        if (!local) return false;
+        if (!local && !service.Tutor.IsGemini) return false;
         ApplyWorksheetAction(action.Token, answer.Id, typed: true);
         return true;
     }
 
     private void ChooseWorksheetAction(string token, string choice) => ApplyWorksheetAction(token, choice);
+
+    private void StartMethodGuide(frmSpreadsheetGear grid)
+    {
+        var source = grid.CaptureWorksheetAnalysisTarget();
+        chat.MethodAnswers = new();
+        chat.AwaitsMethodDetail = chat.AwaitsStudyDescription = false;
+        AddLocalExchange(GuidanceQuestion, "What sort of investigation are you tackling? Choose one of the answers below.");
+        worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", source,
+            Clarification: AnalysisClarification.Create("goal")), newCard: true);
+    }
+
+    private bool TryStartGeminiGuide()
+    {
+        // The button label and the built-in question both start the same local guide.
+        // A longer, reviewed question containing choices must go through the ordinary Send path.
+        string text = Composer.Text.Trim().TrimEnd('.', '?', '!').TrimEnd();
+        if (!text.Equals(GuidanceQuestion.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)
+            && !text.Equals("Help me choose a method", StringComparison.OrdinalIgnoreCase)) return false;
+        if (RefreshWorksheetContents()) Render();
+        if (!workbookHasData)
+        {
+            status.Text = "Enter data or choose Open example workbook to start the method guide.";
+            return true;
+        }
+        try
+        {
+            StartMethodGuide((frmSpreadsheetGear)script);
+            Composer.Clear();
+            chat.Draft = "";
+            status.Text = "";
+            Render();
+        }
+        catch (InvalidOperationException error) { status.Text = error.Message; }
+        return true;
+    }
+
+    private void DraftGeminiMethodQuestion(string answer, MethodAnswers choices)
+    {
+        // Only the selected answers are proposed. No transcript, diagnostic or document text is inserted.
+        string question = string.Join(" ", new[] { GuidanceQuestion }.Concat(choices.Details())
+            .Concat(choices.UnsureDetails().Select(d => AnalysisClarification.Create(d).Options.First(o => o.Id == "unsure").Answer)));
+        chat.MethodAnswers = choices;
+        chat.AwaitsMethodDetail = chat.AwaitsStudyDescription = false;
+        ClearWorksheetAnalysis();
+        string guidance = choices.IsUnsure("goal") ? DescribeStudyQuestion + " " : "";
+        if (Composer.Text.Length == 0)
+        {
+            Composer.Text = chat.Draft = question;
+            guidance += "Review the question below. Add any study details you want to include before choosing Send.";
+        }
+        else
+        {
+            // Never replace an unrelated draft or silently join it to a new question.
+            guidance += "Your draft is unchanged. You can use this question instead.\n\n" + question;
+        }
+        AddLocalExchange(answer, guidance);
+        Render();
+        Composer.Focus();
+        Composer.Select(Composer.TextLength, 0);
+    }
 
     private void ApplyWorksheetAction(string token, string choice, bool typed = false)
     {
@@ -715,17 +844,13 @@ internal sealed partial class ScriptAIPane
                     return;
                 case ("compare", "guide"):
                     // The Help's first question comes from StatsDirect itself. Under a policy that restricts data sharing the
-                    // assistant receives one question at a time, so it is asked as before.
-                    if (chat == null || service.Tutor.DataSharingDisabled)
+                    // other providers receive one question at a time. Gemini keeps the guide on this computer.
+                    if (!service.Tutor.IsGemini && (chat == null || service.Tutor.DataSharingDisabled))
                     {
                         _ = SendAsync(GuidanceQuestion);
                         return;
                     }
-                    chat.MethodAnswers = new();
-                    chat.AwaitsMethodDetail = chat.AwaitsStudyDescription = false;
-                    AddLocalExchange(GuidanceQuestion, "What sort of investigation are you tackling? Choose one of the answers below.");
-                    worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", grid.CaptureWorksheetAnalysisTarget(),
-                        Clarification: AnalysisClarification.Create("goal")), newCard: true);
+                    StartMethodGuide(grid);
                     break;
                 case ("choose", "paired" or "independent"):
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
@@ -734,12 +859,12 @@ internal sealed partial class ScriptAIPane
                     worksheetAction = WithCurrentWorksheetSelection(
                         new WorksheetAction(interval.Kind, action.Source, Interval: interval), newCard: true);
                     break;
-                case ("paired-interval", "plot") when action.Interval?.Pairs?.Count > 0:
+                case ("paired-interval", "plot") when action.Interval?.Pairs?.Count > 0 && CanCheckWorksheetSelection(grid):
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
                     worksheetAction = action with { Plot = action.Plot == null ? grid.SelectedPairedDifferencePlot() : null,
                         Token = Guid.NewGuid().ToString("N") };
                     break;
-                case ("paired-interval" or "independent-interval", "check") when action.Interval.CanCheck:
+                case ("paired-interval" or "independent-interval", "check") when action.Interval.CanCheck && CanCheckWorksheetSelection(grid):
                     try
                     {
                         var selected = grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: true).Source;
@@ -789,7 +914,7 @@ internal sealed partial class ScriptAIPane
                     break;
                 case ("clarify", _):
                     var answer = action.Clarification.Options.FirstOrDefault(option => option.Id == choice);
-                    if (answer == null || service.Tutor.DataSharingDisabled) return;
+                    if (answer == null || (!service.Tutor.IsGemini && service.Tutor.DataSharingDisabled)) return;
                     grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
                     if (typed) { Composer.Clear(); chat.Draft = ""; }
                     var clarification = action.Clarification;
@@ -807,7 +932,7 @@ internal sealed partial class ScriptAIPane
                     // The size and distribution card compares two sets of measurements. With three or more columns of
                     // measurements selected it is not shown: the answer goes to the assistant with the others, and the
                     // assistant works out the method for them all (Iain, 20 December 2026).
-                    bool severalSets = grid.CountSelectedMeasurementColumns() >= SeveralMeasurementColumns;
+                    bool severalSets = SeveralSetsSelected(grid);
                     if (dimension == "goal" && answer.Id is "independent" or "within")
                     {
                         bool intervalScale = clarification.IntervalScaleConfirmed || answers.Value("scale") == "interval";
@@ -843,6 +968,28 @@ internal sealed partial class ScriptAIPane
                                 Clarification: AnalysisClarification.Create("goal") with { IntervalScaleConfirmed = true }), newCard: true);
                             break;
                         }
+                    }
+                    if (service.Tutor.IsGemini)
+                    {
+                        // The comparison branches above already establish the design. For other investigations,
+                        // complete the remaining questions locally before offering one editable draft.
+                        string next = dimension switch
+                        {
+                            "goal" when answer.Id is "association" or "agreement" => "scale",
+                            "scale" when answers.Value("design") == null && answer.Id != "unsure" => "design",
+                            _ => null
+                        };
+                        if (next == null)
+                        {
+                            DraftGeminiMethodQuestion(answer.Answer, answers);
+                            return;
+                        }
+                        chat.MethodAnswers = answers;
+                        var card = AnalysisClarification.Create(next);
+                        AddLocalExchange(answer.Answer, card.Question);
+                        worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
+                            Clarification: card with { Investigation = answers.Value("goal") }), newCard: true);
+                        break;
                     }
                     if (dimension == "goal" && answer.Id == "unsure")
                     {
@@ -933,7 +1080,8 @@ internal sealed partial class ScriptAIPane
         AddLocalExchange(answer, (decision.Paired
                 ? "The card below follows the Help's method selection for a comparison of response of a group under different conditions, measured on an interval or ratio scale."
                 : "The card below follows the Help's method selection for a comparison of two independent groups, measured on an interval or ratio scale.")
-            + (read ? " It has checked your two selected columns on your computer." : " Select the two columns of measurements and it will check them on your computer."));
+            + (!worksheetAction.Interval.ChecksAllowed ? " Choose the sample size and distribution below. No cell values were read."
+                : read ? " It has checked your two selected columns on your computer." : " Select the two columns of measurements and it will check them on your computer."));
     }
 
     /// <summary>

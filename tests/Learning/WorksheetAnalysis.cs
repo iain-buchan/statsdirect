@@ -515,7 +515,7 @@ internal static partial class Program
             "the paired card offers the local check when only one cell is current");
         string[] before = WorksheetAnalysisDataTraffic(trace);
         await ClickWorksheetAction(pane, "check");
-        var invalid = await WaitForWorksheetEvidence(pane, "paired-interval", "Select two adjacent");
+        var invalid = await WaitForWorksheetEvidence(pane, "paired-interval", "Select two visible columns");
         Check(invalid.A("choices").Any(choice => choice.GetValue<string>() == "check")
             && !invalid.S("text").Contains("Local check found", StringComparison.Ordinal),
             "checking a single cell explains the required selection in the paired card");
@@ -528,7 +528,7 @@ internal static partial class Program
         await CheckWorksheetSelectionLabel(pane, "Selection: Fictional data!" + PairedSelection);
         var selected = await WaitForWorksheetEvidence(pane, "paired-interval", "5 complete pairs");
         Check(!selected.S("text").Contains("How many complete pairs", StringComparison.OrdinalIgnoreCase)
-            && !selected.S("text").Contains("Select two adjacent", StringComparison.Ordinal)
+            && !selected.S("text").Contains("Select two visible columns", StringComparison.Ordinal)
             && !selected.A("choices").Any(choice => choice.GetValue<string>() == "check")
             && before.SequenceEqual(WorksheetAnalysisDataTraffic(trace)),
             "selecting paired data clears the earlier message and shows the evidence without an AI turn");
@@ -1154,6 +1154,24 @@ internal static partial class Program
         Check(counted == "E1:H6 4 of 4; A1:B6 2 of 2; A1:C6 2 of 3; E:G 3 of 3; A1 0 of 1; C1:C6 0 of 1; A1:A6,E1:F6 3 of 3; A1:B6,E1:H6 6 of 6"
             && grid.CountSelectedMeasurementColumns() >= 6 && grid.SelectedColumnSpan() == null,
             "the selected columns that hold numbers are counted on the computer, in one range or several, and the span of the selection comes from its address (" + counted + ")");
+
+        // Two columns chosen separately (Ctrl+click) over the same rows are a pair: the left column first, whichever was chosen first.
+        string Pair(string range)
+        {
+            chooseRange(range);
+            try
+            {
+                var differences = grid.CheckSelectedPairedDifferences();
+                var plot = grid.SelectedPairedDifferencePlot();
+                return FormattableString.Invariant($"{differences.Count} {plot.S("first")} - {plot.S("second")} {plot["min"].GetValue<double>():0.0} to {plot["max"].GetValue<double>():0.0}");
+            }
+            catch (InvalidOperationException error) { return error.Message.StartsWith("Select two visible columns", StringComparison.Ordinal) ? "refused" : error.Message; }
+        }
+        string pairs = string.Join("; ", new[] { "E1:E6,G1:G6", "G1:G6,E1:E6", "E:E,G:G", "E1:F6", "E1:E6,G2:G6", "E1:E6,F1:F6,G1:G6", "E1:E6,G1:H6", "E1:G6" }.Select(Pair));
+        chooseRange("2:3");
+        Check(pairs == "5 Condition 1 - Condition 3 -1.4 to -0.7; 5 Condition 1 - Condition 3 -1.4 to -0.7; 5 Condition 1 - Condition 3 -1.4 to -0.7; "
+            + "5 Condition 1 - Condition 2 -1.4 to -0.3; refused; refused; refused; refused",
+            "two separate columns over the same rows are read as a pair, left column first; other selections are refused (" + pairs + ")");
 
         int Turns() => WorksheetAnalysisDataTraffic(trace).Count(line => JsonNode.Parse(line).S("method") == "turn/start");
         foreach (var (goalChoice, goalAnswer, range, columns, forTwo, forAll) in new[]

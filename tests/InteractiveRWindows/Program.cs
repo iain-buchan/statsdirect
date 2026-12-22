@@ -177,6 +177,8 @@ internal static partial class Program
         host.Document.Activate();
         await CheckDisplayRecovery(host);
         await CheckDomAndWheel(host);
+        await CheckKeyboardStaysWhereItIs(host);
+        await CheckKeyboardStaysInABoxBesideThePage(main, host);
         await CheckClearOutput(host);
         await CheckRestartAndIsolation(main, host);
         await CheckRscriptFallback(main);

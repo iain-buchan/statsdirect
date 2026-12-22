@@ -1,8 +1,85 @@
+using StatsDirect.UI;
 using System.Diagnostics;
 using System.Text.Json;
 
 internal static partial class Program
 {
+    /// <summary>
+    /// A page that does not have the keyboard must not take it when R becomes ready: the user may be typing in AI
+    /// Assist's question box beside the script while the page loads or a command ends. With the keyboard in the page,
+    /// the same event returns it to the Console's input.
+    /// </summary>
+    static async Task CheckKeyboardStaysWhereItIs(ConsoleHost host)
+    {
+        await host.TwoFrames();
+        await host.JS("""
+            (()=>{
+              const input=document.getElementById('console-input');
+              const state=window.__keyboardCheck={calls:0,original:input.focus};
+              input.focus=function(...a){state.calls++;return state.original.apply(this,a)};
+              document.hasFocus=()=>false;
+            })()
+            """);
+        try
+        {
+            await host.Run("cat('KEYBOARD_ELSEWHERE\\n')", "KEYBOARD_ELSEWHERE");
+            await host.TwoFrames();
+            string elsewhere = await host.JS("window.__keyboardCheck.calls");
+            await host.JS("(()=>{document.hasFocus=()=>true;document.activeElement?.blur?.();window.__keyboardCheck.calls=0})()");
+            await host.Run("cat('KEYBOARD_HERE\\n')", "KEYBOARD_HERE");
+            await host.TwoFrames();
+            string here = await host.JS("window.__keyboardCheck.calls");
+            // Each submission of this harness selects the Console itself, as a click on its tab does: that is one call both times.
+            Check(elsewhere == "1" && here == "2",
+                $"the page leaves the keyboard where it is when R becomes ready, and takes it only when the page already has it (elsewhere {elsewhere}, here {here})");
+        }
+        finally
+        {
+            await host.JS("(()=>{const s=window.__keyboardCheck;if(!s)return;delete document.hasFocus;document.getElementById('console-input').focus=s.original;delete window.__keyboardCheck})()");
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetFocus();
+
+    /// <summary>
+    /// The same question for the Windows keyboard itself. A box of the main window beside the documents, as AI Assist's
+    /// question box is, holds the keyboard while the page is told to show the Script, to show the Console and to load
+    /// a script, and while R ends a command: the things that happen when a script page that was opened a moment ago
+    /// finishes loading. The page may move its own caret. The keyboard has to stay in the box.
+    /// </summary>
+    static async Task CheckKeyboardStaysInABoxBesideThePage(frmMain main, ConsoleHost host)
+    {
+        using var box = new TextBox { Dock = DockStyle.Bottom, Name = "keyboardCheck" };
+        main.Controls.Add(box);
+        try
+        {
+            main.Activate();
+            box.Select();
+            await host.TwoFrames();
+            bool held = box.Focused && GetFocus() == box.Handle;
+            var kept = new List<string>();
+            async Task Step(string name, Func<Task> act)
+            {
+                await act();
+                await host.TwoFrames();
+                Application.DoEvents();
+                kept.Add(name + (GetFocus() == box.Handle ? " kept" : " LOST"));
+            }
+            await Step("Script shown", () => (Task)Call(host.View, "SetModeAsync", "script")!);
+            await Step("Console shown", () => (Task)Call(host.View, "SetModeAsync", "console")!);
+            await Step("command ended", async () => await host.Run("cat('KEYBOARD_BOX\\n')", "KEYBOARD_BOX"));
+            await Step("page asked to take its caret", () => { Call(host.View, "FocusInput"); return Task.CompletedTask; });
+            string page = await host.JS("document.activeElement?.id||''");
+            Check(held && kept.All(step => step.EndsWith(" kept", StringComparison.Ordinal)),
+                $"a box beside the documents keeps the Windows keyboard while the R page changes its own caret (held at start {held}; {string.Join(", ", kept)}; the page's own caret is in {page})");
+        }
+        finally
+        {
+            main.Controls.Remove(box);
+            host.Document.Activate();
+        }
+    }
+
     static async Task CheckDomAndWheel(ConsoleHost host)
     {
         const string focusedNotice = "A host update arrived while a chart action had keyboard focus.";

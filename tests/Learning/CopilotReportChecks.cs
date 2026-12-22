@@ -9,7 +9,7 @@ internal static partial class Program
     {
         const string title = "PRIVATE_REPORT_NAME", result = "PRIVATE_REPORT_RESULT_672319";
         const string note = "PRIVATE_REPORT_FREE_TEXT", record = "PRIVATE_REPORT_RUN_RECORD", foreign = "PRIVATE_OTHER_RESULT";
-        const string general = "What is a median?", interpret = "Please interpret the report results";
+        const string general = "Why use the median for skewed data?", interpret = "Please interpret the report results";
         const string declined = interpret + " for DECLINED_81327.";
         const string retry = "Please interpret the report results for GRANTED_71430 in plain language.";
         const string followUp = "Please explain the report results again for GRANTED_71430.";

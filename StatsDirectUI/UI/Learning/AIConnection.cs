@@ -162,27 +162,33 @@ internal sealed class AIConnectionStore(string folder)
 /// </summary>
 internal static class AIConnectionText
 {
-    internal const string ProviderId = "chatgpt", Provider = "ChatGPT", Copilot = "Microsoft Copilot";
+    internal const string ProviderId = "chatgpt", Provider = "ChatGPT", Copilot = "Microsoft Copilot", Gemini = "Google Gemini";
     internal static string ProviderName(AIProvider provider) => provider switch
     {
         AIProvider.MicrosoftCopilot => Copilot,
         AIProvider.Claude => "Claude",
+        AIProvider.Gemini => Gemini,
         AIProvider.ChatGPT => Provider,
         _ => throw new ArgumentOutOfRangeException(nameof(provider))
     };
     internal const string Options = "AI Options…";
     internal const string CopilotContext = "Copilot may also use Microsoft 365 content you can access.";
-    internal const string SnapshotWorkbooks = "Sharing includes workbook names. With one workbook, Send includes the selected range, sheet name and row 1 headings. Select one visible rectangle of 2 to 4,000 cells in up to 32 columns.";
+    internal const string SnapshotWorkbooks = "Sharing includes workbook names. With one workbook, Send includes the selected block of cells, or the whole worksheet in view when no block is selected, with the sheet name and row 1 headings. At most 4,000 cells in up to 32 columns are sent.";
     internal static string SnapshotDocuments(AIProvider provider) => ProviderName(provider) + " receives the shared document names and may receive excerpts of shared scripts, output and reports.";
     internal const string RestrictedSharing = "Send shares your current question with the AI provider. StatsDirect may include its built-in lesson and Help text. Earlier messages, learning options, imported course material and open documents are not sent.";
+    internal const string GeminiSharing = "StatsDirect sends only your current question to Google Gemini. It leaves out earlier messages, documents, lessons and settings. Leave out confidential information and anything that could identify someone.";
+    internal const string GeminiDocuments = "Gemini receives your current question. Worksheet AI automatically shares the unchanged public Example workbook, but asks before it first reads a report. Other documents require confirmation. Shared names and excerpts may be included. Earlier messages and lessons stay here. Leave out confidential or identifying information.";
     internal const string NoDetails = "Account details unavailable.";
     internal const string Offline = "StatsDirect could not reach ChatGPT to check your sign-in. Your draft is kept. Choose Retry.";
     internal static string OfflineFor(AIProvider provider) => provider == AIProvider.Claude
         ? "StatsDirect could not reach Claude to check your API key. Your draft is kept. Choose Retry."
-        : provider == AIProvider.MicrosoftCopilot ? "StatsDirect could not reach Microsoft Copilot to check your sign-in. Your draft is kept. Choose Retry." : Offline;
-    internal static string SharingPolicy(AIProvider provider) => provider != AIProvider.ChatGPT
-        ? $"Data sharing is disabled by your organisation. Send shares your question with {ProviderName(provider)}. Leave out confidential data."
-        : ChatGPTTutor.DataSharingPolicyMessage;
+        : provider == AIProvider.ChatGPT ? Offline : $"StatsDirect could not reach {ProviderName(provider)} to check your sign-in. Your draft is kept. Choose Retry.";
+    internal static string SharingPolicy(AIProvider provider) => provider switch
+    {
+        AIProvider.Gemini => "Google Gemini receives only your current question. Leave out confidential information.",
+        AIProvider.ChatGPT => ChatGPTTutor.DataSharingPolicyMessage,
+        _ => $"Data sharing is disabled by your organisation. Send shares your question with {ProviderName(provider)}. Leave out confidential data."
+    };
     internal const string ConnectFirst = "Connect to ChatGPT first. Then choose your answer again.";
 
     /// <summary>The state's name in the Learning page's settings.</summary>
@@ -246,9 +252,12 @@ internal static class AIConnectionText
         return nameOfProvider + " is now connected. " + NoDetails + " " + (sent ? "The reply was stopped and your question is back in the question box." : QuestionNotSent) + EarlierStay;
     }
     internal const string SignedInAgain = "You signed in to ChatGPT again, so the reply was stopped. " + QuestionBack;
-    internal static string SignedInAgainFor(AIProvider provider) => provider == AIProvider.Claude
-        ? "Your Claude connection changed, so the reply was stopped. " + QuestionBack : provider == AIProvider.MicrosoftCopilot
-        ? "You signed in to Microsoft Copilot again, so the reply was stopped. " + QuestionBack : SignedInAgain;
+    internal static string SignedInAgainFor(AIProvider provider) => provider switch
+    {
+        AIProvider.Claude or AIProvider.Gemini => $"Your {ProviderName(provider)} connection changed, so the reply was stopped. " + QuestionBack,
+        AIProvider.MicrosoftCopilot => "You signed in to Microsoft Copilot again, so the reply was stopped. " + QuestionBack,
+        _ => SignedInAgain
+    };
 
     /// <summary>The line in a conversation where the account changed. It is drawn from the present account and never saved.</summary>
     internal static string EarlierMessages(AIAccount account, AIProvider provider = AIProvider.ChatGPT) =>

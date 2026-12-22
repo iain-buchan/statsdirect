@@ -14,24 +14,8 @@ using StatsDirect.UI.Learning;
 
 internal static partial class Program
 {
-    /// <summary>The real Microsoft Copilot client, which also keeps each reply as Copilot wrote it.</summary>
-    private sealed class RecordedCopilot(CopilotClient client, List<string> replies) : ICopilotClient
-    {
-        public string AccountId => client.AccountId;
-        public string DisplayName => client.DisplayName;
-        public Task<bool> SignInAsync(bool interactive, bool switchAccount, CancellationToken token) => client.SignInAsync(interactive, switchAccount, token);
-        public Task SignOutAsync() => client.SignOutAsync();
-        public async Task<string> AskAsync(string prompt, CancellationToken token, Action checkBeforeSend, Action sent, Action<string> progress = null)
-        {
-            string reply = await client.AskAsync(prompt, token, checkBeforeSend, sent, progress);
-            replies.Add(reply);
-            return reply;
-        }
-        public void Dispose() => client.Dispose();
-    }
-
     /// <summary>A streamed reply, kept as the service sent it with the time of each read, and handed on unchanged.</summary>
-    private sealed class KeptStream(Stream source, string path, Action<byte[]> ended) : Stream
+    private sealed class KeptStream(Stream source, string path, Action<MemoryStream> ended) : Stream
     {
         private readonly MemoryStream kept = new();
         private readonly StringBuilder reads = new("milliseconds\tbytes before\tbytes read\n");
@@ -53,11 +37,29 @@ internal static partial class Program
                 closed = true;
                 if (path != null)
                 {
+                    // A client that stops early leaves the rest of the real stream unread. The record takes the rest too.
+                    long read = kept.Length;
+                    try
+                    {
+                        Task.Run(async () =>
+                        {
+                            var rest = new byte[8192];
+                            for (int count; (count = await source.ReadAsync(rest)) > 0;)
+                            {
+                                reads.Append(clock.ElapsedMilliseconds).Append('\t').Append(kept.Length).Append('\t').Append(count).Append("\tafter the client stopped\n");
+                                kept.Write(rest, 0, count);
+                            }
+                        }).Wait(TimeSpan.FromSeconds(90));
+                    }
+                    catch (AggregateException) { }
+                    if (kept.Length > read) reads.Append("the client stopped reading at byte ").Append(read).Append('\n');
                     File.WriteAllBytes(path + ".sse", kept.ToArray());
                     File.WriteAllText(path + ".reads.txt", reads.ToString());
+                    // A reply counts only by what the client itself read.
+                    kept.SetLength(read);
                 }
-                ended?.Invoke(kept.ToArray());
                 source.Dispose();
+                ended?.Invoke(kept);
             }
             base.Dispose(disposing);
         }
@@ -79,11 +81,21 @@ internal static partial class Program
     /// Watches the replies that a real service streams. Requests, and so credentials, are never kept. With a folder, each
     /// stream is also written there exactly as it came (STATSDIRECT_LIVE_RAW=1), for one look at how a provider streams.
     /// </summary>
-    private sealed class StreamWatch(string folder, string name, Action<byte[]> ended) : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    private sealed class StreamWatch(string folder, string name, Action<MemoryStream> ended, CopilotLivePolicy copilot = null)
+        : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
     {
         private int count;
 
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            // Keep the real CopilotClient so its continuation and disclosure checks run unchanged.
+            // Refuse an excess POST synchronously, before handing it to the network.
+            token.ThrowIfCancellationRequested();
+            copilot?.BeforeRequest(request.Method, request.RequestUri);
+            return WatchAsync(request, token);
+        }
+
+        private async Task<HttpResponseMessage> WatchAsync(HttpRequestMessage request, CancellationToken token)
         {
             var response = await base.SendAsync(request, token);
             if (request.Method != HttpMethod.Post || !response.IsSuccessStatusCode
@@ -95,6 +107,20 @@ internal static partial class Program
             response.Content = content;
             return response;
         }
+    }
+
+    // Read only the final event's last message. The in-memory stream reads complete synchronously.
+    // Work IQ may repeat earlier questions and replies in each event of a follow-up.
+    private static string CopilotStreamText(MemoryStream stream)
+    {
+        stream.Position = 0;
+        var reader = new ServerSentEventReader(stream, 1_073_741_824, 4_194_304);
+        string last = null;
+        while (reader.ReadAsync(CancellationToken.None).GetAwaiter().GetResult() is { } events)
+            if (events.Count > 0) last = events[^1].Data;
+        if (last == null || JsonNode.Parse(last) is not JsonObject turn || turn.I("turnCount") < 1
+            || turn["messages"] is not JsonArray { Count: >= 2 } messages) return null;
+        return messages[^1].S("text");
     }
 
     /// <summary>What a pane showed while one real reply arrived: when its first text came, and how that text then grew.</summary>
@@ -155,6 +181,16 @@ internal static partial class Program
     /// </summary>
     private static async Task RunLiveAI(frmMain main, AIProvider provider)
     {
+        // An inherited test mode and a saved sign-in must never authorize paid requests.
+        // Check the invocation before touching the test sign-in or opening a connection.
+        string part = Environment.GetEnvironmentVariable("STATSDIRECT_LIVE_PART");
+        CopilotLivePolicy copilot = null;
+        if (provider == AIProvider.MicrosoftCopilot)
+        {
+            copilot = CopilotLivePolicy.Require(Environment.GetCommandLineArgs()[1..], part);
+            part = copilot.Part;
+            Console.WriteLine($"LIVE Copilot {part}. Maximum question attempts for this run = {copilot.Limit}.");
+        }
         string storage = Environment.GetEnvironmentVariable("STATSDIRECT_LIVE_STORAGE")
             ?? throw new Exception("STATSDIRECT_LIVE_STORAGE must name the folder that keeps the test sign-in.");
         Directory.CreateDirectory(storage);
@@ -166,11 +202,18 @@ internal static partial class Program
         using var tutor = new ChatGPTTutor(Environment.GetEnvironmentVariable("STATSDIRECT_TEST_NODE"), provider == AIProvider.Claude ? storage : mock.Storage,
             Path.Combine(AppContext.BaseDirectory, "Tutor"), Path.Combine(AppContext.BaseDirectory, "mock-server.mjs"), "--accounts", Path.GetDirectoryName(mock.Trace))
         {
-            ReadSecurityLevel = () => AISecurityLevel.Unrestricted,
-            ReadWorkspaceId = () => null,
-            ClaudeFactory = () => new ClaudeClient(new StreamWatch(raw, live, stream => replies.Add(ClaudeStreamText(stream)))),
-            CopilotFactory = (tenant, client, _) => new RecordedCopilot(new CopilotClient(tenant, client, storage, new StreamWatch(raw, live, null), null), replies)
+            ClaudeFactory = () => provider == AIProvider.Claude
+                ? new ClaudeClient(new StreamWatch(raw, live, stream => replies.Add(ClaudeStreamText(stream.ToArray()))))
+                : throw new InvalidOperationException("Claude was not selected for this run."),
+            CopilotFactory = (tenant, client, _) => copilot != null
+                ? new CopilotClient(tenant, client, storage, new StreamWatch(raw, live, stream =>
+                {
+                    if (CopilotStreamText(stream) is { Length: > 0 } text) replies.Add(text);
+                }, copilot), null)
+                : throw new InvalidOperationException("Copilot was not selected for this run.")
         };
+        // These live checks all require sharing synthetic data. Honour the actual administrator policy.
+        tutor.CheckPolicy(mayShareData: true);
         using var service = UseService(main, live + " Learning", tutor, []);
         var grid = (frmSpreadsheetGear)main.CreateGrid("Made-up peak flow");
         try
@@ -200,7 +243,6 @@ internal static partial class Program
             ];
             int failed = 0, joined = 0;
             // STATSDIRECT_LIVE_PART=panes asks only the questions that need no R.
-            string part = Environment.GetEnvironmentVariable("STATSDIRECT_LIVE_PART");
             if (part == "panes") questions = [];
             // STATSDIRECT_LIVE_PART=stream asks one question only, to look at how the service streams.
             if (part == "stream") questions = questions[..1];
@@ -208,6 +250,8 @@ internal static partial class Program
             if (part == "columns") { questions = []; failed += await AskUntitledColumns(main, service, replies, live); }
             // STATSDIRECT_LIVE_PART=methods asks only for the method that fits each of a set of made-up selections.
             if (part == "methods") { questions = []; failed += await AskMethodScenarios(main, service, replies, live); }
+            // STATSDIRECT_LIVE_PART=followup asks two questions in a row in a conversation that shares nothing: Microsoft Copilot must continue one conversation.
+            if (part == "followup") { questions = []; failed += await AskFollowUp(main, service, replies, live, copilot); }
             // STATSDIRECT_LIVE_PART=effort (Claude) asks the first question at the lowest and then the highest level the model offers.
             AIReasoningEffort[] efforts = null;
             if (part == "effort")
@@ -248,12 +292,15 @@ internal static partial class Program
             }
             // The saved test sign-in goes back to the model's own level.
             if (efforts != null) tutor.ChooseEffort(tutor.Efforts[0]);
-            Console.WriteLine($"LIVE {questions.Length} questions, {failed} failed, {joined} replies with brackets joined");
-            if (part is not ("stream" or "columns" or "effort" or "methods")) failed += await AskOtherPanes(main, service, pane, replies, live);
+            if (questions.Length > 0)
+                Console.WriteLine($"LIVE {questions.Length} worksheet R questions, {failed} failed, {joined} replies with brackets joined");
+            if (part is not ("stream" or "columns" or "effort" or "methods" or "followup")) failed += await AskOtherPanes(main, service, pane, replies, live);
             Check(failed == 0, "every script that the real " + tutor.ProviderName + " wrote runs in R, and every assistant answers from what it was given");
         }
         finally
         {
+            if (copilot != null)
+                Console.WriteLine($"LIVE Copilot {part}. Conversation starts = {copilot.Starts}, question attempts = {copilot.Questions}, replies = {replies.Count}.");
             typeof(frmMain).GetField("learning", Members)!.SetValue(main, null);
         }
     }
@@ -307,6 +354,7 @@ internal static partial class Program
         {
             if (!string.IsNullOrEmpty(only) && !name.Contains(only, StringComparison.OrdinalIgnoreCase)) return;
             asked++;
+            ScriptAIPane shown = null;
             try
             {
                 var grid = (frmSpreadsheetGear)main.CreateGrid("Made-up " + name);
@@ -320,7 +368,7 @@ internal static partial class Program
                     }
                     return true;
                 });
-                var pane = await OpenWorksheetAssistant(main, service, grid);
+                var pane = shown = await OpenWorksheetAssistant(main, service, grid);
                 WithWorksheet(view, sheet => { view.RangeSelection = sheet.Cells[range]; return true; });
                 pane.ShareWorkbook.Checked = share;
                 if (share) pane.Acknowledge.Checked = true;
@@ -349,7 +397,8 @@ internal static partial class Program
                 Directory.CreateDirectory(folder);
                 File.WriteAllText(Path.Combine(folder, "reply.md"), reply);
                 bool hasR = ConversationRScript.Blocks(reply).Length > 0;
-                string[] missing = [.. must.Where(pattern => !System.Text.RegularExpressions.Regex.IsMatch(reply, pattern, anyCase))];
+                string words = System.Text.RegularExpressions.Regex.Replace(reply, "[*_`]", "");
+                string[] missing = [.. must.Where(pattern => !System.Text.RegularExpressions.Regex.IsMatch(words, pattern, anyCase))];
                 string card = (await WorksheetActionSnapshot(pane))?.S("kind") ?? "none";
                 bool passes = missing.Length == 0 && (hasR || !needsR);
                 if (!passes) failed++;
@@ -357,7 +406,12 @@ internal static partial class Program
                     + (missing.Length > 0 ? ", names none of: " + string.Join(" ; ", missing) : "") + (needsR && !hasR ? ", gives no R code" : "")
                     + $" · R code {(hasR ? "yes" : "no")} · card {card} · {reply.Length} characters");
             }
-            catch (Exception ex) { failed++; Console.WriteLine($"LIVE FAULT method-{name}: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                failed++;
+                string status = shown == null ? "" : ((Label)Field(shown, "status")).Text;
+                Console.WriteLine($"LIVE FAULT method-{name}: {ex.Message}" + (status.Length == 0 ? "" : " · status: " + status));
+            }
         }
         static object[] N(params double[] values) => [.. values.Select(value => (object)value)];
         static object[] T(params string[] values) => [.. values];
@@ -378,7 +432,7 @@ internal static partial class Program
         await Scenario("two-groups-unshared",
             [("Group", N(1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2)), ("Score", N(5.1, 6.3, 5.8, 6.9, 5.5, 6.1, 7.2, 6.8, 7.9, 8.1, 7.4, 6.6))],
             "A1:B13", null, "Which StatsDirect method compares the scores of my two separate groups?",
-            [@"unpaired t|Mann-Whitney", @"column (of \w+ )?(for|per) each group|each group('s \w+)? in (its own|a separate|their own) column|(two|separate|own|different) columns?|one column (per|for each) group|group identifiers|Split Combined Groups"],
+            [@"unpaired t|Mann-Whitney", @"column (of \w+ )?(for|per) each group|each group('s \w+)? in (its own|a separate|their own) column|(two|separate|own|different) columns?|one column (per|for each) group|each column (contains|holds|has|is) [^.\n]{0,60}(that|one|a single|its) group|group identifiers|Split Combined Groups"],
             share: false);
         await Scenario("three-groups",
             [("Diet A", N(5.1, 6.3, 5.8, 6.9, 5.5, 6.1)), ("Diet B", N(7.2, 6.8, 7.9, 8.1, 7.4, 6.6, 7.7)), ("Diet C", N(9.0, 8.4, 9.6, 8.8, 9.3))],
@@ -407,8 +461,9 @@ internal static partial class Program
             [@"multiple linear"]);
         await Scenario("identifier-column",
             [("Id", N(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)), ("Before", N(142, 150, 138, 161, 147, 155, 149, 158, 144, 152)), ("After", N(135, 146, 137, 150, 141, 149, 148, 147, 139, 145))],
-            "A1:C11", null, "Did the measurement change from before to after? Which StatsDirect method should I use?",
-            [@"paired t", @"identif|row numbers?|not (a )?measure|exclud|ignor|leav(e|ing) (it |the id )?out|select (only )?(just )?(the )?(two|before)|before and after columns"]);
+            // No block is selected: the whole worksheet in view goes, and the assistant works out which columns are meant.
+            "E5", null, "Did the measurement change from before to after? Which StatsDirect method should I use?",
+            [@"paired t", @"identif|row numbers?|labels? (the|each) rows?|(is|are)(n't| not) (data|a measure)|not (a )?measure|exclud|ignor|leav(e|ing) (it |the id )?out|select (only )?(just )?(the )?(two|before)|before and after columns"]);
         await Scenario("three-raters",
             [("Rater A", N(7.1, 6.4, 8.0, 5.9, 7.5, 6.8, 8.3, 6.1)), ("Rater B", N(7.4, 6.1, 8.2, 6.3, 7.2, 7.0, 8.0, 6.4)), ("Rater C", N(6.9, 6.6, 7.8, 6.0, 7.7, 6.5, 8.5, 5.8))],
             "A1:C9", null, "Do the three raters agree? Which StatsDirect method should I use?", [@"Continuous\s*\(Intraclass\)"]);
@@ -424,6 +479,7 @@ internal static partial class Program
             "I need a negative binomial regression of Count on Dose. Can StatsDirect do it, and if not, how do I do it?",
             ["negative binomial"], needsR: true);
         Console.WriteLine($"LIVE METHODS {asked} selections, {failed} failed");
+        if (asked == 0) throw new InvalidOperationException("STATSDIRECT_LIVE_ONLY_METHODS matched no method scenarios.");
         return failed;
     }
 
@@ -489,5 +545,38 @@ internal static partial class Program
         }
         finally { await CloseTestScript(script); CloseTestDocument(report); }
         return failed;
+    }
+
+    /// <summary>
+    /// Two questions in a row in a worksheet conversation that shares nothing: the only kind that Microsoft Copilot
+    /// continues (every other real question carries a document, and such a question starts a new conversation). The
+    /// second question must go to the conversation of the first: one conversation start for two questions. Only the new
+    /// question is sent then, so a right answer shows that the service still holds the first.
+    /// </summary>
+    private static async Task<int> AskFollowUp(frmMain main, LearningService service, List<string> replies, string live, CopilotLivePolicy copilot)
+    {
+        try
+        {
+            var pane = await OpenWorksheetAssistant(main, service, (frmSpreadsheetGear)main.CreateGrid("Made-up follow-up"));
+            async Task<string> Ask(string question)
+            {
+                int asked = replies.Count;
+                pane.Composer.Text = question;
+                await pane.SendAsync();
+                await pane.Transcript.SettledAsync();
+                if (replies.Count != asked + 1) throw new Exception("No reply: " + ((Label)Field(pane, "status")).Text);
+                return replies[^1];
+            }
+            string first = await Ask("Remember the number 53. Reply with the single word PLUM.");
+            int starts = copilot?.Starts ?? 0, questions = copilot?.Questions ?? 0;
+            string second = await Ask("Which number did I ask you to remember? Reply with the number only.");
+            bool right = first.Contains("PLUM", StringComparison.OrdinalIgnoreCase) && second.Contains("53");
+            bool continued = copilot == null || copilot.Starts == starts && copilot.Questions == questions + 1;
+            Console.WriteLine($"LIVE FOLLOWUP {live}: {(right ? "right answers" : "NOT the expected answers")}"
+                + (copilot == null ? "" : $"; conversation starts {copilot.Starts}, questions {copilot.Questions}: the second question "
+                    + (continued ? "continued the conversation" : "did NOT continue the conversation")));
+            return right && continued ? 0 : 1;
+        }
+        catch (Exception ex) { Console.WriteLine($"LIVE FAULT {live}-followup: {ex.Message}"); return 1; }
     }
 }

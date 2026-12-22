@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace StatsDirect.UI.Learning;
 
-// The connection owner is shared by all four panes. Only ChatGPT uses the component process.
+// The connection owner is shared by all four panes. Only ChatGPT uses the ChatGPT component process.
 internal sealed partial class ChatGPTTutor
 {
     private readonly string recordFolder;
@@ -44,9 +44,10 @@ internal sealed partial class ChatGPTTutor
 
     internal AIProvider Provider => selectedProvider ??= Policy.RequiredProvider ?? SavedProvider();
     internal bool IsCopilot => Provider == AIProvider.MicrosoftCopilot;
+    internal bool IsGemini => Provider == AIProvider.Gemini;
     internal bool IsClaude => Provider == AIProvider.Claude;
     internal bool IsChatGPT => Provider == AIProvider.ChatGPT;
-    internal bool UsesSnapshots => IsCopilot || IsClaude;
+    internal bool UsesSnapshots => IsCopilot || IsClaude || IsGemini;
     internal bool NeedsProviderChoice { get { _ = Provider; return unreadableChoice; } }
     internal string ProviderChoiceReason => !NeedsProviderChoice ? null : withdrawnChoice ? AIProviderPolicy.CopilotNotSetUp : "The saved provider could not be read.";
     /// <summary>Copilot is listed only where an organisation has set it up, or where it is the provider in use.</summary>
@@ -64,7 +65,7 @@ internal sealed partial class ChatGPTTutor
     }
     internal string ProviderName => AIConnectionText.ProviderName(Provider);
     internal string ProviderId => Provider.ToString().ToLowerInvariant();
-    internal string PromptVersion => IsChatGPT ? "statsdirect-chatgpt-tutor-v4" : IsClaude ? "statsdirect-claude-v1" : "statsdirect-copilot-v1";
+    internal string PromptVersion => IsGemini ? "statsdirect-gemini-question-v1" : IsChatGPT ? "statsdirect-chatgpt-tutor-v4" : IsClaude ? "statsdirect-claude-v1" : "statsdirect-copilot-v1";
     private string ProviderErrorMessage
     {
         get
@@ -93,7 +94,7 @@ internal sealed partial class ChatGPTTutor
         if (provider == Provider && !NeedsProviderChoice) return;
         if (ProviderLocked) throw new InvalidOperationException(ProviderRestriction ?? PolicyMessage);
         if (provider == AIProvider.MicrosoftCopilot && !Policy.CopilotSetUp) throw new InvalidOperationException(Policy.Error ?? AIProviderPolicy.CopilotNotSetUp);
-        if (checking != null || signingOut || copilotLogin != null || claudeVerification != null || loginId != null || startup is { IsCompleted: false })
+        if (geminiLogin != null || checking != null || signingOut || copilotLogin != null || claudeVerification != null || loginId != null || startup is { IsCompleted: false })
             throw new InvalidOperationException("Wait for the connection check or cancel sign-in first.");
         LearningJson.Save(ProviderPath, new JsonObject { ["provider"] = provider.ToString() }, 1024);
         // A saved sign-in may be usable again when the user deliberately switches back.
@@ -102,6 +103,8 @@ internal sealed partial class ChatGPTTutor
         EndReplyForRecipient();
         StopComponent(new AIRecipientChangedException());
         CloseClaude();
+        CloseGemini();
+        geminiRestoreTried = false;
         copilot?.Dispose();
         copilot = null;
         registration = null;

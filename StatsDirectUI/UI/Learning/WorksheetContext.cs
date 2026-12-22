@@ -28,19 +28,81 @@ internal partial class frmSpreadsheetGear
             selection.AreaCount == 1 && selection.RowCount == 1 && selection.ColumnCount == 1);
     });
 
-    internal void CheckSnapshotRange(string provider) => workbookView.WithLock(() =>
+    /// <summary>What the pane says after a question that went without cells because the worksheet in view could not be sent whole.</summary>
+    internal const string SnapshotTooLarge = "No cells went with that question: this worksheet is too large to send whole. "
+        + "To include data, select the cells your question is about, at most 4,000 cells in up to 32 columns, and ask again.";
+    internal const string SnapshotHidden = "No cells went with that question: this worksheet has hidden rows or columns. "
+        + "To include data, show them or select a block of visible cells, and ask again.";
+
+    /// <summary>
+    /// What Send gives an assistant that cannot read a workbook for itself (Claude, Microsoft Copilot, Google Gemini).
+    /// A selected block is sent as it is, and refused in words that say what to select when it cannot be sent.
+    /// With no block selected (one cell, or several separate areas) the worksheet in view is sent whole: every column of
+    /// its used range that holds anything, from the first row that holds anything to the last (Iain, 21 December 2026:
+    /// "just send the whole workbook and allow Gemini to work out what the user wants"). A worksheet that cannot be sent
+    /// whole sends no cells, as a lone cell always did, and Notice says why. Read is null when no cells are to be sent.
+    /// </summary>
+    internal (JsonObject Read, bool WholeWorksheet, string Notice) SnapshotRead(string provider) => workbookView.WithLock(() =>
     {
-        if (workbookView.ActiveWorksheet is not IWorksheet sheet || sheet.Visible != SheetVisibility.Visible
-            || workbookView.RangeSelection is not IRange range || range.AreaCount != 1 || range.ColumnCount > 32)
-            throw new ArgumentException($"Select a single visible rectangle of up to 32 columns to share with {provider}.");
-        int last = range.RowCount == sheet.Cells.RowCount
-            ? sheet.UsedRange.Row + sheet.UsedRange.RowCount - 1 : range.Row + range.RowCount - 1;
-        if ((long)(last - range.Row + 1) * range.ColumnCount > 4000)
+        if (workbookView.ActiveWorksheet is not IWorksheet sheet) return ((JsonObject)null, false, (string)null);
+        if (workbookView.RangeSelection is IRange range && range.AreaCount == 1 && (range.RowCount > 1 || range.ColumnCount > 1))
+        {
+            CheckSnapshotBlock(sheet, range, provider);
+            return (new JsonObject { ["documentId"] = Id() }, false, null);
+        }
+        if (sheet.Visible != SheetVisibility.Visible) return (null, false, null);
+        // Formula cells count by their current results, as in the read.
+        if (workbookView.ActiveWorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic)
+            workbookView.ActiveWorkbookSet.Calculate();
+        var used = sheet.UsedRange;
+        int rows = used.RowCount, width = used.ColumnCount;
+        // Ten times what can be sent: not worth reading, at every check of a reply as it arrives, to find how much is blank.
+        if ((long)rows * width > 40_000) return (null, true, SnapshotTooLarge);
+        object all = used.Value;
+        var cells = all as object[,];
+        var columns = new List<int>();
+        int first = int.MaxValue, last = -1;
+        for (int column = 0; column < width; column++)
+        {
+            bool any = false;
+            for (int row = 0; row < rows; row++)
+            {
+                if ((cells != null ? cells[row, column] : all) == null) continue;
+                any = true;
+                if (row < first) first = row;
+                if (row > last) last = row;
+            }
+            if (any) columns.Add(used.Column + column);
+        }
+        if (columns.Count == 0) return (null, false, null);
+        if (columns.Count > 32 || (long)(last - first + 1) * columns.Count > 4000) return (null, true, SnapshotTooLarge);
+        int top = used.Row + first, bottom = used.Row + last;
+        if (!VisibleRows(sheet.Cells, top, bottom) || !VisibleRows(sheet.Cells, 0, 0)
+            || columns.Any(column => sheet.Cells[0, column].EntireColumn.Hidden))
+            return (null, true, SnapshotHidden);
+        return (new JsonObject
+        {
+            ["documentId"] = Id(), ["sheetIndex"] = sheet.Index,
+            ["columns"] = new JsonArray(columns.Select(column => (JsonNode)column).ToArray()),
+            ["firstRow"] = top + 1, ["lastRow"] = bottom + 1
+        }, true, null);
+    });
+
+    private static void CheckSnapshotBlock(IWorksheet sheet, IRange range, string provider)
+    {
+        var used = sheet.UsedRange;
+        // Whole rows are their used columns, as in the read.
+        bool wholeRows = range.ColumnCount == sheet.Cells.ColumnCount;
+        int left = wholeRows ? used.Column : range.Column, width = wholeRows ? used.ColumnCount : range.ColumnCount;
+        if (sheet.Visible != SheetVisibility.Visible || width > 32)
+            throw new ArgumentException($"Select a visible block of up to 32 columns to share with {provider}.");
+        int last = range.RowCount == sheet.Cells.RowCount ? used.Row + used.RowCount - 1 : range.Row + range.RowCount - 1;
+        if ((long)(last - range.Row + 1) * width > 4000)
             throw new ArgumentException($"Select at most 4,000 cells to share with {provider}.");
         if (!VisibleRows(sheet.Cells, range.Row, last) || !VisibleRows(sheet.Cells, 0, 0)
-            || Enumerable.Range(range.Column, range.ColumnCount).Any(col => sheet.Cells[0, col].EntireColumn.Hidden))
+            || Enumerable.Range(left, width).Any(col => sheet.Cells[0, col].EntireColumn.Hidden))
             throw new ArgumentException("The selection or its headings include hidden cells. Select visible data before sending.");
-    });
+    }
 
     /// <summary>
     /// The selection that bounds a Worksheet AI question's reads (see SelectionBounds): one bounded multi-cell rectangle, or
