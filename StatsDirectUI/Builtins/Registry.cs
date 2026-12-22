@@ -108,6 +108,7 @@ namespace StatsDirect.Builtins
                 new SafeBuiltin("rptLogisticRegression", Regress.RptLogisticRegression),
                 new SafeBuiltin("rptLogisticRegressionBootstrap", Regress.RptLogisticRegressionBootstrap),
                 new PureBuiltin("rptLogisticRegressionClassification", Regress.RptLogisticRegressionClassification),
+                new PureBuiltin("rptLogisticRegressionFunnelPlot", Regress.RptLogisticRegressionFunnelPlot),
                 new PureBuiltin("rptLogisticRegressionFit", Regress.RptLogisticRegressionFit),
                 new PureBuiltin("rptLogisticRegressionModel", Regress.RptLogisticRegressionModel),
                 new SafeBuiltin("rptLogisticRegressionModelSelection", Regress.RptLogisticRegressionModelSelection),

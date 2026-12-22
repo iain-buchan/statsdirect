@@ -1639,6 +1639,7 @@ namespace StatsDirect.UI
             void IChartOptionVisitor.Visit(EffectOptions options) => Control = null;
             void IChartOptionVisitor.Visit(ErrorBarOptions options) => Control = new ctlChartOptions(chartDefinition);
             void IChartOptionVisitor.Visit(ForestOptions options) => Control = new ctlChartOptions(chartDefinition);
+            void IChartOptionVisitor.Visit(FunnelOptions options) => Control = null;
             void IChartOptionVisitor.Visit(GiniOptions options) => Control = null;
             void IChartOptionVisitor.Visit(HistogramOptions options) => Control = new ctlChartOptions(chartDefinition);
             void IChartOptionVisitor.Visit(KaplanMeierOptions options) => Control = null;
