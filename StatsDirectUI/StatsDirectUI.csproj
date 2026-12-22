@@ -16,7 +16,7 @@
          -test-operations 2.4 s off, 1.4 s on); a few calculation-heavy analyses take slightly longer the first time they run, and the longest calculations
          change by a few per cent either way (hot loops are re-optimised while they run). Results are the same either way. Measure before changing it. -->
     <RunPostBuildEvent>OnBuildSuccess</RunPostBuildEvent>
-    <Version>5.4.13</Version>
+    <Version>5.4.14</Version>
     <AssemblyTitle>StatsDirect</AssemblyTitle>
     <AssemblyDescription>StatsDirect statistical analysis workbench</AssemblyDescription>
     <Company>StatsDirect Limited</Company>
@@ -37,6 +37,9 @@
     <SpreadsheetGearLicenseString>$(SPREADSHEETGEAR_LICENSE_STRING)</SpreadsheetGearLicenseString>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="GraphicalModels/editor.html;GraphicalModels/editor.css;GraphicalModels/graph.js;GraphicalModels/editor.js">
+      <LogicalName>GraphicalModels.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <Compile Include="../StatsDirectRetire/ExcelAddInRetirer.cs" Link="Setup/ExcelAddInRetirer.cs" />
     <Content Include="Assets/Learn/katex/**" Link="Tutor/katex/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <AssemblyAttribute Include="StatsDirect.UI.SpreadsheetGearLicenseAttribute">
@@ -56,6 +59,9 @@
     </AssemblyAttribute>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>StatsDirect.WorksheetRExamples</_Parameter1>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>StatsDirect.GraphicalModelChecks</_Parameter1>
     </AssemblyAttribute>
   </ItemGroup>
 

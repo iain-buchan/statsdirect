@@ -477,6 +477,12 @@ namespace StatsDirect.UI
                 // Dismiss the menu before the pane takes focus or changes layout.
                 menuItem.Click += (_, _) => BeginInvoke(new Action(() => SdApplication.SoleInstance.ShowCalculator()));
             }
+            else if (sdMenuItem.Command == "graphical-models")
+            {
+                // This is a design tool. WorksheetCommands must never offer it as an analysis.
+                menuItem.Name = "graphicalModelsMenuItem";
+                menuItem.Click += (_, _) => BeginInvoke(new Action(() => ShowGraphicalModels()));
+            }
             else
                 menuItem.Click += OperationMenuHandler;
             menuItem.MouseEnter += menuItem_MouseEnter;
@@ -722,6 +728,12 @@ namespace StatsDirect.UI
                 try
                 {
                     opened = newGrid.OpenFile(filename, isTempFile, nameToDisplay);
+                    if (opened && newGrid is frmSpreadsheetGear { GraphicalModels.HasModels: true } linked)
+                        BeginInvoke(new Action(() =>
+                        {
+                            if (!IsDisposed && !linked.IsDisposed && ActiveMdiChild == linked)
+                                ShowGraphicalModels();
+                        }));
                     if (!isTempFile)
                         SdApplication.SoleInstance.NoteRecentFile(filename, opened);
                 }

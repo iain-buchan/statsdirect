@@ -1,0 +1,300 @@
+using System.Reflection;
+using System.Text.Json;
+using Microsoft.Web.WebView2.WinForms;
+using SpreadsheetGear;
+using StatsDirect.UI;
+using System.Drawing;
+using System.Windows.Forms;
+
+internal static partial class Program
+{
+    private const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+    private static int checks;
+    private static int unexpected;
+    private static WebView2 browser;
+    private static readonly Point Offscreen = new(-20000, -20000);
+    private static void Check(bool valid, string label)
+    {
+        if (!valid) throw new InvalidOperationException(label);
+        ++checks;
+        Console.WriteLine("PASS " + label);
+    }
+    private static async Task Wait(Func<Task<bool>> condition, string label)
+    {
+        var until = DateTime.UtcNow.AddSeconds(18);
+        do
+        {
+            if (await condition()) { Check(true, label); return; }
+            await Task.Delay(45);
+        } while (DateTime.UtcNow < until);
+        throw new TimeoutException(label);
+    }
+
+    // Scripts only exercise StatsDirect's own embedded page in this fresh test process.
+    private static async Task<string> Js(string source) => await browser.CoreWebView2.ExecuteScriptAsync(
+        "(()=>{const q=s=>document.querySelector(s), t=s=>q(s)?.textContent??'', click=s=>q(s).click();" + source + "})()");
+    private static async Task Expect(string test, string label) => Check(await Js("return !!("+test+");") == "true", label);
+    private static Task WaitJs(string test, string label) => Wait(async () => await Js("return !!("+test+");")=="true",label);
+    private static async Task Click(string selector)
+    {
+        if (await Js("click("+JsonSerializer.Serialize(selector)+");return true")!="true")
+            throw new Exception("Missing element " + selector);
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        string mode=args.Length==1?args[0]:"editor";
+        // The shared test isolation has already set a scratch profile. Everything this program writes goes beside it.
+        Directory.CreateDirectory(scratch);
+        Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(scratch,"webview"));
+        if(mode=="validation") return ValidationChecks.Run(fixtures);
+        if(mode=="package") return PackageChecks.Run(fixtures);
+        ApplicationConfiguration.Initialize();
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_,e)=>{unexpected++; Console.WriteLine("UI error "+e.Exception.GetType()+" "+e.Exception.StackTrace);};
+        var assembly=typeof(frmMain).Assembly;
+        Console.WriteLine("StatsDirect.dll "+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(assembly.Location)))[..16]);
+        Check(assembly.GetManifestResourceNames().Count(n=>n.StartsWith("GraphicalModels."))==4,"four editor resources embedded");
+        var license=assembly.GetCustomAttributes().Single(a=>a.GetType().Name=="SpreadsheetGearLicenseAttribute");
+        Factory.SetSignedLicense((string)license.GetType().GetProperty("LicenseString")!.GetValue(license)!);
+        if(mode=="embedding"){
+            CheckEmbeddedModel();
+            Console.WriteLine("PASS Graphical models checks (embedding)");
+            return 0;
+        }
+        var appType=assembly.GetType("StatsDirect.UI.SdApplication")!;
+        var app=appType.GetProperty("SoleInstance",BindingFlags.NonPublic|BindingFlags.Static)!.GetValue(null)!;
+        using var main=new frmMain();
+        appType.GetProperty("MainWindow",Members)!.SetValue(app,main);
+        foreach(var (evt,method) in new[]{("Load","frmMain_Load"),("Shown","frmMain_Shown"),("FormClosing","frmMain_FormClosing"),("FormClosed","frmMain_FormClosed")})
+        {
+            var e=typeof(frmMain).GetEvent(evt)!;
+            e.RemoveEventHandler(main,typeof(frmMain).GetMethod(method,Members)!.CreateDelegate(e.EventHandlerType!,main));
+        }
+        HideForTest(main);
+        int result=1;
+        main.Shown+=async (_,_)=>{
+            try
+            {
+                if(mode=="interop") await Interop(main);
+                else if(mode.StartsWith("book-")) await Workbooks(main,mode);
+                else if(mode=="editor") await Test(main,Sample());
+                else throw new ArgumentException(mode);
+                Check(unexpected==0,"no unhandled exceptions on the UI thread");
+                Console.WriteLine("PASS "+checks+" Graphical models checks ("+mode+")");
+                result=0;
+            }
+            catch(Exception ex){Console.WriteLine("FAIL "+ex);}
+            finally
+            {
+                foreach(var f in main.OwnedForms)f.Dispose();
+                foreach(var f in main.MdiChildren)f.Dispose();
+                main.Close();
+            }
+        };
+        Application.Run(main);
+        return unexpected==0?result:1;
+    }
+
+    private static void HideForTest(Form form)
+    {
+        form.StartPosition=FormStartPosition.Manual;
+        form.ShowInTaskbar=false;
+        form.Opacity=0;
+        form.Bounds=new Rectangle(Offscreen,new Size(1490,950));
+    }
+
+    // With a workbook given, the example diagram is linked to its five headings, read as a user reads them.
+    private static async Task<frmGraphicalModels> Editor(frmMain main,frmSpreadsheetGear linked)
+    {
+        // Set the position before Show so no form ever appears in the user's workspace.
+        var form=new frmGraphicalModels(main);
+        HideForTest(form);
+        browser=(WebView2)form.Controls["browser"];
+        browser.CoreWebView2InitializationCompleted+=(_,a)=>{
+            if(!a.IsSuccess){Console.WriteLine("WebView initialization error");return;}
+            var c=browser.CoreWebView2;
+            c.NavigationCompleted+=(_,e)=>{if(!e.IsSuccess) Console.WriteLine("Navigation error "+e.WebErrorStatus);};
+        };
+        form.Show(main);
+        Check(!form.ShowInTaskbar && form.Opacity==0 && Screen.AllScreens.All(s=>!s.Bounds.IntersectsWith(form.Bounds)), "owned editor starts offscreen");
+        await Wait(()=>Task.FromResult(browser.CoreWebView2!=null),"WebView2 ready");
+        await WaitJs("document.querySelector('#stats') && t('#book').length > 0", "editor receives workbook context");
+        Check(browser.CoreWebView2.Source=="about:blank"&&!browser.CoreWebView2.Settings.AreHostObjectsAllowed, "local document and no host objects");
+        await Js("window.eventsForTest=[];window.chrome.webview.addEventListener('message', e=>eventsForTest.push(e.data));window.errorsForTest=[];window.addEventListener('error',e=>errorsForTest.push(e.message));");
+        if(linked!=null)
+        {
+            Check(main.ActiveMdiChild==linked,"the workbook to link is the active one");
+            // The example diagram comes as a diagram file whose five variables name the synthetic workbook's headings.
+            // Its links count only after the headings are read and the matching links confirmed, as a user confirms them.
+            await OpenFrom("linked-example.json",5);
+            await Read(1,"A","E");
+            await Confirm(5);
+        }
+        return form;
+    }
+
+    // Fixtures are read and never written. Everything a run writes goes to a scratch folder beside the test profile.
+    private static readonly string fixtures=FindFixtures();
+    private static readonly string scratch=Path.Combine(Environment.GetEnvironmentVariable("STATSDIRECT_USER_DATA_ROOT")!,"graphical-models");
+    private static string FindFixtures()
+    {
+        for(var d=new DirectoryInfo(AppContext.BaseDirectory);d!=null;d=d.Parent)
+        {
+            string candidate=Path.Combine(d.FullName,"tests","GraphicalModels","fixtures");
+            if(Directory.Exists(candidate)) return candidate;
+            candidate=Path.Combine(d.FullName,"fixtures");
+            if(File.Exists(Path.Combine(candidate,"Coaching study.xlsx"))) return candidate;
+        }
+        throw new DirectoryNotFoundException("tests/GraphicalModels/fixtures");
+    }
+    // A scratch copy of the synthetic workbook, so that a fault can never write the fixture.
+    private static string Sample()
+    {
+        string file=Path.Combine(Directory.CreateDirectory(Path.Combine(scratch,"sample-"+Guid.NewGuid().ToString("N"))).FullName,"Coaching study.xlsx");
+        File.Copy(Path.Combine(fixtures,"Coaching study.xlsx"),file);
+        return file;
+    }
+    private static string Book(string folder)=>Path.Combine(fixtures,"books",folder,"Coaching study.xlsx");
+
+    private static async Task Read(int row,string first,string last,string expected="headers")
+    {
+        await Js($"window.eventsForTest=[];q('#row').value={row};q('#first').value='{first}';q('#last').value='{last}';click('#read');");
+        await WaitJs($"eventsForTest.some(e=>e.type==='{expected}')", $"read {first}:{last} row {row} gives {expected}");
+    }
+
+    private static async Task Test(frmMain main,string sample)
+    {
+        typeof(frmMain).GetMethod("AddTemplates",Members)!.Invoke(main,null);
+        var menu=main.MainMenuStrip.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text.Replace("&","")=="Graphics");
+        var item=(ToolStripMenuItem)menu.DropDownItems.Find("graphicalModelsMenuItem",false).Single();
+        int index=menu.DropDownItems.IndexOf(item);
+        Check(item.Text=="&Graphical models"&&menu.DropDownItems[index-1].Text=="&Forest (Meta-analysis)"&&menu.DropDownItems[index+1].Text=="&Histogram"&&menu.DropDownItems[index+2].Text=="H&istogram (Text)","menu order and label");
+        Check(main.ActiveMdiChild==null&&menu.Enabled&&item.Enabled&&item.Available,"command available without workbook");
+        var commands=main.WorksheetCommands();
+        Check(commands.Length>100&&!commands.Any(c=>c.Item==item)&&commands.Any(c=>c.Operation=="HistogramPlot"),"graphical editor excluded from automatic worksheet methods");
+        var original=File.ReadAllBytes(sample);
+        using(var empty=await Editor(main,null))
+        {
+            await Expect("q('#reader').hidden && q('#tray').children.length===0","no worksheet or headings without a workbook");
+            await Click("#example");
+            await Expect("t('#stats').includes('5 variables') && t('#stats').includes('0 linked')","standalone example does not link data");
+            empty.WindowState=FormWindowState.Minimized;
+            item.PerformClick();
+            await Wait(()=>Task.FromResult(empty.WindowState==FormWindowState.Normal && main.OwnedForms.OfType<frmGraphicalModels>().Single()==empty),"Graphics command restores one modeless editor");
+            // Open a workbook with the editor already open. The editor must keep its diagram
+            // and must not read the new workbook's headings unasked.
+            Check(main.OpenFile(sample,false) && main.ActiveMdiChild is frmSpreadsheetGear active && string.Equals(active.Path,sample,StringComparison.OrdinalIgnoreCase),"a workbook opens with the editor open");
+            await WaitJs("q('#sheet').value==='Study' && !q('#reader').hidden","startup workbook activation updates existing editor");
+            await Expect("q('#tray').children.length===0 && t('#stats').includes('0 linked') && !eventsForTest.some(m=>m.type==='headers')","existing editor does not auto-attach to a newly activated workbook");
+        }
+        var grid=(frmSpreadsheetGear)main.ActiveMdiChild;
+        var view=grid.workbookView;
+        Check(menu.Enabled&&item.Enabled,"menu available with worksheet");
+        Check(!grid.Dirty,"fresh study workbook clean");
+        using(var example=await Editor(main,grid))
+        {
+            await WaitJs("t('#stats').includes('5 linked')","example linked to the workbook's five headings");
+            await Expect("q('#sheet').value==='Study' && q('#row').value==='1' && q('#first').value==='A' && q('#last').value==='E'", "expected range A1:E1");
+            await Expect("[...document.querySelectorAll('#tray .name')].map(n=>n.textContent).join('|')==='Prior score|Coaching|Practice|Exam score|Survey reply'", "five exact worksheet headings");
+            await Expect("q('#from').value==='D' && q('#to').value==='B' && q('#x').value==='B' && q('#y').value==='D'","example cause and effect selected");
+            await Expect("t('#sets').includes('Prior score') && t('#assessment').includes('Sufficient under this DAG')","minimal sufficient adjustment displayed");
+            await Click("#edge");
+            await Expect("t('#activity').includes('Exam score → Coaching → Practice → Exam score') && t('#stats').includes('6 arrows') && q('#undo').disabled","cycle blocked with exact return route, graph unchanged");
+            await Click("#choices input[value=C]");
+            await Expect("t('#assessment').includes('Blocks a causal path')","mediator check");
+            await Click("#undo");
+            await Click("#choices input[value=E]");
+            await Expect("t('#assessment').includes('collider')","collider check");
+            await Click("#undo");
+            await Click("#clear");
+            await Expect("t('#assessment').includes('Open non-causal path')","unblocked confounding path");
+            await Click("#sets button");
+            await Expect("t('#assessment').includes('Sufficient under this DAG')","use proposed set");
+            await Expect("errorsForTest.length===0","no page errors from example interaction");
+            Check(!grid.Dirty && original.SequenceEqual(File.ReadAllBytes(sample)),"graph edits leave worksheet and source unchanged");
+
+            view.WithLock(()=>view.ActiveWorksheet.Cells["A1"].Value="Changed title");
+            await WaitJs("t('#stats').includes('5 links to review') && q('#tray').children.length===0","header edit invalidates verified links and clears tray");
+            await Read(1,"A","E");
+            await Expect("t('#review').includes('4 matching links')&&t('#tray').includes('Changed title')&&t('#stats').includes('0 linked')","renamed heading requires review, no silent reattachment");
+        }
+        var workbook=(frmSpreadsheetGear)main.CreateGrid("Headings only");
+        var w=workbook.workbookView;
+        w.WithLock(()=>{
+            var s=w.ActiveWorksheet;
+            s.Name="Measurement";
+            s.Cells["A1"].Value="Repeat";
+            s.Cells["B1"].Value="Repeat";
+            s.Cells["D1"].Value="SUPPRESSED_COLUMN";
+            s.Cells["D1"].EntireColumn.Hidden=true;
+            s.Cells["E1"].Formula="=B2";
+            s.Cells["F1:G1"].MergeCells=true;
+            s.Cells["F1"].Value="SUPPRESSED_MERGE";
+            s.Cells["H1"].Value=new string('h',513);
+            s.Cells["I1"].Value=new string('i',201);
+            s.Cells["J1"].Value="Δ score (±) <study> & %";
+            s.Cells["A2"].Value="SUPPRESSED_OBSERVATION";
+            s.Cells["B2"].Value="SUPPRESSED_FORMULA";
+            s.Cells["A3"].Value="SUPPRESSED_ROW";
+            s.Cells["A3"].EntireRow.Hidden=true;
+            s.Cells["A4"].Value="Alternative heading";
+            s.Cells["A5"].Value=12.375;
+            s.Cells["B5"].Value=true;
+            s.Cells["C5"].NumberFormat="@";
+            s.Cells["C5"].Value="12,375";
+            s.Cells["E5"].Value=new string('q',159)+"🔬"+new string('z',351);
+            var other=w.ActiveWorkbook.Worksheets.Add();
+            other.Name="SUPPRESSED_SHEET";
+            w.ActiveWorksheet=s;
+            other.Visible=SheetVisibility.Hidden;
+            w.RangeSelection=s.Cells["A1:J2"];
+        });
+        using(var ordinary=await Editor(main,null))
+        {
+            await Expect("t('#book').length && q('#reader').hidden===false && q('#sheet').options.length===1 && q('#sheet').value==='Measurement' && q('#first').value==='A' && q('#last').value==='J'","visible sheet and selected column bounds");
+            await Expect("q('#tray').children.length===0 && !t('#book').includes('SUPPRESSED_')","normal menu launch does not read headings");
+            await Read(1,"A","J");
+            await Expect("eventsForTest.at(-1).headers.map(h=>h.column).join(',')==='A,B,C,I,J' && eventsForTest.at(-1).skipped===5","skipped hidden, formula, merged and oversize cells");
+            await Expect("!JSON.stringify(eventsForTest).includes('SUPPRESSED_')","no adjacent, hidden or formula-derived values in messages");
+            await Expect("eventsForTest.at(-1).headers.map(h=>h.heading).join('|')==='Repeat|Repeat||'+'i'.repeat(201)+'|Δ score (±) <study> & %'","duplicates, blank, long and Unicode headings intact");
+            await Expect("[...document.querySelectorAll('#tray .name')][2].textContent==='Column C' && t('#tray').includes('<study>') && !q('#tray study')","blank fallback and literal special characters");
+            await Click("#tray button");
+            await Expect("t('#stats').includes('1 linked')","add heading as a linked variable");
+            await Click("#addall");
+            await Expect("t('#stats').includes('5 linked') && q('#addall').hidden","add remaining visible headings once");
+            await Expect("t('#x').includes('Measurement!A1') && t('#x').includes('Measurement!B1')","duplicate labels distinguished by source column");
+            await Read(0,"A","J");
+            await Expect("eventsForTest.at(-1).headers.length===9 && eventsForTest.at(-1).headers.every(h=>h.heading==='')","row zero uses letters only and excludes hidden columns");
+            await Read(3,"A","A","error");
+            await Expect("!JSON.stringify(eventsForTest).includes('SUPPRESSED_ROW')","hidden row refused before heading transmission");
+            await Read(4,"A","A");
+            await Expect("eventsForTest.at(-1).headers[0].heading==='Alternative heading'","explicit non-first heading row");
+            var culture=System.Globalization.CultureInfo.CurrentCulture;
+            try {
+                System.Globalization.CultureInfo.CurrentCulture=System.Globalization.CultureInfo.GetCultureInfo("fr-FR");
+                var portable=w.WithLock(()=>GraphicalHeadings.Read(w.ActiveWorksheet,5,"A","E",out _));
+                Check(portable[0].heading is double d && d==12.375,"French locale preserves numeric headings");
+                Check(Equals(portable[1].heading,"TRUE") && Equals(portable[2].heading,"12,375"),"Boolean and literal text headings preserved");
+                await Read(5,"A","E");
+                await Expect("[...document.querySelectorAll('#tray .name')].map(n=>n.textContent).join('|')==='12.375|TRUE|12,375|'+'q'.repeat(159)+'🔬'+'z'.repeat(351)","decimal, Boolean and Unicode headings arrive intact in WebView2");
+            }finally{System.Globalization.CultureInfo.CurrentCulture=culture;}
+            await Read(1,"C","A","error");
+            await Read(1,"A","IW","error");
+            await Read(1,"XFE","XFE","error");
+            await Read(0,"XFD","XFD");
+            await Expect("eventsForTest.at(-1).headers[0].column==='XFD'","last worksheet column");
+            await Read(0,"A","IV");
+            await Expect("eventsForTest.at(-1).headers.length===255 && eventsForTest.at(-1).skipped===1","256-column boundary, excluding hidden column");
+            await Js("window.oldRequest=eventsForTest.at(-1);");
+            grid.Activate();
+            await WaitJs("q('#sheet').value==='Study' && q('#tray').children.length===0 && t('#stats').includes('5 links to review')","workbook switch drops previous range and verification");
+            await Js("window.eventsForTest=[];window.chrome.webview.postMessage({...oldRequest,type:'headers'});");
+            await WaitJs("eventsForTest.some(e=>e.type==='error')","stale read request rejected");
+            await Expect("!eventsForTest.some(e=>e.type==='headers')","stale request returns no headings");
+            await Expect("errorsForTest.length===0","no page errors from workbook tests");
+        }
+        Check(original.SequenceEqual(File.ReadAllBytes(sample)),"all test workbook edits confined to memory");
+    }
+}

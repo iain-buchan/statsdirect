@@ -316,6 +316,17 @@ with this same pane; the separate calculator application has been removed.
 `tests/WorksheetOutput` checks the writing of an operation's output frames to a picked
 sheet by the real document host, with the main window opened off screen.
 
+### Graphical models
+
+Graphics > Graphical models is a local editor for causal diagrams: the page in
+`StatsDirectUI/GraphicalModels` (`graph.js` is the graph engine, `editor.js` the
+page) runs in a WebView2 window that is given column headings only. Diagrams are
+saved in the workbook as a custom XML part, with hidden names as anchors for the
+linked columns, so a workbook that holds diagrams is saved as `.xlsx` only. No AI,
+no R and no network are involved. Run the graph engine test and the modes of
+`tests/GraphicalModels` after changing it; its `README.md` lists them, with the
+two page tests that need a Playwright package.
+
 ### Visual Studio 2026
 
 * Open `<repository-root>/StatsDirectUI.slnx`.
