@@ -76,8 +76,12 @@ internal sealed partial class LearningService
                 if (title.Length > 0 && saved.S("role") == message.S("role") &&
                     message.S("text") == $"[Lesson context: {title}]\n{text}")
                     message["text"] = text;
-                if (outgoing.Count == 0 && i < messages.Count - 1 && saved.B("lessonPrompt") &&
-                    message.S("role") == "assistant" && message.S("text") == Lesson(lessonId)?.S("challenge"))
+                // The first lesson's rows begin with the page's welcome, before the opening challenge. It is the page's own
+                // text, not a turn of this conversation. Left in, it keeps the roles from alternating, and every question of
+                // that lesson then starts a new conversation with all the earlier turns again.
+                if (outgoing.Count == 0 && i < messages.Count - 1 && message.S("role") == "assistant" &&
+                    (saved.B("lessonPrompt") ? message.S("text") == Lesson(lessonId)?.S("challenge")
+                        : saved.S("source") == "Study guide" && saved.S("lessonId").Length == 0 && message.S("text") == saved.S("text")))
                     continue;
             }
             outgoing.Add(message);

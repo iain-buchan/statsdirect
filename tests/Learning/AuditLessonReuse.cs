@@ -107,6 +107,23 @@ internal static partial class Program
             Check(ids[5] != ids[4] && ids[5] != ids[0] && again.S("referenceContext").Length > 0 &&
                 ids[6] == ids[5] && LatestOnly(later) && fixture.Pages.Count == 0,
                 "Withdrawal starts a fresh lesson-only conversation and only its clean follow-ups can continue");
+
+            // The first lesson's rows begin with the page's welcome and then the lesson's opening: two rows of the page's own text.
+            await JS(page, "document.querySelector('[data-lesson=epidemiology]').click()");
+            service.RefreshWorkspace();
+            await Choose("__none__");
+            var lessonRows = service.State.A("conversation").Where(row => row.S("lessonId") is "" or "epidemiology").ToArray();
+            Check(lessonRows.Length == 2 && lessonRows.All(row => row.S("role") == "assistant" && row.S("source") == "Study guide")
+                && lessonRows[0].S("lessonId").Length == 0 && lessonRows[1].B("lessonPrompt"),
+                "The first lesson opens with the welcome and then its own opening");
+            int opening = ids.Count;
+            var opened = await Ask("Explain the first lesson in example one.", "Synthetic first lesson one.");
+            var continued = await Ask("Explain the first lesson in example two.", "Synthetic first lesson two.");
+            var ended = await Ask("Explain the first lesson in example three.", "Synthetic first lesson three.");
+            Check(ids[opening] != ids[opening - 1] && ids[opening + 1] == ids[opening] && ids[opening + 2] == ids[opening]
+                && opened.S("referenceContext").Length > 0 && opened.A("conversation").Count == 1 && LatestOnly(continued) && LatestOnly(ended)
+                && !wire.Prompts[opening].Contains("Welcome. We can start"),
+                "Three lessons-only questions on the first lesson use one conversation and send the lesson once");
         }
         finally
         {
