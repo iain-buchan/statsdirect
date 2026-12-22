@@ -33,6 +33,13 @@ namespace StatsDirect.Configuration
             }
         }
 
+        // Where browser profiles and the Learning files are kept: in the user's local application data, or inside the isolated
+        // profile of a test host, so that a test never writes into the profile of the person at the computer.
+        public static string LocalDataFolder =>
+            string.IsNullOrEmpty(Environment.GetEnvironmentVariable(USER_DATA_ROOT_VARIABLE))
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), STATSDIRECT_FOLDER_NAME)
+                : MyStatsDirectFolder;
+
         public static string MyStatsDirectRFolder => Path.Combine(MyStatsDirectFolder, R_FOLDER_NAME);
 
         public static string MyTestFilePath => Path.Combine(MyStatsDirectFolder, Settings.Default.DefaultRecentlyUsedFile);

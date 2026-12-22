@@ -35,9 +35,7 @@ internal sealed partial class LearningService : IDisposable
     {
         this.main = main;
         // Keep the AI provider and Learning files inside the same isolated profile as the workbook settings.
-        Storage = storage ?? (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("STATSDIRECT_USER_DATA_ROOT"))
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatsDirect", "Learning")
-            : Path.Combine(SDConfiguration.MyStatsDirectFolder, "Learning"));
+        Storage = storage ?? Path.Combine(SDConfiguration.LocalDataFolder, "Learning");
         Tutor = tutor ?? ChatGPTTutor.OnDemand(Storage);
         Tutor.Changed += UpdateConnection;
         lessons = LearningJson.Read(Path.Combine(SDConfiguration.InstallationDirectory, "Learn", "lessons.json"), 2_000_000) as JsonArray ?? new();
