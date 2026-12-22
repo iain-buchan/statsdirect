@@ -199,9 +199,15 @@ internal static partial class Program
             {
                 await Wait(() => Part<Label>(form, "aiGuidance").Text.Length != 0, "AI Options explains the missing provider");
                 var combo = Part<ComboBox>(form, "aiProvider");
-                Check(combo.Items.Count == 3 && combo.FindStringExact("Microsoft Copilot (work or school)") < 0 && combo.SelectedIndex < 0
+                var block = Part<Control>(form, "aiCopilotRequest");
+                Check(combo.Items.Count == 4 && combo.SelectedIndex < 0 && !block.Visible
                     && Part<Label>(form, "aiGuidance").Text == AIProviderPolicy.CopilotNotSetUp + " Choose a provider above.",
-                    "without an organisation's set-up Copilot is not listed, and a saved Copilot choice asks for another provider");
+                    "without an organisation's set-up a saved Copilot choice asks for another provider");
+                await Wait(() => combo.Enabled, "a provider can be chosen where Copilot is no longer set up");
+                combo.SelectedIndex = combo.FindStringExact("Microsoft Copilot (work or school)");
+                Check(block.Visible && Part<Label>(form, "aiInUse").Text == CopilotRequest.NoneChosen && !Part<Label>(form, "aiGuidance").Visible
+                    && !Part<Button>(form, "aiPrimary").Visible && tutor.NeedsProviderChoice,
+                    "there Microsoft Copilot is listed for the request to IT: choosing it shows the request and chooses no provider");
             });
             service.ShowAIOptions(main);
             await options;

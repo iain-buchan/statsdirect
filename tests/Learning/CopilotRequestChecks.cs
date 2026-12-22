@@ -5,7 +5,8 @@ using StatsDirect.UI.Learning;
 
 internal static partial class Program
 {
-    /// <summary>The request for IT in AI Options: when it is offered, what it holds, and that it changes nothing else.</summary>
+    /// <summary>The request for IT in AI Options: when Microsoft Copilot is listed for it, that it shows only while the picker
+    /// shows Microsoft Copilot, what it holds, and that it changes nothing else.</summary>
     private static async Task TestCopilotRequest(frmMain main)
     {
         const string tenant = CopilotFixture.OrganisationTenant, client = CopilotFixture.OrganisationClient;
@@ -36,11 +37,26 @@ internal static partial class Program
             {
                 await Wait(() => service.Tutor.Checked || service.Tutor.State == AIConnectionState.Disabled, "AI Options has checked the connection with " + state);
                 var combo = Part<ComboBox>(form, "aiProvider");
-                Check(Part<Control>(form, "aiCopilotRequest").Visible == (expected == CopilotSetup.Request)
-                    && Part<Button>(form, "aiSetupGuide").Visible == (expected == CopilotSetup.GuideOnly)
-                    && combo.Items.Contains(CopilotRequest.Title) == service.Tutor.OffersCopilot,
-                    $"with {state} AI Options offers {(expected == CopilotSetup.Request ? "the request" : expected == CopilotSetup.GuideOnly ? "the guide alone" : "neither the request nor the guide")}");
+                var block = Part<Control>(form, "aiCopilotRequest");
+                bool ask = expected == CopilotSetup.Request;
+                Check(!block.Visible && Part<Button>(form, "aiSetupGuide").Visible == (expected == CopilotSetup.GuideOnly)
+                    && combo.Items.Contains(CopilotRequest.Title) == (service.Tutor.OffersCopilot || ask),
+                    $"with {state} AI Options {(ask ? "lists Microsoft Copilot and keeps the request back until it is chosen" : expected == CopilotSetup.GuideOnly ? "offers the guide alone" : "offers neither the request nor the guide")}");
                 SaveForm(form, "ai-options-ask-" + state.Replace(' ', '-').Replace(",", ""));
+                if (ask)
+                {
+                    await Wait(() => combo.Enabled, "a provider can be chosen with " + state);
+                    var inUse = service.Tutor.Provider; bool needs = service.Tutor.NeedsProviderChoice; string shown = combo.Text;
+                    combo.SelectedIndex = combo.FindStringExact(CopilotRequest.Title);
+                    Check(block.Visible && combo.Text == CopilotRequest.Title && service.Tutor.Provider == inUse && service.Tutor.NeedsProviderChoice == needs
+                        && !Part<Button>(form, "aiPrimary").Visible && !Part<Label>(form, "aiAccount").Visible
+                        && Part<Label>(form, "aiInUse").Text == CopilotRequest.StillUses(service.Tutor.ProviderName),
+                        "with " + state + " choosing Microsoft Copilot shows the request in place of the account and sign-in, and changes no provider");
+                    SaveForm(form, "ai-options-ask-chosen-" + state.Replace(' ', '-').Replace(",", ""));
+                    combo.SelectedIndex = combo.FindStringExact(shown);
+                    Check(!block.Visible && combo.Text == shown && service.Tutor.Provider == inUse && Part<Label>(form, "aiAccount").Visible && !Part<Label>(form, "aiInUse").Visible,
+                        "with " + state + " choosing the provider in use again puts the request away");
+                }
             });
             service.ShowAIOptions(main);
             await options;
@@ -58,7 +74,9 @@ internal static partial class Program
                 "the request names the bundled Help page, which has its own context ID");
             var options = InAIOptions(async form =>
             {
-                await Wait(() => service.Tutor.Checked, "AI Options is ready for the guide");
+                var combo = Part<ComboBox>(form, "aiProvider");
+                await Wait(() => service.Tutor.Checked && combo.Enabled, "AI Options is ready for the guide");
+                combo.SelectedIndex = combo.FindStringExact(CopilotRequest.Title);
                 Part<Button>(form, "aiCopilotGuide").PerformClick();
                 var help = (StatsDirect.UI.HtmlHelp.HelpService)Field(SdApplication.SoleInstance, "htmlHelp");
                 string Address() => help.View?.Browser?.CoreWebView2?.Source ?? "";
@@ -106,21 +124,35 @@ internal static partial class Program
                 Check(before.Contains("True | True | True") && before.EndsWith("TRE_PRIVATE_DRAFT", StringComparison.Ordinal), "a workbook is shared and a question drafted before AI Options opens");
                 var first = InAIOptions(async form =>
                 {
-                    await Wait(() => tutor.Connected, "ChatGPT stays connected beside the request");
+                    var combo = Part<ComboBox>(form, "aiProvider");
+                    await Wait(() => tutor.Connected && combo.Enabled && !tutor.LoadingModels && !tutor.LoadingAllowance, "ChatGPT is connected when AI Options opens");
                     var block = Part<Control>(form, "aiCopilotRequest");
                     Button email = Part<Button>(form, "aiCopilotEmail"), copy = Part<Button>(form, "aiCopilotCopy"), guide = Part<Button>(form, "aiCopilotGuide");
-                    Label status = Part<Label>(form, "aiCopilotStatus"); var text = Part<TextBox>(form, "aiCopilotText");
+                    Label status = Part<Label>(form, "aiCopilotStatus"), still = Part<Label>(form, "aiInUse"); var text = Part<TextBox>(form, "aiCopilotText");
+                    var close = Part<Button>(form, "aiClose");
+                    // Everything that belongs to the provider in use, then the captions of the rows that show.
+                    string[] rest = ["aiAccount", "aiWorkspace", "aiRestriction", "aiModelStatus", "aiModel", "aiAllowance", "aiAdvanced", "aiEffort", "aiProgress", "aiModelNotice",
+                        "aiConnection", "aiMessage", "aiGuidance", "aiPrimary", "aiSecondary", "aiSetupGuide"];
+                    string Look() => string.Join(" ", rest.Where(name => Part<Control>(form, name).Visible))
+                        + " | " + string.Join(" ", combo.Parent.Controls.OfType<Label>().Where(caption => caption.Visible && caption.Name.Length == 0).Select(caption => caption.Text));
+                    int questions = request.ChatGPT.Questions, signIns = request.ChatGPT.SignIns, launches = request.ChatGPT.Launches, lines = request.ChatGPT.Lines.Length;
+                    string under = Look(); int height = form.Height;
+                    Check(!block.Visible && !still.Visible && combo.Text == "ChatGPT" && combo.Items.Contains(CopilotRequest.Title)
+                        && new[] { "aiAccount", "aiGuidance", "aiPrimary", "aiSecondary" }.All(under.Contains) && under.Contains("| AI &provider Account"),
+                        "under ChatGPT the window shows the ChatGPT account and no request for Microsoft Copilot: " + under);
+                    combo.SelectedIndex = combo.FindStringExact(CopilotRequest.Title);
+                    Check(block.Visible && combo.Text == CopilotRequest.Title && combo.Enabled && tutor.IsChatGPT && tutor.Connected,
+                        "choosing Microsoft Copilot shows the request, and ChatGPT stays the provider and stays connected");
                     Check(block.AccessibilityObject.Role == AccessibleRole.Grouping && block.AccessibilityObject.Name == CopilotRequest.Title
                         && (email.Text, copy.Text, guide.Text) == ("&Email IT…", "Copy re&quest", "IT setup &guide")
                         && new[] { email, copy, guide }.All(button => button.TabStop && !string.IsNullOrEmpty(button.AccessibilityObject.Description)),
                         "the request is a named group of three described buttons");
-                    Check(block.Top > Part<ComboBox>(form, "aiProvider").Top && block.Bottom <= Part<Label>(form, "aiAccount").Top
-                        && Part<Button>(form, "aiPrimary").Visible && Part<Button>(form, "aiClose").Visible,
-                        "the request sits directly below the provider picker and leaves the sign-in buttons in place");
+                    Check(block.Top > combo.Top && still.Visible && still.Text == "Your AI provider is still ChatGPT. Choose it above to return to its account and settings."
+                        && Look() == " | AI &provider" && close.Visible && form.AcceptButton == close && form.Height < height,
+                        "the request stands below the picker in place of the account, the model and the sign-in buttons, and says which provider is still chosen: " + Look());
                     var reached = new List<Control>();
-                    for (Control next = Part<ComboBox>(form, "aiProvider"); reached.Count < 3; reached.Add(next)) next = form.GetNextControl(next, true) is var c && c is Button ? c : Skip(form, c);
+                    for (Control next = combo; reached.Count < 3; reached.Add(next)) next = form.GetNextControl(next, true) is var c && c is Button ? c : Skip(form, c);
                     Check(reached.SequenceEqual([email, copy, guide]), "Tab goes from the provider picker to the three buttons in order");
-                    int questions = request.ChatGPT.Questions, signIns = request.ChatGPT.SignIns, launches = request.ChatGPT.Launches, lines = request.ChatGPT.Lines.Length;
                     email.PerformClick();
                     Check(drafts.Count == 1 && !status.Visible, "Email IT opens one draft and claims nothing about it");
                     copy.PerformClick();
@@ -138,7 +170,10 @@ internal static partial class Program
                     Check(copies.Count == 2 && !text.Visible && status.Text == "Request copied", "a later copy puts the text away again");
                     Check((request.ChatGPT.Questions, request.ChatGPT.SignIns, request.ChatGPT.Launches, request.ChatGPT.Lines.Length) == (questions, signIns, launches, lines)
                         && request.Prompts.Count == 0 && request.Pages.Count == 0 && request.Registration == null, "the request makes no call to any provider");
-
+                    combo.SelectedIndex = combo.FindStringExact("ChatGPT");
+                    Check(!block.Visible && !still.Visible && combo.Text == "ChatGPT" && Look() == under && form.Height == height && tutor.IsChatGPT && tutor.Connected
+                        && (request.ChatGPT.Questions, request.ChatGPT.SignIns, request.ChatGPT.Launches, request.ChatGPT.Lines.Length) == (questions, signIns, launches, lines),
+                        "choosing ChatGPT again brings back its account and buttons as they were, with no new sign-in and no call: " + Look() + ", height " + form.Height + " of " + height);
                 });
                 service.ShowAIOptions(main);
                 await first;
@@ -157,10 +192,18 @@ internal static partial class Program
                         bool Seen(Control part) => Inside(part) && body.RectangleToScreen(body.ClientRectangle).Contains(part.Parent.RectangleToScreen(part.Bounds));
                         var buttons = new[] { "aiPrimary", "aiSecondary", "aiClose" }.Select(part => Part<Button>(form, part)).Where(part => part.Visible).ToArray();
                         bool kept = form.Height <= screen.Height && body.VerticalScroll.Visible && buttons.Length > 1 && buttons.All(Inside) && Seen(combo)
-                            && Part<Label>(form, "aiCopilotTitle").Font.Size == form.Font.Size;
+                            && Part<Label>(form, "aiCopilotExplanation").Font.Size == form.Font.Size;
                         if (!kept) Console.WriteLine($"form {form.Bounds} of {screen}, body {body.Bounds} scrolling {body.VerticalScroll.Visible} at {body.AutoScrollPosition}, picker {Seen(combo)}, buttons {string.Join(" ", buttons.Select(part => part.Name + Inside(part)))}");
                         Check(kept, $"with {name} AI Options opens at the top and keeps its sign-in buttons and Close in view");
                         SaveForm(form, "ai-options-ask-" + name.Replace(' ', '-'));
+                        await Wait(() => combo.Enabled, "a provider can be chosen with " + name);
+                        combo.SelectedIndex = combo.FindStringExact(CopilotRequest.Title);
+                        var shut = Part<Button>(form, "aiClose");
+                        bool asked = form.Height <= screen.Height && Inside(shut) && shut.Focused && Seen(combo) && Seen(Part<Control>(form, "aiCopilotExplanation"))
+                            && Seen(Part<Control>(form, "aiCopilotGuide")) && Seen(Part<Label>(form, "aiInUse"));
+                        if (!asked) Console.WriteLine($"form {form.Bounds} of {screen}, body {body.Bounds} scrolling {body.VerticalScroll.Visible} at {body.AutoScrollPosition}, picker {Seen(combo)}, Close {Inside(shut)} focused {shut.Focused}");
+                        Check(asked, $"with {name} the whole request for Microsoft Copilot is in view, with Close");
+                        SaveForm(form, "ai-options-ask-chosen-" + name.Replace(' ', '-'));
                         foreach (string part in new[] { "aiProvider", "aiCopilotEmail", "aiCopilotCopy", "aiCopilotGuide" })
                         {
                             SendKey(form, Keys.Tab);
@@ -181,21 +224,35 @@ internal static partial class Program
                 Check(State() == before, "the provider, account, sharing and draft are as they were: " + State().Replace(tutor.Account?.Recipient ?? "?", "the account"));
                 var second = InAIOptions(async form =>
                 {
-                    var block = Part<Control>(form, "aiCopilotRequest");
-                    await Wait(() => block.Visible, "the request is offered again when the window is opened again");
+                    var block = Part<Control>(form, "aiCopilotRequest"); var combo = Part<ComboBox>(form, "aiProvider");
+                    Label account = Part<Label>(form, "aiAccount"), still = Part<Label>(form, "aiInUse");
+                    await Wait(() => tutor.Connected && combo.Enabled, "ChatGPT is connected when the window is opened again");
+                    Check(!block.Visible && combo.Text == "ChatGPT" && account.Visible, "the window opens on the provider in use, without the request");
+                    combo.SelectedIndex = combo.FindStringExact(CopilotRequest.Title);
+                    Check(block.Visible && !account.Visible, "the request is offered again when Microsoft Copilot is chosen again");
+                    void Refresh() => typeof(frmAIOptions).GetMethod("ShowCopilotSetup", Members)!.Invoke(form, [false]);
                     // The policy changes while the window is open.
                     request.Policy = new("ChatGPT", null, null); Part<Button>(form, "aiCopilotEmail").PerformClick();
-                    Check(drafts.Count == 1 && !block.Visible && tutor.Connected, "a provider fixed meanwhile withdraws the request before it acts");
+                    Check(drafts.Count == 1 && !block.Visible && !still.Visible && tutor.Connected && combo.Text == "ChatGPT" && !combo.Enabled && account.Visible
+                        && !combo.Items.Contains(CopilotRequest.Title),
+                        "a provider fixed meanwhile withdraws the request before it acts, and the window shows ChatGPT again");
                     request.Policy = new(null, tenant, null);
-                    typeof(frmAIOptions).GetMethod("ShowCopilotSetup", Members)!.Invoke(form, null);
+                    Refresh();
                     var alone = Part<Button>(form, "aiSetupGuide");
                     Check(!block.Visible && alone.Visible, "settings that become incomplete leave the guide alone");
                     alone.PerformClick();
                     Check(guides.Count == 2 && guides[^1] == CopilotRequest.Guide, "the guide opens from the incomplete settings");
-                    request.Policy = ready; typeof(frmAIOptions).GetMethod("ShowCopilotSetup", Members)!.Invoke(form, null);
-                    var combo = Part<ComboBox>(form, "aiProvider");
+                    request.Policy = ready; Refresh();
                     Check(!block.Visible && !alone.Visible && combo.Items.Contains(CopilotRequest.Title) && combo.Text == "ChatGPT" && tutor.IsChatGPT,
                         "once IT has set Copilot up it is offered without reopening the window, and ChatGPT stays chosen");
+                    // IT sets Copilot up while the request is on screen.
+                    request.Policy = none; form.UpdateConnection();
+                    await Wait(() => combo.Enabled, "a provider can be chosen once the request is free again");
+                    combo.SelectedIndex = combo.FindStringExact(CopilotRequest.Title);
+                    Check(block.Visible && still.Visible && !account.Visible && tutor.IsChatGPT, "the request shows again where Copilot is no longer set up");
+                    request.Policy = ready; Refresh();
+                    Check(!block.Visible && !still.Visible && account.Visible && combo.Text == "ChatGPT" && combo.Items.Contains(CopilotRequest.Title) && tutor.IsChatGPT,
+                        "when IT sets Copilot up while the request is shown, the window returns to the provider in use and Copilot becomes a real choice");
                     request.Policy = none;
                 });
                 service.ShowAIOptions(main);
