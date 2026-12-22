@@ -261,9 +261,12 @@ internal sealed partial class ChatGPTTutor : IDisposable
     internal TutorRuntimeInstallation Runtime { get; private init; }
     internal static ChatGPTTutor OnDemand(string storage, TutorRuntimeInstallation runtime = null)
     {
+        // The checks give their own component. Only StatsDirect itself, which gives none, also gets Google's program.
+        var google = runtime != null ? null : new AntigravityInstallation(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatsDirect", "AntigravitySetup"));
         runtime ??= new TutorRuntimeInstallation(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StatsDirect", "TutorRuntime"), Path.Combine(Configuration.SDConfiguration.InstallationDirectory, "Licenses", "OpenAI"));
         // StatsDirect's own records stay beside the component's private home, not in it.
-        return new(runtime.Executable, Path.Combine(storage, "ChatGPT Tutor"), Path.Combine(Configuration.SDConfiguration.InstallationDirectory, "Tutor"), storage, []) { Runtime = runtime };
+        return new(runtime.Executable, Path.Combine(storage, "ChatGPT Tutor"), Path.Combine(Configuration.SDConfiguration.InstallationDirectory, "Tutor"), storage, []) { Runtime = runtime, GeminiSetup = google };
     }
     private async Task EnsureStartedAsync()
     {

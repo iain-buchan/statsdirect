@@ -85,6 +85,7 @@ internal static partial class Program
                 else if (mode == "audit-lesson") await AuditLessonReuse(main);
                 else if (mode == "audit-gemini") await AuditGemini(main);
                 else if (mode == "gemini") await TestGemini(main);
+                else if (mode == "gemini-setup-live") await TestAntigravityRealDownload();
                 else if (mode == "gemini-exit") await CloseMainWindowWithGemini(main);
                 else if (mode == "gemini-live") await TestGeminiLive();
                 else if (mode == "gemini-doc-live") await TestGeminiDocument(main, true);

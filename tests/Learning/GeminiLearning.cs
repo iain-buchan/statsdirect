@@ -12,8 +12,9 @@ internal static partial class Program
             Check(isolated.Storage == Path.Combine(StatsDirect.Configuration.SDConfiguration.MyStatsDirectFolder, "Learning"),
                 "An isolated user profile also isolates the saved AI provider and Learning records");
         }
-        // Google's command-line program is not there. A user had installed the Antigravity app, as "Install Google
-        // Antigravity" led him to (22 December 2026): the words now name the CLI, and Google's page is one click away.
+        // Google's command-line program is not there, and nothing can get it (a check's stand-in only). A user had
+        // installed the Antigravity app, as "Install Google Antigravity" led him to (22 December 2026): the words name
+        // the CLI, and Google's page is one click away.
         var none = new GeminiFixture { ProgramAbsent = true };
         var asked = new List<Uri>();
         using (var lacking = UseService(main, "Gemini without the CLI", none.Start(), asked))
@@ -23,9 +24,9 @@ internal static partial class Program
                 Button primary = Part<Button>(form, "aiPrimary"), secondary = Part<Button>(form, "aiSecondary");
                 Label said = Part<Label>(form, "aiMessage"), guidance = Part<Label>(form, "aiGuidance");
                 await Wait(() => primary.Enabled && primary.Text.Contains("Google"), "Gemini offers Google sign-in before the CLI is there");
-                Check(!secondary.Visible && guidance.Text.Contains("Google Gemini works through the Antigravity CLI, a command-line program")
-                    && guidance.Text.Contains("The Antigravity app is a different program, which StatsDirect cannot use."),
-                    "AI Options names the Antigravity CLI and sets it apart from the Antigravity app");
+                Check(!secondary.Visible && guidance.Text.Contains("Google Gemini works through the Antigravity CLI, a program from Google.")
+                    && guidance.Text.Contains("Continue with Google first downloads it from Google, over 300 MB, and installs it."),
+                    "AI Options names the Antigravity CLI and says beforehand that Continue with Google gets it");
                 primary.PerformClick();
                 await Wait(() => secondary.Visible && secondary.Enabled && primary.Enabled, "Without the CLI, AI Options offers Google's page");
                 Check(said.Visible && said.Text == AntigravityProcess.Missing && secondary.Text == frmAIOptions.GetCli && secondary.Text == "&Get Antigravity CLI…"
@@ -44,6 +45,90 @@ internal static partial class Program
             });
             lacking.ShowAIOptions(main);
             await absent;
+        }
+        // As in StatsDirect itself: Continue with Google gets the program from Google first. Here the download stalls and
+        // the user cancels, then a download does not match Google's checksum, then Retry brings the right one.
+        var stalling = new AntigravitySetupFixture();
+        stalling.ProgramAnswer = _ => new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(new StallingStream(stalling.Bytes[..5000])) };
+        var given = new GeminiFixture { Setup = stalling.Start() };
+        var opened = new List<Uri>();
+        using (var givenUp = UseService(main, "Gemini set-up given up", given.Start(), opened))
+        {
+            var options = InAIOptions(async form =>
+            {
+                Button primary = Part<Button>(form, "aiPrimary"), secondary = Part<Button>(form, "aiSecondary");
+                Label said = Part<Label>(form, "aiMessage");
+                await Wait(() => primary.Enabled && primary.Text.Contains("Google"), "Gemini offers Google sign-in while the CLI is missing");
+                var window = InDialog<frmInstallTutor>(async setup =>
+                {
+                    Button stop = Part<Button>(setup, "installCancel"), retry = Part<Button>(setup, "installRetry");
+                    Label status = Part<Label>(setup, "installStatus");
+                    await Wait(() => status.Text.StartsWith("Downloading the Antigravity CLI from Google", StringComparison.Ordinal), "The set-up window shows the download from Google");
+                    Check(setup.Text == "Set up Google Gemini" && Part<Label>(setup, "installIntro").Text == frmInstallTutor.GeminiIntro
+                        && frmInstallTutor.GeminiIntro.Contains("downloads Google's Antigravity CLI, over 300 MB, from Google and installs it for your Windows account")
+                        && stop.Text == "Cancel" && !retry.Visible && given.Starts == 0 && opened.Count == 0,
+                        "Continue with Google without the CLI opens a set-up window that says what it downloads, before any sign-in");
+                    stop.PerformClick();
+                    await Wait(() => setup.IsDisposed || !setup.Visible, "Cancel stops the download and closes the set-up window");
+                });
+                primary.PerformClick();
+                await window;
+                await Wait(() => secondary.Visible && secondary.Enabled && primary.Enabled, "After a cancelled set-up, AI Options offers Google's page");
+                Check(said.Text == AntigravityProcess.Missing && said.Text.Contains("Choose Continue with Google again to let StatsDirect install it")
+                    && secondary.Text == frmAIOptions.GetCli && primary.Text.Contains("Continue with Google") && given.Starts == 0 && opened.Count == 0
+                    && stalling.Clean && !givenUp.Tutor.Connected,
+                    "A cancelled set-up installs and starts nothing, and AI Options says both ways to go on");
+
+                stalling.ProgramAnswer = _ => new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[4000]) };
+                window = InDialog<frmInstallTutor>(async setup =>
+                {
+                    Button stop = Part<Button>(setup, "installCancel"), retry = Part<Button>(setup, "installRetry");
+                    Label status = Part<Label>(setup, "installStatus");
+                    await Wait(() => retry.Visible && stop.Text == "Not now", "A set-up that could not finish offers Retry and Not now");
+                    Check(status.Text == "Google Gemini setup could not finish: " + AntigravityInstallation.WrongChecksum && stalling.Clean && given.Starts == 0,
+                        "A download that does not match Google's checksum is not installed, and the set-up window says so");
+                    stalling.ProgramAnswer = null;
+                    retry.PerformClick();
+                    await Wait(() => setup.IsDisposed || !setup.Visible, "Retry installs the program and closes the set-up window");
+                });
+                primary.PerformClick();
+                await window;
+                await Wait(() => givenUp.Tutor.Connected && primary.Text.Contains("Disconnect"), "After Retry, the set-up goes on to the sign-in");
+                Check(File.ReadAllBytes(stalling.Program).SequenceEqual(stalling.Bytes) && given.Starts == 1 && !secondary.Visible && !said.Visible,
+                    "Retry installs Google's Antigravity CLI and connects, and the message and the offer of Google's page are gone");
+            });
+            givenUp.ShowAIOptions(main);
+            await options;
+        }
+        // The same with a download that arrives: one click installs the program and goes on to the sign-in.
+        var google = new AntigravitySetupFixture();
+        var arriving = new GeminiFixture { Setup = google.Start() };
+        using (var installed = UseService(main, "Gemini set-up", arriving.Start(), []))
+        {
+            var options = InAIOptions(async form =>
+            {
+                Button primary = Part<Button>(form, "aiPrimary"), secondary = Part<Button>(form, "aiSecondary");
+                await Wait(() => primary.Enabled && primary.Text.Contains("Google"), "Gemini offers Google sign-in while the CLI is missing");
+                Check(!google.Start().IsInstalled && arriving.Starts == 0, "Looking at AI Options downloads nothing");
+                // The set-up window closes by itself when the program is installed.
+                primary.PerformClick();
+                await Wait(() => installed.Tutor.Connected && primary.Text.Contains("Disconnect"), "After the set-up, Continue with Google goes straight on to the sign-in");
+                Check(File.ReadAllBytes(google.Program).SequenceEqual(google.Bytes) && google.Google.Asked.Count == 2 && arriving.Starts == 1
+                    && !secondary.Visible && !Part<Label>(form, "aiMessage").Visible && !Application.OpenForms.OfType<frmInstallTutor>().Any(),
+                    "One click on Continue with Google installs Google's Antigravity CLI and connects");
+            });
+            installed.ShowAIOptions(main);
+            await options;
+        }
+        // "Sign in again" asks for a new sign-in, not the saved one. It gets the missing program first all the same.
+        var afresh = new AntigravitySetupFixture();
+        var asking = new GeminiFixture { Setup = afresh.Start() };
+        using (var again = UseService(main, "Gemini set-up before a new sign-in", asking.Start(), []))
+        {
+            await again.SignInAsync(main, useSaved: false);
+            await Wait(() => again.Tutor.Connected, "A new sign-in without the CLI installs it and connects");
+            Check(File.ReadAllBytes(afresh.Program).SequenceEqual(afresh.Bytes) && asking.Starts == 1 && !again.Tutor.GeminiProgramMissing,
+                "A new sign-in gets Google's Antigravity CLI first, as Continue with Google does");
         }
         var f = new GeminiFixture();
         frmScript script = null;

@@ -18,7 +18,7 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
     // The same sentences as on the Mac, so both apps describe the account in one way.
     internal const string AccountUse = "Sign in with your own account in your browser. No API key is needed. StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons, practice, local analysis, R and help are available without signing in.";
     private const string ClaudeUse = "Claude uses a workspace API key. Anthropic bills API usage separately from Claude chat. Check credits and spending limits in Claude Console.";
-    private const string GeminiUse = "Google Gemini works through the Antigravity CLI, a command-line program that you install yourself from Google (see Help). The Antigravity app is a different program, which StatsDirect cannot use. If you are 18 or over, sign in with a free personal Google account. Continue with Google opens your usual browser. No API key or billing setup is needed. Google’s usage limits apply.";
+    private const string GeminiUse = "Google Gemini works through the Antigravity CLI, a program from Google. If it is not installed for your Windows account, Continue with Google first downloads it from Google, over 300 MB, and installs it. If you are 18 or over, sign in with a free personal Google account. Continue with Google opens your usual browser. No API key or billing setup is needed. Google’s usage limits apply.";
     internal const string GetCli = "&Get Antigravity CLI…";
     private const string GeminiPrivacy = "Google may review what you share and the replies to improve its services. Disconnect ends the StatsDirect connection. Google may keep you signed in.";
     private const string DocumentSharing = "Send includes your question and recent chat. Learning can add course material. You choose which documents to share. Workbook sharing includes selected cells and headings. Leave out identifying information.";
@@ -339,7 +339,8 @@ internal sealed class frmAIOptions : Form, IKeepsToolsInPlace
             _ when claude && (connected || hasKey) => ("&Remove key", (Func<Task>)tutor.SignOutAsync),
             _ when claude => ("", null),
             _ when signingIn => ("&Cancel sign-in", (Func<Task>)(() => tutor.CancelSignInAsync())),
-            // Continue with Google found no Antigravity CLI. Google's page with the steps is one click away.
+            // The Antigravity CLI is missing and its set-up was stopped or could not finish. Google's page with the steps
+            // for doing it by hand is one click away.
             _ when gemini && !connected && tutor.Detail == AntigravityProcess.Missing => (GetCli, (Func<Task>)OpenAntigravityPage),
             AIConnectionState.Connected when gemini => ("", null),
             AIConnectionState.Connected => ("Sign &out", tutor.SignOutAsync),

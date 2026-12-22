@@ -10,11 +10,13 @@ namespace StatsDirect.UI.Learning;
 
 internal sealed class frmInstallTutor : Form, IKeepsToolsInPlace
 {
-    private readonly Label status = new() { AutoSize = true, MaximumSize = new Size(490, 0), Margin = new Padding(0, 14, 0, 12) };
+    private readonly Label status = new() { Name = "installStatus", AutoSize = true, MaximumSize = new Size(490, 0), Margin = new Padding(0, 14, 0, 12) };
     private readonly ProgressBar progress = new() { Width = 490, Height = 20 };
-    private readonly Button retry = new() { Text = "Retry", AutoSize = true, Visible = false };
-    private readonly Button cancel = new() { Text = "Cancel", AutoSize = true };
+    private readonly Button retry = new() { Name = "installRetry", Text = "Retry", AutoSize = true, Visible = false };
+    private readonly Button cancel = new() { Name = "installCancel", Text = "Cancel", AutoSize = true };
     private readonly Func<IProgress<TutorInstallProgress>, CancellationToken, Task> install;
+    private readonly string preparing, failed;
+    internal const string GeminiIntro = "Setting up Google Gemini for first use. This downloads Google's Antigravity CLI, over 300 MB, from Google and installs it for your Windows account. Your work stays open. Sign-in follows setup.";
     private CancellationTokenSource operation;
     private bool closeRequested;
 
@@ -27,15 +29,26 @@ internal sealed class frmInstallTutor : Form, IKeepsToolsInPlace
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new TimeoutException("The download took too long. Check your connection and retry."); }
     }) { }
 
-    internal frmInstallTutor(Func<IProgress<TutorInstallProgress>, CancellationToken, Task> install)
+    /// <summary>The same window for Google's Antigravity CLI, which Google Gemini works through.</summary>
+    internal static frmInstallTutor ForGemini(AntigravityInstallation google) => new(async (updates, token) =>
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromMinutes(60));
+        try { await Task.Run(() => google.InstallAsync(updates, limit.Token), limit.Token); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new TimeoutException("The download took too long. Check your connection and retry."); }
+    }, "Set up Google Gemini", GeminiIntro, "Preparing the Antigravity CLI…", "Google Gemini setup could not finish: ");
+
+    internal frmInstallTutor(Func<IProgress<TutorInstallProgress>, CancellationToken, Task> install, string title = "Set up ChatGPT",
+        string intro = "Setting up ChatGPT for first use. This downloads about 160 MB from OpenAI's official GitHub release and installs it for your Windows account. Your work stays open. Sign-in follows setup.",
+        string preparing = "Preparing ChatGPT component…", string failed = "ChatGPT setup could not finish: ")
     {
         SuspendLayout();
-        this.install = install;
-        Text = "Set up ChatGPT"; Font = new Font("Arial", 10);
+        this.install = install; this.preparing = preparing; this.failed = failed;
+        Text = title; Font = new Font("Arial", 10);
         StartPosition = FormStartPosition.CenterParent; FormBorderStyle = FormBorderStyle.FixedDialog;
         MinimizeBox = MaximizeBox = false; ClientSize = new Size(530, 245);
         var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
-        layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(490, 0), Text = "Setting up ChatGPT for first use. This downloads about 160 MB from OpenAI's official GitHub release and installs it for your Windows account. Your work stays open. Sign-in follows setup." });
+        layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(490, 0), Name = "installIntro", Text = intro });
         layout.Controls.Add(status); layout.Controls.Add(progress);
         var buttons = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 14, 0, 0) };
         buttons.Controls.AddRange([retry, cancel]); layout.Controls.Add(buttons); Controls.Add(layout);
@@ -52,7 +65,7 @@ internal sealed class frmInstallTutor : Form, IKeepsToolsInPlace
         if (operation != null || IsDisposed) return;
         using var source = new CancellationTokenSource(); operation = source;
         retry.Visible = false; cancel.Text = "Cancel"; progress.Visible = true; progress.Style = ProgressBarStyle.Marquee;
-        status.Text = "Preparing ChatGPT component…";
+        status.Text = preparing;
         bool succeeded = false;
         try
         {
@@ -67,7 +80,7 @@ internal sealed class frmInstallTutor : Form, IKeepsToolsInPlace
             source.Token.ThrowIfCancellationRequested(); succeeded = true;
         }
         catch (OperationCanceledException) { status.Text = "Setup cancelled. Your work is kept open. Choose Retry when ready."; }
-        catch (Exception ex) { status.Text = "ChatGPT setup could not finish: " + ex.Message; }
+        catch (Exception ex) { status.Text = failed + ex.Message; }
         finally
         {
             operation = null;

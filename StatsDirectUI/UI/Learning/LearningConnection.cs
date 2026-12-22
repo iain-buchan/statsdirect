@@ -163,6 +163,13 @@ internal sealed partial class LearningService
             using var setup = new frmInstallTutor(Tutor.Runtime);
             if (setup.ShowDialog(owner) != DialogResult.OK) return false;
         }
+        // Google Gemini works through Google's Antigravity CLI. It is got in the same window, at the user's Continue with Google.
+        if (Tutor.GeminiProgramMissing)
+        {
+            if (disposed || owner is Control { IsDisposed: true }) return false;
+            using var setup = frmInstallTutor.ForGemini(Tutor.GeminiSetup);
+            if (setup.ShowDialog(owner) != DialogResult.OK) { Tutor.GeminiSetupStopped(); return false; }
+        }
         if (disposed) return false;
         if (!Tutor.Connected) await CheckConnectionAsync();
         return !Tutor.ComponentMissing;
@@ -180,7 +187,7 @@ internal sealed partial class LearningService
     private async Task StartSignInAsync(IWin32Window owner, bool useSaved)
     {
         if (disposed) return;
-        if (useSaved || Tutor.ComponentMissing)
+        if (useSaved || Tutor.ComponentMissing || Tutor.GeminiProgramMissing)
         {
             if (!await SetUpAsync(owner)) return;
             // When ChatGPT could not be reached the saved sign-in may still be good, so Retry comes before a new one.

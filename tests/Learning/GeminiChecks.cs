@@ -27,6 +27,8 @@ internal static partial class Program
         internal bool KeptUnreadable;
         /// <summary>Google's command-line program is not installed: starting it fails as StatsDirect's own search for it does.</summary>
         internal bool ProgramAbsent;
+        /// <summary>How the program is got when it is missing, as in StatsDirect itself. The stand-in starts only once it is there.</summary>
+        internal AntigravityInstallation Setup;
         /// <summary>A file that the stand-in writes as its connection closes, for the check whose process ends with the main window.</summary>
         internal string ClosedMark;
         internal string KeptFile => Path.Combine(Folder, "gemini-sign-in.bin");
@@ -54,11 +56,11 @@ internal static partial class Program
         internal ChatGPTTutor Start() => new("unused", Folder ?? Path.Combine(root, Guid.NewGuid().ToString("N")), "")
         {
             ReadSecurityLevel = () => Level, ReadProviderPolicy = () => Policy, ReadWorkspaceId = () => Workspace,
-            GeminiIdleTimeout = IdleTimeout,
+            GeminiIdleTimeout = IdleTimeout, GeminiSetup = Setup,
             GeminiPipe = () =>
             {
                 Starts++;
-                if (ProgramAbsent) throw new InvalidOperationException(AntigravityProcess.Missing);
+                if (ProgramAbsent || Setup is { IsInstalled: false }) throw new InvalidOperationException(AntigravityProcess.Missing);
                 return new FakePipe(this);
             }
         };
@@ -457,7 +459,7 @@ internal static partial class Program
         catch (InvalidOperationException error) { used = error.Message; }
         finally { Environment.SetEnvironmentVariable("STATSDIRECT_PROTOTYPE_AGY", named); }
         Check(absent == AntigravityProcess.Missing && absent.StartsWith("The Antigravity CLI is not installed for this Windows account.", StringComparison.Ordinal)
-            && absent.Contains("separate program from the Antigravity app") && AntigravityProcess.InstalledProgram.EndsWith(@"\agy\bin\agy.exe", StringComparison.Ordinal)
+            && absent.Contains("choose Antigravity CLI, not the Antigravity app, which StatsDirect cannot use") && AntigravityProcess.InstalledProgram.EndsWith(@"\agy\bin\agy.exe", StringComparison.Ordinal)
             && Path.IsPathFullyQualified(AntigravityProcess.InstalledProgram)
             && (used == AntigravityProcess.InstalledProgram || used == AntigravityProcess.Missing),
             "Without Google's program the connection says how to get it, and StatsDirect looks only where Google's installer puts it");
@@ -544,6 +546,7 @@ internal static partial class Program
         }
         await TestGeminiSignIn();
         await TestGeminiDocument(main, false);
+        await TestAntigravityInstall();
         await TestGeminiOptionsAndLearning(main);
         await TestGeminiPanes(main);
         await TestLocalAnswers(main, AIProvider.Gemini);
