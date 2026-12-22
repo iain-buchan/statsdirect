@@ -583,7 +583,7 @@ internal static partial class Program
             pane.ShareWorkbook.Checked = true;
             pane.Acknowledge.Checked = true;
             var cells = await Ask("FIRST_KEY describe the selected values", "Worksheet");
-            Check(new[] { "rowCoverage", "lastDataRow", "hasLaterRows", "blankRowsOmitted", "documentId", "rCode" }
+            Check(new[] { "rowCoverage", "lastDataRow", "hasLaterRows", "blankRowsOmitted", "documentId", "rCode", "headerRow" }
                 .All(field => cells["selectedData"][field] == null), "Claude receives no information on rows outside the selection or internal replay metadata");
             var column = cells["selectedData"].A("columns").Single();
             Check(column.S("title") == "PRIVATE_CELL_HEADING" && cells["selectedData"]["columnTitles"] == null && column.A("values").Select(v => v.GetValue<double>()).SequenceEqual([312123, 480147])

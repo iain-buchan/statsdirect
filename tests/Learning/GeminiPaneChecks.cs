@@ -303,7 +303,7 @@ internal static partial class Program
                     Check(column.S("title") == "PRIVATE_GEMINI_HEADING"
                         && column.A("values").Select(v => v.GetValue<double>()).SequenceEqual([314151, 271824])
                         && new[] { "161803", "EXCLUDED_HEADING", "903428", "590302", "750326", "private_gemini_value",
-                            "PRIVATE_GEMINI_RESULT", "rowCoverage", "lastDataRow", "hasLaterRows" }.All(marker => !prompt.Contains(marker))
+                            "PRIVATE_GEMINI_RESULT", "rowCoverage", "lastDataRow", "hasLaterRows", "headerRow" }.All(marker => !prompt.Contains(marker))
                         && !await LatestReplyOmitsWorksheetEvidence(pane),
                         "Gemini gets A2:A3 and the heading, excluding adjacent rows, columns and other documents");
                     await WorksheetReportPermission();

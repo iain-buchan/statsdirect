@@ -97,9 +97,11 @@ internal sealed partial class ChatGPTTutor
                 {
                     // Coverage and omitted-row metadata can describe data outside the chosen cells.
                     // Only the selected rows and headings travel. Local receipts and R keep the full snapshot.
+                    // The read's headerRow stays behind as well. It is false for every read, and a real Gemini told
+                    // the user of it as a fault in the data ("headerRow is marked false") beside a heading in row 1.
                     var data = new JsonObject();
                     foreach (string field in new[] { "datasetId", "workbook", "sheet", "range", "firstRow", "lastRow",
-                        "rowCount", "hasErrors", "hasStaleFormulas", "headerRow" })
+                        "rowCount", "hasErrors", "hasStaleFormulas" })
                         data[field] = selection[field]?.DeepClone();
                     if (selection["columnTitles"] is JsonNode positions) data["columnTitles"] = positions.DeepClone();
                     // The whole worksheet in view, sent because no block was selected, and the cells highlighted in it.

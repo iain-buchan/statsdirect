@@ -367,8 +367,9 @@ internal static partial class Program
             Select("A2:A3");
             string shared = await Ask("COPILOT_ONLY Describe the selected values.");
             var selection = Payload(shared)["selectedData"];
-            Check(selection["rowCoverage"] == null && selection["blankRowsOmitted"] == null && selection["sheetIndex"] == null,
-                "the Copilot snapshot excludes row coverage outside the selection and the internal sheet index");
+            Check(selection["rowCoverage"] == null && selection["blankRowsOmitted"] == null && selection["sheetIndex"] == null
+                && selection["headerRow"] == null,
+                "the Copilot snapshot excludes row coverage outside the selection, the internal sheet index and the read's header marker");
             var column = selection.A("columns").Single();
             Check(selection.I("firstRow") == 2 && selection.I("lastRow") == 3 && column.S("title") == "TRE_PRIVATE_COLUMN"
                 && column.A("values").Select(value => value.GetValue<double>()).SequenceEqual([271828, 314159])
