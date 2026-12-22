@@ -212,10 +212,23 @@ internal partial class frmSpreadsheetGear
         if (sheetIndex < 0 || sheetIndex >= book.Worksheets.Count) throw new ArgumentException("Choose an available worksheet.");
         var sheet = book.Worksheets[sheetIndex]; var used = sheet.UsedRange;
         var selected = workbookView.ActiveWorksheet == sheet ? workbookView.RangeSelection : used;
-        if (selected.Areas.Count != 1 && options["columns"] == null) throw new ArgumentException("Select a rectangular range, or specify the columns explicitly.");
+        // Several separate areas on the same rows (two columns picked with Ctrl, say) are read as they are selected: their columns
+        // in the order selected, and nothing that lies between them. Areas on different rows cannot go in one read, so the
+        // assistant is told which they are and reads each one. It is never told to have the user select one rectangle: a real
+        // ChatGPT passed that on to the user (the rule of 22 December 2026, the same on the Mac).
+        int[] apart = null;
+        if (selected.Areas.Count != 1 && options["columns"] == null)
+        {
+            var areas = Enumerable.Range(0, selected.Areas.Count).Select(i => selected.Areas[i]).ToArray();
+            if (areas.Any(area => area.Row != areas[0].Row || area.RowCount != areas[0].RowCount || area.ColumnCount == 16384))
+                throw new ArgumentException("The selection has separate areas on different rows: "
+                    + string.Join(", ", areas.Take(8).Select(area => area.Address.Replace("$", "", StringComparison.Ordinal)))
+                    + (areas.Length > 8 ? $", and {areas.Length - 8} more" : "") + ". Read each area in its own read, with its columns, firstRow and lastRow.");
+            apart = areas.SelectMany(area => Enumerable.Range(area.Column, area.ColumnCount)).Distinct().Take(33).ToArray();
+        }
         int left = selected.Column, width = selected.ColumnCount;
         if (width == 16384) { left = used.Column; width = used.ColumnCount; }
-        int[] columns = options["columns"] is JsonArray array ? array.Select(v => v.GetValue<int>()).ToArray() : Enumerable.Range(left, Math.Min(width, 33)).ToArray();
+        int[] columns = options["columns"] is JsonArray array ? array.Select(v => v.GetValue<int>()).ToArray() : apart ?? Enumerable.Range(left, Math.Min(width, 33)).ToArray();
         if (columns.Length is < 1 or > 32 || columns.Distinct().Count() != columns.Length || columns.Any(c => c < 0 || c >= 16384)) throw new ArgumentException("Request 1–32 distinct worksheet columns.");
         int first = options.I("firstRow", selected.Row + 1);
         int last = options.I("lastRow", selected.RowCount == 1048576 ? used.Row + used.RowCount : selected.Row + selected.RowCount);
