@@ -20125,7 +20125,7 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     questions: () => questions,
     tracks: () => tracks
   });
-  var bankVersion = "2026-11-15-biostatistics-cc2d92a4dc90";
+  var bankVersion = "2026-11-15-biostatistics-r2-caea7836e15d";
   var tracks = {
     "foundation": {
       "title": "Medical undergraduate",
@@ -23408,6 +23408,179 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
         "reviewer": "Codex review; Iain Buchan release approval",
         "notes": "Answer key, distractors and feedback independently checked.",
         "contentSha256": "e97abf1b707d47a9ba92999c2c022da7cbe31534fe472ee905a8c0ca1be7923c"
+      }
+    },
+    {
+      "id": "PSCORE-DESIGN-01",
+      "version": 1,
+      "track": "researcher",
+      "topic": "Choosing baseline variables",
+      "objective": "Choose the variables for a propensity score model.",
+      "stem": "Which variable belongs in the propensity score model if it affected both joining the training programme and later earnings?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Training ID",
+          "feedback": "An identifier labels a row. It says nothing about the person."
+        },
+        {
+          "id": "B",
+          "text": "Earnings in 1978",
+          "feedback": "These are the outcome."
+        },
+        {
+          "id": "C",
+          "text": "Earnings in 1974",
+          "feedback": "Earnings before training can be a cause of both joining and later earnings."
+        },
+        {
+          "id": "D",
+          "text": "Employment after training",
+          "feedback": "Training may have changed it. Adjusting for a consequence of treatment distorts the comparison."
+        },
+        {
+          "id": "E",
+          "text": "The estimated effect of training",
+          "feedback": "Choosing a design by its result biases the result."
+        }
+      ],
+      "correct": "C",
+      "hint": "Look for a common cause that was measured before training.",
+      "lesson": "A propensity score model holds baseline variables: causes of both treatment and outcome that were measured before treatment. Outcomes, identifiers and anything that treatment could have changed stay out.",
+      "explanation": "Use subject knowledge and timing to choose the variables. Earnings in 1974 were measured before training and plausibly affected both joining and later earnings.",
+      "operation": "",
+      "help": "regression_and_correlation/propensity_scores.htm",
+      "lessonId": "propensity-scores",
+      "sourceIds": [
+        "training-data",
+        "brookhart-2006"
+      ],
+      "difficulty": "intermediate",
+      "learnerGoals": [
+        "publicHealth",
+        "mastersStatistics"
+      ],
+      "review": {
+        "status": "Reviewed by course author",
+        "date": "2026-12-23",
+        "reviewer": "Claude (StatsDirect Windows session)",
+        "notes": "Adapted from Codex's prototype of 23 December 2026. Key and distractors worked by hand; figures as the lesson. Release approval is Iain Buchan's, at the pull request.",
+        "contentSha256": "83c497dfd8767e33a82dad252eceec5784374545a618f8da293d25aba03d28f9"
+      }
+    },
+    {
+      "id": "PSCORE-WEIGHT-01",
+      "version": 1,
+      "track": "researcher",
+      "topic": "Weights for the treated population",
+      "objective": "Calculate a control's weight when the target is the people who received treatment.",
+      "stem": "A control has a propensity score (fitted probability of training) of 0.80. The target is the people who received treatment (ATT) and no weights are trimmed. What is this control's weight?",
+      "options": [
+        {
+          "id": "A",
+          "text": "0.20",
+          "feedback": "This is the probability of not training."
+        },
+        {
+          "id": "B",
+          "text": "0.80",
+          "feedback": "This is the propensity score itself."
+        },
+        {
+          "id": "C",
+          "text": "1.00",
+          "feedback": "Each trainee has weight 1. A control's weight depends on the score."
+        },
+        {
+          "id": "D",
+          "text": "4.00",
+          "feedback": "0.80/(1 \u2212 0.80) = 4, the odds of training."
+        },
+        {
+          "id": "E",
+          "text": "5.00",
+          "feedback": "1/(1 \u2212 0.80) = 5 is this control's weight when the target is everyone in the study population (ATE)."
+        }
+      ],
+      "correct": "D",
+      "hint": "Use the odds of training.",
+      "lesson": "With the people who received treatment as the target, each treated person has weight 1 and a control with propensity score e has weight e/(1 \u2212 e). Controls who looked likely to be treated count for more.",
+      "explanation": "The weight is e/(1 \u2212 e) = 0.80/0.20 = 4. A control who looked likely to train stands in for more of the trainees, so a few such controls can carry much of the comparison.",
+      "operation": "",
+      "help": "regression_and_correlation/propensity_scores.htm",
+      "lessonId": "propensity-scores",
+      "sourceIds": [
+        "austin-2015"
+      ],
+      "difficulty": "intermediate",
+      "learnerGoals": [
+        "publicHealth",
+        "mastersStatistics"
+      ],
+      "review": {
+        "status": "Reviewed by course author",
+        "date": "2026-12-23",
+        "reviewer": "Claude (StatsDirect Windows session)",
+        "notes": "Adapted from Codex's prototype of 23 December 2026. Key and distractors worked by hand; figures as the lesson. Release approval is Iain Buchan's, at the pull request.",
+        "contentSha256": "2c61127cf943d51d17b964cff9788d44c036f3c0fd12905181381d54e39094ef"
+      }
+    },
+    {
+      "id": "PSCORE-BALANCE-01",
+      "version": 1,
+      "track": "researcher",
+      "topic": "Judging balance",
+      "objective": "Weigh several checks of a design together.",
+      "stem": "Adding age squared to the score model reduces the absolute SMD for being under 25 from 0.396 to 0.018. The absolute SMD for No diploma rises from 0.041 to 0.141, and the control effective sample size falls from 99.8 to 54.5. What should you do next?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Accept the new model because age is now balanced.",
+          "feedback": "Diploma balance became worse and precision fell."
+        },
+        {
+          "id": "B",
+          "text": "Review diploma balance, overlap and the largest weights before choosing a design.",
+          "feedback": "Balance on every variable, overlap and the weights are judged together, before the outcome is seen."
+        },
+        {
+          "id": "C",
+          "text": "Remove controls until 55 remain.",
+          "feedback": "The effective sample size measures how concentrated the weights are. All 429 controls still contribute."
+        },
+        {
+          "id": "D",
+          "text": "Choose the model that gives the larger effect on earnings.",
+          "feedback": "Settle the design without looking at the outcome."
+        },
+        {
+          "id": "E",
+          "text": "Conclude that confounding has been removed.",
+          "feedback": "Only measured variables are balanced. Unmeasured causes may remain."
+        }
+      ],
+      "correct": "B",
+      "hint": "What did the better balance on age cost?",
+      "lesson": "Effective sample size falls as weights become more unequal, and better balance on one measure can cost balance on another. Judge balance, overlap and weights together.",
+      "explanation": "Compare the fits on every baseline measure, on overlap and on the weights before deciding, and report the designs you compared.",
+      "operation": "",
+      "help": "regression_and_correlation/propensity_scores.htm",
+      "lessonId": "propensity-scores",
+      "sourceIds": [
+        "austin-2015",
+        "training-data"
+      ],
+      "difficulty": "intermediate",
+      "learnerGoals": [
+        "publicHealth",
+        "mastersStatistics"
+      ],
+      "review": {
+        "status": "Reviewed by course author",
+        "date": "2026-12-23",
+        "reviewer": "Claude (StatsDirect Windows session)",
+        "notes": "Adapted from Codex's prototype of 23 December 2026. Key and distractors worked by hand; figures as the lesson. Release approval is Iain Buchan's, at the pull request.",
+        "contentSha256": "b258a1ba539511232bb53f73a6d72b7c92fc628da80f28e5214adbd8849ef81c"
       }
     },
     {
@@ -30149,6 +30322,236 @@ if (FALSE) {
         "https://www.rcoa.ac.uk/documents/examination-syllabus-stage-1/research-managing-data-rd",
         "https://www.thefederation.uk/sites/default/files/uploads/Respiratory%20Medicine2018.pdf"
       ]
+    },
+    {
+      id: "propensity-scores",
+      title: "Propensity Scores and Regression",
+      topic: "Matching, weighting and balance",
+      objective: "Choose the variables, then judge whether the controls can stand in for the people who were trained.",
+      summary: "Did job training change earnings in 1978? The controls came from a separate survey and differ from the trainees in many ways. A propensity score is the estimated probability of training, given what was known beforehand. Weight or match the controls by that score, then check how alike the two groups are at baseline before you look at earnings.",
+      challenge: "You have 185 trainees and 429 controls from a separate survey, and you want to know what the trainees would have earned in 1978 without training. Which controls should count for most: those least likely to train, those who resembled the trainees before training, or those whose 1978 earnings are closest to those of the trainees? Explain your choice, then try it with the Example workbook.",
+      steps: "Choose Help \u2192 Example workbook and click the Regression worksheet. Then choose Analysis \u2192 Regression and Correlation \u2192 Propensity Scores and Regression. The guide opens in its own tab with no variables chosen. The training data are in columns CJ to CS (rows 1 to 615). Follow the six steps in the lesson guide. This function is in StatsDirect for Windows from version 5.4.18.",
+      operation: "",
+      help: "regression_and_correlation/propensity_scores.htm",
+      columns: [],
+      r: `# Balance under three models for age: summaries from the Example workbook's
+# Regression worksheet, columns CJ to CS. For the full fit, choose Continue in R
+# on the result in the StatsDirect report.
+age <- c("Linear", "Linear + squared", "Natural spline (3 df)")
+# Proportion under 25: trainees, then weighted controls under each model
+p <- 88/185
+q <- c(0.6736494349, 0.4669109034, 0.5199802117)
+smd <- (p - q) / sqrt(p * (1 - p))
+# Sum of the 429 control weights, and of their squares, under each model
+sw <- c(186.9988670, 180.9946315, 175.8197874)
+sw2 <- c(350.3325243, 601.5986262, 649.5240758)
+ess <- sw^2 / sw2
+print(data.frame(age, under25_SMD = round(smd, 3), control_ESS = round(ess, 1)))
+stopifnot(all(round(ess, 1) == c(99.8, 54.5, 47.6)))
+# Double every control weight: does the effective sample size change?
+print((2 * sw)^2 / (4 * sw2))
+`,
+      contentVersion: "2026-12-23",
+      knowledgeSchemaVersion: 1,
+      difficulty: "advanced",
+      learnerGoals: [
+        "publicHealth",
+        "mastersStatistics",
+        "healthcareBusinessAnalyst"
+      ],
+      learnerGoalNotes: "For comparisons of groups that were not randomised, in public health and health services research. Take the causal and regression lessons first.",
+      prerequisites: [
+        "causal",
+        "regression-models"
+      ],
+      learningObjectives: [
+        "Give each variable a role: treatment, outcome, baseline or identifier.",
+        "Judge balance and overlap before estimating an effect.",
+        "Read weights, effective sample size and the number of matched pairs.",
+        "Say which people a comparison describes."
+      ],
+      keyConcepts: [
+        {
+          term: "1. Variables",
+          explanation: "Click CK Training for the treatment and CS Earnings 1978 for the outcome, then CL to CR for the seven baseline variables. Click Identifier and choose CJ Training ID. Why must the ID and the 1978 earnings stay out of the score model?"
+        },
+        {
+          term: "2. Coding",
+          explanation: "Choose 1 as the treated value and Continuous for earnings. Choose Suggest types, then check that age, education and earlier earnings are continuous and that race, marriage and No diploma are categorical."
+        },
+        {
+          term: "3. Study design",
+          explanation: "Choose Weighting and People who received treatment (ATT). The Study sample table should show 614 complete rows. Tick the confirmation only after thinking about independence and the timing of baseline, training and follow-up. A trainee has weight 1; a control with propensity score e has weight e/(1 \u2212 e)."
+        },
+        {
+          term: "4. Score model",
+          explanation: "Choose Set all to linear, leave the interaction at None and choose Fit propensity scores. The comparison of earnings stays hidden."
+        },
+        {
+          term: "5. Balance",
+          explanation: "Find Under 25 in the Balance plot. Choose Review overlap and read the control effective sample size (ESS) in Overlap & weights. Choose Revise model, change age to Linear + squared and fit again; then try Natural spline (3 df). Compare fits sets the standardised mean differences (SMDs) side by side."
+        },
+        {
+          term: "6. Regression",
+          explanation: "If balance is poor, stop with a Design report, which leaves the outcome out. To practise, return to the linear fit, tick I have reviewed balance and overlap, then choose Regression and Run. Read the difference and its 95% interval. What if eagerness to find work differed between the groups?"
+        }
+      ],
+      misconceptions: [
+        {
+          claim: "Only 54.5 controls remain.",
+          correction: "All 429 controls still contribute, but unequal weights concentrate the information in a few. ESS is the squared sum of the weights divided by the sum of their squares."
+        },
+        {
+          claim: "Good balance means that confounding has gone.",
+          correction: "The score balances only the baseline variables you measured and chose. An unmeasured cause of both training and earnings can still bias the comparison."
+        },
+        {
+          claim: "A caliper match describes all trainees.",
+          correction: "Trainees with no control inside the caliper are left out. The result describes the matched trainees only."
+        }
+      ],
+      workedExample: {
+        design: "With linear age, 47.6% of trainees and 67.4% of weighted controls are under 25, an absolute SMD of 0.396. Adding age squared reduces it to 0.018, but the absolute SMD for No diploma rises from 0.041 to 0.141 and the control ESS falls from 99.8 to 54.5. With the spline the No diploma SMD is 0.157 and the control ESS 47.6. An absolute SMD above 0.10 deserves a closer look.",
+        interpretation: "With linear terms the weighted difference in 1978 earnings is 1,214 dollars (95% confidence interval \u2212350 to 2,778): compatible with no effect and with a large gain. Now choose Matching in Study design, with linear terms, Highest propensity score first and No caliper: 185 pairs, but an absolute SMD of 1.026 for race = black. Choose Revise model and a caliper of 0.2: 117 pairs remain and that SMD is 0.047. How might the 68 unmatched trainees differ? The paired comparison describes the matched trainees only."
+      },
+      teachingPrompts: [
+        {
+          level: "intermediate",
+          prompt: "What happens to the ATT weight of a control as e moves from 0.5 to 0.8?",
+          expectedReasoning: "It rises from 1 to 4. A scarce comparable control can carry much of the comparison."
+        },
+        {
+          level: "advanced",
+          prompt: "Could a model that predicts training almost perfectly make the comparison harder?",
+          expectedReasoning: "Yes. Near separation leaves very few comparable controls. Inspect overlap and the largest weights before interpreting an estimate."
+        }
+      ],
+      rProgression: {
+        menus: "Use Explore in R for a short exercise on the summary values.",
+        bridge: "In the report, choose Continue in R on the result to see the scores, weights or matched pairs.",
+        coding: "Compare the diagnostics across the three age terms. Explain why doubling every control weight leaves the ESS unchanged."
+      },
+      sources: [
+        {
+          id: "training-data",
+          title: "MatchIt: the lalonde data",
+          url: "https://kosukeimai.github.io/MatchIt/reference/lalonde.html",
+          scope: "Source and coding of the Regression worksheet data.",
+          use: "Data source.",
+          checkedAt: "2026-12-23"
+        },
+        {
+          id: "dehejia-1999",
+          title: "Dehejia and Wahba (1999): causal effects in nonexperimental studies",
+          url: "https://doi.org/10.1080/01621459.1999.10473858",
+          scope: "The training programme and its comparison groups.",
+          use: "Further reading.",
+          checkedAt: "2026-12-23"
+        },
+        {
+          id: "brookhart-2006",
+          title: "Brookhart and colleagues (2006): variable selection for propensity score models",
+          url: "https://doi.org/10.1093/aje/kwj149",
+          scope: "Choosing baseline variables.",
+          use: "Further reading.",
+          checkedAt: "2026-12-23"
+        },
+        {
+          id: "austin-2015",
+          title: "Austin and Stuart (2015): weighting by the propensity score",
+          url: "https://doi.org/10.1002/sim.6607",
+          scope: "Weights, balance and effective sample size.",
+          use: "Further reading.",
+          checkedAt: "2026-12-23"
+        },
+        {
+          id: "matchit-nearest",
+          title: "MatchIt: nearest neighbor matching",
+          url: "https://kosukeimai.github.io/MatchIt/reference/method_nearest.html",
+          scope: "Matching order and calipers.",
+          use: "Further reading.",
+          checkedAt: "2026-12-23"
+        }
+      ],
+      assessmentIds: [
+        "PSCORE-DESIGN-01",
+        "PSCORE-WEIGHT-01",
+        "PSCORE-BALANCE-01"
+      ],
+      readingURLs: [
+        "https://kosukeimai.github.io/MatchIt/reference/lalonde.html",
+        "https://doi.org/10.1080/01621459.1999.10473858",
+        "https://doi.org/10.1093/aje/kwj149",
+        "https://doi.org/10.1002/sim.6607",
+        "https://kosukeimai.github.io/MatchIt/reference/method_nearest.html"
+      ],
+      practiceQuestions: [
+        {
+          id: "PSCORE-BALANCE-01",
+          version: 1,
+          track: "researcher",
+          topic: "Judging balance",
+          objective: "Weigh several checks of a design together.",
+          stem: "Adding age squared to the score model reduces the absolute SMD for being under 25 from 0.396 to 0.018. The absolute SMD for No diploma rises from 0.041 to 0.141, and the control effective sample size falls from 99.8 to 54.5. What should you do next?",
+          options: [
+            {
+              id: "A",
+              text: "Accept the new model because age is now balanced.",
+              feedback: "Diploma balance became worse and precision fell."
+            },
+            {
+              id: "B",
+              text: "Review diploma balance, overlap and the largest weights before choosing a design.",
+              feedback: "Balance on every variable, overlap and the weights are judged together, before the outcome is seen."
+            },
+            {
+              id: "C",
+              text: "Remove controls until 55 remain.",
+              feedback: "The effective sample size measures how concentrated the weights are. All 429 controls still contribute."
+            },
+            {
+              id: "D",
+              text: "Choose the model that gives the larger effect on earnings.",
+              feedback: "Settle the design without looking at the outcome."
+            },
+            {
+              id: "E",
+              text: "Conclude that confounding has been removed.",
+              feedback: "Only measured variables are balanced. Unmeasured causes may remain."
+            }
+          ],
+          correct: "B",
+          hint: "What did the better balance on age cost?",
+          lesson: "Effective sample size falls as weights become more unequal, and better balance on one measure can cost balance on another. Judge balance, overlap and weights together.",
+          explanation: "Compare the fits on every baseline measure, on overlap and on the weights before deciding, and report the designs you compared.",
+          operation: "",
+          help: "regression_and_correlation/propensity_scores.htm",
+          lessonId: "propensity-scores",
+          sourceIds: [
+            "austin-2015",
+            "training-data"
+          ],
+          difficulty: "intermediate",
+          learnerGoals: [
+            "publicHealth",
+            "mastersStatistics"
+          ],
+          review: {
+            status: "Reviewed by course author",
+            date: "2026-12-23",
+            reviewer: "Claude (StatsDirect Windows session)",
+            notes: "Adapted from Codex's prototype of 23 December 2026. Key and distractors worked by hand; figures as the lesson. Release approval is Iain Buchan's, at the pull request.",
+            contentSha256: "b258a1ba539511232bb53f73a6d72b7c92fc628da80f28e5214adbd8849ef81c"
+          }
+        }
+      ],
+      review: {
+        status: "Reviewed by course author",
+        date: "2026-12-23",
+        reviewer: "Claude (StatsDirect Windows session)",
+        notes: "Adapted from Codex's prototype of 23 December 2026. Step names checked against StatsDirect for Windows 5.4.18; figures reproduced from the program's report and in R 4.6.2 with MatchIt 4.8.2; R exercise run; references checked. Release approval is Iain Buchan's, at the pull request.",
+        contentSha256: "f25a2eff920f73aa0b73040520fc8b78ff3ed1e41bd8b32f74fe8db2d0ff9ded"
+      }
     },
     {
       id: "measurement-agreement",
