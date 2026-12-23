@@ -489,6 +489,10 @@ internal static partial class Program
                     && pane.SharingOptions.Text.StartsWith("Workbook not shared", StringComparison.Ordinal)
                     && pane.ShareWorkbook.Text.StartsWith("Share open workbook data", StringComparison.Ordinal),
                     "a tool request refused while the workbook is not shared names the sharing step in the words on the pane");
+                // The line under the question box said less than the conversation above it (noted 23 December 2026).
+                string line = ((Control)Field(pane, "view")).Controls.Find("aiStatus", true).Single().Text;
+                Check(line.StartsWith(GeminiAcp.ToolBlocked + " To let Gemini see this workbook, choose Workbook not shared below, tick Share open workbook data and confirm, then send your question again.", StringComparison.Ordinal),
+                    "the status line under the question box names the same sharing step as the conversation");
                 const string timedOut = "Gemini timed out. You can try again.";
                 Check(ScriptAIPane.GeminiFailureText(GeminiAcp.ToolBlocked, false, true, false) == GeminiAcp.ToolBlocked
                     && ScriptAIPane.GeminiFailureText(timedOut, true, true, false) == timedOut

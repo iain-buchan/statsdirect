@@ -1545,9 +1545,13 @@ internal sealed partial class ScriptAIPane : IDisposable
                 else if (accountChanged) ShowConnectionStatus(service.RecipientChangedMessage(recipient, sent));
                 else if (!stopped || status.Text != ExampleChangedNotice)
                 {
+                    // The status line says what the conversation says: for a request that Gemini made with nothing shared,
+                    // the step that lets it see the data.
+                    string failed = gemini && ex is GeminiTurnException
+                        ? GeminiFailureText(ex.Message, guidanceOnly && !policyOnly, worksheetMode, reportMode) : ex.Message;
                     string outcome = stopped ? "Reply stopped. Your question is kept here."
                         : restored && ex is ChatGPTTutor.ModelFailure { MentionRestoredQuestion: true }
-                            ? ex.Message + " " + AIConnectionText.QuestionBack : ex.Message;
+                            ? failed + " " + AIConnectionText.QuestionBack : failed;
                     // A question that never left says so where it cannot be missed.
                     if (stopped || sent) status.Text = outcome; else Warn(outcome);
                 }
