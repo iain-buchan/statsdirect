@@ -17,6 +17,15 @@ internal sealed partial class ScriptAIPane : IDisposable
 {
     private const string WorksheetOpeningQuestion = "Do you want me to help you analyse your data?";
     private const string ShareWorkbookLabel = "Share open workbook data";
+    /// <summary>What the pane shows for a reply that Gemini could not give. With nothing shared Gemini receives the typed
+    /// question alone, and a question about the user's data makes it ask for a tool to look for them. StatsDirect blocks
+    /// that request, so the message then names the step that lets Gemini see the data. Sharing that the organisation
+    /// has turned off is not offered.</summary>
+    internal static string GeminiFailureText(string message, bool nothingShared, bool worksheet, bool report) =>
+        message != GeminiAcp.ToolBlocked || !nothingShared ? message
+        : message + (worksheet
+            ? " To let Gemini see this workbook, choose Workbook not shared below, tick " + ShareWorkbookLabel + " and confirm, then send your question again."
+            : " To let Gemini see your " + (report ? "report" : "script") + " or data, choose Sharing options below, tick what to share and confirm, then send your question again.");
     private string WithProvider => " with " + service.Tutor.ProviderName;
     /// <summary>What a clicked card answer is told in the conversation when the assistant must take it further and no
     /// account is connected. The card stays for the answer to be chosen again. StatsDirect for Mac says the same.</summary>
@@ -1510,7 +1519,8 @@ internal sealed partial class ScriptAIPane : IDisposable
                     // from the conversation. A reply that stopped inside a code block has the block closed first, so that
                     // the line saying it stopped is not shown as code. That line is a paragraph of its own, as in Learning,
                     // even when the reply stopped inside a paragraph or a list item. StatsDirect for Mac does the same.
-                    var reason = gemini && ex is GeminiTurnException ? " " + ex.Message : "";
+                    var reason = gemini && ex is GeminiTurnException
+                        ? " " + GeminiFailureText(ex.Message, guidanceOnly && !policyOnly, worksheetMode, reportMode) : "";
                     var incomplete = AssistantMessage(partial + WebReports.CompletedCodeBlocks.ClosingFence(partial) + "\n\n[Reply stopped before completion.]" + reason, answeringModel);
                     incomplete["incomplete"] = true;
                     Keep(incomplete);
@@ -1519,7 +1529,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                 {
                     // Keep the sanitised explanation alongside the question even when a later status
                     // replaces the footer. Never include it in a subsequent provider request.
-                    var failure = AssistantMessage(ex.Message);
+                    var failure = AssistantMessage(GeminiFailureText(ex.Message, guidanceOnly && !policyOnly, worksheetMode, reportMode));
                     failure["incomplete"] = true;
                     failure[ChatGPTTutor.LocalReportPermissionAcknowledgement] = true;
                     Keep(failure);
