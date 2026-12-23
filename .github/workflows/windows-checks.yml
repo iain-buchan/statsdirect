@@ -216,6 +216,27 @@ jobs:
           for mode in validation package embedding report-rules; do
             dotnet run --no-build --project tests/GraphicalModels -c Release -p:StatsDirectBin="$BIN_WIN" -- "$mode"
           done
+      - name: Propensity scores engine against R and MatchIt's recorded results (blocking)
+        # The page's own engine against independent R code (weighting), against MatchIt's results as recorded in the
+        # fixtures (matching), and against the script behind Continue in R. Plain node and base R: no browser, no
+        # licence and no R package.
+        shell: bash
+        run: |
+          node tests/Propensity/weighting.test.cjs
+          node tests/Propensity/matching.test.cjs
+          node tests/Propensity/recipe.test.cjs
+      - name: Propensity scores teaching data, Help chapter and Continue in R scripts (blocking)
+        # The teaching data in the bundled Example workbook, value for value; the chapter in the packaged Help as the
+        # assistants find it; and the scripts that Continue in R writes from a report's record, run in R. No window is
+        # opened. The test program is built against the licensed application, so licensed runs only.
+        if: steps.profile.outputs.licensed == 'true'
+        shell: bash
+        run: |
+          BIN_WIN=$(cygpath -w "$GITHUB_WORKSPACE/StatsDirectUI/bin/Release/net10.0-windows10.0.17763.0")
+          dotnet build tests/Propensity -c Release -nologo -v q -p:StatsDirectBin="$BIN_WIN"
+          for mode in example help writer pairs; do
+            dotnet run --no-build --project tests/Propensity -c Release -p:StatsDirectBin="$BIN_WIN" -- "$mode"
+          done
       - name: Build the window-driven test projects (blocking)
         # Their suites run in the advisory job below, where a slow runner can fail them. A test project that no longer
         # builds is another matter (tests/TutorRuntime went unbuilt through 5.4.13): it fails here.
@@ -343,12 +364,26 @@ jobs:
               failed+=("GraphicalModels-$mode")
             fi
           done
+          # Propensity Scores and Regression: the guide in the real main window, with Continue in R, and its tab among
+          # the other documents. Its four modes without a window are blocking steps of the first job.
+          for mode in guide-r tab; do
+            start=$(date +%s)
+            if out=$(timeout 600 dotnet run --project tests/Propensity -c Release -p:StatsDirectBin="$BIN_WIN" -- "$mode" 2>&1); then
+              echo "tests/Propensity $mode: ok, $(( $(date +%s) - start )) s: $(echo "$out" | grep -E '^PASS [0-9]+ ' | tail -1)"
+            else
+              echo "tests/Propensity $mode: FAILED, $(( $(date +%s) - start )) s"
+              echo "$out" | grep -E '^FAIL|rror|xception' | head -20 || true
+              echo "--- the last 40 lines of tests/Propensity $mode"
+              echo "$out" | tail -40
+              failed+=("Propensity-$mode")
+            fi
+          done
           if [ ${#failed[@]} -ne 0 ]; then echo "Failed: ${failed[*]}"; exit 1; fi
-      - name: Graphical models editor page in Microsoft Edge
+      - name: Graphical models and Propensity scores pages in Microsoft Edge
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          # The page tests drive the editor page, with a mock host in place of StatsDirect, in the runner's own
+          # The page tests drive each tool's page, with a mock host in place of StatsDirect, in the runner's own
           # Microsoft Edge. They need only the Playwright library: it has no dependencies, runs no install script and
           # downloads no browser. Pinned by version and by the SHA-512 of the registry's package file.
           version=1.62.1
@@ -361,12 +396,12 @@ jobs:
           tar -xzf "$dir/playwright-core-$version.tgz" -C "$dir"
           export STATSDIRECT_PLAYWRIGHT_PATH="$(cygpath -m "$dir/package")"
           failed=()
-          for page in editor report; do
+          for page in GraphicalModels/editor GraphicalModels/report Propensity/guide Propensity/matching; do
             start=$(date +%s)
-            if out=$(timeout 600 node "tests/GraphicalModels/$page.page.cjs" 2>&1); then
-              echo "tests/GraphicalModels $page.page.cjs: ok, $(( $(date +%s) - start )) s, $(echo "$out" | grep -c '^PASS ') PASS lines"
+            if out=$(timeout 600 node "tests/$page.page.cjs" 2>&1); then
+              echo "tests/$page.page.cjs: ok, $(( $(date +%s) - start )) s, $(echo "$out" | grep -c '^PASS ') PASS lines"
             else
-              echo "tests/GraphicalModels $page.page.cjs: FAILED, $(( $(date +%s) - start )) s"
+              echo "tests/$page.page.cjs: FAILED, $(( $(date +%s) - start )) s"
               echo "$out" | tail -40
               failed+=("$page")
             fi

@@ -56,6 +56,8 @@ namespace StatsDirect.R
         public static RRecipe Find(JsonElement record)
         {
             string operation = RScriptWriter.Text(record, "operation") ?? "";
+            if (operation == UI.PropensityRecord.Operation)
+                return new RRecipe { File = "Propensity.analysis.R", Detail = "Propensity score matching or weighting, balance checks and optional outcome comparison." };
             RRecipe recipe = Find(operation);
             if (recipe != null && operation == "BoxWhiskerPlot" &&
                 record.TryGetProperty("parameters", out JsonElement boxParameters) &&
@@ -104,6 +106,14 @@ namespace StatsDirect.R
         /// <summary>A recipe file: a header naming the variables it takes, then the analysis as the help shows it in R.</summary>
         public static string Recipe(string file)
         {
+            // The propensity recipe is part of the program itself, beside the page whose calculation it repeats.
+            if (file == "Propensity.analysis.R")
+            {
+                using var resource = typeof(RRecipes).Assembly.GetManifestResourceStream(file)
+                    ?? throw new InvalidDataException("The propensity analysis recipe is missing.");
+                using var reader = new StreamReader(resource);
+                return reader.ReadToEnd().Replace("\r\n", "\n");
+            }
             if (string.IsNullOrEmpty(file) || file.Contains('/') || file.Contains('\\') || !file.EndsWith(".R", StringComparison.Ordinal))
                 throw new ArgumentException("Not a recipe file: " + file);
             return Read(file);

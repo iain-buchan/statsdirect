@@ -74,7 +74,7 @@ internal static partial class Program
                 .Where(item => rootLabels.Contains(item.Text.Replace("&", ""))).ToArray();
             var leaves = menuRoots.SelectMany(root => MenuDescendants(root.DropDownItems)).OfType<ToolStripMenuItem>()
                 .Where(item => item.Available && !item.HasDropDownItems &&
-                    (item.Tag is string tag && tag.Contains("operation=", StringComparison.Ordinal) || item.Name == "calculatorMenuItem"))
+                    (item.Tag is string tag && tag.Contains("operation=", StringComparison.Ordinal) || item.Name is "calculatorMenuItem" or "propensityMenuItem"))
                 .ToHashSet();
             ToolStripMenuItem OperationItem(string operation) => leaves.Single(item => item.Tag is string tag
                 && (tag.Contains("operation=" + operation + "|", StringComparison.Ordinal)

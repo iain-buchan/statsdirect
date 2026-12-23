@@ -329,8 +329,9 @@ namespace StatsDirect.UI
                     {
                         commands.Add(new WorksheetCommand(item, label, groups, operation));
                     }
-                    else if (item.Name == "calculatorMenuItem")
+                    else if (item.Name is "calculatorMenuItem" or PropensityMenuItem)
                     {
+                        // Neither is run as an operation: each opens a tool of its own.
                         commands.Add(new WorksheetCommand(item, label, groups, ""));
                     }
                 }
@@ -485,6 +486,13 @@ namespace StatsDirect.UI
                 menuItem.Name = "graphicalModelsMenuItem";
                 // The columns that are selected in the worksheet are listed in the editor, ready to become variables.
                 menuItem.Click += (_, _) => BeginInvoke(new Action(() => ShowGraphicalModels(withSelection: true)));
+            }
+            else if (sdMenuItem.Command == "propensity-scores")
+            {
+                // A guided analysis in a tab of its own, not an operation. It starts with no variables chosen, whatever is
+                // selected in the worksheet. WorksheetCommands offers it, so that Analyse and the assistants can find it.
+                menuItem.Name = PropensityMenuItem;
+                menuItem.Click += (_, _) => BeginInvoke(new Action(ShowPropensity));
             }
             else
                 menuItem.Click += OperationMenuHandler;
@@ -918,6 +926,10 @@ namespace StatsDirect.UI
                 };
                 tabWindows.TabPages.Add(tabPage);
                 tabWindows.SelectedTab = tabPage;
+                // A tab chosen a moment ago is brought to the front by a short timer (ActivateWindowViaTab), and so is the tab
+                // that a closing window returns to. A window opened before that timer has run is the newer choice: without
+                // this, the earlier tab's window came to the front again, over the window just opened.
+                mostRecentlySelectedWindow = null;
 
                 // Store the information about the window
                 WindowInformation info = new() { TabPage = tabPage, Window = child };

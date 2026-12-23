@@ -2,6 +2,19 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.18] 2026-12-23
+
+### Added
+- Propensity Scores and Regression, in the Analysis menu under Regression and Correlation: a guided comparison of two groups of an observational study by propensity score weighting or 1:1 matching, with checks of balance and overlap before the outcome is compared. The calculation runs on your computer, without R or AI.
+- Continue in R on a propensity score result in a report writes the analysis as an R script that you can edit and run.
+- The Example workbook has the job training data of the new Help chapter, in columns CJ to CS of its Regression worksheet.
+- Help chapter and Learning lesson for Propensity Scores and Regression, with a worked example.
+
+### Fixed
+- A window opened straight after a tab was chosen or closed stays in front. The earlier tab could come to the front again over it.
+- AI Assist with Google Gemini: when a request from Gemini is blocked and nothing is shared with it, the line under the question box names the sharing step, as the conversation does.
+- AI Assist with Google Gemini: when a request from Gemini is blocked and nothing is shared with it, the conversation links to the StatsDirect Help page closest to your question. Gemini cannot search the Help itself. The page is found on your computer.
+
 ##[v5.4.17] 2026-12-23
 
 ### Added

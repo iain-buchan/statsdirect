@@ -105,8 +105,25 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
     {
         await view.Ready;
         var operation = TemplateFactory.Operations[operationName];
+        return await AppendAnalysisAsync(html, operation.FriendlyName, operationName, operation.HelpContext?.ChmId ?? 0, record, check);
+    }
+
+    /// <summary>
+    /// A result from the Propensity Scores and Regression tab, with the record of its design. The page's HTML goes through the
+    /// report's own importer first, which refuses anything it would have to change, and its charts get identifiers of their own.
+    /// </summary>
+    internal async Task<string> AppendPropensityAsync(string html, string record, Action check)
+    {
+        await view.Ready;
+        var clean = await view.CallAsync("cleanResult", new { html });
+        return await AppendAnalysisAsync(clean.GetString(), frmPropensity.Caption, PropensityRecord.Operation, frmPropensity.HelpContextId, record, check, namespaceCharts: true);
+    }
+
+    private Task<string> AppendAnalysisAsync(string html, string title, string operationName, int helpContextId,
+        string record, Action check, bool namespaceCharts = false)
+    {
         bool marked = false, wasDirty = false; long revision = 0;
-        return await UnlessRefused(view.AppendAsync(html, operation.FriendlyName, operationName, operation.HelpContext?.ChmId ?? 0, record, () =>
+        return UnlessRefused(view.AppendAsync(html, title, operationName, helpContextId, record, () =>
         {
             check();
             if (IsDisposed) throw new InvalidOperationException("The report closed before the calculation finished.");
@@ -115,7 +132,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
             Dirty = true;
             Activate();
             FocusResultEditor();
-        }, focusResult: true), () => (marked, wasDirty, revision));
+        }, focusResult: true, namespaceCharts: namespaceCharts), () => (marked, wasDirty, revision));
     }
 
     internal Task<string> AppendROutputAsync(string html) => AppendPicturedAsync(html, "R output", 0);
@@ -239,6 +256,8 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
             string operationName = entry.TryGetProperty("operation", out JsonElement o) && o.ValueKind == JsonValueKind.String ? o.GetString() : null;
             string helpTopic = !string.IsNullOrEmpty(operationName) && TemplateFactory.Operations.TryGetValue(operationName, out Operation operation) && operation.HelpContext != null
                                ? operation.HelpContext.Url ?? operation.HelpContext.ChmId.ToString() : null;
+            // Propensity Scores and Regression is a tab of its own, not an operation of the menu's catalogue
+            if (operationName == PropensityRecord.Operation) helpTopic = frmPropensity.HelpTopic;
             window.ShowR(script.Text, title, helpTopic);
         }
         status.Text = script.DataUnavailable ? "R script opened, but its data could not be read from the workbook: see the head of the script"

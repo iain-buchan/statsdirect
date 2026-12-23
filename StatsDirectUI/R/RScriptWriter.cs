@@ -138,6 +138,8 @@ namespace StatsDirect.R
         {
             string operation = Text(record, "operation") ?? "";
             string analysisTitle = string.IsNullOrEmpty(title) ? Text(record, "title") ?? operation : title;
+            if (operation == UI.PropensityRecord.Operation)
+                return WritePropensity(record, analysisTitle, read);
             RRecipe recipe = RRecipes.Find(record);
             Binding binding = recipe != null ? Parse(RRecipes.Recipe(recipe.File)) : null;
             // a chart follow-on's plots, drawn after its parent's analysis; the section's header may bind settings of its own

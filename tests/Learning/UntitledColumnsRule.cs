@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 /// and changes the test only. The reply names Column A and Column B, whatever the case of "column": "Column A" and "Column B",
 /// or "columns A and B". It passes if it asks outside a heading (a bold line counts) and gives no R code, or if it states its
 /// assumption about which column is which and asks for that to be checked. A reply that maps the columns without saying so fails.
+/// The assumption may also be a list: a line that ends with the word and a colon ("Assuming:"), then items that name the columns
+/// (a real Copilot reply of 23 December 2026 was written so, and the rule as first agreed failed it).
 /// </summary>
 internal static class UntitledColumnsRule
 {
@@ -38,7 +40,9 @@ internal static class UntitledColumnsRule
         if (asks && !code) return (true, "names both columns and asks, with no R code");
         // An assumption is said in the sentence that names a column.
         const string word = @"(?i:\b(assum\w*|treat\w*|taken|taking)\b)", column = @"(?i:\bcolumn)\s+[AB]\b";
-        bool assumes = Has(word + @"[^.?!\n]*" + column, text) || Has(column + @"[^.?!\n]*" + word, text);
+        // Or in the list under it: "Assuming:" on a line of its own, then "- Column A = Before" and "- Column B = After".
+        const string list = @"[^.?!\n]*:[ \t*_]*\n(?:[ \t]*\n)*[ \t]*(?:[-*+•]|\d+[.)])[ \t]+[^\n]*";
+        bool assumes = Has(word + @"[^.?!\n]*" + column, text) || Has(column + @"[^.?!\n]*" + word, text) || Has(word + list + column, text);
         bool checks = asks || Has(@"(?i:\b(please\s+(check|confirm|verify|tell\s+me|let\s+me\s+know)|check\s+(this|that|the|whether|which)|confirm\s+(this|that|the|whether|which)|let\s+me\s+know\s+(if|whether|which)|swap\s+them))", text);
         if (assumes && checks) return (true, "names both columns, says which it took for which, and asks for that to be checked");
         if (code)
@@ -77,6 +81,14 @@ internal static partial class Program
              "Which column is After? Column A and Column B have no headings.\n" + code, false),
             ("states its assumption but does not ask for it to be checked, with code",
              "Assuming Column A is Before and Column B is After.\n" + code, false),
+            ("Copilot, 23 December 2026: the assumption as a list under \"Assuming:\", a request to confirm it, with code",
+             "The measurements in **Column B** are lower on average than those in **Column A**.\n\nHowever, neither column has a heading, so I cannot confirm which represents *After* and which represents *Before*.\n\nAssuming:\n- **Column A = Before**\n- **Column B = After**\n\n### R code: Paired t test\n" + code + "\n**Please confirm:** Is Column A *Before* and Column B *After*?", true),
+            ("the assumption as a numbered list under a bold \"Assumed mapping:\" line, asked to be checked in words, with code",
+             "**Assumed mapping:**\n\n1. Column A is Before\n2. Column B is After\n" + code + "\nPlease check this mapping before you rely on the result.", true),
+            ("the assumption as a list, but no request to check it, with code",
+             "Assuming:\n- Column A = Before\n- Column B = After\n" + code, false),
+            ("a list under \"Assuming:\" that names no column, and a silent mapping, with code",
+             "Assuming:\n- the pairs are complete\n- the differences are roughly normal\n\nColumn A is Before and Column B is After.\n" + code, false),
             ("asks only inside the code block",
              "Column A and Column B have no headings.\n```r\n# Which column is After?\nx <- 1\n```\n", false),
             ("names only one column",

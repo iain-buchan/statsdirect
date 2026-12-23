@@ -102,6 +102,31 @@ internal static class WorksheetAIHelp
         return topics;
     }
 
+    /// <summary>
+    /// The packaged Help page closest to a question, or null when none is close. A page counts only when its title has a word
+    /// of the question that few pages use, such as "propensity" or "median". Words such as "data" and "test" are on most
+    /// pages, and a question made of those is about the user's own data. It is worked out on this computer.
+    /// </summary>
+    internal static JsonObject ClosestPage(string directory, string question)
+    {
+        var topics = Search(directory, question);
+        if (topics.Count == 0) return null;
+        try
+        {
+            using var parsed = ReadIndex(directory);
+            int pages = parsed.RootElement.GetProperty("documents").GetArrayLength();
+            JsonElement terms = parsed.RootElement.GetProperty("terms");
+            var telling = Words.Matches(question.ToLowerInvariant()).Select(m => m.Value).Where(word => !CommonWords.Contains(word)
+                && terms.TryGetProperty(word, out JsonElement postings) && postings.GetArrayLength() * 10 <= pages).ToHashSet();
+            return topics.OfType<JsonObject>().FirstOrDefault(topic =>
+                Words.Matches(topic.S("title").ToLowerInvariant()).Any(m => telling.Contains(m.Value)));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            return null;
+        }
+    }
+
     internal static JsonObject ReadTopic(string directory, string topic, int offset = 0)
     {
         if (!IsTopicId(topic) || offset < 0)
