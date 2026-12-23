@@ -731,8 +731,9 @@ namespace StatsDirect.UI
                     if (opened && newGrid is frmSpreadsheetGear { GraphicalModels.HasModels: true } linked)
                         BeginInvoke(new Action(() =>
                         {
+                            // The workbook stays in front: the Graphical models tab opens behind it.
                             if (!IsDisposed && !linked.IsDisposed && ActiveMdiChild == linked)
-                                ShowGraphicalModels();
+                                ShowGraphicalModels(inFront: false);
                         }));
                     if (!isTempFile)
                         SdApplication.SoleInstance.NoteRecentFile(filename, opened);
@@ -2739,6 +2740,7 @@ namespace StatsDirect.UI
         {
             IntegratedConfidenceIntervalControlVisible = false;
             cboConfidenceInterval.Tag = null;
+            conditionallyHiddenControls.Clear();
             if (HasUserInputTable())
             {
                 Control table = GetUserInputTable();
@@ -2866,6 +2868,12 @@ namespace StatsDirect.UI
             }
         }
 
+        // The controls of the options in the top bar that their own conditions have hidden.  A control reads as not visible while the
+        // area that holds it is off the screen, and the first check of a set of options runs before that area is shown (after a data
+        // selection, for one): compared with what the control reads, a question whose condition was not met stayed in view until
+        // another choice was changed.  The setting made here is kept, and the check goes by it.
+        private readonly HashSet<Control> conditionallyHiddenControls = new();
+
         /// <returns>true if at least one control's visibility was changed (and hence the container might need to resize)</returns>
         private bool CheckCombinedParameterVisibility(ParameterBag ambientParameters)
         {
@@ -2892,8 +2900,10 @@ namespace StatsDirect.UI
                                 if (null == processor)
                                     processor = new TemplateProcessor(SdApplication.SoleInstance);
                                 bool shouldAcquire = parameter.AcquireIfTrue(processor, ambientParameters);
-                                if (control.Visible != shouldAcquire)
+                                if (control.Visible != shouldAcquire || conditionallyHiddenControls.Contains(control) == shouldAcquire)
                                 {
+                                    if (shouldAcquire) conditionallyHiddenControls.Remove(control);
+                                    else conditionallyHiddenControls.Add(control);
                                     atLeastOneVisibilityChange = true;
                                     if (!layoutSuspended)
                                     {

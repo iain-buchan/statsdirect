@@ -99,6 +99,12 @@ internal static partial class Program
             await CheckMenusOverReport(main);
             return;
         }
+        if (selectedCheck == "funnel-plot")
+        {
+            Call(main, "AddTemplates");
+            await CheckFunnelPlotFollowOn(main, null);
+            return;
+        }
         if (selectedCheck == "report-destination")
         {
             Call(main, "AddTemplates");
@@ -171,6 +177,7 @@ internal static partial class Program
         await CheckScriptChartRuns(main, grid);
         await CheckScriptSvgIsolation(main, grid, Environment.GetEnvironmentVariable("STATSDIRECT_SVG_ARTIFACTS"));
         await CheckFurtherAnalysis(main, grid);
+        await CheckFunnelPlotFollowOn(main, grid);
         CheckPasteDecision();
         await CheckTutorEncoding();
         Call(app, "ShowCalculator");

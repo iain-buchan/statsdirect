@@ -57,6 +57,8 @@ namespace StatsDirect.Charting
                     return new EffectChartRenderer(chartDefinition, canvasFactory);
                 case ChartType.ErrorBar:
                     return new ErrorBarChartRenderer(chartDefinition, canvasFactory);
+                case ChartType.Funnel:
+                    return new FunnelChartRenderer(chartDefinition, canvasFactory);
                 case ChartType.Forest:
                     return new ForestChartRenderer(chartDefinition, canvasFactory);
                 case ChartType.Gini:

@@ -11,7 +11,7 @@ using System.Linq;
 
 namespace StatsDirect.Builtins
 {
-    public static class Regress
+    public static partial class Regress
     {
         ///  <summary>
         ///  The equivalent of the PASS_* variables in SD2, so PASS_X is X in this class

@@ -141,7 +141,8 @@ function replace(onYes){
 const available=()=>context?.library?.models||[];
 const stored=id=>available().find(m=>m.id===id);
 const localModel=()=>origin&&origin.bookId===context?.bookId?stored(origin.id):null;
-const working=()=>changed()||drag||$('confirm').open||$('name').value.trim()||document.activeElement?.matches('#title,#label,#group,#time');
+// A box that merely kept the caret when the user went to a workbook is not work in hand: what was typed in it has been taken by then.
+const working=()=>changed()||drag||$('confirm').open||$('name').value.trim()||(document.hasFocus()&&document.activeElement?.matches('#title,#label,#group,#time'));
 function renderStorage(){
     // One thing at a time: while a save or a report item is on its way, the actions that would cross it wait.
     const current=localModel(),models=available(),saving=!!pendingEmbed,busy=saving||reporting;
@@ -150,7 +151,7 @@ function renderStorage(){
     for(const area of document.querySelectorAll('header,main'))area.inert=!!pendingEmbed?.switching;
     const canSave=!!context?.bookId&&context.canEmbed&&!context.embedError;
     $('embed').disabled=!canSave||busy||refreshing;
-    $('embed').title=!canSave?context?.embedError||'Activate an Excel workbook to save the diagram with it.':
+    $('embed').title=!canSave?context?.embedError||'Click the tab of an Excel workbook and return here to save the diagram with it.':
         'Save this diagram and all workbook changes in '+context.workbook+' (Ctrl+S)';
     $('modelList').hidden=!models.length;
     const titles=models.map(m=>m.diagram.title.trim()||'Untitled diagram');
@@ -297,7 +298,7 @@ function renderTray(){
     $('headingListTitle').textContent=saved.length?'Saved column links':'Column headings';
     $('emptyTray').hidden=!!tray.length;
     $('emptyTray').textContent=saved.length?'Select a link to inspect its variable. Read headings to add or relink columns.':
-        context?.bookId?'Choose Read headings to see the selected columns.':'Activate a workbook in StatsDirect, then refresh. You can also draw without a workbook.';
+        context?.bookId?'Choose Read headings to see the selected columns.':'Click the tab of a workbook in StatsDirect and return here. You can also draw without a workbook.';
     for(const n of saved){
         const link=n.link,review=needsReview(n);
         const b=button(list,'',()=>{clearTool();selectNode(n.id)});
@@ -329,7 +330,7 @@ function readHeaders(){
 }
 function onContext(msg){
     const switched=lastBook!==msg.bookId, recheck=switched||context?.revision!==msg.revision;
-    if(refreshing)status(msg.bookId?'Worksheet selection refreshed. Read headings to view the chosen columns.':'Activate a workbook and refresh.');
+    if(refreshing)status(msg.bookId?'Worksheet selection refreshed. Read headings to view the chosen columns.':'Click the tab of a workbook and return here.');
     refreshing=false;$('refresh').disabled=false;
     if(recheck)verified.clear();
     context=msg;lastBook=msg.bookId;
@@ -347,7 +348,7 @@ function onContext(msg){
     }else if(!pendingEmbed&&switched&&active&&!working()&&(origin||checkpoint===JSON.stringify(empty()))){
         showStored(active);return;
     }else if(switched&&origin&&origin.bookId!==msg.bookId){
-        status('Kept the diagram from '+origin.workbook+'. Activate that workbook to update it.','warning');
+        status('Kept the diagram from '+origin.workbook+'. Click that workbook’s tab and return here to update it.','warning');
     }
     render();
 }
@@ -937,6 +938,13 @@ $('report').onclick=()=>{
     post('report',item);
 };
 $('guide').onclick=()=>$('help').showModal();
+$('helpPage').onclick=()=>post('help');
+// Save, Save As, Undo and Redo from the main window's menus do what the page's own keys do.
+function command(name){
+    if(pendingEmbed?.switching||$('confirm').open||$('help').open)return;
+    const id=({save:context?.canEmbed?'embed':'save',saveAs:'save',undo:'undo',redo:'redo'})[name];
+    if(id)$(id).click();
+}
 document.addEventListener('keydown',e=>{
     if(pendingEmbed?.switching){e.preventDefault();return}
     if($('confirm').open||$('help').open)return;
@@ -970,6 +978,7 @@ bridge.addEventListener('message',event=>{
             reporting=false;renderStorage();status('Added to '+msg.name+'.');break;
         case 'reportFailed':
             reporting=false;renderStorage();status(msg.message,'error');break;
+        case 'command':command(msg.name);break;
         case 'notice':
             status(msg.message,'error');break;
         case 'saved':

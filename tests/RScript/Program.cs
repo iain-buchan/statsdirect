@@ -181,6 +181,7 @@ internal static partial class Program
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "analysis-replay") { CheckAnalysisReplay(); Console.WriteLine($"PASS {checks} analysis replay checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "routed-replay") { CheckRoutedReplay(); Console.WriteLine($"PASS {checks} routed replay checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "records") { CheckRecord(); CheckThreshold(); CheckHash(); CheckScript(); CheckTable(); CheckFollowOn(); CheckRealRuns(); CheckRegressionFollowOn(); CheckTwoLevel(); CheckColumnLocator(); Console.WriteLine($"PASS {checks} saved record checks"); return 0; }
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "funnel-plot") { CheckFunnelPlot(); Console.WriteLine($"PASS {checks} funnel plot checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "follow-on-plots") { CheckFollowOnPlots(); Console.WriteLine($"PASS {checks} follow-on plot checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "acquisition-modes") { StatsDirect.R.RRecipes.Folder = Metadata("Recipes"); string folder = Path.Combine(TemporaryRoot, "statsdirect-acquisition-modes-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(folder); CheckAcquisitionModeReplay(folder); Console.WriteLine($"PASS {checks} acquisition-mode replay checks"); return 0; }
             CheckRound2Kappa();
@@ -214,6 +215,7 @@ internal static partial class Program
             CheckInverseRecipes();
             CheckFollowOn();
             CheckFollowOnPlots();
+            CheckFunnelPlot();
             CheckRealRuns();
             CheckOptions();
             CheckOptions2();
@@ -290,6 +292,8 @@ internal sealed class Host : ITemplateHost, IProgressBar
     private readonly Dictionary<string, object> answers;
     private readonly Action<IFillable> amend;
     public OperationRun LastRun { get; private set; }
+    /// <summary>The report the last report step handed over: its template and its parameters.</summary>
+    public IRenderable LastReport { get; private set; }
     public Host(Dictionary<string, object> answers, Action<IFillable> amend = null) { this.answers = answers; this.amend = amend; }
     /// <summary>Whether each filled parameter is put through its validators as the program's picker puts it.</summary>
     public bool Validates { get; init; }
@@ -369,7 +373,7 @@ internal sealed class Host : ITemplateHost, IProgressBar
     public void PrepareParameter(ITemplateProcessor processor, Parameter parameter, ParameterBag context) { }
     public IScriptEngine GetScriptEngine(string language) => ScriptEngine.CanHandle(language) ? new ScriptEngine() : null;
     public void OutputFrame(DataFrame frame, bool keepSelection, bool isFormulae, string missingIndicator, PaneAndPosition preferredOutputLocation, RelativePosition defaultPosition) { }
-    public object OutputReport(IRenderable renderable, Operation operation, object preferredOutputLocation, object run) { LastRun = run as OperationRun; return null; }
+    public object OutputReport(IRenderable renderable, Operation operation, object preferredOutputLocation, object run) { LastRun = run as OperationRun; LastReport = renderable; return null; }
     public string pval(double p) => p.ToString("R", CultureInfo.InvariantCulture);
     public string pval_half(double p) => p.ToString("R", CultureInfo.InvariantCulture);
     public string RoundU(double amount) => amount.ToString("R", CultureInfo.InvariantCulture);

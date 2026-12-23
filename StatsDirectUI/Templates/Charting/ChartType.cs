@@ -42,6 +42,7 @@
         Xy,
         Xy0To1,
         Xyr,
-        Xyz
+        Xyz,
+        Funnel   // added last, so that no existing type changes its number
     };
 }

@@ -1,0 +1,389 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using StatsDirect.Charting;
+using StatsDirect.Data;
+using StatsDirect.Numerics;
+using StatsDirect.R;
+using StatsDirect.Templates;
+using StatsDirect.Utilities;
+
+internal static partial class Program
+{
+    // The funnel plot that follows a logistic regression (5.4.16): each unit's cases, observed and expected events, and where it lies
+    // about Spiegelhalter's exact limits.  Three things are held to independent figures: the limits themselves, against sums of the
+    // binomial and Poisson probabilities worked out here term by term; the report's figures, against the recipe run in R on the
+    // run's record (R's own glm, qbinom, pbinom, qpois and ppois); and the over-dispersion figures, against R's quantile and the
+    // moment estimate written out in the recipe.  The worked example is of eight invented hospitals: synthetic figures.
+    private static void CheckFunnelPlot()
+    {
+        RRecipes.Folder = Metadata("Recipes");
+        string folder = Path.Combine(TemporaryRoot, "statsdirect-rscript-checks", "funnel-plot");
+
+        // the limits against the probabilities summed term by term
+        double worstBinomial = 0, worstPoisson = 0;
+        foreach (long n in new long[] { 1, 2, 5, 17, 60, 150, 320, 900, 5000 })
+            foreach (double theta in new[] { 0.004, 0.0971428571428571, 0.31, 0.5, 0.93 })
+                foreach (double p in new[] { 0.001, 0.025, 0.975, 0.999 })
+                    worstBinomial = Math.Max(worstBinomial, Math.Abs(FunnelLimits.BinomialProportionLimit(theta, n, p) - DirectBinomialLimit(theta, n, p)));
+        foreach (double expected in new[] { 0.05, 0.7, 2.5, 17.2, 140.6, 2000.0 })
+            foreach (double target in new[] { 1.0, 0.8 })
+                foreach (double p in new[] { 0.001, 0.025, 0.975, 0.999 })
+                    worstPoisson = Math.Max(worstPoisson, Math.Abs(FunnelLimits.PoissonRatioLimit(target, expected, p) - DirectPoissonLimit(target, expected, p)));
+        Console.WriteLine($"      limits against direct sums: binomial worst difference {worstBinomial:E2}, Poisson {worstPoisson:E2}");
+        Check(worstBinomial < 1e-9 && worstPoisson < 1e-9, "the funnel plot's exact binomial and Poisson limits are those of the probabilities summed term by term, at 180 and 48 settings");
+        // a limit never crosses the target, the outer limits lie outside the inner, and a small unit cannot lie below a lower limit of 0
+        FunnelLimits.Limits(FunnelKind.Proportion, 0.1, 20, FunnelLimits.InnerTail, 0, out double l95, out double u95);
+        FunnelLimits.Limits(FunnelKind.Proportion, 0.1, 20, FunnelLimits.OuterTail, 0, out double l998, out double u998);
+        Check(l998 == 0 && l95 == 0 && u95 > 0.1 && u998 > u95 && u998 <= 1 && FunnelLimits.Flag(0, l95, u95, l998, u998) == 0 && FunnelLimits.Flag(u998 + 1e-9, l95, u95, l998, u998) == 2,
+              "the limits of 20 cases about a target of 0.1: the lower limits are 0, where no unit can lie below them, and the outer upper limit is beyond the inner");
+
+        // The allowance for over-dispersion against FunnelPlotR 0.6.0 (the R package, from CRAN), which was run once on the worked
+        // example's eight hospitals on 22 December 2026; its figures are kept here, so the package is not needed to run this check.
+        // Crude proportions (deaths over operations) about the overall proportion: its over-dispersion factor and its variance
+        // between units, and its 99.8% and 95% limits at 80 and at 600 cases (FunnelPlotR rounds z to six decimal places).
+        {
+            double[] operations = { 400, 160, 900, 80, 240, 600, 120, 320 }, died = { 35, 13, 86, 11, 19, 102, 4, 15 };
+            double overallProportion = died.Sum() / operations.Sum();
+            FunnelLimits.Overdispersion(FunnelKind.Proportion, died.Zip(operations, (d, n) => d / n).ToArray(), operations, overallProportion, out double phi, out double tau2);
+            double worst = 0;
+            foreach ((double n, double[] theirs) in new[] { (80.0, new[] { 0.0085783850, 0.0310575311, 0.2050108593, 0.2770302668 }), (600.0, new[] { 0.0247631799, 0.0470094212, 0.1726358426, 0.2206744183 }) })
+            {
+                FunnelLimits.Limits(FunnelKind.Proportion, overallProportion, n, FunnelLimits.OuterTail, tau2, out double lowerOuter, out double upperOuter);
+                FunnelLimits.Limits(FunnelKind.Proportion, overallProportion, n, FunnelLimits.InnerTail, tau2, out double lowerInner, out double upperInner);
+                worst = new[] { lowerOuter - theirs[0], lowerInner - theirs[1], upperInner - theirs[2], upperOuter - theirs[3] }.Max(Math.Abs).CompareTo(worst) > 0
+                    ? new[] { lowerOuter - theirs[0], lowerInner - theirs[1], upperInner - theirs[2], upperOuter - theirs[3] }.Max(Math.Abs) : worst;
+            }
+            Console.WriteLine($"      over-dispersion of crude proportions: phi {phi:F10}, tau squared {tau2:F10}, limits' worst difference from FunnelPlotR {worst:E2}");
+            Check(Math.Abs(phi - 3.6638462904) < 1e-9 && Math.Abs(tau2 - 0.0024515419) < 1e-9 && worst < 1e-6,
+                  "the allowance for over-dispersion of proportions is FunnelPlotR's: the same over-dispersion factor and variance between units, and the same limits");
+        }
+
+        // the worked example: the regression, then its funnel plot on the hospital column
+        JsonElement example = JsonDocument.Parse(File.ReadAllText(Path.Combine(Metadata("Examples"), "LogisticRegressionFunnelPlot.json"))).RootElement;
+        Dictionary<string, object> answers = new() { ["grouping"] = "grouped", ["accuracy"] = "0.0000000001", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95 };
+        string[] hospitals = null;
+        foreach (JsonElement input in example.GetProperty("inputs").EnumerateArray())
+        {
+            string name = input.GetProperty("name").GetString();
+            if (name == "unit")
+            {
+                hospitals = input.GetProperty("columns")[0].GetProperty("values").EnumerateArray().Select(v => v.GetString()).ToArray();
+                continue;
+            }
+            DataFrame frame = new();
+            foreach (JsonElement c in input.GetProperty("columns").EnumerateArray())
+                frame.Variables.Add(Column(c.GetProperty("title").GetString(), c.GetProperty("values").EnumerateArray().Select(v => v.GetDouble()).ToArray()));
+            answers[name] = frame;
+        }
+        DataFrame unitFrame = FunnelUnits("hospital", hospitals);
+        var (_, regression) = Run("LogisticRegression", answers);
+
+        foreach ((string title, Dictionary<string, object> choices) in new (string, Dictionary<string, object>)[]
+        {
+            ("risk-adjusted proportions about the overall proportion", new() { ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }),
+            ("risk-adjusted proportions about an entered target of 0.08", new() { ["plot"] = "proportion", ["targetkind"] = "typed", ["target"] = 0.08, ["overdispersion"] = false }),
+            ("observed/expected against expected events", new() { ["plot"] = "ratio", ["overdispersion"] = false }),
+            ("risk-adjusted proportions with over-dispersion allowed for", new() { ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = true }),
+            ("observed/expected with over-dispersion allowed for", new() { ["plot"] = "ratio", ["overdispersion"] = true }),
+        })
+        {
+            choices["unit"] = unitFrame;
+            var (run, output) = Run("LogisticRegressionFunnelPlot", choices, regression.ParameterBag);
+            ParameterBag native = output.ParameterBag;
+            IList<ParameterBag> units = (IList<ParameterBag>)native["*unit"].AsObject;
+            string r = FunnelAgainstR(title, run, native, 8, folder);
+            if ((bool)choices["overdispersion"])
+            {
+                ParameterBag od = ((IList<ParameterBag>)native["*od"].AsObject)[0];
+                double phi = Figure(r, @"phi = ([-0-9.eE]+)"), tau2 = Figure(r, @"tau squared = ([-0-9.eE]+)");
+                Console.WriteLine($"      {title}: phi {od["phi"].AsDouble:F6} (R {phi:F6}), tau squared {od["tau2"].AsDouble:F6} (R {tau2:F6})");
+                Check(Math.Abs(phi - od["phi"].AsDouble) < 2e-6 && Math.Abs(tau2 - od["tau2"].AsDouble) < 2e-6 && od["tau2"].AsDouble > 0 && native["limits"].AsString.Contains("over-dispersion"),
+                      title + ": the over-dispersion factor and the variance between units are R's, and the limits are said to allow for it");
+                // observed/expected: FunnelPlotR 0.6.0 with its "CQC" method (Spiegelhalter's square root scale) gave these two figures
+                // for the worked example; it draws its limits on the square root scale, so only the two estimates are compared.
+                // The limits here are brought back to the scale of the plot: a unit lies outside one exactly when its z-score
+                // on the square root scale, with the variance between units added, is beyond the normal deviate of that limit.
+                if ((string)choices["plot"] == "ratio")
+                    Check(Math.Abs(od["phi"].AsDouble - 2.1678223579) < 1e-6 && Math.Abs(od["tau2"].AsDouble - 0.0114075248) < 1e-6 && od["odscale"].AsString == "square root"
+                        && units.All(b =>
+                        {
+                            double z = (Math.Sqrt(b["oe"].AsDouble) - 1) / Math.Sqrt(1 / (4 * b["e"].AsDouble) + od["tau2"].AsDouble);
+                            string expected = z > 3.090232306 ? "above 99.8% limit" : z > 1.959963985 ? "above 95% limit" : z < -3.090232306 ? "below 99.8% limit" : z < -1.959963985 ? "below 95% limit" : "";
+                            return b["flag"].AsString == expected;
+                        }),
+                          "observed/expected: the over-dispersion factor and the variance between units on the square root scale are FunnelPlotR's, and each unit's flag is the one its z-score gives");
+            }
+            else
+                Check(((IList<ParameterBag>)native["*od"].AsObject).Count == 0 && native["limits"].AsString.StartsWith("exact", StringComparison.Ordinal), title + ": without the allowance the limits are the exact limits and the report has no over-dispersion lines");
+            if (title.StartsWith("risk-adjusted proportions about an entered", StringComparison.Ordinal))
+            {
+                // an entered target moves the funnel, not the units: each unit keeps its risk-adjusted proportion
+                var (_, about) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, regression.ParameterBag);
+                IList<ParameterBag> overallUnits = (IList<ParameterBag>)about.ParameterBag["*unit"].AsObject;
+                Check(native["targetused"].AsDouble == 0.08 && native["targetnote"].AsString == " (entered)"
+                    && Enumerable.Range(0, 8).All(u => units[u]["rap"].AsDouble == overallUnits[u]["rap"].AsDouble && units[u]["u998"].AsDouble < overallUnits[u]["u998"].AsDouble),
+                      "an entered target of 0.08 moves the limits down and leaves each unit's risk-adjusted proportion where it was");
+            }
+            if (title.StartsWith("risk-adjusted proportions about the overall", StringComparison.Ordinal))
+            {
+                // with a constant in the model the expected events add up to the observed, and the target is the overall proportion
+                Check(Math.Abs(native["expected"].AsDouble - native["events"].AsDouble) < 1e-6 && native["events"].AsDouble == 285 && native["cases"].AsDouble == 2820
+                    && native["cases"].IsInt32 && units[0]["n"].IsInt32 && units[0]["o"].IsInt32
+                    && Math.Abs(native["targetused"].AsDouble - 285.0 / 2820.0) < 1e-12 && native["units"].AsInt32 == 8,
+                      "the worked example's totals: 8 units, 2820 cases, 285 events observed and expected, a target of 285/2820, and the counts given as whole numbers");
+                // the units the example was built to show: Dene (few cases and the riskiest patients: a high crude rate that its
+                // case mix explains), Firth (many cases, poor results) and Holme (good results)
+                ParameterBag dene = units.First(b => b["label"].AsString == "Dene");
+                Check(dene["o"].AsDouble / dene["n"].AsDouble > native["overall"].AsDouble && dene["rap"].AsDouble < native["overall"].AsDouble && dene["oe"].AsDouble < 1 && dene["flag"].AsString == "",
+                      "risk adjustment does its work: Dene's crude proportion is above the overall proportion, and its risk-adjusted proportion is below it and within the limits");
+                string FlagOf(string label) => units.First(b => b["label"].AsString == label)["flag"].AsString;
+                Console.WriteLine("      flags: " + string.Join("; ", units.Select(b => b["label"].AsString + " " + (b["flag"].AsString.Length > 0 ? b["flag"].AsString : "within"))));
+                Check(FlagOf("Firth") == "above 99.8% limit" && FlagOf("Ashby") == "" && FlagOf("Calder") == "" && FlagOf("Holme").StartsWith("below", StringComparison.Ordinal),
+                      "the worked example's units lie where they were built to lie: Firth above the 99.8% limit, Holme below a limit, Ashby and Calder within");
+                // the chart: a funnel chart of the eight units that draws, names the limits and labels the unit beyond the outer limits
+                ChartDefinition chart = (ChartDefinition)native["chart"].AsObject;
+                FunnelOptions options = (FunnelOptions)chart.ChartOptions;
+                var (svg, _) = RenderNativeChartD(chart);
+                string drawn = string.Concat(svg.Descendants().Where(e => e.Name.LocalName == "text").Select(e => e.Value + "|"));
+                Console.WriteLine("      chart text: " + drawn.Substring(0, Math.Min(300, drawn.Length)));
+                Check(chart.ChartType == ChartType.Funnel && options.X.Length == 8 && options.Kind == FunnelKind.Proportion && options.Tau2 == 0
+                    && drawn.Contains("99.8%", StringComparison.Ordinal) && drawn.Contains("95%", StringComparison.Ordinal) && drawn.Contains("Firth", StringComparison.Ordinal)
+                    && !drawn.Contains("Ashby", StringComparison.Ordinal) && drawn.Contains("Number of cases", StringComparison.Ordinal) && drawn.Contains("Risk-adjusted proportion", StringComparison.Ordinal),
+                      "the funnel chart draws: its limits are named 95% and 99.8%, the unit beyond the outer limits is labelled and a unit within them is not");
+            }
+        }
+
+        // The target that the dialog offers for entry is worked out by the definition's own expression, through the script engine
+        // as the dialog works it out; and the report as the program lays it out from the definition's template.
+        {
+            double? offered = null;
+            Dictionary<string, object> asked = new()
+            {
+                ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "typed", ["overdispersion"] = true,
+                ["target"] = new Func<ITemplateProcessor, Parameter, ParameterBag, ITemplateHost, ParameterBag>((processor, parameter, context, host) =>
+                {
+                    offered = ((DoubleParameter)parameter).DefaultValue(processor, context);
+                    return new ParameterBag(parameter.Name, FilledParameterFactory.Input(offered ?? -1.0));
+                })
+            };
+            Host reportHost = new(asked);
+            ParameterBag typed = ((ITemplateProcessor)new StatsDirect.TemplateProcessing.TemplateProcessor(reportHost)).Execute(Load("LogisticRegressionFunnelPlot"), regression.ParameterBag).ParameterBag;
+            Console.WriteLine($"      target offered for entry: {offered}");
+            Check(offered == Math.Round(285.0 / 2820.0, 4) && typed["targetused"].AsDouble == offered && typed["targetnote"].AsString == " (entered)",
+                  "the dialog offers the overall proportion of the regression's rows as the target to enter, worked out by the definition's own expression");
+            ReportTemplateAndParameters report = (ReportTemplateAndParameters)reportHost.LastReport;
+            string html = new StatsDirect.TemplateProcessing.CreoleHtmlReportRenderer().Render(reportHost, report.Template.Content, report.Parameters);
+            string keep = Environment.GetEnvironmentVariable("STATSDIRECT_FUNNEL_SVG");
+            if (!string.IsNullOrEmpty(keep))
+                File.WriteAllText(Path.Combine(keep, "report.html"), html);
+            string text = Regex.Replace(Regex.Replace(html, "<svg.*?</svg>", " ", RegexOptions.Singleline), "<[^>]+>", " ");
+            text = Regex.Replace(System.Net.WebUtility.HtmlDecode(text), @"\s+", " ");
+            Console.WriteLine("      report text: " + text.Substring(0, Math.Min(900, text.Length)));
+            Check(text.Contains("Logistic regression - funnel plot", StringComparison.Ordinal) && hospitals.Distinct().All(h => text.Contains(h, StringComparison.Ordinal))
+                && text.Contains("above 95% limit", StringComparison.Ordinal) && text.Contains("(entered)", StringComparison.Ordinal) && text.Contains("over-dispersion", StringComparison.OrdinalIgnoreCase)
+                && text.Contains("arcsine square root", StringComparison.Ordinal) && !text.Contains("@", StringComparison.Ordinal) && !text.Contains("{", StringComparison.Ordinal),
+                  "the report is laid out from the definition's template: its title, a line for each unit with its flag, the entered target, the over-dispersion lines, and no placeholder left unfilled");
+        }
+
+        // rows the model left out, and rows without a unit, are left out and said so; the units keep the order in which the unit
+        // column first names them, also where a unit's first row is one the model left out
+        {
+            Dictionary<string, object> partial = new(answers);
+            double[] deaths = ((DoubleVariable)((DataFrame)answers["response"]).Variables[0]).Data.ToArray();
+            deaths[0] = Constant.MISSING;   // the first row has no response: the model drops it
+            DataFrame responseWithGap = new();
+            responseWithGap.Variables.Add(Column("deaths", deaths));
+            partial["response"] = responseWithGap;
+            string[] names = (string[])hospitals.Clone();
+            names[0] = "Holme";   // the row the model drops is the first to name Holme
+            names[4] = null;      // Brook's first row has no unit
+            var (_, gapRegression) = Run("LogisticRegression", partial);
+            var (gapRun, gap) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = FunnelUnits("hospital", names), ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, gapRegression.ParameterBag);
+            IList<ParameterBag> units = (IList<ParameterBag>)gap.ParameterBag["*unit"].AsObject;
+            string notes = string.Join(" | ", ((IList<ParameterBag>)gap.ParameterBag["*note"].AsObject).Select(b => b["note"].AsString));
+            Console.WriteLine("      notes: " + notes);
+            Check(units.Count == 8 && units[0]["label"].AsString == "Holme" && units[0]["n"].AsDouble == 320 && units[1]["label"].AsString == "Ashby" && units[1]["n"].AsDouble == 240
+                && units[2]["label"].AsString == "Brook" && units[2]["n"].AsDouble == 80 && gap.ParameterBag["cases"].AsDouble == 2820 - 160 - 80
+                && notes.Contains("1 row was left out because the model could not use it", StringComparison.Ordinal)
+                && notes.Contains("1 row of the model was left out because it has no unit", StringComparison.Ordinal),
+                  "a row the model could not use and a row with no unit are left out of the units' cases, the report says so, and the units keep the unit column's order");
+            FunnelAgainstR("with a row left out by the model and a row without a unit", gapRun, gap.ParameterBag, 8, folder);
+        }
+
+        // individual data, one row a case with a 0 or 1 response: five invented units of 80 cases, an age and a sex
+        {
+            const int perUnit = 80;
+            string[] names = new string[5 * perUnit];
+            double[] age = new double[names.Length], sex = new double[names.Length], died = new double[names.Length];
+            double[] effect = { 0.0, 0.2, 1.3, -0.1, -0.9 };
+            uint state = 20261222;
+            for (int i = 0; i < names.Length; i++)
+            {
+                int u = i / perUnit;
+                names[i] = "Unit " + (char)('A' + u);
+                age[i] = 45 + (i * 7) % 40;
+                sex[i] = (i / 3) % 2;
+                double p = 1 / (1 + Math.Exp(-(-2.0 + 0.04 * (age[i] - 65) + 0.5 * sex[i] + effect[u])));
+                state = state * 1664525u + 1013904223u;   // a fixed sequence, so that the figures never change
+                died[i] = state / 4294967296.0 < p ? 1 : 0;
+            }
+            DataFrame response = new(), predictors = new();
+            response.Variables.Add(Column("died", died));
+            predictors.Variables.Add(Column("age", age));
+            predictors.Variables.Add(Column("sex", sex));
+            var (_, individual) = Run("LogisticRegression", new() { ["grouping"] = "individual", ["accuracy"] = "0.0000000001", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95, ["response"] = response, ["predictors"] = predictors });
+            foreach (string plot in new[] { "proportion", "ratio" })
+            {
+                Dictionary<string, object> choices = new() { ["unit"] = FunnelUnits("unit", names), ["plot"] = plot, ["overdispersion"] = false };
+                if (plot == "proportion") choices["targetkind"] = "overall";
+                var (run, output) = Run("LogisticRegressionFunnelPlot", choices, individual.ParameterBag);
+                Check(output.ParameterBag["cases"].AsDouble == names.Length && output.ParameterBag["events"].AsDouble == died.Sum(),
+                      $"individual data ({plot}): each row is one case, {names.Length} cases and {died.Sum()} events in all");
+                FunnelAgainstR("individual data, " + plot, run, output.ParameterBag, 5, folder);
+            }
+        }
+
+        // a predictor that the others determine (here their sum) takes no part in the model, in StatsDirect and in R alike
+        {
+            Dictionary<string, object> aliased = new(answers);
+            DataFrame predictors = (DataFrame)answers["predictors"], withSum = new();
+            double[] older = ((DoubleVariable)predictors.Variables[0]).Data, urgent = ((DoubleVariable)predictors.Variables[1]).Data;
+            withSum.Variables.Add(Column("older", older));
+            withSum.Variables.Add(Column("urgent", urgent));
+            withSum.Variables.Add(Column("both", older.Zip(urgent, (a, b) => a + b).ToArray()));
+            aliased["predictors"] = withSum;
+            string outcome;
+            try
+            {
+                var (_, aliasedRegression) = Run("LogisticRegression", aliased);
+                var (run, output) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, aliasedRegression.ParameterBag);
+                FunnelAgainstR("with a predictor that the others determine", run, output.ParameterBag, 8, folder);
+                outcome = "fitted";
+            }
+            catch (Exception refused) when (!refused.Message.StartsWith("FAIL", StringComparison.Ordinal)) { outcome = "refused: " + (refused.InnerException ?? refused).Message; }
+            Console.WriteLine("      a predictor that the others determine: " + outcome);
+        }
+
+        // what the funnel plot refuses, and why: prior weights, a unit column of one unit, and a target of 0
+        {
+            Dictionary<string, object> weighted = new(answers) { ["weights"] = true };
+            DataFrame weight = new();
+            weight.Variables.Add(Column("weight", Enumerable.Repeat(2.0, 32).ToArray()));
+            weighted["weight"] = weight;
+            var (_, weightedRegression) = Run("LogisticRegression", weighted);
+            string refusal = FunnelRefusal(new() { ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, weightedRegression.ParameterBag);
+            Check(refusal.Contains("prior weights", StringComparison.Ordinal) && refusal.Contains("Fit the model without prior weights", StringComparison.Ordinal),
+                  "the funnel plot refuses a model fitted with prior weights, and says what to do: " + refusal);
+            refusal = FunnelRefusal(new() { ["unit"] = FunnelUnits("hospital", Enumerable.Repeat("Ashby", 32).ToArray()), ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, regression.ParameterBag);
+            Check(refusal.Contains("at least two units", StringComparison.Ordinal), "the funnel plot refuses a unit column that names one unit: " + refusal);
+            refusal = FunnelRefusal(new() { ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "typed", ["target"] = 0.0, ["overdispersion"] = false }, regression.ParameterBag);
+            Check(refusal.Contains("greater than 0 and less than 1", StringComparison.Ordinal), "the funnel plot refuses an entered target of 0: " + refusal);
+            refusal = FunnelRefusal(new() { ["unit"] = FunnelUnits("hospital", hospitals.Take(20).ToArray()), ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, regression.ParameterBag);
+            Check(refusal.Contains("same worksheet rows", StringComparison.Ordinal), "the funnel plot refuses a unit column that does not cover the rows of the regression: " + refusal);
+        }
+
+        // the proportion first offered where a target is to be entered: the overall proportion, to four places
+        Check(StatsDirect.Builtins.Regress.FunnelPlotOverallProportion(regression.ParameterBag) == Math.Round(285.0 / 2820.0, 4),
+              "the target first offered for entry is the overall proportion of events to four decimal places");
+    }
+
+    // The funnel plot's record and script, the script run in R, and R's table of units against the report's: every figure, each
+    // unit's name in the same order, and each unit's place about the limits.
+    private static string FunnelAgainstR(string title, OperationRun run, ParameterBag native, int expectedUnits, string folder)
+    {
+        IList<ParameterBag> units = (IList<ParameterBag>)native["*unit"].AsObject;
+        JsonElement record = Record(run);
+        RScript script = RScriptWriter.Write(record, null, null);
+        Check(script.HasRecipe && script.Text.Contains("exact_limit <- function", StringComparison.Ordinal)
+            && record.GetProperty("inputs").EnumerateArray().Any(i => i.GetProperty("name").GetString() == "unit")
+            && record.GetProperty("inputs").EnumerateArray().Any(i => i.GetProperty("name").GetString() == "predictors"),
+              title + ": the funnel plot's record carries its unit column and the regression's data, and its script is the funnel plot's own recipe");
+        string slug = Regex.Replace(title.ToLowerInvariant(), "[^a-z0-9]+", "-");
+        string r = RunR(script.Text, Path.Combine(folder, slug));
+        // for a look at the drawings while developing: each chart is kept in the folder that STATSDIRECT_FUNNEL_SVG names
+        string keep = Environment.GetEnvironmentVariable("STATSDIRECT_FUNNEL_SVG");
+        if (!string.IsNullOrEmpty(keep)) RenderNativeChartD((ChartDefinition)native["chart"].AsObject).svg.Save(Path.Combine(keep, slug + ".svg"));
+        // R's lines of units: the name, cases, observed, then seven figures to six places, then the unit's place about the limits
+        string[] lines = r.Replace("\r", "").Split('\n');
+        int head = Array.FindIndex(lines, l => l.StartsWith("unit, cases, observed", StringComparison.Ordinal));
+        double worst = 0;
+        int compared = 0;
+        bool same = head > 0 && lines.Length > head + units.Count;
+        string[] fields = { "n", "o", "e", "oe", "rap", "l95", "u95", "l998", "u998" };
+        for (int u = 0; same && u < units.Count; u++)
+        {
+            ParameterBag unit = units[u];
+            string label = unit["label"].AsString, line = lines[head + 1 + u];
+            if (!line.StartsWith(label + " ", StringComparison.Ordinal)) { same = false; Console.WriteLine($"      R's line {u + 1} is not of {label}: {line}"); break; }
+            string[] parts = line.Substring(label.Length).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (string.Join(" ", parts.Skip(fields.Length)) != unit["flag"].AsString) { same = false; Console.WriteLine($"      {label}: R says '{string.Join(" ", parts.Skip(fields.Length))}', the report '{unit["flag"].AsString}'"); }
+            for (int f = 0; f < fields.Length; f++)
+            {
+                worst = Math.Max(worst, Math.Abs(double.Parse(parts[f], inv) - unit[fields[f]].AsDouble));
+                compared++;
+            }
+        }
+        double rTarget = Figure(r, @"target = ([-0-9.eE]+)"), rOverall = Figure(r, @"overall proportion = ([-0-9.eE]+)"), rExpected = Figure(r, @"expected = ([-0-9.eE]+)");
+        worst = Math.Max(worst, Math.Max(Math.Abs(rTarget - native["targetused"].AsDouble), Math.Max(Math.Abs(rOverall - native["overall"].AsDouble), Math.Abs(rExpected - native["expected"].AsDouble))));
+        Console.WriteLine($"      {title}: {units.Count} units, {compared} figures, worst difference from R {worst:E2}; outside 95% {native["outside95"].AsInt32}, outside 99.8% {native["outside998"].AsInt32}");
+        Check(units.Count == expectedUnits && same && compared == 9 * expectedUnits && worst < 2e-6,
+              title + ": every figure of the report's table, the target, the units' order and each unit's place about the limits are those of the recipe run in R");
+        return r;
+    }
+
+    private static string FunnelRefusal(Dictionary<string, object> choices, ParameterBag context)
+    {
+        try { Run("LogisticRegressionFunnelPlot", choices, context); }
+        catch (Exception refusal) { return (refusal.InnerException ?? refusal).Message; }
+        return "(not refused)";
+    }
+
+    // A unit column as the program reads one: the units numbered in the order the column first names them, and an empty cell
+    // read as missing under the missing label, which becomes a group that no row belongs to.
+    private static DataFrame FunnelUnits(string title, string[] values)
+    {
+        List<string> labels = new();
+        double[] data = new double[values.Length];
+        for (int i = 0; i < values.Length; i++)
+        {
+            string label = values[i] ?? Formatting.MISSINGLABEL;
+            if (!labels.Contains(label)) labels.Add(label);
+            data[i] = values[i] == null ? Constant.MISSING : labels.IndexOf(label);
+        }
+        ClassifierVariable variable = new() { Title = title, Data = data, Groups = labels.Select((s, i) => new StatsDirect.Data.Group(s, i) { NBin = values.Count(v => (v ?? Formatting.MISSINGLABEL) == s) }).ToList() };
+        DataFrame frame = new();
+        frame.Variables.Add(variable);
+        return frame;
+    }
+
+    // Spiegelhalter's interpolated limit from the binomial probabilities themselves: each term from the one before, on the
+    // logarithmic scale so that the first terms of a large unit, too small to hold, are no obstacle
+    private static double DirectBinomialLimit(double theta, long n, double p)
+    {
+        double logTerm = n * Math.Log(1 - theta), term = Math.Exp(logTerm), cumulative = term;
+        long r = 0;
+        while (cumulative < p && r < n)
+        {
+            logTerm += Math.Log((n - r) / (double)(r + 1)) + Math.Log(theta / (1 - theta));
+            term = Math.Exp(logTerm);
+            cumulative += term;
+            r++;
+        }
+        return Math.Min(1, Math.Max(0, (r - Math.Min(1, Math.Max(0, (cumulative - p) / term))) / n));
+    }
+
+    private static double DirectPoissonLimit(double target, double expected, double p)
+    {
+        double mean = target * expected, logTerm = -mean, term = Math.Exp(logTerm), cumulative = term;
+        long r = 0;
+        while (cumulative < p)
+        {
+            r++;
+            logTerm += Math.Log(mean / r);
+            term = Math.Exp(logTerm);
+            cumulative += term;
+        }
+        return Math.Max(0, (r - Math.Min(1, Math.Max(0, (cumulative - p) / term))) / expected);
+    }
+}

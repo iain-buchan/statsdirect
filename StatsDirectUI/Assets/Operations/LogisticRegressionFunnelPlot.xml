@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<operation xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="http://www.statsdirect.com/schemas/Operation.xsd">
+	<name>LogisticRegressionFunnelPlot</name>
+	<friendly-name lang="en-GB">Funnel plot</friendly-name>
+  <prerequisite-operation>LogisticRegression</prerequisite-operation>
+  <steps>
+      <parameters>
+        <frame>
+          <name>unit</name>
+          <prompt>Select the column that identifies the UNIT (e.g. hospital or surgeon) of each row</prompt>
+          <same-length-as>response</same-length-as>
+          <mode>CategoryReplaceMissing</mode>
+          <preserve-row-alignment>true</preserve-row-alignment>
+          <min-columns>1</min-columns>
+          <max-columns>1</max-columns>
+          <clear-selection-first>true</clear-selection-first>
+        </frame>
+        <option>
+          <name>plot</name>
+          <prompt>Plot</prompt>
+          <must-request>true</must-request>
+          <format-type>Radio</format-type>
+          <default-value>proportion</default-value>
+          <options>
+            <option value="proportion">Risk-adjusted proportion against number of cases</option>
+            <option value="ratio">Observed/expected against expected events</option>
+          </options>
+        </option>
+        <option>
+          <name>targetkind</name>
+          <prompt>Target proportion</prompt>
+          <acquire-if-true>=parameters.ContainsKey("plot") &amp;&amp; "proportion".Equals(parameters["plot"].AsString)</acquire-if-true>
+          <must-request>true</must-request>
+          <format-type>Radio</format-type>
+          <default-value>overall</default-value>
+          <options>
+            <option value="overall">Overall proportion of events in these data</option>
+            <option value="typed">A proportion that I enter</option>
+          </options>
+        </option>
+        <double>
+          <name>target</name>
+          <prompt>Target proportion (between 0 and 1)</prompt>
+          <acquire-if-true>=parameters.ContainsKey("plot") &amp;&amp; "proportion".Equals(parameters["plot"].AsString) &amp;&amp; parameters.ContainsKey("targetkind") &amp;&amp; "typed".Equals(parameters["targetkind"].AsString)</acquire-if-true>
+          <must-request>true</must-request>
+          <default-value>=Regress.FunnelPlotOverallProportion(parameters)</default-value>
+          <minimum-value>0</minimum-value>
+          <maximum-value>1</maximum-value>
+        </double>
+        <boolean>
+          <name>overdispersion</name>
+          <prompt>Allow for over-dispersion between units?</prompt>
+          <default-value>false</default-value>
+          <must-request>true</must-request>
+        </boolean>
+      </parameters>
+		<builtin function-name="rptLogisticRegressionFunnelPlot" />
+    <report type="application/x-statsdirect-creole">
+      <![CDATA[<report>
+<title>Logistic regression - funnel plot</title>
+<p>Plot: @plotname<br />
+Units (@unittitle) = @units<br />
+Cases = @{cases:roundu}<br />
+Events observed = @{events:roundu}<br />
+Events expected = @{expected:roundu}<br />
+Overall proportion of events = @{overall:roundu}<br />
+Target = @{targetused:roundu}@targetnote<br />
+Limits: @limits</p>
+<block name="od">
+<p>Over-dispersion factor (phi) = @{phi:roundu}<br />
+Variance between units (tau squared, on the @odscale scale) = @{tau2:roundu}<br />
+@odtext</p>
+</block>
+<table>
+<tr><th>Unit</th><th>Cases</th><th>Observed</th><th>Expected</th><th>Observed/expected</th><th>Risk-adjusted proportion</th><th>95% limits</th><th>99.8% limits</th><th></th></tr>
+<block name="unit"><tr><td>@label</td><td>@{n:roundu}</td><td>@{o:roundu}</td><td>@{e:roundu}</td><td>@{oe:roundu}</td><td>@{rap:roundu}</td><td>@{l95:roundu} to @{u95:roundu}</td><td>@{l998:roundu} to @{u998:roundu}</td><td>@flag</td></tr>
+</block></table>
+
+<p>Units outside the 95% limits = @outside95<br />
+Units outside the 99.8% limits = @outside998</p>
+<block name="note"><p><warn>@note</warn></p>
+</block>
+<p>@{chart:chart}</p>
+</report>]]>
+    </report>
+	</steps>
+</operation>

@@ -2,6 +2,27 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.16] 2026-12-23
+
+### Added
+- Logistic regression: Funnel plot, under Further analysis, compares units such as hospitals or surgeons. It plots each unit's risk-adjusted proportion against its number of cases, or its observed/expected ratio against its expected events, with exact 95% and 99.8% limits.
+- In the funnel plot's results, units outside the limits are flagged, and units beyond the 99.8% limits are named on the plot.
+- The funnel plot can be drawn about the overall proportion of events or a target that you enter, and can allow for over-dispersion between units.
+- Continue in R gives the R code for the funnel plot.
+- With the Graphical models tab in front, the File menu has Save, Save As, Print and Close for the diagram. Print shows the diagram alone under its name.
+
+### Changed
+- The Graphical models editor opens as a tab beside your workbooks and reports, with the full width of the main window, in place of the pane at the right. The tab's name ends in * while the diagram has unsaved changes.
+- Closing the Graphical models tab ends the editor. StatsDirect asks first if the diagram has unsaved changes, as it does when it closes.
+- A workbook that holds diagrams opens with the Graphical models tab behind it.
+- After Add to report in Graphical models, the report comes to the front to show what was added.
+- The Help button of Graphical models is in the editor's toolbar, beside How to.
+
+### Fixed
+- In an analysis's options at the top of the window, a question that depends on another choice no longer stays in view when the options follow a data selection.
+- The Graphical models How-to guide names the versions of StatsDirect for Windows and Mac that show diagrams.
+- Help: the Graphics output page describes SVG and PNG output as StatsDirect writes it, and the Normal plot page shows a normal plot.
+
 ##[v5.4.15] 2026-12-22
 
 ### Added

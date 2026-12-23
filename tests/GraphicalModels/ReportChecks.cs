@@ -157,6 +157,14 @@ internal static partial class Program
         await Expect("eventsForTest.some(m=>m.type==='reported') && t('#activity')==="+JsonSerializer.Serialize("Added to "+report.Text+".")+" && q('#activity').dataset.tone==='' && !q('#report').disabled",
             "the editor says which report took the diagram, and the button is ready again");
         Check(main.ActiveMdiChild==report && report.Dirty,"the report comes to the front, marked as changed");
+        Check(Tabs(main).SelectedTab==TabOf(main,report) && Tabs(main).SelectedTab.Text==report.Text,"the report's tab is the one selected: the user sees the report with the diagram added to it");
+        // Back on the Graphical models tab the diagram is as it was, still with the workbook that was last in front.
+        view.Window.Activate();
+        Check(main.ActiveMdiChild==view.Window && Tabs(main).SelectedTab==TabOf(main,view.Window),"the Graphical models tab comes back to the front");
+        await Expect("t('#stats').includes('5 variables') && t('#stats').includes('5 linked') && t('#book')==='Coaching study.xlsx' && !q('#report').disabled && errorsForTest.length===0",
+            "there the diagram is as it was, with its links to the workbook that was last in front");
+        report.Activate();
+        Check(main.ActiveMdiChild==report,"the report is in front again for the checks of what it holds");
         await WaitReport(report,"document.querySelectorAll('.report-entry').length===1 && !!document.querySelector('.report-entry .report-media svg')","the report holds the item, with its picture sized like a report picture");
         string text=JsonSerializer.Deserialize<string>(await ReportJs(report,"return document.querySelector('.report-entry').innerText;"))!;
         Check(text.Contains("Graphical model") && text.Contains(title) && text.Contains("Exposure: "+exposure) && text.Contains("Outcome: "+outcome),"the item names the diagram, its exposure and its outcome");

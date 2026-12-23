@@ -13,6 +13,7 @@
         void Visit(ErrorBarOptions options);
         void Visit(EffectOptions options);
         void Visit(ForestOptions options);
+        void Visit(FunnelOptions options);
         void Visit(GiniOptions options);
         void Visit(HistogramOptions options);
         void Visit(KaplanMeierOptions options);

@@ -142,6 +142,7 @@
     <suggested-operation>LogisticRegressionModel</suggested-operation>
     <suggested-operation>LogisticRegressionModelSelection</suggested-operation>
     <suggested-operation>LogisticRegressionClassification</suggested-operation>
+    <suggested-operation>LogisticRegressionFunnelPlot</suggested-operation>
     <suggested-operation>LogisticRegressionBootstrap</suggested-operation>
     <suggested-operation>LogisticRegressionPrediction</suggested-operation>
   </suggested-operations>
