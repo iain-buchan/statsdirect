@@ -17,6 +17,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Save in workbook and the Workbook diagrams list in Graphical models. A diagram is kept as a file of its own, or added to a report.
 
 ### Fixed
+- Closing a tab returns to the tab that was in front before it. It went to the first tab.
 - AI Assist with Google Gemini: when a request from Gemini is blocked and nothing is shared with it, the message now says how to share the workbook, report or script.
 - A worksheet selection made with Ctrl held from the first click no longer includes the cell where the cursor stood. An analysis could refuse such a selection, saying that a column provided 1 data row, and AI Assist and the transfer of worksheet data to R could misread it.
 
