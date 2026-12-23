@@ -28,7 +28,15 @@ internal static partial class Program
         Check(index == regression.DropDownItems.Count - 1 &&
               LabelOf(regression.DropDownItems[index - 1]) == "Cox (Proportional Hazards) Regression",
               "last command under Regression and Correlation, after Cox");
-        Check(!main.WorksheetCommands().Any(c => c.Item == item), "separate from automatic worksheet suggestions");
+        // Typing "propensity" in Analyse found nothing in the first candidate of 5.4.18.
+        var listed = main.WorksheetCommands().Where(c => c.Item == item).ToArray();
+        Check(listed.Length == 1 && listed[0].IsGuide && listed[0].Operation == "" && listed[0].MenuPath == "Analysis › Regression and Correlation",
+            "listed once among the worksheet commands, as a guide and not an operation");
+        foreach (string typed in new[] { "propensity", "Propensity Scores", "propensity regression" })
+            Check(WorksheetCommandPicker.Search(main.WorksheetCommands(), typed).FirstOrDefault()?.Item == item, "Analyse finds it first for: " + typed);
+        Check(WorksheetCommandPicker.Catalogue(main.WorksheetCommands()).Split('\n')
+                .Single(line => line.StartsWith("Analysis › Regression and Correlation:", StringComparison.Ordinal)).EndsWith("; " + Title, StringComparison.Ordinal),
+            "the method list that Claude, Copilot and Gemini are given names it under its menu");
         var original = File.ReadAllBytes(DistributedExample.BundledPath);
         Check(DistributedExample.Matches(DistributedExample.BundledPath), "bundled example fingerprint matches");
         main.OpenExampleWorkbook();

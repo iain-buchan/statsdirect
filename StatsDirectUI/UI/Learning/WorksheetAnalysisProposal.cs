@@ -37,7 +37,9 @@ internal sealed class WorksheetAnalysisProposal
     internal string DestinationTitle { get; }
     internal string Effect { get; }
     /// <summary>What AI Assist says once Continue to analysis has opened the method, in place of the confirmation card.</summary>
-    internal string OpenedNotice => command.Operation.Length == 0
+    internal string OpenedNotice => command.IsGuide
+        ? $"The {MethodName} guide is open in a tab of its own. Choose its variables there. Come back to this worksheet to ask for help with it."
+        : command.Operation.Length == 0
         ? $"The {MethodName} calculator is open in StatsDirect. Ask here if you would like help with it."
         : $"The {MethodName} setup is open at the top of the StatsDirect window. Check its options and choose Run. "
             + "StatsDirect asks for any other data or settings it needs. Ask here if you would like help with the result.";
@@ -66,7 +68,9 @@ internal sealed class WorksheetAnalysisProposal
         if (command.Operation.Length == 0)
         {
             MethodName = command.Name;
-            Effect = "Opens the StatsDirect calculator.";
+            Effect = command.IsGuide
+                ? "Opens a guide in a tab of its own. You choose the variables there, whatever is selected now."
+                : "Opens the StatsDirect calculator.";
             return;
         }
 

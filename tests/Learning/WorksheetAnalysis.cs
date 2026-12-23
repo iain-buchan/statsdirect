@@ -2466,7 +2466,7 @@ internal static partial class Program
         var leaves = menu.Items.OfType<ToolStripMenuItem>()
             .Where(item => item.Available && item.Text.Replace("&", "") is "Analysis" or "Data" or "Graphics")
             .SelectMany(MenuLeaves)
-            .Where(item => item.Name == "calculatorMenuItem" || item.Tag is string tag && tag.Contains("operation=", StringComparison.Ordinal))
+            .Where(item => item.Name is "calculatorMenuItem" or "propensityMenuItem" || item.Tag is string tag && tag.Contains("operation=", StringComparison.Ordinal))
             .ToHashSet();
         var catalog = main.WorksheetCommands();
         Check(catalog.Length > 100 && catalog.Length == leaves.Count && catalog.Select(command => command.Item).ToHashSet().SetEquals(leaves),
@@ -2495,7 +2495,15 @@ internal static partial class Program
         Check(summary.Effect.Contains("change worksheet data", StringComparison.OrdinalIgnoreCase),
             "the Univariate Summary confirmation warns about worksheet changes for its nested output step");
 
+        // The guided analysis is neither an operation nor the calculator: its card and notice say where it opens.
+        var guide = target.Propose(available.Single(command => command.IsGuide));
+        Check(guide.MethodName == "Propensity Scores and Regression" && guide.DestinationTitle == null && !guide.WritesToReport
+            && guide.Effect == "Opens a guide in a tab of its own. You choose the variables there, whatever is selected now."
+            && guide.OpenedNotice.StartsWith("The Propensity Scores and Regression guide is open in a tab of its own.", StringComparison.Ordinal),
+            "the confirmation for the propensity guide says that it opens a guide, in the card and in the conversation");
+
         var calculator = available.Single(command => command.Item.Name == "calculatorMenuItem");
+        Check(target.Propose(calculator).Effect == "Opens the StatsDirect calculator.", "the calculator's confirmation is unchanged");
         var stagedCalculator = target.Propose(calculator);
         calculator.Item.Enabled = false;
         try

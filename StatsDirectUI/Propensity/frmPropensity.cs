@@ -15,6 +15,8 @@ namespace StatsDirect.UI;
 
 public partial class frmMain
 {
+    internal const string PropensityMenuItem = "propensityMenuItem";
+
     /// <summary>
     /// Analysis, Regression and Correlation, Propensity Scores and Regression: a guided analysis of the worksheet in front, in a
     /// tab of its own. It opens no workbook, changes no sheet and takes no variable from the selection: the guide starts empty.

@@ -26,6 +26,18 @@ internal sealed partial class ScriptAIPane : IDisposable
         : message + (worksheet
             ? " To let Gemini see this workbook, choose Workbook not shared below, tick " + ShareWorkbookLabel + " and confirm, then send your question again."
             : " To let Gemini see your " + (report ? "report" : "script") + " or data, choose Sharing options below, tick what to share and confirm, then send your question again.");
+    /// <summary>What the conversation adds to that message: a link to the Help page closest to the question. The other
+    /// assistants can search StatsDirect Help. Gemini cannot, so a question such as how to run an analysis makes it ask for a
+    /// tool. The page is found on this computer, after the request was blocked, and nothing more is sent to Google.</summary>
+    internal static string GeminiHelpLink(string message, bool questionOnly, string question, string helpDirectory)
+    {
+        if (message != GeminiAcp.ToolBlocked || !questionOnly
+            || WorksheetAIHelp.ClosestPage(helpDirectory, question) is not { } page) return "";
+        string title = page.S("title");
+        const string product = " - StatsDirect";
+        if (title.EndsWith(product, StringComparison.Ordinal)) title = title[..^product.Length];
+        return "\n\nThis StatsDirect Help page may answer your question: [" + title.Replace("[", "").Replace("]", "") + "](" + page.S("url") + ")";
+    }
     private string WithProvider => " with " + service.Tutor.ProviderName;
     /// <summary>What a clicked card answer is told in the conversation when the assistant must take it further and no
     /// account is connected. The card stays for the answer to be chosen again. StatsDirect for Mac says the same.</summary>
@@ -1520,7 +1532,8 @@ internal sealed partial class ScriptAIPane : IDisposable
                     // the line saying it stopped is not shown as code. That line is a paragraph of its own, as in Learning,
                     // even when the reply stopped inside a paragraph or a list item. StatsDirect for Mac does the same.
                     var reason = gemini && ex is GeminiTurnException
-                        ? " " + GeminiFailureText(ex.Message, guidanceOnly && !policyOnly, worksheetMode, reportMode) : "";
+                        ? " " + GeminiFailureText(ex.Message, guidanceOnly && !policyOnly, worksheetMode, reportMode)
+                            + GeminiHelpLink(ex.Message, guidanceOnly, question, Configuration.SDConfiguration.HelpDirectory) : "";
                     var incomplete = AssistantMessage(partial + WebReports.CompletedCodeBlocks.ClosingFence(partial) + "\n\n[Reply stopped before completion.]" + reason, answeringModel);
                     incomplete["incomplete"] = true;
                     Keep(incomplete);
@@ -1529,7 +1542,8 @@ internal sealed partial class ScriptAIPane : IDisposable
                 {
                     // Keep the sanitised explanation alongside the question even when a later status
                     // replaces the footer. Never include it in a subsequent provider request.
-                    var failure = AssistantMessage(GeminiFailureText(ex.Message, guidanceOnly && !policyOnly, worksheetMode, reportMode));
+                    var failure = AssistantMessage(GeminiFailureText(ex.Message, guidanceOnly && !policyOnly, worksheetMode, reportMode)
+                        + GeminiHelpLink(ex.Message, guidanceOnly, question, Configuration.SDConfiguration.HelpDirectory));
                     failure["incomplete"] = true;
                     failure[ChatGPTTutor.LocalReportPermissionAcknowledgement] = true;
                     Keep(failure);

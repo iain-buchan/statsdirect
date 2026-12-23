@@ -13,6 +13,8 @@ internal sealed record WorksheetCommand(ToolStripMenuItem Item, string Name, str
     internal string MenuPath => string.Join(" › ", Groups);
     internal string Id => (Operation.Length == 0 ? Item.Name : Operation) + "|" + MenuPath + " › " + Name;
     internal bool CanRun => Item.Available && Item.Enabled;
+    /// <summary>True for a guided analysis, which opens in a tab of its own and has its variables chosen there.</summary>
+    internal bool IsGuide => Item.Name == frmMain.PropensityMenuItem;
 }
 
 /// <summary>Finds and browses the worksheet's existing menu commands from the Analyse button.</summary>

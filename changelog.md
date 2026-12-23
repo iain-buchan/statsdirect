@@ -13,6 +13,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ### Fixed
 - A window opened straight after a tab was chosen or closed stays in front. The earlier tab could come to the front again over it.
 - AI Assist with Google Gemini: when a request from Gemini is blocked and nothing is shared with it, the line under the question box names the sharing step, as the conversation does.
+- AI Assist with Google Gemini: when a request from Gemini is blocked and nothing is shared with it, the conversation links to the StatsDirect Help page closest to your question. Gemini cannot search the Help itself. The page is found on your computer.
 
 ##[v5.4.17] 2026-12-23
 

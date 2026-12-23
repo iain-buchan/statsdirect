@@ -151,6 +151,22 @@ internal static partial class Program
             "Close in the File menu ends the analysis and removes its tab");
         await Wait(() => Task.FromResult(main.ActiveMdiChild == second), "the tab that was in front before the guide comes back to the front");
         Check(Merged("propensityClose") == null && !blank.IsDisposed && !third.IsDisposed, "the worksheet's own File menu is back, and the workbooks stay open");
+        // An assistant's suggestion opens the guide only when the user chooses Continue to analysis, and for that worksheet.
+        await Front(blank);
+        var suggested = blank.CaptureWorksheetAnalysisTarget().Propose(main.WorksheetCommands().Single(command => command.IsGuide));
+        await Task.Delay(300);
+        Check(main.ActiveMdiChild == blank && !main.MdiChildren.OfType<frmPropensity>().Any(), "a suggestion of the guide opens nothing by itself");
+        suggested.Open();
+        await Wait(() => Task.FromResult(main.ActiveMdiChild is frmPropensity shown && shown.BoundTo(blank, sheet)
+            && main.MdiChildren.OfType<frmPropensity>().Count() == 1), "Continue to analysis opens the guide for the worksheet, as the menu does");
+        guide = (frmPropensity)main.ActiveMdiChild;
+        browser = (WebView2)guide.Controls["browser"];
+        await Wait(() => Task.FromResult(browser.CoreWebView2 != null), "the suggested guide has its page");
+        await Until("q('#pool')", "the suggested guide has read the worksheet's columns");
+        Check(await Js("return " + emptyRoles) == "true", "the suggested guide starts with no variable chosen, as its card says");
+        guide.Close();
+        await Wait(() => Task.FromResult(main.ActiveMdiChild == blank && !main.MdiChildren.OfType<frmPropensity>().Any()), "the worksheet comes back when the suggested guide is closed");
+        await Front(second);
         third.Close();
         second.Close();
 

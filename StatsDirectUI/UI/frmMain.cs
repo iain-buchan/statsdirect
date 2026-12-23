@@ -329,8 +329,9 @@ namespace StatsDirect.UI
                     {
                         commands.Add(new WorksheetCommand(item, label, groups, operation));
                     }
-                    else if (item.Name == "calculatorMenuItem")
+                    else if (item.Name is "calculatorMenuItem" or PropensityMenuItem)
                     {
+                        // Neither is run as an operation: each opens a tool of its own.
                         commands.Add(new WorksheetCommand(item, label, groups, ""));
                     }
                 }
@@ -488,9 +489,9 @@ namespace StatsDirect.UI
             }
             else if (sdMenuItem.Command == "propensity-scores")
             {
-                // A guided analysis in a tab of its own. It starts with no variables chosen, whatever is selected in the worksheet,
-                // so it is not run as an operation and WorksheetCommands does not offer it.
-                menuItem.Name = "propensityMenuItem";
+                // A guided analysis in a tab of its own, not an operation. It starts with no variables chosen, whatever is
+                // selected in the worksheet. WorksheetCommands offers it, so that Analyse and the assistants can find it.
+                menuItem.Name = PropensityMenuItem;
                 menuItem.Click += (_, _) => BeginInvoke(new Action(ShowPropensity));
             }
             else

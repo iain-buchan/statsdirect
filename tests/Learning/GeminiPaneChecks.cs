@@ -493,6 +493,24 @@ internal static partial class Program
                 string line = ((Control)Field(pane, "view")).Controls.Find("aiStatus", true).Single().Text;
                 Check(line.StartsWith(GeminiAcp.ToolBlocked + " To let Gemini see this workbook, choose Workbook not shared below, tick Share open workbook data and confirm, then send your question again.", StringComparison.Ordinal),
                     "the status line under the question box names the same sharing step as the conversation");
+                // Gemini has no tool to search the Help: a how-to question got no answer (seen on screen, 23 December 2026).
+                string Page(string asked, bool questionOnly = true, string message = GeminiAcp.ToolBlocked) =>
+                    ScriptAIPane.GeminiHelpLink(message, questionOnly, asked, StatsDirect.Configuration.SDConfiguration.HelpDirectory);
+                const string mayAnswer = "\n\nThis StatsDirect Help page may answer your question: [";
+                Check(Page("How do I run a propensity score analysis in StatsDirect?")
+                        == mayAnswer + "Propensity Scores and Regression](https://www.statsdirect.com/help/regression_and_correlation/propensity_scores.htm)"
+                    && Page("How do I draw a causal diagram?").StartsWith(mayAnswer + "Graphical Models (Causal Diagrams)](", StringComparison.Ordinal)
+                    && Page("How do I do a paired t test?").StartsWith(mayAnswer + "Paired Student t Test](", StringComparison.Ordinal),
+                    "a blocked how-to question names the closest Help page, with its link");
+                Check(new[] { "What is the mean of my data?", "Can you see my data?", "Which test should I use for my two columns?", "Analyse this", "" }
+                        .All(asked => Page(asked) == "")
+                    && Page("How do I calculate a median?", questionOnly: false) == ""
+                    && Page("How do I calculate a median?", message: "Gemini timed out. You can try again.") == ""
+                    && ScriptAIPane.GeminiHelpLink(GeminiAcp.ToolBlocked, true, text, Path.Combine(Path.GetTempPath(), "no-help-here")) == "",
+                    "no page is named for a question about the user's data, a shared document, another failure or a missing Help");
+                Check(shown.Contains("This StatsDirect Help page may answer your question: Central Tendency (Mean, Median, Mode)")
+                    && !line.Contains("Help page", StringComparison.Ordinal) && fixture.Questions.Last() == text,
+                    "the conversation shows the page for the refused question, which Gemini still received alone");
                 const string timedOut = "Gemini timed out. You can try again.";
                 Check(ScriptAIPane.GeminiFailureText(GeminiAcp.ToolBlocked, false, true, false) == GeminiAcp.ToolBlocked
                     && ScriptAIPane.GeminiFailureText(timedOut, true, true, false) == timedOut
