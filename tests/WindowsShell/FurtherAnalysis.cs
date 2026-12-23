@@ -194,11 +194,12 @@ internal static partial class Program
     /// <summary>Runs an operation through the main window as the menu does, answering its requests: options in the top bar are accepted
     /// with Run, each selection takes the next range of the queue and is accepted with OK, and a message in the top bar takes its first
     /// button.  A range written "ctrl C D" is chosen as a user chooses columns that lie apart: by clicking those column headings with
-    /// Ctrl held, from the first click.  The messages shown, and what was selected before and after each choice, are recorded when
-    /// lists are given for them.  A request made by a follow-on (the window's title no longer names the operation) runs the callback once and is left with
+    /// Ctrl held, from the first click; one written "click C" by a click on that column's heading.  The messages shown, and what was
+    /// selected before and after each choice, are recorded when lists are given for them.  Options in the top bar are first handed to
+    /// the callback given for them, which can choose among them.  A request made by a follow-on (the window's title no longer names the operation) runs the callback once and is left with
     /// Return, so that the suite cannot hang.</summary>
     static async Task<(bool completed, Exception failure, int requests)> RunAsTheMenuDoes(frmMain main, SpreadsheetGear.Windows.Forms.WorkbookView workbook, Operation operation, Queue<string> ranges, Func<Task> whileFollowOnAsks, Action dispatch = null,
-        List<string> messages = null, List<string> selections = null)
+        List<string> messages = null, List<string> selections = null, Action<Control> options = null)
     {
         bool done = false; Exception failure = null; int requests = 0;
         string Selected() { workbook.GetLock(); try { return workbook.RangeSelection.Address; } finally { workbook.ReleaseLock(); } }
@@ -260,7 +261,9 @@ internal static partial class Program
                 if (range == null) { cancel.PerformClick(); continue; }
                 string before = Selected();
                 if (range.StartsWith("ctrl ", StringComparison.Ordinal))
-                    Console.WriteLine("      Ctrl+click on the column headings: " + CtrlClickColumnHeadings(workbook, range.Substring(5).Split(' ')));
+                    Console.WriteLine("      Ctrl+click on the column headings: " + ClickColumnHeadings(workbook, true, range.Substring(5).Split(' ')));
+                else if (range.StartsWith("click ", StringComparison.Ordinal))
+                    Console.WriteLine("      click on the column heading: " + ClickColumnHeadings(workbook, false, range.Substring(6)));
                 else
                 {
                     workbook.GetLock();
@@ -273,6 +276,7 @@ internal static partial class Program
             }
             else
             {
+                options?.Invoke(user);
                 Console.WriteLine($"      options asked in the top bar: {Describe(user)}; Run");
                 run.PerformClick();
             }

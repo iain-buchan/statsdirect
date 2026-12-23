@@ -111,6 +111,12 @@ internal static partial class Program
             await CheckCtrlClickSelection(main);
             return;
         }
+        if (selectedCheck == "ctrl-click-file")
+        {
+            Call(main, "AddTemplates");
+            await CheckCtrlClickSelectionInFile(main);
+            return;
+        }
         if (selectedCheck == "report-destination")
         {
             Call(main, "AddTemplates");

@@ -107,36 +107,117 @@ internal static partial class Program
         }
     }
 
-    /// <summary>Clicks the headings of the named columns with Ctrl held, as a user does who picks columns that lie apart: real mouse
-    /// messages to the worksheet's own window, with the key held in this thread's keyboard state, so that the grid itself decides
-    /// what is selected.  Returns where it clicked.</summary>
-    static string CtrlClickColumnHeadings(SpreadsheetGear.Windows.Forms.WorkbookView workbook, params string[] columns)
+    // A local check, for a workbook of a user's own that must stay out of the repository.  The workbook named by STATSDIRECT_SHELL_BOOK
+    // is opened as File > Open opens it, and a logistic regression of individual responses is run on it as its user runs it: the
+    // response is the column named by STATSDIRECT_SHELL_RESPONSE, chosen by a click on its heading, and the predictors are the columns
+    // named by STATSDIRECT_SHELL_PREDICTORS (letters with spaces between), chosen by Ctrl+click on their headings from the first click.
+    // The log takes the selections and any message: nothing of the workbook's contents, and not the report.
+    static async Task CheckCtrlClickSelectionInFile(frmMain main)
+    {
+        string book = Environment.GetEnvironmentVariable("STATSDIRECT_SHELL_BOOK");
+        string response = Environment.GetEnvironmentVariable("STATSDIRECT_SHELL_RESPONSE");
+        string[] predictors = (Environment.GetEnvironmentVariable("STATSDIRECT_SHELL_PREDICTORS") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        Check(File.Exists(book) && !string.IsNullOrEmpty(response) && predictors.Length > 0, "a workbook, its response column and its predictor columns are named");
+        var childrenBefore = main.MdiChildren.ToList();
+        Check((bool)Call(main, "OpenFile", book, false) && main.ActiveMdiChild?.GetType().Name == "frmSpreadsheetGear", "the workbook opens as File > Open opens it");
+        var mine = main.ActiveMdiChild;
+        await Task.Delay(300);
+        var workbook = (SpreadsheetGear.Windows.Forms.WorkbookView)Field(mine, "workbookView");
+        string[] headings; int rows;
+        workbook.GetLock();
+        try
+        {
+            var sheet = workbook.ActiveWorksheet;
+            headings = predictors.Select(c => sheet.Cells[c + "1"].Text).ToArray();
+            rows = sheet.UsedRange.RowCount;
+        }
+        finally { workbook.ReleaseLock(); }
+        Console.WriteLine($"      workbook: {rows} used rows; response in column {response}; {predictors.Length} predictor columns");
+        var report = (Form)Call(main, "CreateReport");
+        var view = Field(report, "view");
+        await ((Task)Get(view, "Ready")).WaitAsync(TimeSpan.FromSeconds(45));
+        var browser = (Microsoft.Web.WebView2.WinForms.WebView2)Field(view, "Browser");
+        var finished = new List<string>();
+        Action<Operation> note = operation => finished.Add(operation.Name);
+        EventInfo completedEvent = typeof(frmMain).GetEvent("AnalysisCompleted", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance)!;
+        completedEvent.GetAddMethod(true)!.Invoke(main, new object[] { note });
+        try
+        {
+            mine.Activate(); await Task.Delay(150);
+            var messages = new List<string>(); var selections = new List<string>();
+            IEnumerable<Control> Under(Control parent) => parent.Controls.Cast<Control>().SelectMany(child => new[] { child }.Concat(Under(child)));
+            (bool completed, Exception failure, int requests) = await RunAsTheMenuDoes(main, workbook, TemplateFactory.Operations["LogisticRegression"],
+                new Queue<string>(new[] { "click " + response, "ctrl " + string.Join(" ", predictors) }), () => Task.CompletedTask, null, messages, selections,
+                panel => { foreach (var radio in Under(panel).OfType<RadioButton>()) if (radio.Text.StartsWith("Individual", StringComparison.Ordinal)) radio.Checked = true; });
+            Console.WriteLine($"      logistic regression: {requests} request(s) answered; run {(completed ? "ended" : "did not end")}" + (failure == null ? "" : "; threw " + failure.GetType().Name + ": " + failure.Message));
+            foreach (string s in selections) Console.WriteLine("      selection: " + s);
+            foreach (string m in messages) Console.WriteLine("      message: " + m.Replace("\r\n", " "));
+            string cursor = "$" + response + "$1";
+            Check(selections.Count >= 1 && selections[0].EndsWith($" -> ${response}:${response}", StringComparison.Ordinal),
+                  "a click on the heading of the response column selects that column");
+            Check(selections.Count >= 2 && selections[1] == cursor + " -> " + cursor + "," + string.Join(",", predictors.Select(c => $"${c}:${c}")),
+                  "the request for predictors opens on the cursor's cell in the response column, and the grid keeps that cell as an area when the predictors' headings are clicked with Ctrl held from the first click");
+            Check(!messages.Any(m => m.Contains("data row", StringComparison.Ordinal)),
+                  "the cursor's cell is not read as a predictor column of one row");
+            Check(completed && failure == null && finished.Contains("LogisticRegression"),
+                  "the logistic regression runs with the predictors chosen by Ctrl+click from the first click");
+            string text = await ReportText(browser, "Logistic regression", 1);
+            Check(headings.All(h => h.Length > 0 && text.Contains(h, StringComparison.Ordinal)), $"its report names the {headings.Length} predictors");
+        }
+        finally
+        {
+            completedEvent.GetRemoveMethod(true)!.Invoke(main, new object[] { note });
+            Call(main, "CloseCurrentOperation");
+            await Task.Delay(50);
+            foreach (var child in main.MdiChildren.Except(childrenBefore).ToList()) child.Dispose();   // the workbook and the report: nothing is saved
+            await Task.Delay(50);
+        }
+    }
+
+    /// <summary>Clicks the headings of the named columns, with Ctrl held when asked, as a user does who picks columns that lie apart:
+    /// real mouse messages to the worksheet's own window, with the key held in this thread's keyboard state, so that the grid itself
+    /// decides what is selected.  A column that is out of view is scrolled to first, as a user scrolls to it: scrolling moves neither
+    /// the selection nor the cursor's cell.  Returns where it clicked.</summary>
+    static string ClickColumnHeadings(SpreadsheetGear.Windows.Forms.WorkbookView workbook, bool ctrl, params string[] columns)
     {
         const int mouseMove = 0x200, leftButton = 1, controlHeld = 8, controlKey = 0x11, leftControlKey = 0xA2;
         var notes = new List<string>();
         var keys = new byte[256];
         GetKeyboardState(keys);
         var held = (byte[])keys.Clone();
-        held[controlKey] |= 0x80; held[leftControlKey] |= 0x80;
+        if (ctrl) { held[controlKey] |= 0x80; held[leftControlKey] |= 0x80; }
+        int flags = ctrl ? controlHeld : 0;
         // A grid that has been painted knows where its cells lie: one that has not throws on a mouse message.
-        using (var picture = new Bitmap(Math.Max(1, workbook.Width), Math.Max(1, workbook.Height)))
+        void Paint()
+        {
+            using var picture = new Bitmap(Math.Max(1, workbook.Width), Math.Max(1, workbook.Height));
             workbook.DrawToBitmap(picture, new Rectangle(Point.Empty, picture.Size));
+        }
+        Paint();
         foreach (string name in columns)
         {
-            int column = name[0] - 'A';
-            double x, top, below;
-            workbook.GetLock();
-            try
+            int column = name.Aggregate(0, (n, letter) => n * 26 + letter - 'A' + 1) - 1;
+            string heading = $"${name}:${name}", there = "nothing";
+            Point at = Point.Empty;
+            for (int attempt = 0; attempt < 2 && there != heading; attempt++)
             {
-                workbook.RangeToLocation(0, column + 0.5, out x, out top);
-                workbook.RangeToLocation(1, column + 0.5, out _, out below);
+                if (attempt == 1)
+                {   // out of view
+                    workbook.GetLock();
+                    try { workbook.ActiveWorksheetWindowInfo.ScrollRow = 0; workbook.ActiveWorksheetWindowInfo.ScrollColumn = Math.Max(0, column - 1); }
+                    finally { workbook.ReleaseLock(); }
+                    Paint();
+                }
+                workbook.GetLock();
+                try
+                {
+                    workbook.RangeToLocation(0, column + 0.5, out double x, out double top);
+                    workbook.RangeToLocation(1, column + 0.5, out _, out double below);
+                    at = new Point((int)Math.Round(x), (int)Math.Round(top - (below - top) / 2));   // the middle of the column's heading
+                    there = workbook.ClientRectangle.Contains(at) ? workbook.LocationToRange(at)?.Address ?? "nothing" : "nothing";
+                }
+                finally { workbook.ReleaseLock(); }
             }
-            finally { workbook.ReleaseLock(); }
-            var at = new Point((int)Math.Round(x), (int)Math.Round(top - (below - top) / 2));   // the middle of the column's heading
-            string there;
-            workbook.GetLock();
-            try { there = workbook.LocationToRange(at)?.Address ?? "nothing"; }
-            finally { workbook.ReleaseLock(); }
             Control target = workbook;
             Point p = at;
             for (Control child = target.GetChildAtPoint(p); child != null; child = target.GetChildAtPoint(p))
@@ -148,9 +229,9 @@ internal static partial class Program
             SetKeyboardState(held);
             try
             {
-                SendToWindow(target.Handle, mouseMove, (IntPtr)controlHeld, where);
-                SendToWindow(target.Handle, WM_LBUTTONDOWN, (IntPtr)(leftButton | controlHeld), where);
-                SendToWindow(target.Handle, WM_LBUTTONUP, (IntPtr)controlHeld, where);
+                SendToWindow(target.Handle, mouseMove, (IntPtr)flags, where);
+                SendToWindow(target.Handle, WM_LBUTTONDOWN, (IntPtr)(leftButton | flags), where);
+                SendToWindow(target.Handle, WM_LBUTTONUP, (IntPtr)flags, where);
             }
             finally { SetKeyboardState(keys); }
             notes.Add($"{name} at ({at.X},{at.Y}), where the grid has {there}");
