@@ -62,7 +62,7 @@ try{
  assert.equal(await page.evaluate(()=>document.querySelector('#report').nextElementSibling.id),'embed');
  assert.equal(await q('#report').isDisabled(),true,'an empty diagram has nothing to add');
  const guide=(await q('#help').textContent()).replace(/\s+/g,' ');
- assert.match(guide,/reopens with its linked columns in StatsDirect for Windows\. StatsDirect for Mac does not show diagrams yet\./);
+ assert.match(guide,/reopens with its linked columns\. StatsDirect for Windows before version 5\.4\.14 and StatsDirect for Mac before version 1\.2\.9 do not show diagrams\./);
  assert.doesNotMatch(guide,/on Windows and Mac/);
  assert.match(guide,/Add to report\. Add to report puts the picture, the minimal adjustment sets, your Adjust for check and the variables with their worksheet columns into the report that receives results\./);
  assert.match(guide,/The report comes to the front to show what was added: click the Graphical models tab to return to the diagram\./);
