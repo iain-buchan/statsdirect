@@ -23,21 +23,21 @@ namespace StatsDirect.UI
         /// out; so a request for data, which clears the selection to the cursor's cell, can be answered with Ctrl held
         /// throughout.  A single cell added later was clicked with Ctrl held, and stays, as do selections of single cells only.
         /// </summary>
-        public IList<Area> DataAreas
+        public IList<Area> DataAreas => WithoutCursorCell(areas, IsSingleCell);
+
+        /// <summary>The rule of DataAreas for areas of any kind, so that every reader of a selection applies the same one (SelectedAreas).</summary>
+        internal static IList<T> WithoutCursorCell<T>(IList<T> areas, System.Func<T, bool> isSingleCell)
         {
-            get
-            {
-                if (areas.Count < 2 || !IsSingleCell(areas[0]))
-                    return areas;
-                for (int i = 1; i < areas.Count; i++)
-                    if (!IsSingleCell(areas[i]))
-                    {
-                        List<Area> ranges = new(areas);
-                        ranges.RemoveAt(0);
-                        return ranges;
-                    }
+            if (areas.Count < 2 || !isSingleCell(areas[0]))
                 return areas;
-            }
+            for (int i = 1; i < areas.Count; i++)
+                if (!isSingleCell(areas[i]))
+                {
+                    List<T> ranges = new(areas);
+                    ranges.RemoveAt(0);
+                    return ranges;
+                }
+            return areas;
         }
 
         private static bool IsSingleCell(Area area) => area.Rows == 1 && area.Columns == 1;

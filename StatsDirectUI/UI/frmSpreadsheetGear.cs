@@ -513,6 +513,8 @@ namespace StatsDirect.UI
                 // Work out the first column we're going to insert into, moving the existing contents out of the way if we're inserting in existing data
                 int firstColumnOfData;
                 bool shouldMove = false;
+                // Beside the selection as it is read: not the cell where the cursor stood before ranges were added to it with Ctrl
+                IRange beside = SelectedAreas.Lead(workbookView.RangeSelection);
                 switch (writePosition)
                 {
                     case RelativePosition.FirstColumn:
@@ -522,18 +524,18 @@ namespace StatsDirect.UI
                         break;
                     case RelativePosition.BeforeSelection:
                         // The first column is the first column of the current selection
-                        firstColumnOfData = workbookView.RangeSelection.Column;
+                        firstColumnOfData = beside.Column;
                         // Move existing contents out of the way
                         shouldMove = true;
                         break;
                     case RelativePosition.ReplaceSelection:
                         // The first column is the first column of the current selection
-                        firstColumnOfData = workbookView.RangeSelection.Column;
+                        firstColumnOfData = beside.Column;
                         // Destroy existing contents
                         break;
                     case RelativePosition.AfterSelection:
                         // The first column is just past the current selection
-                        firstColumnOfData = workbookView.RangeSelection.Column + workbookView.RangeSelection.ColumnCount;
+                        firstColumnOfData = beside.Column + beside.ColumnCount;
                         // Move existing contents out of the way
                         shouldMove = true;
                         break;

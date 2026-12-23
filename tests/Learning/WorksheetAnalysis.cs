@@ -1173,6 +1173,18 @@ internal static partial class Program
             + "5 Condition 1 - Condition 2 -1.4 to -0.3; refused; refused; refused; refused",
             "two separate columns over the same rows are read as a pair, left column first; other selections are refused (" + pairs + ")");
 
+        // Ranges added with Ctrl held from the first click keep the cell where the cursor stood as the first area of the selection
+        // (a user's report of 23 December 2026).  That cell is not a column of measurements, also when it holds a number: the count,
+        // the span and the pair are those of the selection without it.  A cell added to a range afterwards was clicked, and stays.
+        string Measured(string range) => Counted(range)[range.Length..] + ", pair " + Pair(range);
+        var cursorFirst = new[] { ("A3,E1:F6", "E1:F6"), ("B4,E1:E6,G1:G6", "E1:E6,G1:G6"), ("H2,E:E,G:G", "E:E,G:G"), ("A3,E1:H6", "E1:H6") }
+            .Select(pair => (Selection: pair.Item1, Found: Measured(pair.Item1), Expected: Measured(pair.Item2))).ToList();
+        string cellAdded = Measured("E1:F6,A3"), withoutCell = Measured("E1:F6");
+        chooseRange("2:3");
+        Check(cursorFirst.All(found => found.Found == found.Expected) && cellAdded != withoutCell,
+            "a selection that begins with the cursor's cell is counted and paired as it is without that cell, and a cell added afterwards stays ("
+            + string.Join("; ", cursorFirst.Select(found => $"{found.Selection}:{found.Found}, without the cell:{found.Expected}")) + $"; E1:F6,A3:{cellAdded})");
+
         int Turns() => WorksheetAnalysisDataTraffic(trace).Count(line => JsonNode.Parse(line).S("method") == "turn/start");
         foreach (var (goalChoice, goalAnswer, range, columns, forTwo, forAll) in new[]
         {
@@ -2044,6 +2056,35 @@ internal static partial class Program
                 "areas on different rows are named for the assistant to read one by one, and nobody is told to select a rectangle: " + told);
             var named = grid.LearningRead(new JsonObject { ["columns"] = new JsonArray(0, 1), ["firstRow"] = 4, ["lastRow"] = 4 });
             Check(Indexes(named).SequenceEqual([0, 1]) && named.I("firstRow") == 4 && named.I("rowCount") == 1, "each such area can then be read by its own columns and rows");
+
+            // Ranges added with Ctrl held from the first click keep the cell where the cursor stood as the selection's first area
+            // (a user's report of 23 December 2026).  That cell is not data: what is shown, told to the assistant, read and sent is
+            // the selection without it.  A cell added to a range afterwards was clicked, and stays.
+            string Readers(string range)
+            {
+                Choose(range);
+                string cells, sent;
+                try { var got = grid.LearningRead(new JsonObject()); cells = string.Join("+", Indexes(got)) + " rows " + got.I("firstRow") + " to " + got.I("lastRow"); }
+                catch (ArgumentException ex) { cells = ex.Message; }
+                try { var snapshot = grid.SnapshotRead("Claude"); sent = snapshot.WholeWorksheet ? "the whole worksheet" : snapshot.Read?.ToJsonString() ?? "nothing"; }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { sent = ex.Message; }
+                return "shown " + grid.WorksheetSelectionInfo().Range + "; told " + grid.LearningInfo().S("selection") + "; read " + cells
+                    + "; bounds " + (grid.LearningSelectionBounds() is { } limits ? limits.FirstRow + " to " + limits.LastRow : "none") + "; sent " + sent;
+            }
+            var cursorFirst = new[] { ("B2,A:A,C:C", "A:A,C:C"), ("B9,A1:A4,C1:C4", "A1:A4,C1:C4"), ("C7,A1:B4", "A1:B4"), ("B2,A:A", "A:A"), ("C7,A1:B2,A4:B4", "A1:B2,A4:B4") }
+                .Select(pair => (Selection: pair.Item1, Found: Readers(pair.Item1), Expected: Readers(pair.Item2))).ToList();
+            string cellAdded = Readers("A1:A4,C7");
+            Check(cursorFirst.All(found => found.Found == found.Expected) && cellAdded.Contains("C7", StringComparison.Ordinal) && cellAdded != Readers("A1:A4"),
+                "a selection that begins with the cursor's cell is shown, told, read and sent as it is without that cell, and a cell added afterwards stays: "
+                + string.Join(" | ", cursorFirst.Where(found => found.Found != found.Expected).Select(found => $"{found.Selection}: {found.Found} BUT WITHOUT THE CELL: {found.Expected}")));
+            // Sort and the placing of results beside a selection take the selection's place from one range, by the same rule.
+            string leads = string.Join("; ", new[] { "B2,A:A,C:C", "C7,A1:B4", "A1:B4", "A1:A4,C7", "B2,C3" }.Select(range =>
+            {
+                Choose(range);
+                return range + " -> " + WithWorksheet(view, _ => StatsDirect.UI.SelectedAreas.Lead(view.RangeSelection).Address.Replace("$", ""));
+            }));
+            Check(leads == "B2,A:A,C:C -> A:A; C7,A1:B4 -> A1:B4; A1:B4 -> A1:B4; A1:A4,C7 -> A1:A4,C7; B2,C3 -> B2,C3",
+                "the range from which Sort and the placing of results take a selection's place leaves out the cursor's cell and nothing else: " + leads);
             Choose("A1");
 
             // A sheet with a column longer than one read allows: the short columns are still read whole, and the long column

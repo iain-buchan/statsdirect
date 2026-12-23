@@ -84,6 +84,7 @@ internal static class Program
             CheckNumberForm(work);
             CheckManualCalculation(work);
             CheckPathLiterals();
+            CheckCursorCell();
             if (failures.Count == 0)
             {
                 try { Directory.Delete(work, true); } catch (IOException) { }
@@ -749,6 +750,40 @@ internal static class Program
     // How R code names a file (Codex's fifth and sixth reviews): a string literal whose value, as R reads it, is the file's path names
     // it; only the import's own reader holds a saved script's data file; and comments, raw strings, backquoted names and special
     // operators name nothing.  Renaming keeps each literal's quote.
+    // The cell where the cursor stood, when ranges were added to it with Ctrl held from the first click, is the first area of the
+    // selection (a user's report of 23 December 2026).  It is not data: the selection is offered as it is without that cell.  A cell
+    // added to a range afterwards was clicked, and stays, so that selection is refused as before.
+    private static void CheckCursorCell()
+    {
+        IWorkbook workbook = Factory.GetWorkbook(CultureInfo.InvariantCulture);
+        try
+        {
+            var sheet = workbook.Worksheets[0];
+            var values = new object[6, 4];
+            values[0, 0] = "id"; values[0, 1] = "group"; values[0, 2] = "score"; values[0, 3] = "comment";
+            for (int r = 1; r <= 5; r++) { values[r, 0] = (double)r; values[r, 1] = r % 2 == 1 ? "A" : "B"; values[r, 2] = r * 10.0; values[r, 3] = "note " + r; }
+            sheet.Cells[0, 0, 5, 3].Value = values;
+            string Offered(string selection)
+            {
+                var options = WorksheetRImport.Describe(sheet, sheet.Cells[selection], write => write());
+                return options.SelectedCells is { } cells ? $"{cells.Address}, {cells.RowCount} by {cells.ColumnCount}" : "not offered: " + options.SelectionUnavailableReason;
+            }
+            foreach (var (selection, without) in new[] { ("B3,A:A,C:C", "A:A,C:C"), ("D5,A1:C6", "A1:C6"), ("B3,C:C", "C:C"), ("A1,2:4", "2:4"), ("B3,A:A,C:D", "A:A,C:D") })
+            {
+                string found = Offered(selection), expected = Offered(without);
+                Check(found == expected && !expected.StartsWith("not offered", StringComparison.Ordinal),
+                    $"a selection that begins with the cursor's cell is offered for R as it is without that cell ({selection}: {found}; {without}: {expected})");
+            }
+            foreach (string selection in new[] { "A1:A6,C3", "A1,C1", "B3,A1:A6,C1:C6" })
+                Check(Offered(selection) == "not offered: " + WorksheetRImport.OneRectangle,
+                    $"a cell added to a range afterwards stays, and separate rectangles are refused as before ({selection}: {Offered(selection)})");
+        }
+        finally
+        {
+            workbook.Close();
+        }
+    }
+
     private static void CheckPathLiterals()
     {
         const string path = @"C:\Users\Ann O'Neil\Žan\data.worksheet-data.csv";

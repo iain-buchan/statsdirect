@@ -53,7 +53,7 @@ internal static class WorksheetRImport
     {
         if (selection == null || selection.AreaCount == 0) return (null, NoSelection);
         var cells = sheet.Cells;
-        var areas = Enumerable.Range(0, selection.AreaCount).Select(i => selection.Areas[i]).ToList();
+        var areas = SelectedAreas.Of(selection);   // not the cell where the cursor stood before ranges were added to it with Ctrl
         bool WholeColumns(IRange area) => area.RowCount == cells.RowCount;
         bool WholeRows(IRange area) => area.ColumnCount == cells.ColumnCount;
         var used = sheet.UsedRange;
