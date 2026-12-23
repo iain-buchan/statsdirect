@@ -33,8 +33,25 @@ internal static partial class Program
     // Scripts only exercise StatsDirect's own embedded page in this fresh test process.
     private static async Task<string> Js(string source) => await browser.CoreWebView2.ExecuteScriptAsync(
         "(()=>{const q=s=>document.querySelector(s), t=s=>q(s)?.textContent??'', click=s=>q(s).click();" + source + "})()");
-    private static async Task Expect(string test, string label) => Check(await Js("return !!("+test+");") == "true", label);
-    private static Task WaitJs(string test, string label) => Wait(async () => await Js("return !!("+test+");")=="true",label);
+    // What the page shows: written when a check of the page fails, as the first thing a reader of a failed run needs.
+    private static Task<string> PageNote() => Js("return [t('#activity'),t('#subtitle'),t('#stats'),'workbook '+t('#book'),'reader hidden '+q('#reader')?.hidden,'sheet '+q('#sheet')?.value+' of '+q('#sheet')?.options.length," +
+        "'columns '+q('#first')?.value+' to '+q('#last')?.value,'focus on '+(document.activeElement?.id||document.activeElement?.tagName),'page hidden '+document.hidden].join(' | ');");
+    private static async Task Expect(string test, string label)
+    {
+        bool holds = await Js("return !!("+test+");") == "true";
+        if (!holds) Console.WriteLine("NOTE the page at the failed check: " + await PageNote());
+        Check(holds, label);
+    }
+    private static async Task WaitJs(string test, string label)
+    {
+        try { await Wait(async () => await Js("return !!("+test+");")=="true",label); }
+        catch (TimeoutException)
+        {
+            // What the page showed when the wait ran out: the first thing a reader of a failed run needs.
+            Console.WriteLine("NOTE the page when the wait ran out: " + await PageNote());
+            throw;
+        }
+    }
     private static async Task Click(string selector)
     {
         if (await Js("click("+JsonSerializer.Serialize(selector)+");return true")!="true")
@@ -85,7 +102,7 @@ internal static partial class Program
                 if(mode=="interop") await Interop(main);
                 else if(mode.StartsWith("book-")) await Workbooks(main,mode);
                 else if(mode=="editor") await Test(main,Sample());
-                else if(mode=="pane") await Pane(main);
+                else if(mode=="tab") await Tab(main);
                 else if(mode=="report") await Report(main);
                 else throw new ArgumentException(mode);
                 Check(unexpected==0,"no unhandled exceptions on the UI thread");
@@ -115,9 +132,10 @@ internal static partial class Program
     // With a workbook given, the example diagram is linked to its five headings, read as a user reads them.
     private static async Task<GraphicalModelsView> Editor(frmMain main,frmSpreadsheetGear linked)
     {
-        // Each scenario starts a new editor. It is a pane docked in the main window, which stays offscreen,
+        // Each scenario starts a new editor. It is a tab of the main window, which stays offscreen,
         // so nothing ever appears in the user's workspace.
         (typeof(frmMain).GetField("graphicalModels",Members)!.GetValue(main) as IDisposable)?.Dispose();
+        var front=main.ActiveMdiChild;
         var form=main.ShowGraphicalModels();
         browser=(WebView2)form.Controls["browser"];
         browser.CoreWebView2InitializationCompleted+=(_,a)=>{
@@ -125,14 +143,15 @@ internal static partial class Program
             var c=browser.CoreWebView2;
             c.NavigationCompleted+=(_,e)=>{if(!e.IsSuccess) Console.WriteLine("Navigation error "+e.WebErrorStatus);};
         };
-        Check(form.IsDocked && form.IsShowing && form.FindForm()==main && Screen.AllScreens.All(s=>!s.Bounds.IntersectsWith(main.Bounds)), "the editor opens as a pane docked in the offscreen main window");
+        Check(form.Window.MdiParent==main && main.ActiveMdiChild==form.Window && form.FindForm()==form.Window && main.MdiChildren.OfType<frmGraphicalModels>().Count()==1 &&
+            Screen.AllScreens.All(s=>!s.Bounds.IntersectsWith(main.Bounds)), "the editor opens as a tab in front, in the offscreen main window");
         await Wait(()=>Task.FromResult(browser.CoreWebView2!=null),"WebView2 ready");
         await WaitJs("document.querySelector('#stats') && t('#book').length > 0", "editor receives workbook context");
         Check(browser.CoreWebView2.Source=="about:blank"&&!browser.CoreWebView2.Settings.AreHostObjectsAllowed, "local document and no host objects");
         await Js("window.eventsForTest=[];window.chrome.webview.addEventListener('message', e=>eventsForTest.push(e.data));window.errorsForTest=[];window.addEventListener('error',e=>errorsForTest.push(e.message));");
         if(linked!=null)
         {
-            Check(main.ActiveMdiChild==linked,"the workbook to link is the active one");
+            Check(front==linked,"the workbook to link was in front when the editor opened, and the editor works with it");
             // The example diagram comes as a diagram file whose five variables name the synthetic workbook's headings.
             // Its links count only after the headings are read and the matching links confirmed, as a user confirms them.
             await OpenFrom("linked-example.json",5);
@@ -187,12 +206,10 @@ internal static partial class Program
             await Expect("q('#reader').hidden && q('#tray').children.length===0","no worksheet or headings without a workbook");
             await Click("#example");
             await Expect("t('#stats').includes('5 variables') && t('#stats').includes('0 linked')","standalone example does not link data");
-            // Close hides the pane and keeps its diagram. The Graphics command shows the same pane again.
-            ((ToolStrip)empty.Controls["heading"]).Items["close"].PerformClick();
-            Check(!empty.IsShowing && !empty.IsDisposed,"Close hides the pane and keeps the editor");
+            // The Graphics command with the tab open shows that tab: there is one editor.
             item.PerformClick();
-            await Wait(()=>Task.FromResult(empty.IsShowing && empty.IsDocked && main.ShowGraphicalModels()==empty),"the Graphics command shows the one pane again");
-            await Expect("t('#stats').includes('5 variables')","the diagram is still there after the pane was closed and shown again");
+            await Wait(()=>Task.FromResult(main.ShowGraphicalModels()==empty && main.ActiveMdiChild==empty.Window && main.MdiChildren.OfType<frmGraphicalModels>().Count()==1),"the Graphics command shows the one tab again");
+            await Expect("t('#stats').includes('5 variables')","the diagram is still there");
             // Open a workbook with the editor already open. The editor must keep its diagram
             // and must not read the new workbook's headings unasked.
             Check(main.OpenFile(sample,false) && main.ActiveMdiChild is frmSpreadsheetGear active && string.Equals(active.Path,sample,StringComparison.OrdinalIgnoreCase),"a workbook opens with the editor open");

@@ -12,6 +12,7 @@
  <div class="title"><input id="title" aria-label="Diagram name" title="Click to name your diagram" maxlength="100" value="Untitled diagram"><div id="subtitle">Causal diagram</div></div>
  <div class="tools">
   <button id="guide" title="Using Graphical models (F1)">How to</button>
+  <button id="helpPage" title="Open the Help page on Graphical models">Help</button>
   <button id="blank" title="Start an empty diagram (Ctrl+N)">New</button>
   <button id="example" title="Try a small causal diagram with no workbook links">Example</button>
   <span class="sep"></span><button id="open" title="Open a separate JSON diagram (Ctrl+O)">Open JSON</button>
@@ -130,17 +131,17 @@
  <form method="dialog">
   <h2>Drawing a causal diagram</h2>
   <p><b>Try the example.</b> Add Exam score → Coaching to see the circular path. Tick Practice or Survey reply under Adjust for and see why the choice changes the answer.</p>
-  <p><b>Start your own.</b> Choose New. Activate a workbook in StatsDirect and return here. Choose Refresh, check the sheet, heading row and column letters, then Read headings. Row 0 uses column letters only. Hidden, merged and formula headings are skipped.</p>
+  <p><b>Start your own.</b> Choose New. The editor works with the workbook that was last in front: to use another, click its tab and return to the Graphical models tab. Choose Refresh, check the sheet, heading row and column letters, then Read headings. Row 0 uses column letters only. Hidden, merged and formula headings are skipped.</p>
   <p><b>Add or link.</b> Click a heading to add it, or drag it onto an existing variable to link it. You can also choose a heading on the Variable tab. Edit a display name without renaming a worksheet column. Mark unmeasured causes explicitly.</p>
   <p><b>Connect.</b> Drag from a circle on a variable to its effect, use Connect and click the two variables, or use the Cause and Effect lists. Select an arrow to remove it. Undo works with Ctrl+Z.</p>
   <p><b>Review.</b> Choose one exposure and one outcome. Each minimal set is an alternative for the total effect under your assumptions. Use Adjust for to check another choice. The graph cannot establish which assumptions are true.</p>
   <p><b>Arrange.</b> Drag a variable to move it or drag empty space to pan. Groups affect only the picture. Set time order separately.</p>
   <p><b>Workbook diagrams.</b> Select a diagram to open it, or choose New to start another. If the current diagram has edits, choose Update in workbook to keep them, Discard to drop them, or Cancel to stay here. Update changes the open workbook. Save the workbook to keep those changes on disk.</p>
   <p><b>Save in workbook.</b> Click the title to name your diagram. Save in workbook (Ctrl+S) saves the diagram and all other changes to the .xlsx workbook. File → Save also includes edits to an attached diagram. The diagram selected at save time reopens with its linked columns in StatsDirect for Windows. StatsDirect for Mac does not show diagrams yet.</p>
-  <p><b>Add to report.</b> Add to report puts the picture, the minimal adjustment sets, your Adjust for check and the variables with their worksheet columns into the report that receives results. Use Save in workbook to keep the diagram itself for later editing.</p>
+  <p><b>Add to report.</b> Add to report puts the picture, the minimal adjustment sets, your Adjust for check and the variables with their worksheet columns into the report that receives results. The report comes to the front to show what was added: click the Graphical models tab to return to the diagram. Use Save in workbook to keep the diagram itself for later editing.</p>
   <p><b>Check links.</b> For a missing or changed link, choose Read headings, then select the variable and link it to the correct column. A display name can differ from the heading.</p>
   <p><b>Keep a separate copy.</b> Save JSON (Ctrl+Shift+S) keeps an editable diagram with heading details. Open JSON requires you to confirm the links again. Export SVG creates a picture. Both formats exclude worksheet observations.</p>
-  <p><b>The pane.</b> Drag the pane's left edge to resize it. Pop out opens it as a separate window and Dock returns it. Close keeps your diagram until StatsDirect closes. Help opens the full Help page.</p>
+  <p><b>The tab.</b> Graphical models opens as a tab beside your workbooks and reports, with the full width of the window. File → Save does what Save in workbook does where a workbook can take the diagram, and otherwise saves a JSON copy. Closing the tab ends the editor: you are asked first if the diagram has changes that are not saved. Help opens the full Help page.</p>
   <div class="tools"><button class="primary" autofocus>Close</button></div>
  </form>
 </dialog>

@@ -1,7 +1,6 @@
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using StatsDirect.Configuration;
-using StatsDirect.UI.ToolWindows;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -18,121 +17,150 @@ public partial class frmMain
 {
     private GraphicalModelsView graphicalModels;
 
-    /// <summary>The diagram editor: one tool pane beside the workspace, made at first use and kept until StatsDirect closes.</summary>
-    internal GraphicalModelsView ShowGraphicalModels()
+    /// <summary>
+    /// The diagram editor: one tab among the workbooks, reports and scripts, with the full width of the workspace. It is made at
+    /// first use and ends when its tab closes. The command brings the open tab to the front. A workbook that holds a diagram opens
+    /// the tab behind itself (<paramref name="inFront"/> false), so that the workbook stays in view.
+    /// </summary>
+    internal GraphicalModelsView ShowGraphicalModels(bool inFront = true)
     {
         if (IsDisposed || Disposing) return null;
         // A page that could not run is not shown again: the next use starts a new one.
         if (graphicalModels is { CouldNotRun: true }) graphicalModels.Dispose();
         if (graphicalModels == null)
         {
-            var view = graphicalModels = new GraphicalModelsView(this);
+            Form front = ActiveMdiChild;
+            // The editor starts with the worksheet in front or, from a report or a script, with the worksheet that was last in front.
+            var follow = front as frmSpreadsheetGear ?? SdApplication.SoleInstance.ActiveGrid?.Window as frmSpreadsheetGear;
+            var window = new frmGraphicalModels(this, follow);
+            var view = graphicalModels = window.View;
             view.Disposed += (_, _) => { if (graphicalModels == view) graphicalModels = null; };
+            bool behind = !inFront && front is { IsDisposed: false, Disposing: false };
+            if (behind) DrawingControl.SuspendDrawing(this);
+            try
+            {
+                SetUpForm(window);
+                if (behind)
+                {
+                    // The row of tabs is set before the document returns to the front: set afterwards, it would take the keys from it.
+                    if ((front as StatsDirectForm)?.WindowInformation?.TabPage is { } page) EnsureTabSelected(page);
+                    front.Activate();
+                }
+            }
+            finally
+            {
+                if (behind) DrawingControl.ResumeDrawing(this);
+            }
+            KeepInFront(behind ? front : window);
         }
-        graphicalModels.ShowPane();
+        else if (inFront)
+        {
+            graphicalModels.Window.Activate();
+            KeepInFront(graphicalModels.Window);
+        }
         return graphicalModels;
     }
 
+    // A tab that closed a moment ago, such as that of an editor replaced here, has left the document of the tab beside it waiting
+    // to come to the front. The wait passes to the document that is meant to be in front now.
+    private void KeepInFront(Form document)
+    {
+        if (postTabTimer.Enabled) mostRecentlySelectedWindow = document;
+    }
+
     /// <summary>False when the user keeps unsaved diagram edits, so that the main window stays open.</summary>
-    internal bool DiagramEditsMayGo() => graphicalModels?.MayClose() != false;
+    internal bool DiagramEditsMayGo() => graphicalModels?.MayClose(true) != false;
 }
 
-/// <summary>The diagram editor: a tool pane docked at the right of the workspace, which the user can pop out as a window.</summary>
+/// <summary>The diagram editor's page and its work with the worksheet. It fills the Graphical models tab.</summary>
 internal sealed class GraphicalModelsView : UserControl
 {
-    private const string Caption = "Graphical models";
+    internal const string Caption = "Graphical models";
     private const string HelpTopic = "1407";   // graphics/graphical_models.htm
     private const int FileLimit = 4 * 1024 * 1024;
     private readonly frmMain main;
-    private readonly WebView2 browser = new() { Name = "browser", Dock = DockStyle.Fill, AllowExternalDrop = false, TabIndex = 1 };
+    private readonly WebView2 browser = new() { Name = "browser", Dock = DockStyle.Fill, AllowExternalDrop = false, TabIndex = 0 };
     private readonly Label loading = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Opening graphical models…" };
-    private readonly ToolStrip heading = new() { Name = "heading", GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top, TabStop = true, TabIndex = 0 };
-    private readonly ToolStripLabel caption = new(Caption) { Name = "caption" };
-    private readonly ToolStripButton mode = new("Pop out") { Name = "mode", Alignment = ToolStripItemAlignment.Right, Overflow = ToolStripItemOverflow.Never };
-    private readonly ToolPaneSession session;
     private frmSpreadsheetGear grid;
     private GraphicalHeadings.Context context;
     private string bookId = "", revision = "";
-    private bool ready, dirty, stale, dialogOpen, saving, reporting, gridClosed, discardAgreed, ending;
+    private bool ready, dirty, stale, dialogOpen, saving, reporting, gridClosed, discardAgreed, keptByWorkbook, ending;
     private readonly HashSet<(string sheet, int row, string col)> readHeadings = new();
     private frmSpreadsheetGear draftOwner;
     private Func<GraphicalHeadings.Context, object> resumeDraft;
 
-    /// <summary>The page could not run. Such a pane is ended, and the next use starts a new one.</summary>
+    /// <summary>The page could not run. Such an editor is ended, and the next use starts a new one.</summary>
     internal bool CouldNotRun { get; private set; }
-    internal bool IsDocked => session.IsDocked;
-    internal bool IsShowing => session.IsVisible;
-    internal ToolPaneSession Session => session;
+    /// <summary>The tab that shows the editor. Each ends with the other.</summary>
+    internal frmGraphicalModels Window { get; }
 
     /// <summary>The question about unsaved diagram edits. A test answers it here, where a message box cannot be answered.</summary>
     internal static Func<IWin32Window, string, bool> Confirm = (owner, text) => MessageBox.Show(owner, text, Caption,
         MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
 
-    internal GraphicalModelsView(frmMain owner)
+    internal GraphicalModelsView(frmMain owner, frmGraphicalModels window, frmSpreadsheetGear follow)
     {
         main = owner;
+        Window = window;
         Name = nameof(GraphicalModelsView);
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Dock = DockStyle.Fill;
-        var close = new ToolStripButton("Close", null, (_, _) => ClosePane())
-        {
-            Name = "close", Alignment = ToolStripItemAlignment.Right, Overflow = ToolStripItemOverflow.Never,
-            ToolTipText = "Close Graphical models. The diagram is kept until StatsDirect closes."
-        };
-        var help = new ToolStripButton("Help", null, (_, _) => SdApplication.SoleInstance.ShowHelp(main, HelpTopic))
-        {
-            Name = "help", Alignment = ToolStripItemAlignment.Right, Overflow = ToolStripItemOverflow.Never,
-            ToolTipText = "Open the Help page on Graphical models"
-        };
-        // Items at the right are placed from the edge inwards: Help, Pop out, Close.
-        heading.Items.AddRange([caption, close, mode, help]);
         Controls.Add(loading);
         Controls.Add(browser);
-        Controls.Add(heading);
-        // Half the window, and where the window has it the width at which the page shows its three columns. The dock keeps the
-        // workspace its room, and below that width the page stacks the diagram above the worksheet and effect panels.
-        int half = owner.ClientSize.Width * 96 / Math.Max(96, owner.DeviceDpi) / 2;
-        session = new ToolPaneSession(owner, this, Caption, DockStyle.Right, Math.Max(half, 860), new Size(1460, 950),
-            (floating, _) =>
-            {
-                mode.Text = floating ? "Dock" : "Pop out";
-                mode.ToolTipText = floating ? "Dock Graphical models beside the workspace" : "Open Graphical models in a separate window";
-            },
-            () => browser.Focus(), text => Post(new { type = "notice", message = text }),
-            minimumDockLength: 420, minimumWindowSize: new Size(owner.LogicalToDeviceUnits(420), owner.LogicalToDeviceUnits(360)),
-            staysWithHost: true);
-        session.SetTitle(Caption);
-        mode.Click += async (_, _) => await session.ToggleModeAsync();
+        // The page has the keys as a whole when its tab comes to the front. Left to find a control for itself, the tab would step into
+        // the page as the Tab key does, and select the text of its first box, the diagram's title.
+        ActiveControl = browser;
+        // The worksheet that was in front when the editor was asked for: the editor's own tab then comes to the front in its place.
+        if (follow is { IsDisposed: false, Disposing: false }) Follow(follow);
         Load += OpenEditor;
         main.MdiChildActivate += ActiveChildChanged;
     }
 
-    internal void ShowPane()
+    /// <summary>The tab has come to the front: the keys go to the page, and a worksheet change made meanwhile is noticed.</summary>
+    internal void CameToFront()
     {
-        session.Show(true);
+        if (IsDisposed || Disposing) return;
+        if (!loading.Visible) browser.Focus();
         CheckSource();
     }
 
-    private void ClosePane()
+    /// <summary>Save, Save As, Undo and Redo from the main window's menus: the page does what its own buttons and keys do.</summary>
+    internal void Command(string name)
     {
-        if (CouldNotRun) Dispose();
-        else session.Hide();
+        if (ready && !CouldNotRun) Post(new { type = "command", name });
     }
 
-    /// <summary>
-    /// Asked when the main window closes. Closing the pane only hides it and keeps the diagram, so this is where unsaved edits
-    /// would be lost. An answer of yes holds for a close that takes more than one step, until the diagram changes again.
-    /// </summary>
-    internal bool MayClose()
+    /// <summary>Prints the diagram. The page's print layout leaves the lists and the tools out.</summary>
+    internal void Print()
     {
-        if (!dirty || discardAgreed) return true;
-        if (!Confirm(FindForm() ?? main, "Discard your unsaved diagram changes and close? Choose No to return to the diagram and save it."))
+        if (!ready || CouldNotRun || dialogOpen || IsDisposed || Disposing) return;
+        try { browser.CoreWebView2?.ShowPrintUI(); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            session.Show(true);
+            Post(new { type = "notice", message = "The diagram could not be printed. Export SVG gives a picture that other programs print." });
+        }
+    }
+
+    internal void ShowHelpPage() => SdApplication.SoleInstance.ShowHelp(main, HelpTopic);
+
+    /// <summary>
+    /// Asked before unsaved diagram edits would be lost: when the tab closes and, with <paramref name="quitting"/>, when StatsDirect
+    /// closes, once every document is ready to close. Edits to a diagram that a workbook holds leave StatsDirect with that workbook:
+    /// its own question about saving covers them, whichever answer it had, so they are not asked about a second time. When StatsDirect
+    /// closes, an answer of yes holds for a close that takes more than one step, until the diagram changes again.
+    /// </summary>
+    internal bool MayClose(bool quitting)
+    {
+        if (!dirty || CouldNotRun || keptByWorkbook) return true;
+        if (quitting && (discardAgreed || draftOwner is { IsDisposed: false, Disposing: false })) return true;
+        if (!Confirm(main, "Discard your unsaved diagram changes and close? Choose No to return to the diagram and save it."))
+        {
+            if (!Window.IsDisposed && !Window.Disposing) Window.Activate();
             return false;
         }
-        return discardAgreed = true;
+        if (quitting) discardAgreed = true;
+        return true;
     }
 
     private static string Asset(string file)
@@ -183,7 +211,12 @@ internal sealed class GraphicalModelsView : UserControl
             core.NavigationCompleted += (_, e) =>
             {
                 if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) Failed();
-                else if (e.IsSuccess && !IsDisposed) { loading.Visible = false; browser.Focus(); }
+                else if (e.IsSuccess && !IsDisposed)
+                {
+                    loading.Visible = false;
+                    // An editor opened behind a workbook leaves the keys with that workbook.
+                    if (main.ActiveMdiChild == Window) browser.Focus();
+                }
             };
             core.NavigateToString(html);
         }
@@ -195,7 +228,7 @@ internal sealed class GraphicalModelsView : UserControl
         if (IsDisposed || Disposing) return;
         ready = false;
         CouldNotRun = true;
-        loading.Text = "The diagram editor could not run. Close and reopen Graphical models. Check the WebView2 runtime if this continues.";
+        loading.Text = "The diagram editor could not run. Close this tab and choose Graphics, Graphical models again. Check the WebView2 runtime if this continues.";
         loading.Visible = true;
         loading.BringToFront();
     }
@@ -244,10 +277,13 @@ internal sealed class GraphicalModelsView : UserControl
                     break;
                 case "dirty":
                     dirty = request.GetProperty("value").GetBoolean();
-                    discardAgreed = false;
+                    discardAgreed = keptByWorkbook = false;
                     TrackDraft(request);
-                    caption.Text = dirty ? Caption + " *" : Caption;
-                    session.SetTitle(caption.Text);
+                    // The tab's caption says that the diagram has changes that are not saved.
+                    if (!Window.IsDisposed && !Window.Disposing) Window.Text = dirty ? Caption + " *" : Caption;
+                    break;
+                case "help":
+                    BeginInvoke(new Action(ShowHelpPage));
                     break;
                 case "focus":
                     CheckSource();
@@ -267,8 +303,9 @@ internal sealed class GraphicalModelsView : UserControl
         catch (Exception) { Post(new { type = "error", message = "Could not complete that request. Refresh the worksheet and try again." }); }
     }
 
-    // The worksheet the editor works with: the one in front or, while a report or a script is in front, the one it was following.
-    // So adding the diagram to a report, or looking at that report, does not take the worksheet and its column links away.
+    // The worksheet the editor works with: the one that was last in front. While the editor's own tab, a report or a script is in
+    // front, it is the one the editor was following. So working in the editor, adding the diagram to a report or looking at that
+    // report does not take the worksheet and its column links away.
     private frmSpreadsheetGear Current
     {
         get
@@ -441,6 +478,9 @@ internal sealed class GraphicalModelsView : UserControl
                 owner.ModelEdited();
                 draftOwner = null;
                 resumeDraft = null;
+                // The workbook's save has taken the edits. Until the page has compared its diagram with the saved one, they are
+                // not asked about as unsaved.
+                keptByWorkbook = true;
             }
             catch (Exception ex) when (ex is InvalidDataException or ArgumentException or JsonException)
             {
@@ -523,7 +563,7 @@ internal sealed class GraphicalModelsView : UserControl
             if (kind == "open")
             {
                 using var open = new OpenFileDialog { Title = "Open graphical model", Filter = models, RestoreDirectory = true };
-                if (open.ShowDialog(FindForm() ?? main) != DialogResult.OK) { Post(new { type = "cancelled", kind }); return; }
+                if (open.ShowDialog(main) != DialogResult.OK) { Post(new { type = "cancelled", kind }); return; }
                 data = ReadModelFile(open.FileName);
                 Post(new { type = "opened", data, name = open.SafeFileName });
                 return;
@@ -547,7 +587,7 @@ internal sealed class GraphicalModelsView : UserControl
                 Filter = svg ? "SVG picture (*.svg)|*.svg" : models,
                 AddExtension = true, DefaultExt = ext, OverwritePrompt = true, RestoreDirectory = true
             };
-            if (save.ShowDialog(FindForm() ?? main) != DialogResult.OK) { Post(new { type = "cancelled", kind }); return; }
+            if (save.ShowDialog(main) != DialogResult.OK) { Post(new { type = "cancelled", kind }); return; }
             WriteDiagramFile(save.FileName, data, svg);
             Post(new { type = "saved", kind, name = Path.GetFileName(save.FileName) });
         }
@@ -625,14 +665,14 @@ internal sealed class GraphicalModelsView : UserControl
     {
         if (disposing)
         {
-            // The session disposes its view, and the view its session: the first call does the work.
+            // The tab disposes its editor, and the editor ends its tab: the first call does the work.
             if (ending) return;
             ending = true;
             ForgetDraft();
             ready = false;
             main.MdiChildActivate -= ActiveChildChanged;
             Follow(null);
-            session?.Dispose();
+            Window?.EndTab();
         }
         base.Dispose(disposing);
     }

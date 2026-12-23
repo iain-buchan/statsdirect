@@ -1,6 +1,7 @@
-// Add to report and the editor as a pane, in a real browser with a mock host in place of StatsDirect:
+// Add to report and the editor in its tab, in a real browser with a mock host in place of StatsDirect:
 // what the page sends for a report item, what it shows while the item is on its way and afterwards,
-// and the layout at the widths a docked pane can have.
+// what the main window's File menu and the toolbar's Help ask of the page, and the layout at the widths
+// a tab can have, from a wide window down to a narrow one.
 // Needs a Playwright package and the installed Microsoft Edge:
 //   STATSDIRECT_PLAYWRIGHT_PATH=<folder of playwright-core> node report.page.cjs
 if(!process.env.STATSDIRECT_PLAYWRIGHT_PATH){console.log('SKIP Graphical models page checks (report): STATSDIRECT_PLAYWRIGHT_PATH names no Playwright package');process.exit(0)}
@@ -64,8 +65,10 @@ try{
  assert.match(guide,/reopens with its linked columns in StatsDirect for Windows\. StatsDirect for Mac does not show diagrams yet\./);
  assert.doesNotMatch(guide,/on Windows and Mac/);
  assert.match(guide,/Add to report\. Add to report puts the picture, the minimal adjustment sets, your Adjust for check and the variables with their worksheet columns into the report that receives results\./);
- assert.match(guide,/The pane\. Drag the pane's left edge to resize it\. Pop out opens it as a separate window and Dock returns it\. Close keeps your diagram until StatsDirect closes\. Help opens the full Help page\./);
- console.log('PASS the button stands before Save in workbook, waits for a diagram, and the guide describes Add to report, the pane and where a saved diagram reopens');
+ assert.match(guide,/The report comes to the front to show what was added: click the Graphical models tab to return to the diagram\./);
+ assert.match(guide,/The tab\. Graphical models opens as a tab beside your workbooks and reports, with the full width of the window\. File → Save does what Save in workbook does where a workbook can take the diagram, and otherwise saves a JSON copy\. Closing the tab ends the editor: you are asked first if the diagram has changes that are not saved\. Help opens the full Help page\./);
+ assert.doesNotMatch(guide,/\bpane\b|Pop out|\bDock\b/);
+ console.log('PASS the button stands before Save in workbook, waits for a diagram, and the guide describes Add to report, the tab and where a saved diagram reopens');
 
  // The linked example before its links are confirmed: the item says which links are still to review.
  await page.evaluate(data=>reply({type:'opened',data,name:'linked-example.json'}),linked);
@@ -170,7 +173,7 @@ try{
  await text('#sets',/Prior score/);
  console.log('PASS the item follows the diagram: no set of its own, a set that blocks a causal path, an unmeasured variable, no exposure, an arrow against the time order');
 
- // A refusal is said plainly and leaves the button ready. Neither it nor a notice from the pane disturbs a save that is on its way.
+ // A refusal is said plainly and leaves the button ready. Neither it nor a notice from StatsDirect disturbs a save that is on its way.
  await click('#report');
  await page.evaluate(()=>reply({type:'reportFailed',message:'This report is full.'}));
  await text('#activity',/^This report is full\.$/);
@@ -191,7 +194,23 @@ try{
  assert.deepEqual(await page.evaluate(()=>{sent.length=0;window.dispatchEvent(new Event('focus'));return sent.map(m=>m.type)}),['focus']);
  console.log('PASS a refusal is plain and leaves the button ready, a save on its way is not disturbed, and focus is reported');
 
- // The layout at the sizes of a pane: three columns down to 821 wide, and below that the diagram above the two panels.
+ // Help in the page's own toolbar, and what File, Save and Save As of the main window ask of the page.
+ assert.equal(await page.evaluate(()=>{const b=document.querySelector('#helpPage');return b.previousElementSibling.id+' | '+b.textContent+' | '+b.nextElementSibling.textContent}),'guide | Help | New');
+ const types=run=>page.evaluate(run);
+ assert.deepEqual(await types(()=>{sent.length=0;document.querySelector('#helpPage').click();return sent.map(m=>m.type)}),['help']);
+ assert.deepEqual(await types(()=>{const guide=document.querySelector('#help');guide.showModal();sent.length=0;reply({type:'command',name:'save'});reply({type:'command',name:'saveAs'});guide.close();return sent.map(m=>m.type)}),[],'nothing is saved behind the open guide');
+ await page.evaluate(()=>reply({type:'command',name:'save'}));
+ await text('#subtitle',/Saving workbook/);
+ await page.evaluate(()=>reply({type:'error',message:'The workbook could not be saved.'}));
+ await text('#subtitle',/Unsaved changes/);
+ assert.deepEqual(await types(()=>{sent.length=0;reply({type:'command',name:'saveAs'});return sent.map(m=>m.type)}),['save'],'Save As keeps a JSON copy');
+ await page.evaluate(()=>reply({type:'saved',kind:'save',name:'Copy.json'}));
+ await text('#activity',/^Saved /);
+ assert.deepEqual(await types(()=>{sent.length=0;reply({type:'command',name:'print'});return sent.map(m=>m.type)}),[],'a command the page does not know does nothing');
+ console.log('PASS Help in the toolbar asks StatsDirect for the Help page; Save from the main window goes to the workbook and Save As keeps a JSON copy, and neither works behind the open guide');
+
+ // The layout at the sizes a tab can have: three columns down to 821 wide, where the diagram has all the width that the two
+ // side columns leave, and below that the diagram above the two panels.
  const layout=()=>page.evaluate(()=>{
    const r=s=>{const b=document.querySelector(s).getBoundingClientRect();return {x:Math.round(b.x),y:Math.round(b.y),w:Math.round(b.width),h:Math.round(b.height)}};
    const top=document.querySelector('main').getBoundingClientRect().top;
@@ -199,11 +218,13 @@ try{
      overflow:Array.from(document.querySelectorAll('main,body,header,#left,#right,#middle,.bar,.composer')).filter(v=>v.scrollWidth>v.clientWidth+1).map(v=>v.id||v.className||v.tagName),
      buttons:[...document.querySelectorAll('header button')].filter(b=>{const c=b.getBoundingClientRect();return !(c.left>=0&&c.right<=innerWidth&&c.width>20&&c.bottom<=top+1)}).map(b=>b.id)};
  });
- for(const [width,height] of [[1229,1250],[960,950],[850,545],[821,600]]){
+ for(const [width,height] of [[2400,1300],[1920,1000],[1500,950],[1229,1250],[960,950],[850,545],[821,600]]){
    await page.setViewportSize({width,height});await click('#fit');
    const l=await layout();
    assert.deepEqual(l.overflow,[],width+' wide');assert.deepEqual(l.buttons,[],width+' wide');
    assert.ok(l.left.x<l.middle.x&&l.middle.x<l.right.x&&l.left.y===l.middle.y&&l.middle.y===l.right.y&&l.middle.w>=380,'three columns at '+width+': '+JSON.stringify(l));
+   // In a wide window the side columns keep their greatest widths, 270 and 332, and the diagram has the rest.
+   if(width>=1500)assert.ok(l.left.w<=271&&l.right.w<=333&&l.middle.w>=width-604&&l.stage.w>=width-604,'the diagram has the width of a wide tab at '+width+': '+JSON.stringify(l));
  }
  for(const [width,height] of [[820,690],[768,690],[683,590],[520,700],[420,600],[420,460]]){
    await page.setViewportSize({width,height});await click('#fit');
@@ -214,6 +235,22 @@ try{
    assert.ok(l.stage.h>=100&&l.composer.y+l.composer.h<=l.left.y+1&&(height<500||(l.left.h>=120&&l.right.h>=120)),'room for the diagram, the arrow row and the panels at '+width+'x'+height+': '+JSON.stringify(l));
  }
  assert.deepEqual(errors,[]);
- console.log('PASS three columns at 821 wide and more, and below that the diagram above the worksheet and effect panels, with every header button in view, down to 420 wide');
+ console.log('PASS three columns at 821 wide and more, with the diagram taking the width of a wide tab up to 2400, and below that the diagram above the worksheet and effect panels, with every header button in view, down to 420 wide');
+
+ // File, Print: the paper shows the diagram alone under its name, without the toolbar, the side panels or the arrow row.
+ await page.setViewportSize({width:1000,height:1300});await click('#fit');
+ await page.emulateMedia({media:'print'});
+ const printed=await page.evaluate(()=>{
+   const seen=s=>{const e=document.querySelector(s),b=e.getBoundingClientRect();return getComputedStyle(e).display!=='none'&&b.width>1&&b.height>1};
+   const map=document.querySelector('#map').getBoundingClientRect();
+   return {left:['header .tools','#subtitle','#left','#right','.bar','.composer','#activity','footer','#welcome'].filter(seen),missing:['#title','#stage','#map'].filter(s=>!seen(s)),
+     width:Math.round(map.width),height:Math.round(map.height),words:document.querySelector('#map').textContent.includes('Exam score')};
+ });
+ assert.deepEqual([printed.left,printed.missing],[[],[]],JSON.stringify(printed));
+ assert.ok(printed.width>=900&&printed.height>=700&&printed.words,'the drawing has the paper: '+JSON.stringify(printed));
+ if(process.env.STATSDIRECT_GM_SHOTS)await page.screenshot({path:join(process.env.STATSDIRECT_GM_SHOTS,'report-print.png')});
+ await page.emulateMedia({media:null});
+ assert.deepEqual(errors,[]);
+ console.log('PASS in print the page shows the diagram alone under its name');
 }finally{await b.close()}
 })().catch(e=>{console.error(e.stack?.slice(0,1500));process.exitCode=1});

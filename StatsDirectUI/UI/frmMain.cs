@@ -731,8 +731,9 @@ namespace StatsDirect.UI
                     if (opened && newGrid is frmSpreadsheetGear { GraphicalModels.HasModels: true } linked)
                         BeginInvoke(new Action(() =>
                         {
+                            // The workbook stays in front: the Graphical models tab opens behind it.
                             if (!IsDisposed && !linked.IsDisposed && ActiveMdiChild == linked)
-                                ShowGraphicalModels();
+                                ShowGraphicalModels(inFront: false);
                         }));
                     if (!isTempFile)
                         SdApplication.SoleInstance.NoteRecentFile(filename, opened);
