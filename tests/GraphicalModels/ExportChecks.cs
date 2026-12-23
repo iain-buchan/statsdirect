@@ -27,7 +27,7 @@ internal static partial class Program
             Check(Refused(name),"a one-sheet workbook with diagrams does not move to "+Path.GetExtension(name));
         Check(!grid.Dirty&&saved.SequenceEqual(File.ReadAllBytes(file)),"refused saves leave the workbook clean and its file unchanged");
 
-        // A second sheet, then a diagram edit that waits for the workbook's next save.
+        // A second sheet, and a diagram edit, which is the editor's own.
         grid.workbookView.WithLock(()=>{
             var book=grid.workbookView.ActiveWorkbook;
             var study=book.ActiveWorksheet;
@@ -40,7 +40,8 @@ internal static partial class Program
         await Click("#refresh");
         await WaitJs("eventsForTest.some(m=>m.type==='context')&&!q('#modelPick').disabled&&t('#stats').includes('5 linked')","the diagram stays linked with a second sheet in the workbook");
         await Change("title","Edited before export");
-        await Wait(()=>Task.FromResult(grid.Dirty),"the diagram edit waits for the workbook's next save");
+        await WaitJs("t('#subtitle').startsWith('Unsaved changes')","the diagram edit is the editor's own unsaved change");
+        Check(grid.Dirty,"the workbook has its own unsaved change, the second sheet");
 
         string rds=Path.Combine(folder,"Study.rds");
         try
@@ -59,9 +60,8 @@ internal static partial class Program
 
         Check(grid.SaveContents(),"the workbook's own save follows");
         var library=FromBook(file);
-        Check(!grid.Dirty&&library["models"]!.AsArray().Count==2&&Active(library)["title"]!.ToString()=="Edited before export"&&title!="Edited before export","the save holds both diagrams and the edit");
-        await WaitJs("!t('#subtitle').includes('Unsaved changes')","the editor shows the diagram as saved");
-        await Expect("errorsForTest.length===0","no page errors");
+        Check(!grid.Dirty&&library["models"]!.AsArray().Count==2&&Active(library)["title"]!.ToString()==title&&title!="Edited before export","the save holds both diagrams as they were: the diagram edit is not the workbook's");
+        await Expect("t('#subtitle').startsWith('Unsaved changes')&&q('#title').value==='Edited before export'&&errorsForTest.length===0","the edit is still the editor's own, to be kept with Save diagram, and there are no page errors");
         grid.Close();
         await WaitJs("q('#reader').hidden","workbook closed");
     }

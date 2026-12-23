@@ -19,10 +19,12 @@ public partial class frmMain
 
     /// <summary>
     /// The diagram editor: one tab among the workbooks, reports and scripts, with the full width of the workspace. It is made at
-    /// first use and ends when its tab closes. The command brings the open tab to the front. A workbook that holds a diagram opens
-    /// the tab behind itself (<paramref name="inFront"/> false), so that the workbook stays in view.
+    /// first use and ends when its tab closes. The command brings the open tab to the front and, as the Graphics menu asks
+    /// (<paramref name="withSelection"/>), lists the headings of the columns that are selected in the worksheet. A workbook that
+    /// holds a diagram of StatsDirect 5.4.14 to 5.4.16 opens the tab behind itself (<paramref name="inFront"/> false), so that
+    /// the workbook stays in view.
     /// </summary>
-    internal GraphicalModelsView ShowGraphicalModels(bool inFront = true)
+    internal GraphicalModelsView ShowGraphicalModels(bool inFront = true, bool withSelection = false)
     {
         if (IsDisposed || Disposing) return null;
         // A page that could not run is not shown again: the next use starts a new one.
@@ -58,6 +60,7 @@ public partial class frmMain
             graphicalModels.Window.Activate();
             KeepInFront(graphicalModels.Window);
         }
+        if (withSelection) graphicalModels.TakeSelection();
         return graphicalModels;
     }
 
@@ -70,6 +73,29 @@ public partial class frmMain
 
     /// <summary>False when the user keeps unsaved diagram edits, so that the main window stays open.</summary>
     internal bool DiagramEditsMayGo() => graphicalModels?.MayClose(true) != false;
+
+    /// <summary>
+    /// Opens a causal diagram that was kept as a file of its own, from the File menu, the recent files or a file dropped on the
+    /// window: the Graphical models tab takes it, and asks first when the diagram on screen has unsaved changes.
+    /// </summary>
+    private bool OpenDiagram(string path)
+    {
+        string data;
+        try { data = GraphicalModelsView.ReadDiagramFile(path); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or UnauthorizedAccessException or
+            System.Security.SecurityException or NotSupportedException or ArgumentException)
+        {
+            GraphicalModelsView.Refused("Could not open '" + path + "' as a causal diagram. " +
+                (ex is InvalidDataException ? ex.Message : "Check the file and try again."));
+            SdApplication.SoleInstance.NoteRecentFile(path, false);
+            return false;
+        }
+        var editor = ShowGraphicalModels();
+        if (editor == null) return false;
+        editor.Offer(path, data);
+        SdApplication.SoleInstance.NoteRecentFile(path, true);
+        return true;
+    }
 }
 
 /// <summary>The diagram editor's page and its work with the worksheet. It fills the Graphical models tab.</summary>
@@ -84,10 +110,10 @@ internal sealed class GraphicalModelsView : UserControl
     private frmSpreadsheetGear grid;
     private GraphicalHeadings.Context context;
     private string bookId = "", revision = "";
-    private bool ready, dirty, stale, dialogOpen, saving, reporting, gridClosed, discardAgreed, keptByWorkbook, ending;
-    private readonly HashSet<(string sheet, int row, string col)> readHeadings = new();
-    private frmSpreadsheetGear draftOwner;
-    private Func<GraphicalHeadings.Context, object> resumeDraft;
+    private bool ready, dirty, stale, dialogOpen, reporting, gridClosed, discardAgreed, ending, selectionDue;
+    // The diagram files of this session, by the token that the page holds for each: the page never learns where a file is.
+    private readonly Dictionary<string, string> diagramFiles = new();
+    private (string path, string data)? offered;
 
     /// <summary>The page could not run. Such an editor is ended, and the next use starts a new one.</summary>
     internal bool CouldNotRun { get; private set; }
@@ -97,6 +123,39 @@ internal sealed class GraphicalModelsView : UserControl
     /// <summary>The question about unsaved diagram edits. A test answers it here, where a message box cannot be answered.</summary>
     internal static Func<IWin32Window, string, bool> Confirm = (owner, text) => MessageBox.Show(owner, text, Caption,
         MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+
+    /// <summary>The message that a file could not be opened as a diagram. A test reads it here.</summary>
+    internal static Action<string> Refused = text =>
+        SdApplication.SoleInstance.MsgboxX(text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+
+    private const string DiagramFilter = "Causal diagram (*.json)|*.json";
+
+    /// <summary>The dialog that names a diagram file to open. Null means cancelled. A test answers it here.</summary>
+    internal static Func<IWin32Window, string> ChooseOpenName = owner =>
+    {
+        using var open = new OpenFileDialog { Title = "Open diagram", Filter = DiagramFilter, RestoreDirectory = true };
+        return open.ShowDialog(owner) == DialogResult.OK ? open.FileName : null;
+    };
+
+    /// <summary>
+    /// The dialog that names the file to save: a diagram ("save") or its picture ("svg"), with the name to suggest, which is a
+    /// whole path when the diagram already has a file. Null means cancelled. A test answers it here.
+    /// </summary>
+    internal static Func<IWin32Window, string, string, string> ChooseSaveName = (owner, kind, suggested) =>
+    {
+        bool svg = kind == "svg";
+        using var save = new SaveFileDialog
+        {
+            Title = svg ? "Export diagram as SVG" : "Save diagram",
+            FileName = Path.GetFileName(suggested),
+            Filter = svg ? "SVG picture (*.svg)|*.svg" : DiagramFilter,
+            AddExtension = true, DefaultExt = svg ? "svg" : "json", OverwritePrompt = true, RestoreDirectory = true
+        };
+        // Save As starts in the folder of the diagram's own file.
+        if (Path.IsPathRooted(suggested) && Path.GetDirectoryName(suggested) is { Length: > 0 } folder && Directory.Exists(folder))
+            save.InitialDirectory = folder;
+        return save.ShowDialog(owner) == DialogResult.OK ? save.FileName : null;
+    };
 
     internal GraphicalModelsView(frmMain owner, frmGraphicalModels window, frmSpreadsheetGear follow)
     {
@@ -146,14 +205,13 @@ internal sealed class GraphicalModelsView : UserControl
 
     /// <summary>
     /// Asked before unsaved diagram edits would be lost: when the tab closes and, with <paramref name="quitting"/>, when StatsDirect
-    /// closes, once every document is ready to close. Edits to a diagram that a workbook holds leave StatsDirect with that workbook:
-    /// its own question about saving covers them, whichever answer it had, so they are not asked about a second time. When StatsDirect
-    /// closes, an answer of yes holds for a close that takes more than one step, until the diagram changes again.
+    /// closes, once every document is ready to close. When StatsDirect closes, an answer of yes holds for a close that takes
+    /// more than one step, until the diagram changes again.
     /// </summary>
     internal bool MayClose(bool quitting)
     {
-        if (!dirty || CouldNotRun || keptByWorkbook) return true;
-        if (quitting && (discardAgreed || draftOwner is { IsDisposed: false, Disposing: false })) return true;
+        if (!dirty || CouldNotRun) return true;
+        if (quitting && discardAgreed) return true;
         if (!Confirm(main, "Discard your unsaved diagram changes and close? Choose No to return to the diagram and save it."))
         {
             if (!Window.IsDisposed && !Window.Disposing) Window.Activate();
@@ -253,32 +311,24 @@ internal sealed class GraphicalModelsView : UserControl
             if (!ready && type == "ready")
             {
                 ready = true;
-                SendContext(initial: true);
+                SendContext(initial: true, withSelection: selectionDue);
+                selectionDue = false;
+                SendOffered();
                 return;
             }
             if (!ready) return;
             switch (type)
             {
                 case "refresh":
-                    SendContext();
+                    // Refresh takes the worksheet's selection again, as the Graphical models command does.
+                    SendContext(withSelection: true);
                     break;
                 case "headers":
                     SendHeaders(request);
                     break;
-                case "activate":
-                    if (grid != null && grid == Current &&
-                        request.GetProperty("bookId").GetString() == grid.GraphicalModels.Identity)
-                        grid.GraphicalModels.Activate(request.GetProperty("id").GetString());
-                    break;
-                case "update":
-                case "embed":
-                    var snapshot = request.Clone();
-                    BeginInvoke(new Action(() => Embed(snapshot, type == "update")));
-                    break;
                 case "dirty":
                     dirty = request.GetProperty("value").GetBoolean();
-                    discardAgreed = keptByWorkbook = false;
-                    TrackDraft(request);
+                    discardAgreed = false;
                     // The tab's caption says that the diagram has changes that are not saved.
                     if (!Window.IsDisposed && !Window.Disposing) Window.Text = dirty ? Caption + " *" : Caption;
                     break;
@@ -294,8 +344,11 @@ internal sealed class GraphicalModelsView : UserControl
                     break;
                 case "open" or "save" or "svg" when !dialogOpen:
                     string data = type == "open" ? null : request.GetProperty("data").GetString();
+                    // The token of the diagram's own file, and whether another name is asked for (Save As).
+                    string file = type == "save" && request.TryGetProperty("file", out var held) && held.ValueKind == JsonValueKind.String ? held.GetString() : null;
+                    bool another = type == "save" && request.TryGetProperty("as", out var asked) && asked.ValueKind == JsonValueKind.True;
                     // Only show a native modal once this WebView callback has returned.
-                    BeginInvoke(new Action(() => ChooseFile(type, data)));
+                    BeginInvoke(new Action(() => ChooseFile(type, data, file, another)));
                     break;
             }
         }
@@ -357,11 +410,7 @@ internal sealed class GraphicalModelsView : UserControl
 
     private void ReportChange()
     {
-        // Saving a diagram edits the workbook, and Embed describes the workbook again when that save has ended.
-        // Until then a dialog of the save, such as Save As for a workbook with no file yet, has its own message
-        // loop: the editor behind it must not show the diagram's own save as a changed worksheet. Embed makes
-        // the report due again when the save ends.
-        if (!stale || !ready || saving || IsDisposed || Disposing) return;
+        if (!stale || !ready || IsDisposed || Disposing) return;
         try { SendContext(); }
         catch (Exception) { Unavailable(); }
     }
@@ -385,30 +434,61 @@ internal sealed class GraphicalModelsView : UserControl
         Post(new { type = "error", message = "The worksheet is unavailable. Finish editing it and refresh." });
     }
 
-    private void SendContext(bool initial = false)
+    private void SendContext(bool initial = false, bool withSelection = false, bool onlyNews = false)
     {
         var current = Current;
         var next = current == null ? null : GraphicalHeadings.Describe(current);
         bool bookChanged = current != grid || next?.Book != context?.Book;
         bool changed = stale || bookChanged || (next != null && !next.Matches(context));
+        // The columns that are selected in the worksheet, read as headings: asked for by the Graphical models command and by
+        // Refresh, and by nothing else. Coming back to the tab reads nothing.
+        var found = withSelection && next != null ? SelectedHeadings(current, next) : null;
+        // The command chosen again with nothing to list and nothing changed: the tab comes to the front as it is.
+        if (onlyNews && !changed && found == null) return;
         Follow(current);
         if (bookChanged) bookId = next == null ? "" : current.GraphicalModels.Identity;
-        if (changed || initial) readHeadings.Clear();
         if (changed && !initial) Post(new { type = "stale" });
         if (changed || initial) revision = Guid.NewGuid().ToString("N");
         stale = false;
         context = next;
+        // The diagrams that StatsDirect 5.4.14 to 5.4.16 saved inside the workbook: they are shown, and never written.
         var library = next == null ? null : current.workbookView.WithLock(() =>
             current.GraphicalModels.Preview(next.Book, next.Workbook));
-        var resume = bookChanged && next != null && current == draftOwner ? resumeDraft?.Invoke(next) : null;
         Post(new
         {
-            type = "context", workbook = context?.Workbook ?? "", bookId, revision,
-            library, resume, canEmbed = next != null && current.CanEmbedModels,
-            embedError = next != null && !current.CanEmbedModels ? "Save the workbook as .xlsx to include graphical models." : "",
+            type = "context", workbook = context?.Workbook ?? "", bookId, revision, library,
             sheets = context?.Names ?? Array.Empty<string>(), sheet = context?.Active ?? "",
             row = 1, first = context?.First ?? "A", last = context?.Last ?? "A"
         });
+        if (found != null)
+            Post(new
+            {
+                type = "headers", preloaded = true, workbook = next.Workbook, bookId, revision, sheet = next.Active,
+                row = found.Row, first = next.First, last = next.Last, headers = found.Headings, skipped = found.Skipped,
+                limited = found.Limited
+            });
+    }
+
+    /// <summary>
+    /// The Graphical models command was chosen: the headings of the columns that are selected in the worksheet are listed, with
+    /// no further request. A page that is still loading lists them when it is ready.
+    /// </summary>
+    internal void TakeSelection()
+    {
+        if (IsDisposed || Disposing || CouldNotRun) return;
+        if (!ready) { selectionDue = true; return; }
+        try { SendContext(withSelection: true, onlyNews: true); }
+        catch (Exception) { Unavailable(); }
+    }
+
+    private static GraphicalHeadings.Selected SelectedHeadings(frmSpreadsheetGear source, GraphicalHeadings.Context described)
+    {
+        try
+        {
+            return source.workbookView.WithLock(() =>
+                described.Matches(GraphicalHeadings.DescribeLocked(source)) ? GraphicalHeadings.ReadSelected(source) : null);
+        }
+        catch (ArgumentException) { return null; }   // a hidden heading row, for one: the row and columns stay for the user to choose
     }
 
     private void SendHeaders(JsonElement request)
@@ -436,136 +516,48 @@ internal sealed class GraphicalModelsView : UserControl
             SendContext();
             throw new ArgumentException("The worksheet changed. Review the selection and read the headings again.");
         }
-        foreach (var h in headers) readHeadings.Add((sheet,row,h.column));
         Post(new { type = "headers", workbook = context.Workbook, bookId, revision, sheet, row, first, last, headers, skipped });
     }
 
-    private void ForgetDraft()
+    private string Token(string path)
     {
-        if (draftOwner is { IsDisposed:false }) draftOwner.TrackDiagram(null);
-        draftOwner = null;
-        resumeDraft = null;
+        string full = Path.GetFullPath(path);
+        foreach (var known in diagramFiles)
+            if (string.Equals(known.Value, full, StringComparison.OrdinalIgnoreCase)) return known.Key;
+        string token = Guid.NewGuid().ToString("N");
+        diagramFiles[token] = full;
+        return token;
     }
 
-    private void TrackDraft(JsonElement request)
+    // The name that the Save dialog suggests: the diagram's title, as far as a file can be named by it.
+    private static string SuggestedName(string data)
     {
-        if (!dirty) { ForgetDraft(); return; }
-        if (grid == null || context == null || !request.TryGetProperty("id",out var id) ||
-            string.IsNullOrEmpty(id.GetString()) || request.GetProperty("bookId").GetString() != bookId ||
-            request.GetProperty("revision").GetString() != revision) return;
-        if (draftOwner != grid) ForgetDraft();
-        var owner = draftOwner = grid;
-        var source = context;
-        var draft = request.Clone();
-        var read = readHeadings.ToHashSet();
-        // The owner, sheet objects, worksheet version, file and active sheet
-        // must all match before reusing an explicit repair after an MDI switch.
-        resumeDraft = returning =>
-        {
-            if (!source.Matches(returning)) return null;
-            readHeadings.UnionWith(read);
-            return new { id = draft.GetProperty("id"), token = draft.GetProperty("token"), verified = draft.GetProperty("verified") };
-        };
-        owner.TrackDiagram(() =>
-        {
-            if (!source.Matches(GraphicalHeadings.DescribeLocked(owner)))
-                throw new IOException("The worksheet changed. Refresh the diagram before saving this workbook.");
-            try
-            {
-                var verified = draft.GetProperty("verified").EnumerateArray().Select(e=>e.GetString()).ToHashSet(StringComparer.Ordinal);
-                owner.GraphicalModels.Store(source.Book, source.Workbook, draft.GetProperty("id").GetString(),
-                    draft.GetProperty("data").GetString(), verified, read);
-                owner.ModelEdited();
-                draftOwner = null;
-                resumeDraft = null;
-                // The workbook's save has taken the edits. Until the page has compared its diagram with the saved one, they are
-                // not asked about as unsaved.
-                keptByWorkbook = true;
-            }
-            catch (Exception ex) when (ex is InvalidDataException or ArgumentException or JsonException)
-            {
-                throw new IOException("Review the graphical model and its column links before saving.",ex);
-            }
-        });
-    }
-
-    private void Embed(JsonElement request, bool switching)
-    {
-        if (IsDisposed || Disposing) return;
-        var target = grid;
-        bool stored = false;
-        string message = "";
+        string title = "";
         try
         {
-            if (dialogOpen || reporting || stale || target == null || context == null || target != Current || !target.CanEmbedModels ||
-                request.GetProperty("bookId").GetString() != bookId || request.GetProperty("revision").GetString() != revision)
-                throw new ArgumentException("The workbook changed. Refresh and check the links before saving.");
-            var verified = request.GetProperty("verified").EnumerateArray().Select(e=>e.GetString()).ToHashSet(StringComparer.Ordinal);
-            target.workbookView.WithLock(() =>
-            {
-                if (!context.Matches(GraphicalHeadings.DescribeLocked(target)))
-                    throw new ArgumentException("The worksheet changed. Check your links before saving.");
-                if (switching && request.GetProperty("targetId").GetString() is { Length: > 0 } destination &&
-                    !target.GraphicalModels.Contains(destination))
-                    throw new ArgumentException("The selected diagram is no longer in this workbook.");
-                target.GraphicalModels.Store(context.Book, context.Workbook, request.GetProperty("id").GetString(),
-                    request.GetProperty("data").GetString(), verified, readHeadings);
-                stored = true;
-                target.ModelEdited();
-                ForgetDraft();
-            });
-            // Updating before a switch only changes the open workbook. Leave
-            // other pending edits to the user's next explicit workbook save.
-            if (!switching)
-            {
-                dialogOpen = saving = true;
-                try
-                {
-                    if (!target.SaveContents())
-                        message = "The diagram is in the open workbook. Save the workbook as .xlsx to keep it on disk.";
-                }
-                finally
-                {
-                    dialogOpen = saving = false;
-                    if (stale && IsHandleCreated && !IsDisposed && !Disposing) BeginInvoke(new Action(ReportChange));
-                }
-            }
+            using var model = JsonDocument.Parse(data);
+            if (model.RootElement.ValueKind == JsonValueKind.Object && model.RootElement.TryGetProperty("title", out var given) &&
+                given.ValueKind == JsonValueKind.String) title = given.GetString();
         }
-        catch (Exception ex)
-        {
-            if (!stored)
-            {
-                Post(new { type = "error", message = ex is ArgumentException or InvalidDataException ? ex.Message :
-                    "The graphical model could not be added. Check the workbook and column links." });
-                return;
-            }
-            message = "The workbook could not be saved. Your diagram is in memory. Save the workbook as .xlsx before closing it.";
-        }
-        if (IsDisposed || Disposing || target.IsDisposed) return;
-        try
-        {
-            SendContext();
-            var source = GraphicalHeadings.Describe(target);
-            var library = target.workbookView.WithLock(() => target.GraphicalModels.Preview(source.Book,source.Workbook));
-            Post(new { type = switching ? "updated" : "embedded", id = target.GraphicalModels.ActiveId,
-                bookId = target.GraphicalModels.Identity, revision, workbook = source.Workbook, library, message });
-        }
-        catch (Exception) { Post(new { type = "error", message = "Refresh to check the workbook and its saved diagrams." }); }
+        catch (JsonException) { }
+        var invalid = Path.GetInvalidFileNameChars();
+        title = new string(title.Where(ch => !invalid.Contains(ch) && !char.IsControl(ch)).ToArray()).Trim().TrimEnd('.');
+        if (title.Length > 80) title = title[..(char.IsHighSurrogate(title[79]) ? 79 : 80)].TrimEnd().TrimEnd('.');
+        return title.Length == 0 || title == "Untitled diagram" ? "Causal diagram" : title;
     }
 
-    private void ChooseFile(string kind, string data)
+    private void ChooseFile(string kind, string data, string file, bool another)
     {
         if (IsDisposed || Disposing || dialogOpen || reporting) return;
         dialogOpen = true;
         try
         {
-            const string models = "Graphical model (*.json)|*.json";
             if (kind == "open")
             {
-                using var open = new OpenFileDialog { Title = "Open graphical model", Filter = models, RestoreDirectory = true };
-                if (open.ShowDialog(main) != DialogResult.OK) { Post(new { type = "cancelled", kind }); return; }
-                data = ReadModelFile(open.FileName);
-                Post(new { type = "opened", data, name = open.SafeFileName });
+                string chosen = ChooseOpenName(main);
+                if (chosen == null) { Post(new { type = "cancelled", kind }); return; }
+                data = ReadModelFile(chosen);
+                Post(new { type = "opened", data, name = Path.GetFileName(chosen), file = Token(chosen) });
                 return;
             }
 
@@ -579,17 +571,13 @@ internal sealed class GraphicalModelsView : UserControl
                     throw new InvalidDataException("The diagram did not produce an SVG picture.");
             }
             else CheckModel(data);
-            string ext = svg ? "svg" : "json";
-            using var save = new SaveFileDialog
-            {
-                Title = svg ? "Export diagram as SVG" : "Save graphical model",
-                FileName = "Causal diagram." + ext,
-                Filter = svg ? "SVG picture (*.svg)|*.svg" : models,
-                AddExtension = true, DefaultExt = ext, OverwritePrompt = true, RestoreDirectory = true
-            };
-            if (save.ShowDialog(main) != DialogResult.OK) { Post(new { type = "cancelled", kind }); return; }
-            WriteDiagramFile(save.FileName, data, svg);
-            Post(new { type = "saved", kind, name = Path.GetFileName(save.FileName) });
+            // Save goes to the diagram's own file once it has one. Save As, and a diagram with no file yet, ask for a name.
+            string own = !svg && file is { Length: > 0 } && diagramFiles.TryGetValue(file, out string held) ? held : null;
+            string path = own != null && !another ? own :
+                ChooseSaveName(main, kind, own ?? SuggestedName(data) + (svg ? ".svg" : ".json"));
+            if (path == null) { Post(new { type = "cancelled", kind }); return; }
+            WriteDiagramFile(path, data, svg);
+            Post(new { type = "saved", kind, name = Path.GetFileName(path), file = svg ? "" : Token(path) });
         }
         catch (InvalidDataException ex) { Post(new { type = "error", message = ex.Message }); }
         catch (JsonException) { Post(new { type = "error", message = "The file does not contain valid JSON." }); }
@@ -597,18 +585,47 @@ internal sealed class GraphicalModelsView : UserControl
         finally { dialogOpen = false; }
     }
 
+    /// <summary>
+    /// A diagram file opened from the main window: the page takes it as it takes one from Open diagram, and asks first when
+    /// the diagram on screen has unsaved changes. A page that is still loading takes it when it is ready.
+    /// </summary>
+    internal void Offer(string path, string data)
+    {
+        if (IsDisposed || Disposing || CouldNotRun) return;
+        offered = (path, data);
+        if (ready) SendOffered();
+    }
+
+    private void SendOffered()
+    {
+        if (offered is not { } given) return;
+        offered = null;
+        Post(new { type = "opened", data = given.data, name = Path.GetFileName(given.path), file = Token(given.path), offered = true });
+    }
+
+    /// <summary>The text of a diagram file, when the file is one: a StatsDirect causal diagram.</summary>
+    internal static string ReadDiagramFile(string path)
+    {
+        string text = ReadModelFile(path);
+        using var model = JsonDocument.Parse(text);
+        if (!model.RootElement.TryGetProperty("format", out var format) || format.ValueKind != JsonValueKind.String ||
+            format.GetString() != "StatsDirect-DAG")
+            throw new InvalidDataException("It is not a StatsDirect causal diagram.");
+        return text;
+    }
+
     internal static string ReadModelFile(string path)
     {
         if (!Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Choose a graphical model JSON file.");
+            throw new InvalidDataException("Choose a diagram file ending in .json.");
         using var stream = File.OpenRead(path);
-        if (stream.Length > FileLimit) throw new InvalidDataException("This model is larger than 4 MB.");
+        if (stream.Length > FileLimit) throw new InvalidDataException("This diagram file is larger than 4 MB.");
         // Accept UTF-8 with or without a BOM. Never substitute damaged bytes
         // in a name that could later be used to identify a workbook column.
         using var reader = new StreamReader(stream, new UTF8Encoding(true, true), false);
         string text;
         try { text = reader.ReadToEnd(); }
-        catch (DecoderFallbackException) { throw new InvalidDataException("Choose a UTF-8 graphical model file."); }
+        catch (DecoderFallbackException) { throw new InvalidDataException("This is not a diagram file."); }
         CheckModel(text);
         return text;
     }
@@ -626,7 +643,7 @@ internal sealed class GraphicalModelsView : UserControl
     {
         using var model = JsonDocument.Parse(text);
         if (model.RootElement.ValueKind != JsonValueKind.Object)
-            throw new InvalidDataException("Choose a graphical model JSON file.");
+            throw new InvalidDataException("This is not a diagram file.");
     }
 
     // The picture, the adjustment check and the variables go into the report that receives results, as one item.
@@ -668,7 +685,6 @@ internal sealed class GraphicalModelsView : UserControl
             // The tab disposes its editor, and the editor ends its tab: the first call does the work.
             if (ending) return;
             ending = true;
-            ForgetDraft();
             ready = false;
             main.MdiChildActivate -= ActiveChildChanged;
             Follow(null);

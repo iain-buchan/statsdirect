@@ -103,6 +103,7 @@ internal static partial class Program
                 else if(mode.StartsWith("book-")) await Workbooks(main,mode);
                 else if(mode=="editor") await Test(main,Sample());
                 else if(mode=="tab") await Tab(main);
+                else if(mode=="files") await Files(main);
                 else if(mode=="report") await Report(main);
                 else throw new ArgumentException(mode);
                 Check(unexpected==0,"no unhandled exceptions on the UI thread");
@@ -281,7 +282,43 @@ internal static partial class Program
         using(var ordinary=await Editor(main,null))
         {
             await Expect("t('#book').length && q('#reader').hidden===false && q('#sheet').options.length===1 && q('#sheet').value==='Measurement' && q('#first').value==='A' && q('#last').value==='J'","visible sheet and selected column bounds");
-            await Expect("q('#tray').children.length===0 && !t('#book').includes('SUPPRESSED_')","normal menu launch does not read headings");
+            await Expect("q('#tray').children.length===0 && !t('#book').includes('SUPPRESSED_')","a tab opened without the Graphics command reads no headings");
+            // The Graphics command lists the headings of the columns that are selected in the worksheet: row 1 of those columns, or
+            // the selected cells themselves when they lie in one row. Nothing else is read, and nothing is added to the diagram.
+            async Task Command(string selection)
+            {
+                if(selection!=null) w.WithLock(()=>w.RangeSelection=w.ActiveWorksheet.Cells[selection]);
+                await Js("window.eventsForTest=[];");
+                item.PerformClick();
+                await Task.Yield();   // the command runs from the message queue; the marker follows whatever it sent to the page
+                ordinary.Command("marker");
+                await WaitJs("eventsForTest.some(m=>m.type==='command'&&m.name==='marker')","the Graphics command was carried out"+(selection==null?"":" with "+selection+" selected"));
+            }
+            const string listed="eventsForTest.filter(m=>m.type==='headers')";
+            await Command(null);
+            await Expect(listed+".length===1 && "+listed+"[0].preloaded===true && eventsForTest.findIndex(m=>m.type==='context')<eventsForTest.findIndex(m=>m.type==='headers') && "+listed+"[0].headers.map(h=>h.column).join(',')==='A,B,C,I,J' && "+listed+"[0].skipped===5 && "+listed+"[0].row===1",
+                "the Graphics command lists the headings of the selected columns A to J, without the hidden, formula, merged and oversize ones");
+            await Expect("!JSON.stringify(eventsForTest).includes('SUPPRESSED_')","the listing sends no observation and no hidden or formula value");
+            await Expect("q('#tray').children.length===5 && q('#row').value==='1' && t('#scope')==='5 columns from your worksheet selection · 5 skipped · Only row 1' && t('#activity').startsWith('The columns you selected are listed under Column headings.') && t('#stats').includes('0 variables')",
+                "the page shows them under Column headings and says so, and adds nothing to the diagram");
+            await Command("B2");
+            await Expect("!eventsForTest.some(m=>m.type==='context'||m.type==='headers'||m.type==='stale') && q('#tray').children.length===5","chosen again with one cell selected, the command changes nothing: the list stays");
+            await Command("M1:N5");
+            await Expect("!eventsForTest.some(m=>m.type==='context'||m.type==='headers') && q('#tray').children.length===5","columns outside the used part of the sheet list nothing");
+            await Command("A3:B3");
+            await Expect("!eventsForTest.some(m=>m.type==='headers') && !JSON.stringify(eventsForTest).includes('SUPPRESSED_ROW')","a selection in a hidden row lists nothing");
+            await Command("B3,A:A,I:J");
+            await Expect(listed+".length===1 && "+listed+"[0].headers.map(h=>h.column).join(',')==='A,I,J' && "+listed+"[0].row===1 && "+listed+"[0].skipped===0 && q('#first').value==='A' && q('#last').value==='A'",
+                "columns added with Ctrl to the cursor's cell are listed without that cell's column");
+            await Command("A4:B4");
+            await Expect(listed+".length===1 && "+listed+"[0].row===4 && "+listed+"[0].headers.map(h=>h.column+'='+h.heading).join(',')==='A=Alternative heading,B=' && q('#row').value==='4' && t('#scope')==='2 columns from your worksheet selection · Only row 4'",
+                "a selection within one row lists those cells as the headings");
+            w.WithLock(()=>w.RangeSelection=w.ActiveWorksheet.Cells["A1:B2"]);
+            await Js("window.eventsForTest=[];");
+            await Click("#refresh");
+            await WaitJs(listed+".length===1 && !q('#refresh').disabled","Refresh takes the worksheet selection again");
+            await Expect(listed+"[0].preloaded===true && "+listed+"[0].headers.map(h=>h.column).join(',')==='A,B' && q('#tray').children.length===2 && q('#first').value==='A' && q('#last').value==='B'","Refresh lists the two selected columns");
+            w.WithLock(()=>w.RangeSelection=w.ActiveWorksheet.Cells["A1:J2"]);
             await Read(1,"A","J");
             await Expect("eventsForTest.at(-1).headers.map(h=>h.column).join(',')==='A,B,C,I,J' && eventsForTest.at(-1).skipped===5","skipped hidden, formula, merged and oversize cells");
             await Expect("!JSON.stringify(eventsForTest).includes('SUPPRESSED_')","no adjacent, hidden or formula-derived values in messages");
@@ -322,6 +359,20 @@ internal static partial class Program
             await Expect("!eventsForTest.some(e=>e.type==='headers')","stale request returns no headings");
             await Expect("errorsForTest.length===0","no page errors from workbook tests");
         }
+        // A selection wider than the editor reads at once: the first 256 of its columns, and the page is told that there were more.
+        var wide=(frmSpreadsheetGear)main.CreateGrid("Wide");
+        var ww=wide.workbookView;
+        var many=ww.WithLock(()=>{
+            var s=ww.ActiveWorksheet;
+            s.Cells[0,0].Value="First";
+            s.Cells[0,299].Value="Last";
+            ww.RangeSelection=s.Cells[0,0,1,299];
+            return GraphicalHeadings.ReadSelected(wide);
+        });
+        Check(many is {Limited:true,Row:1,Skipped:0} && many.Headings.Length==256 && many.Headings[0].column=="A" && Equals(many.Headings[0].heading,"First") && many.Headings[255].column=="IV",
+            "a selection of 300 columns lists its first 256 and says that there were more");
+        var none=ww.WithLock(()=>{ww.RangeSelection=ww.ActiveWorksheet.Cells["C7"];return GraphicalHeadings.ReadSelected(wide);});
+        Check(none==null,"one cell alone lists nothing");
         Check(original.SequenceEqual(File.ReadAllBytes(sample)),"all test workbook edits confined to memory");
     }
 }

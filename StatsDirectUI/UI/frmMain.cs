@@ -481,7 +481,8 @@ namespace StatsDirect.UI
             {
                 // This is a design tool. WorksheetCommands must never offer it as an analysis.
                 menuItem.Name = "graphicalModelsMenuItem";
-                menuItem.Click += (_, _) => BeginInvoke(new Action(() => ShowGraphicalModels()));
+                // The columns that are selected in the worksheet are listed in the editor, ready to become variables.
+                menuItem.Click += (_, _) => BeginInvoke(new Action(() => ShowGraphicalModels(withSelection: true)));
             }
             else
                 menuItem.Click += OperationMenuHandler;
@@ -1620,6 +1621,8 @@ namespace StatsDirect.UI
                     return CreateScriptWindow(path, isTempFile) != null;
                 if (extension == StatsDirect.R.Interactive.RSessionFile.Extension)
                     return OpenRSession(path);
+                if (extension == ".json")
+                    return OpenDiagram(path);
                 if (".sdw".Equals(extension))
                 {
                     return OpenSdwOrPrompt(path);

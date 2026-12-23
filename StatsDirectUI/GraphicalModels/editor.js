@@ -34,19 +34,17 @@ function status(msg='',tone=''){
     $('activity').textContent=msg;
     $('activity').dataset.tone=tone;
 }
-function ask(title,description,action,onYes,onUpdate=null){
+function ask(title,description,action,onYes){
     const dlg=$('confirm');
     if(dlg.open)return;
     $('ask').textContent=title;$('explain').textContent=description;$('yes').textContent=action;
-    $('updateSwitch').hidden=!onUpdate;
-    $('yes').classList.toggle('primary',!onUpdate);
     dlg.returnValue='cancel';
     // A queued close event can belong to an earlier prompt dismissed with Esc.
     // Commit only the current form submission, before switching documents.
     dlg.querySelector('form').onsubmit=e=>{
         e.preventDefault();
         if(!dlg.open)return;
-        const run=e.submitter===$('yes')?onYes:e.submitter===$('updateSwitch')?onUpdate:null;
+        const run=e.submitter===$('yes')?onYes:null;
         dlg.close(run?e.submitter.value:'cancel');
         if(run)run();
     };
@@ -69,7 +67,9 @@ function demo(){
 let doc=empty(), checkpoint=JSON.stringify(doc), pendingSave='', undo=[],redo=[];
 let selected='', editing=false, connecting=false, start='', cycle=null, highlighted=[], drag=null, pan={x:0,y:0},scale=1,autoFit=true;
 let context=null, tray=[],verified=new Set(),reading=false,refreshing=false;
-let origin=null, pendingEmbed=null, lastBook='', documentNumber=0, draftToken=0, reporting=false;
+// origin: the diagram came from the workbook in which StatsDirect 5.4.14 to 5.4.16 saved it. file: the diagram's own file, as
+// the host's token for it and its name. The page never learns where the file is.
+let origin=null, file=null, lastBook='', reporting=false;
 const node=id=>doc.nodes.find(n=>n.id===id), ids=()=>doc.nodes.map(n=>n.id);
 const edge=(u,v)=>doc.edges.some(([a,b])=>a===u&&b===v);
 const role=n=>n.hidden?'u':n.id===doc.exposure?'x':n.id===doc.outcome?'y':'other';
@@ -101,13 +101,8 @@ function remember(stack,s){
     stack.push(s);if(stack.length>70)stack.shift();
 }
 const changed=()=>JSON.stringify(doc)!==checkpoint;
-const confirmedNodes=()=>doc.nodes.filter(n=>n.link&&!needsReview(n)).map(n=>n.id);
 function dirty(){
-    const value=changed(),attached=value&&localModel();
-    // Only a diagram already attached to this exact workbook participates in
-    // File > Save. An imported JSON file or a new draft needs an explicit opt-in.
-    post('dirty',{value,token:++draftToken,...(attached?{bookId:context.bookId,revision:context.revision,id:origin.id,
-        data:JSON.stringify(doc),verified:confirmedNodes()}:{})});
+    post('dirty',{value:changed()});
     renderStorage();
 }
 function mutate(change,fit=false,from=null){
@@ -124,9 +119,9 @@ function history(src,dest){
     normalise();clearTool();status();resetView();render();dirty();
 }
 function clearTool(){cycle=null;highlighted=[];start='';connecting=false;drag=null}
-function load(d,entry=null){
-    documentNumber++;
-    origin=entry?{bookId:context.bookId,id:entry.id,workbook:context.workbook}:null;
+function load(d,entry=null,from=null){
+    origin=entry?{bookId:context.bookId,id:entry.id,workbook:context.workbook,seen:JSON.stringify(d)}:null;
+    file=from;
     doc=d;checkpoint=JSON.stringify(d);
     if(entry)confirmAnchors(entry,d);
     selected='';editing=false;undo=[];redo=[];clearTool();resetView();status();
@@ -134,7 +129,6 @@ function load(d,entry=null){
     render();dirty();
 }
 function replace(onYes){
-    if(pendingEmbed)return;
     if(!changed())onYes();
     else ask('Discard unsaved changes?','Save the diagram first if you want to keep your edits.','Discard',onYes);
 }
@@ -144,29 +138,21 @@ const localModel=()=>origin&&origin.bookId===context?.bookId?stored(origin.id):n
 // A box that merely kept the caret when the user went to a workbook is not work in hand: what was typed in it has been taken by then.
 const working=()=>changed()||drag||$('confirm').open||$('name').value.trim()||(document.hasFocus()&&document.activeElement?.matches('#title,#label,#group,#time'));
 function renderStorage(){
-    // One thing at a time: while a save or a report item is on its way, the actions that would cross it wait.
-    const current=localModel(),models=available(),saving=!!pendingEmbed,busy=saving||reporting;
-    // A text field commits on blur. Don't let a key typed during a switch
-    // land on the destination diagram when the host acknowledges the update.
-    for(const area of document.querySelectorAll('header,main'))area.inert=!!pendingEmbed?.switching;
-    const canSave=!!context?.bookId&&context.canEmbed&&!context.embedError;
-    $('embed').disabled=!canSave||busy||refreshing;
-    $('embed').title=!canSave?context?.embedError||'Click the tab of an Excel workbook and return here to save the diagram with it.':
-        'Save this diagram and all workbook changes in '+context.workbook+' (Ctrl+S)';
-    $('modelList').hidden=!models.length;
+    // One thing at a time: while a report item is on its way, the actions that would cross it wait.
+    const current=localModel(),models=available(),busy=reporting;
+    // The diagrams that an earlier version saved inside the workbook. They are shown, and never written.
+    $('modelList').hidden=$('modelNote').hidden=!models.length;
     const titles=models.map(m=>m.diagram.title.trim()||'Untitled diagram');
     const options=models.map((m,i)=>[m.id,titles[i]+(titles.lastIndexOf(titles[i])!==titles.indexOf(titles[i])?' ('+(i+1)+')':'')]);
-    fill('modelPick',options,current?.id||'','New diagram');
+    fill('modelPick',options,current?.id||'','Choose a diagram');
     $('modelPick').disabled=busy||refreshing;
-    $('modelPick').title=current?.diagram.title||'Choose a diagram stored in this workbook';
-    $('embedError').textContent=context?.embedError||'';
-    $('embedError').hidden=!context?.embedError;
+    $('modelPick').title=current?.diagram.title||'Open a diagram that an earlier version saved in this workbook';
     for(const id of ['blank','example','try','open','save'])$(id).disabled=busy;
     $('report').disabled=!doc.nodes.length||busy;
     $('refresh').disabled=busy||refreshing;
-    const mode=origin?origin.workbook:'Causal diagram';
-    const note=saving?(pendingEmbed.switching?'Updating diagram…':'Saving workbook…'):changed()?'Unsaved changes':origin?'Workbook diagram':'Not in a workbook';
-    $('subtitle').textContent=note+' · '+mode;
+    const note=changed()?'Unsaved changes':file?'Saved':origin?'From the workbook':doc.nodes.length?'Not saved as a file':'Causal diagram';
+    const where=file?file.name:origin?origin.workbook:'';
+    $('subtitle').textContent=where?note+' · '+where:note;
     $('subtitle').title=$('subtitle').textContent;
 }
 function confirmAnchors(entry,d){
@@ -180,11 +166,12 @@ function showStored(entry){
     const missing=d.nodes.filter(needsReview).length;
     status('Opened '+d.title+' from '+context.workbook+'.'+(missing?' Review the unresolved column links.':''),missing?'warning':'');
 }
-// Reapply only links untouched since the previous snapshot. Both user edits
-// and undo/redo history must survive a worksheet rename or column insertion.
-function syncAnchors(entry,oldText,resume=null){
+// A diagram from the workbook follows its columns through a renamed sheet or an inserted column. A link that is still as the
+// workbook last recorded it moves to where the workbook has it now: in the diagram, in what Undo and Redo hold, and in the
+// state that counts as unchanged. The user's edits stay, and so does the diagram's own file.
+function syncAnchors(entry){
     const next=parseModel(JSON.stringify(entry.diagram));
-    const oldLinks=new Map(JSON.parse(oldText).nodes.map(n=>[n.id,n.link]));
+    const oldLinks=new Map(JSON.parse(origin.seen).nodes.map(n=>[n.id,n.link]));
     const newLinks=new Map(next.nodes.map(n=>[n.id,n.link]));
     function update(text){
         const d=JSON.parse(text),used=new Set();
@@ -192,52 +179,31 @@ function syncAnchors(entry,oldText,resume=null){
             if(!n.link)continue;
             const previous=oldLinks.get(n.id),link=newLinks.get(n.id);
             if(link&&previous&&key(previous)===key(n.link))n.link=link;
-            const address=locationKey(n.link);
-            if(used.has(address))return text;
-            used.add(address);
+            const place=locationKey(n.link);
+            if(used.has(place))return text;
+            used.add(place);
         }
         return JSON.stringify(d);
     }
-    const now=JSON.stringify(doc);
-    checkpoint=JSON.stringify(next);
-    const rebased=now===oldText?checkpoint:update(now);
+    const now=JSON.stringify(doc),rebased=update(now);
     if(now!==rebased)doc=JSON.parse(rebased);
+    checkpoint=update(checkpoint);
     undo=undo.map(update);redo=redo.map(update);
+    origin.seen=JSON.stringify(next);origin.workbook=context.workbook;
+    // Confirmed are the links that the workbook itself records, where the diagram still has them.
     confirmAnchors(entry,next);
-    // Only restore the exact draft that was confirmed in the unchanged source
-    // workbook. Never transfer confirmations to a different book or later edit.
-    if(resume?.id===entry.id&&resume.token===draftToken&&now===rebased){
-        const confirmed=new Set(resume.verified);
-        for(const n of doc.nodes)if(n.link&&confirmed.has(n.id))verified.add(binding(n));
-    }
-    dirty();
-}
-function openChoice(id){
-    if(!id){load(empty());return}
-    if(!stored(id))return status('The workbook changed. Choose the diagram again.','warning');
-    try{
-        showStored(stored(id));
-        post('activate',{id,bookId:context.bookId});
-    }catch(e){status(e.message,'error')}
+    normalise();dirty();
 }
 $('modelPick').onchange=()=>{
-    const picker=$('modelPick'),targetId=picker.value,current=localModel()?.id||'';
-    // Keep the picker on the displayed diagram until a switch actually succeeds.
+    const picker=$('modelPick'),id=picker.value,current=localModel()?.id||'';
+    // The picker stays on the diagram on screen until another one is in its place.
     picker.value=current;
-    if(targetId===current||pendingEmbed||refreshing||!context)return;
-    const {bookId,revision}=context,source=documentNumber;
-    const proceed=update=>{
-        if(context?.bookId!==bookId||context.revision!==revision||source!==documentNumber||
-            (targetId&&!stored(targetId)))return status('The workbook changed. Choose the diagram again.','warning');
-        if(update&&changed())embed(targetId);
-        else openChoice(targetId);
-    };
-    if(!changed())return proceed(false);
-    const canUpdate=!$('embed').disabled&&(!origin||current);
-    const detail=canUpdate?'Update keeps the edits in the open workbook. Save the workbook to keep them on disk.':
-        'Cancel to keep editing, or discard the changes to switch diagrams.';
-    ask('Unsaved changes to “'+(doc.title.trim()||'Untitled diagram')+'”',detail,'Discard',
-        ()=>proceed(false),canUpdate?()=>proceed(true):null);
+    if(!id||id===current||refreshing||!context)return;
+    const {bookId,revision}=context;
+    replace(()=>{
+        if(context?.bookId!==bookId||context.revision!==revision||!stored(id))return status('The workbook changed. Choose the diagram again.','warning');
+        try{showStored(stored(id))}catch(e){status(e.message,'error')}
+    });
 };
 function nextId(){let i=1;while(node('v'+i))i++;return 'v'+i}
 function freeSpot(){
@@ -298,7 +264,7 @@ function renderTray(){
     $('headingListTitle').textContent=saved.length?'Saved column links':'Column headings';
     $('emptyTray').hidden=!!tray.length;
     $('emptyTray').textContent=saved.length?'Select a link to inspect its variable. Read headings to add or relink columns.':
-        context?.bookId?'Choose Read headings to see the selected columns.':'Click the tab of a workbook in StatsDirect and return here. You can also draw without a workbook.';
+        context?.bookId?'Select columns in the worksheet and choose Refresh, or choose Read headings.':'Click the tab of a workbook in StatsDirect and return here. You can also draw without a workbook.';
     for(const n of saved){
         const link=n.link,review=needsReview(n);
         const b=button(list,'',()=>{clearTool();selectNode(n.id)});
@@ -340,28 +306,37 @@ function onContext(msg){
     for(const id of ['first','last','row'])$(id).value=msg[id]??'';
     resetTray();renderStorage();
     const active=stored(msg.library?.active),current=localModel();
-    if(!pendingEmbed&&recheck&&current){
-        origin.workbook=msg.workbook;
-        syncAnchors(current,checkpoint,msg.resume);
+    if(recheck&&current){
+        syncAnchors(current);
         const missing=doc.nodes.some(needsReview);
         status(missing?'Review unresolved column links.':'Workbook links checked.',missing?'warning':'');
-    }else if(!pendingEmbed&&switched&&active&&!working()&&(origin||checkpoint===JSON.stringify(empty()))){
+    }else if(switched&&active&&!file&&!working()&&(origin||checkpoint===JSON.stringify(empty()))){
         showStored(active);return;
     }else if(switched&&origin&&origin.bookId!==msg.bookId){
-        status('Kept the diagram from '+origin.workbook+'. Click that workbook’s tab and return here to update it.','warning');
+        status('Kept the diagram from '+origin.workbook+'.','warning');
     }
     render();
 }
 function onHeaders(msg){
-    if(!reading||refreshing)return;
-    if(context?.bookId!==msg.bookId||context?.revision!==msg.revision||$('sheet').value!==msg.sheet||Number($('row').value)!==msg.row||$('first').value.trim().toUpperCase()!==msg.first||$('last').value.trim().toUpperCase()!==msg.last){
-        return;
+    if(msg.preloaded){
+        // The columns that were selected in the worksheet when Graphical models was chosen, or at Refresh: the host has read
+        // their headings unasked. The row is the one it read, and the list holds the columns.
+        if(context?.bookId!==msg.bookId||context?.revision!==msg.revision)return;
+        $('sheet').value=msg.sheet;$('row').value=msg.row;
+    }else{
+        if(!reading||refreshing)return;
+        if(context?.bookId!==msg.bookId||context?.revision!==msg.revision||$('sheet').value!==msg.sheet||Number($('row').value)!==msg.row||$('first').value.trim().toUpperCase()!==msg.first||$('last').value.trim().toUpperCase()!==msg.last){
+            return;
+        }
     }
     reading=false;$('read').disabled=false;
     tray=msg.headers.map(h=>({workbook:msg.workbook,sheet:msg.sheet,row:msg.row,column:h.column,heading:String(h.heading)}));
-    $('scope').textContent=tray.length+' columns'+(msg.skipped?' · '+msg.skipped+' skipped':'')+' · '+(msg.row?'Only row '+msg.row:'Letters only');
+    const count=msg.preloaded?tray.length+(tray.length===1?' column':' columns')+' from your worksheet selection':tray.length+' columns';
+    $('scope').textContent=count+(msg.skipped?' · '+msg.skipped+' skipped':'')+(msg.limited?' · first 256 only':'')+' · '+(msg.row?'Only row '+msg.row:'Letters only');
     render();
-    status(tray.length?'Click a heading to add it. Drag it onto an existing variable to link it.':'No usable columns in this range. Check hidden, merged or formula headings.',tray.length?'':'warning');
+    if(msg.preloaded)status(tray.length?'The columns you selected are listed under Column headings. Click one to add it, or choose Add remaining.':
+        'No usable headings in the columns you selected. Check hidden, merged or formula headings, or choose the row and columns and Read headings.',tray.length?'':'warning');
+    else status(tray.length?'Click a heading to add it. Drag it onto an existing variable to link it.':'No usable columns in this range. Check hidden, merged or formula headings.',tray.length?'':'warning');
 }
 $('read').onclick=readHeaders;
 $('refresh').onclick=()=>{
@@ -836,59 +811,15 @@ function parseModel(text){
 $('example').onclick=$('try').onclick=()=>replace(()=>{load(demo());status('Example only. Try Add arrow to see why the last link would create a loop.')});
 $('blank').onclick=()=>replace(()=>load(empty()));
 $('open').onclick=()=>replace(()=>post('open'));
-$('embed').onclick=()=>embed();
-function embed(targetId){
-    if($('embed').disabled)return;
-    const switching=targetId!==undefined;
-    const {bookId,revision,workbook}=context, id=localModel()?.id||'';
-    const data=JSON.stringify(doc);
-    try{parseModel(data)}
-    catch{return status('Cannot save this diagram. Check variable names, positions and column links.','error')}
-    const save=()=>{
-        if(!context||context.bookId!==bookId||context.revision!==revision||JSON.stringify(doc)!==data)
-            return status('The diagram or workbook changed. Check the current selection and save again.','warning');
-        const confirmed=confirmedNodes();
-        pendingEmbed={bookId,id,data,documentNumber,switching,targetId};renderStorage();
-        status((switching?'Updating the diagram in ':'Saving the diagram in ')+workbook+'…');
-        post(switching?'update':'embed',{bookId,revision,id,data,verified:confirmed,targetId});
-    };
-    if(origin&&!id)ask('Save a separate copy?', 'This diagram came from '+origin.workbook+'. Save it in '+workbook+' with that workbook’s other changes?','Save copy',save);
-    else save();
-}
-function onEmbedded(msg){
-    const saved=pendingEmbed;
-    if(!saved||saved.bookId!==msg.bookId||saved.switching!==(msg.type==='updated'))return;
-    pendingEmbed=null;renderStorage();
-    if(saved.switching&&(msg.message||!msg.id||saved.id&&msg.id!==saved.id)){
-        status(msg.message||'The diagram update could not be confirmed. Your edits are still here.','error');return;
-    }
-    if(lastBook!==msg.bookId||saved.documentNumber!==documentNumber){
-        status(msg.message||'Updated in '+msg.workbook+'. The current diagram was kept.',msg.message?'warning':'');return;
-    }
-    const entry=msg.library?.models?.find(m=>m.id===(saved.switching?msg.id:msg.library.active));
-    if(!entry)return status('The saved diagram was missing from the workbook response. Check the workbook.','error');
-    if(context){
-        if(context.revision!==msg.revision||context.workbook!==msg.workbook)resetTray();
-        context={...context,workbook:msg.workbook,revision:msg.revision,library:msg.library};
-        $('book').textContent=msg.workbook;$('book').title=msg.workbook;
-    }
-    origin={bookId:msg.bookId,workbook:msg.workbook,id:entry.id};
-    syncAnchors(entry,saved.data);render();
-    if(saved.switching){
-        if(changed())return status('The diagram has newer edits. Check them before switching.','warning');
-        openChoice(saved.targetId);
-        $('modelPick').focus();
-        return;
-    }
-    const missing=doc.nodes.some(needsReview);
-    status(msg.message||'Saved in '+msg.workbook+'.'+(changed()?' Later edits are unsaved.':missing?' Review unresolved column links.':''),msg.message||missing?'warning':'');
-}
-$('save').onclick=()=>{
+// Save writes the diagram to its own file, and asks for a name the first time. Save As asks for another name.
+function saveDiagram(another=false){
+    if($('save').disabled)return;
     const text=JSON.stringify(doc,null,2);
     try{parseModel(text)}
     catch{return status('Cannot save this diagram. Check variable names, positions and column links.','error')}
-    pendingSave=JSON.stringify(doc);post('save',{data:text});
-};
+    pendingSave=JSON.stringify(doc);post('save',{data:text,file:file?.token||'',as:another});
+}
+$('save').onclick=()=>saveDiagram();
 $('export').onclick=()=>post('svg',{data:new XMLSerializer().serializeToString(draw(true))});
 // The picture for a report: the drawing alone with a small margin and its corner at 0 0, as a report's pictures are.
 function picture(){
@@ -941,20 +872,22 @@ $('guide').onclick=()=>$('help').showModal();
 $('helpPage').onclick=()=>post('help');
 // Save, Save As, Undo and Redo from the main window's menus do what the page's own keys do.
 function command(name){
-    if(pendingEmbed?.switching||$('confirm').open||$('help').open)return;
-    const id=({save:context?.canEmbed?'embed':'save',saveAs:'save',undo:'undo',redo:'redo'})[name];
+    if($('confirm').open||$('help').open)return;
+    if(name==='save'||name==='saveAs')return saveDiagram(name==='saveAs');
+    const id=({undo:'undo',redo:'redo'})[name];
     if(id)$(id).click();
 }
 document.addEventListener('keydown',e=>{
-    if(pendingEmbed?.switching){e.preventDefault();return}
     if($('confirm').open||$('help').open)return;
     if(e.key==='F1'){e.preventDefault();$('guide').click();return}
     const text=e.target.matches('select,input,textarea');
     if(e.key==='Escape'){selected='';editing=false;clearTool();status();render();return}
     if(e.ctrlKey&&!e.altKey){
-        const id=({o:'open',s:e.shiftKey||!context?.canEmbed?'save':'embed',n:'blank',z:e.shiftKey?'redo':'undo',y:'redo'})[e.key.toLowerCase()];
+        const id=({o:'open',s:'save',n:'blank',z:e.shiftKey?'redo':'undo',y:'redo'})[e.key.toLowerCase()];
         if(!id||text&&['undo','redo'].includes(id))return;
-        e.preventDefault();e.target.blur?.();$(id).click();return;
+        e.preventDefault();e.target.blur?.();
+        if(id==='save')saveDiagram(e.shiftKey);else $(id).click();
+        return;
     }
     if(text)return;
     if(selected&&e.key==='Delete')$('delete').click();
@@ -968,11 +901,17 @@ bridge.addEventListener('message',event=>{
         case 'stale':
             context=null;verified.clear();resetTray();$('reader').hidden=true;
             renderStorage();render();status('The worksheet changed. Read the headings again to review links.','warning');break;
-        case 'updated':case 'embedded':onEmbedded(msg);break;
         case 'opened':{
             const d=parseModel(msg.data);
-            verified.clear();load(d);
-            status('Opened '+msg.name+'.'+(d.nodes.some(n=>n.link)?' Confirm the column links before relying on them.':''));break;
+            const take=()=>{
+                verified.clear();load(d,null,{token:msg.file||'',name:msg.name});
+                status('Opened '+msg.name+'.'+(d.nodes.some(n=>n.link)?' Confirm the column links before relying on them.':''));
+            };
+            // A file opened from the main window's File menu waits for the answer about unsaved changes, as Open diagram does.
+            if(!msg.offered)take();
+            else if($('confirm').open||$('help').open)status('Finish what is on screen, then open '+msg.name+' again.','warning');
+            else replace(take);
+            break;
         }
         case 'reported':
             reporting=false;renderStorage();status('Added to '+msg.name+'.');break;
@@ -982,10 +921,10 @@ bridge.addEventListener('message',event=>{
         case 'notice':
             status(msg.message,'error');break;
         case 'saved':
-            if(msg.kind==='save'&&!origin){checkpoint=pendingSave;dirty()}
+            if(msg.kind==='save'){checkpoint=pendingSave;file={token:msg.file||'',name:msg.name};dirty()}
             status((msg.kind==='svg'?'Exported ':'Saved ')+msg.name+'.');break;
         case 'error':
-            pendingEmbed=null;refreshing=false;reading=false;$('read').disabled=false;renderStorage();status(msg.message,'error');break;
+            refreshing=false;reading=false;$('read').disabled=false;renderStorage();status(msg.message,'error');break;
         }
     }catch(e){status(e instanceof SyntaxError?'Invalid diagram file.':e.message,'error')}
 });

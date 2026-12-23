@@ -4,6 +4,18 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
 ##[v5.4.17] 2026-12-23
 
+### Added
+- Graphical models lists the headings of the columns that you selected in the worksheet, when you choose it from the Graphics menu and at Refresh. A selection within one row lists those cells.
+- File → Open opens a diagram file in Graphical models.
+
+### Changed
+- In Graphical models, Open JSON and Save JSON are now Open diagram and Save diagram. Save diagram asks for a name the first time and then saves to the same file; File → Save As asks for another name.
+- Add to report is the main button of Graphical models.
+- A workbook that holds diagrams saved by StatsDirect 5.4.14 to 5.4.16 still opens them and keeps them. Changes to one are not written to the workbook: Save diagram keeps it as a file.
+
+### Removed
+- Save in workbook and the Workbook diagrams list in Graphical models. A diagram is kept as a file of its own, or added to a report.
+
 ### Fixed
 - A worksheet selection made with Ctrl held from the first click no longer includes the cell where the cursor stood. An analysis could refuse such a selection, saying that a column provided 1 data row, and AI Assist and the transfer of worksheet data to R could misread it.
 

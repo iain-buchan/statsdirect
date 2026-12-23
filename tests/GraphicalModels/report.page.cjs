@@ -14,7 +14,7 @@ const linked=readFileSync(join(__dirname,'fixtures/exchange/linked-example.json'
 const get=n=>readFileSync(join(dir,n),'utf8');
 const host=`<script>
 const sent=[];
-const ctx={type:'context',workbook:'Coaching study.xlsx',bookId:'book',revision:'one',canEmbed:true,library:{active:'',models:[]},sheets:['Study'],sheet:'Study',row:1,first:'A',last:'E'};
+const ctx={type:'context',workbook:'Coaching study.xlsx',bookId:'book',revision:'one',library:{active:'',models:[]},sheets:['Study'],sheet:'Study',row:1,first:'A',last:'E'};
 const headers=['Prior score','Coaching','Practice','Exam score','Survey reply'];
 let receive;
 const reply=msg=>receive({data:msg});
@@ -59,16 +59,18 @@ try{
 
  // The button and the guide.
  assert.equal(await q('#report').textContent(),'Add to report');
- assert.equal(await page.evaluate(()=>document.querySelector('#report').nextElementSibling.id),'embed');
+ assert.equal(await page.evaluate(()=>{const b=document.querySelector('#report');return b.classList.contains('primary')&&!b.nextElementSibling&&!document.querySelector('#embed')}),true,'Add to report is the main button, and the last');
  assert.equal(await q('#report').isDisabled(),true,'an empty diagram has nothing to add');
+ assert.equal(await page.evaluate(()=>[...document.querySelectorAll('header .tools button')].map(b=>b.textContent).join(' | ')),'How to | Help | New | Example | Open diagram | Save diagram | Export SVG | Add to report');
  const guide=(await q('#help').textContent()).replace(/\s+/g,' ');
- assert.match(guide,/reopens with its linked columns\. StatsDirect for Windows before version 5\.4\.14 and StatsDirect for Mac before version 1\.2\.9 do not show diagrams\./);
- assert.doesNotMatch(guide,/on Windows and Mac/);
+ assert.match(guide,/Start your own\. Choose New\. Select the columns you want in the worksheet, then choose Graphics → Graphical models, or Refresh here: the headings in row 1 of those columns are listed under Column headings\. A selection within one row lists those cells\./);
+ assert.match(guide,/Diagrams in a workbook\. StatsDirect 5\.4\.14 to 5\.4\.16 could save diagrams inside an Excel workbook\. Such a workbook still opens its diagram and lists its diagrams under Workbook\. Changes to one are not written to the workbook: choose Save diagram to keep it as a file\./);
+ assert.match(guide,/Save diagram\. Click the title to name your diagram\. Save diagram \(Ctrl\+S\) keeps the editable diagram, with its heading details, as a file of its own: it asks for a name the first time and then saves to the same file\./);
  assert.match(guide,/Add to report\. Add to report puts the picture, the minimal adjustment sets, your Adjust for check and the variables with their worksheet columns into the report that receives results\./);
- assert.match(guide,/The report comes to the front to show what was added: click the Graphical models tab to return to the diagram\./);
- assert.match(guide,/The tab\. Graphical models opens as a tab beside your workbooks and reports, with the full width of the window\. File → Save does what Save in workbook does where a workbook can take the diagram, and otherwise saves a JSON copy\. Closing the tab ends the editor: you are asked first if the diagram has changes that are not saved\. Help opens the full Help page\./);
- assert.doesNotMatch(guide,/\bpane\b|Pop out|\bDock\b/);
- console.log('PASS the button stands before Save in workbook, waits for a diagram, and the guide describes Add to report, the tab and where a saved diagram reopens');
+ assert.match(guide,/The report comes to the front to show what was added: click the Graphical models tab to return to the diagram\. The report holds a picture: use Save diagram to keep the diagram itself for later editing\./);
+ assert.match(guide,/The tab\. Graphical models opens as a tab beside your workbooks and reports, with the full width of the window\. File → Save and Save As do what Save diagram does, and File → Open opens a diagram file\. Closing the tab ends the editor: you are asked first if the diagram has changes that are not saved\./);
+ assert.doesNotMatch(guide,/\bpane\b|Pop out|\bDock\b|Save in workbook|JSON|on Windows and Mac/);
+ console.log('PASS Add to report is the main button and waits for a diagram, and the guide describes the selected columns, diagram files, Add to report, the tab and the diagrams of older workbooks');
 
  // The linked example before its links are confirmed: the item says which links are still to review.
  await page.evaluate(data=>reply({type:'opened',data,name:'linked-example.json'}),linked);
@@ -80,13 +82,13 @@ try{
  assert.ok(item.variables.every(v=>v.review===true&&/^Study![A-E]1$/.test(v.column)&&v.workbook==='Coaching study.xlsx'));
  assert.ok(item.notes.includes('Column links to review: Prior score, Coaching, Practice, Exam score, Survey reply.'));
  // While the item is on its way, the actions that would cross it wait, and a second click sends nothing.
- assert.deepEqual(await disabled(['report','embed','blank','example','open','save']),[true,true,true,true,true,true]);
+ assert.deepEqual(await disabled(['report','blank','example','open','save']),[true,true,true,true,true]);
  await text('#activity',/^Adding the diagram to a report…$/);
  assert.equal(await page.evaluate(()=>{document.querySelector('#report').click();return sent.filter(m=>m.type==='report').length}),1);
  await page.evaluate(()=>reply({type:'reported',name:'Report 1'}));
  await text('#activity',/^Added to Report 1\.$/);
  assert.equal(await page.evaluate(()=>document.querySelector('#activity').dataset.tone),'');
- assert.deepEqual(await disabled(['report','embed','blank','example','open','save']),[false,false,false,false,false,false]);
+ assert.deepEqual(await disabled(['report','blank','example','open','save']),[false,false,false,false,false]);
  console.log('PASS one item at a time: the buttons wait while an item is on its way, and the page says where it went');
 
  // The example with its links confirmed: every part of the item.
@@ -173,41 +175,31 @@ try{
  await text('#sets',/Prior score/);
  console.log('PASS the item follows the diagram: no set of its own, a set that blocks a causal path, an unmeasured variable, no exposure, an arrow against the time order');
 
- // A refusal is said plainly and leaves the button ready. Neither it nor a notice from StatsDirect disturbs a save that is on its way.
+ // A refusal is said plainly and leaves the button ready, and so does a notice from StatsDirect.
  await click('#report');
  await page.evaluate(()=>reply({type:'reportFailed',message:'This report is full.'}));
  await text('#activity',/^This report is full\.$/);
  assert.equal(await page.evaluate(()=>document.querySelector('#activity').dataset.tone),'error');
  assert.equal(await q('#report').isDisabled(),false);
- await click('#embed');
- await text('#subtitle',/Saving workbook/);
- assert.deepEqual(await disabled(['report','embed']),[true,true]);
  await page.evaluate(()=>reply({type:'notice',message:'Could not move the window: busy'}));
  await text('#activity',/^Could not move the window: busy$/);
- await page.evaluate(()=>reply({type:'reportFailed',message:'Finish what is in progress, then add the diagram to the report.'}));
- await text('#subtitle',/Saving workbook/);
- assert.deepEqual(await disabled(['report','embed']),[true,true]);
- await page.evaluate(()=>reply({type:'error',message:'The workbook could not be saved.'}));
- await text('#subtitle',/Unsaved changes/);
- assert.deepEqual(await disabled(['report','embed']),[false,false]);
+ assert.equal(await q('#report').isDisabled(),false);
  // Coming back to the editor asks StatsDirect to look at the worksheet again.
  assert.deepEqual(await page.evaluate(()=>{sent.length=0;window.dispatchEvent(new Event('focus'));return sent.map(m=>m.type)}),['focus']);
- console.log('PASS a refusal is plain and leaves the button ready, a save on its way is not disturbed, and focus is reported');
+ console.log('PASS a refusal is plain and leaves the button ready, and focus is reported');
 
  // Help in the page's own toolbar, and what File, Save and Save As of the main window ask of the page.
  assert.equal(await page.evaluate(()=>{const b=document.querySelector('#helpPage');return b.previousElementSibling.id+' | '+b.textContent+' | '+b.nextElementSibling.textContent}),'guide | Help | New');
  const types=run=>page.evaluate(run);
  assert.deepEqual(await types(()=>{sent.length=0;document.querySelector('#helpPage').click();return sent.map(m=>m.type)}),['help']);
  assert.deepEqual(await types(()=>{const guide=document.querySelector('#help');guide.showModal();sent.length=0;reply({type:'command',name:'save'});reply({type:'command',name:'saveAs'});guide.close();return sent.map(m=>m.type)}),[],'nothing is saved behind the open guide');
- await page.evaluate(()=>reply({type:'command',name:'save'}));
- await text('#subtitle',/Saving workbook/);
- await page.evaluate(()=>reply({type:'error',message:'The workbook could not be saved.'}));
- await text('#subtitle',/Unsaved changes/);
- assert.deepEqual(await types(()=>{sent.length=0;reply({type:'command',name:'saveAs'});return sent.map(m=>m.type)}),['save'],'Save As keeps a JSON copy');
- await page.evaluate(()=>reply({type:'saved',kind:'save',name:'Copy.json'}));
- await text('#activity',/^Saved /);
+ assert.deepEqual(await types(()=>{sent.length=0;reply({type:'command',name:'save'});return sent.map(m=>[m.type,m.file,m.as])}),[['save','',false]],'Save asks StatsDirect to save the diagram, which has no file yet');
+ await page.evaluate(()=>reply({type:'saved',kind:'save',name:'Copy.json',file:'c'.repeat(32)}));
+ await text('#activity',/^Saved Copy\.json\.$/);await text('#subtitle',/^Saved · Copy\.json$/);
+ assert.deepEqual(await types(()=>{sent.length=0;reply({type:'command',name:'save'});reply({type:'command',name:'saveAs'});return sent.map(m=>[m.type,m.file,m.as])}),
+   [['save','c'.repeat(32),false],['save','c'.repeat(32),true]],'then Save names that file, and Save As asks for another name');
  assert.deepEqual(await types(()=>{sent.length=0;reply({type:'command',name:'print'});return sent.map(m=>m.type)}),[],'a command the page does not know does nothing');
- console.log('PASS Help in the toolbar asks StatsDirect for the Help page; Save from the main window goes to the workbook and Save As keeps a JSON copy, and neither works behind the open guide');
+ console.log('PASS Help in the toolbar asks StatsDirect for the Help page; Save and Save As from the main window save the diagram as a file, and neither works behind the open guide');
 
  // The layout at the sizes a tab can have: three columns down to 821 wide, where the diagram has all the width that the two
  // side columns leave, and below that the diagram above the two panels.

@@ -63,12 +63,12 @@ internal static partial class Program
                 }
                 if(moved)Check(string.IsNullOrEmpty(s.Cells["C1"].Text),"inserted column C is blank");
             });
-            await Inspect(pass==1);
+            await Inspect(false);
             if(pass==0){
-                await Click("#savedLinks button:nth-child(3)");
-                await Change("label","Practice after Excel");
-                await Click("#showEffect");
-                await SaveInside(deleted?4:5);
+                // The workbook's own save in StatsDirect, after Excel: both diagrams stay, with their links where Excel left the columns.
+                grid.workbookView.WithLock(()=>grid.workbookView.ActiveWorksheet.Cells["H9"].Value="Saved again in StatsDirect");
+                await Wait(()=>Task.FromResult(grid.Dirty),"a worksheet edit follows in StatsDirect");
+                Check(grid.SaveContents(),"the workbook saves in StatsDirect");
                 var written=FromBook(file);
                 foreach(var m in seed["models"].AsArray()){
                     foreach(var v in m["diagram"]["nodes"].AsArray()){
@@ -79,8 +79,7 @@ internal static partial class Program
                         if(columns[i]!='-')link["column"]=columns[i].ToString();
                     }
                 }
-                Practice(Active(seed))["label"]="Practice after Excel";
-                Check(JsonNode.DeepEquals(seed,written),"only intended label and location updates persisted for both diagrams");
+                Same(seed,written,"the workbook's own save keeps both diagrams, with only their locations updated");
             }
             Check(!grid.Dirty,"clean workbook before close");
             grid.Close();

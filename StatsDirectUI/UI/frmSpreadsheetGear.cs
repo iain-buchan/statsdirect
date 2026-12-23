@@ -28,29 +28,9 @@ namespace StatsDirect.UI
         /// </summary>
         private CellSelection mostRecentCellSelectionDuringBatch;
         private RDataFiles.Metadata rDataMetadata = new();
+        /// <summary>The diagrams that StatsDirect 5.4.14 to 5.4.16 saved inside this workbook: read, shown by Graphical models,
+        /// and kept when the workbook is saved. Diagrams are now files of their own.</summary>
         internal GraphicalWorkbook GraphicalModels { get; private set; } = new();
-        private Action applyDiagramDraft;
-        private bool onlyDiagramDirty;
-
-        internal void TrackDiagram(Action apply)
-        {
-            applyDiagramDraft = apply;
-            if (apply == null)
-            {
-                if (onlyDiagramDirty) Dirty = false;
-                onlyDiagramDirty = false;
-            }
-            else if (!Dirty) { onlyDiagramDirty = true; Dirty = true; }
-        }
-        internal bool CanEmbedModels => string.IsNullOrEmpty(path) ||
-            string.Equals(System.IO.Path.GetExtension(path), ".xlsx", StringComparison.OrdinalIgnoreCase);
-
-        internal void ModelEdited()
-        {
-            applyDiagramDraft = null;
-            LearningVersion++;
-            MarkWorkbookEdited();
-        }
 
         public frmSpreadsheetGear()
         {
@@ -125,7 +105,6 @@ namespace StatsDirect.UI
 
         private void MarkWorkbookEdited()
         {
-            onlyDiagramDirty = false;
             distributedExampleSheets = null;
             Dirty = true;
             WorkbookContentsChanged?.Invoke(this, EventArgs.Empty);
@@ -206,13 +185,10 @@ namespace StatsDirect.UI
             {
                 var book = workbookView.ActiveWorkbook;
                 bool wholeDocument = extension != ".rds" || book.Worksheets.Count == 1;
-                // A document that moves to another format would leave its diagrams behind. One sheet of several
-                // exported to an RDS file leaves the workbook, its diagrams and an unsaved diagram as they are.
+                // A document that moves to another format would leave behind the diagrams that an earlier version saved
+                // in it. One sheet of several exported to an RDS file leaves the workbook and its diagrams as they are.
                 if (GraphicalModels.HasModels && extension != ".xlsx" && wholeDocument)
                     throw new IOException("This workbook contains graphical models. Choose Excel Workbook (.xlsx) to keep them and their column links.");
-                // An attached editor contributes its current validated draft
-                // to File > Save and Save As, even when the editor lacks focus.
-                if (wholeDocument) applyDiagramDraft?.Invoke();
                 if (RDataFiles.IsRData(extension) && book.WorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic)
                     book.WorkbookSet.Calculate();   // formula cells go to R with their current results, as F9 gives them
                 var revision = LearningVersion;
@@ -357,7 +333,6 @@ namespace StatsDirect.UI
             int rowsMinusOne = values.GetUpperBound(0) - values.GetLowerBound(0);
             int colsMinusOne = values.GetUpperBound(1) - values.GetLowerBound(1);
             workbookView.WithLock(() => workbookView.ActiveWorksheet.Cells[top, left, top + rowsMinusOne, left + colsMinusOne].Value = values);
-            onlyDiagramDirty = false;
             Dirty = true;
         }
 
@@ -691,7 +666,6 @@ namespace StatsDirect.UI
                 insertedRange.Select();
                 insertedRange.NumberFormat = string.Empty;
                 insertedRange.Columns.AutoFit();
-                onlyDiagramDirty = false;
                 Dirty = true;
             });
         }

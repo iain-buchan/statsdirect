@@ -21,11 +21,10 @@ window.chrome.webview={
  addEventListener:(k,f)=>{receive=f},
  postMessage:m=>{
   calls.push(m.type);
-  if(m.type==='embed')window.submitted=m;
   if(m.type==='dirty')dirtyNow=m.value;
   if(m.type==='ready'||m.type==='refresh'&&!window.delayRefresh)reply(ctx);
   if(m.type==='headers')reply({...ctx,...m,headers:headers.map((v,i)=>({column:String.fromCharCode(65+i),heading:v})),skipped:0});
-  if(m.type==='save'){savedText=m.data;reply({type:'saved',kind:'save',name:'test.json'})}
+  if(m.type==='save'){savedText=m.data;window.lastSave=m;reply({type:'saved',kind:'save',name:'test.json',file:'f'.repeat(32)})}
   if(m.type==='open')reply({type:'opened',data:savedText,name:'test.json'});
   if(m.type==='svg'){picture=m.data;reply({type:'saved',kind:'svg',name:'test.svg'})}
  }
@@ -223,12 +222,38 @@ try{
  const draft=await pending.evaluate(()=>JSON.parse(savedText));
  assert.equal(draft.nodes.length,1);assert.equal(draft.nodes[0].label,'Local edit during a heading read');assert.equal(draft.nodes[0].link,null);
  await pending.close();
- // Exercise the editor message contract with synthetic host responses only.
- const first='a'.repeat(32),second='b'.repeat(32),third='c'.repeat(32);
+ // The columns that are selected in the worksheet, as StatsDirect lists them unasked when the Graphics command is chosen.
+ const sel=await b.newPage({viewport:{width:1330,height:820},offline:true});
+ sel.on('pageerror',err=>errors.push(err.message));
+ sel.setDefaultTimeout(3500);
+ await sel.setContent(html);
+ const listing=extra=>sel.evaluate(extra=>reply({type:'headers',preloaded:true,workbook:ctx.workbook,bookId:ctx.bookId,revision:ctx.revision,sheet:'Study',row:1,first:'A',last:'A',headers:[],skipped:0,...extra}),extra);
+ await listing({row:3,headers:[{column:'B',heading:'Coaching'},{column:'D',heading:'Exam score'}],skipped:1,limited:true});
+ assert.equal(await sel.locator('#tray button').count(),2);
+ assert.equal(await sel.locator('#row').inputValue(),'3');
+ assert.match(await sel.locator('#scope').textContent(),/^2 columns from your worksheet selection · 1 skipped · first 256 only · Only row 3$/);
+ assert.match(await sel.locator('#activity').textContent(),/^The columns you selected are listed under Column headings\./);
+ assert.equal(await sel.evaluate(()=>calls.includes('headers')),false,'the page asked for nothing');
+ await sel.locator('#tray button').first().click();
+ assert.match(await sel.locator('#stats').textContent(),/1 variables.*1 linked/);
+ await sel.locator('#save').click();
+ assert.deepEqual(await sel.evaluate(()=>{const l=JSON.parse(savedText).nodes[0].link;return [l.sheet,l.row,l.column,l.heading]}),['Study',3,'B','Coaching']);
+ await listing({revision:'earlier',headers:[{column:'A',heading:'Late'}]});
+ assert.equal(await sel.locator('#tray button').count(),2,'a listing for an earlier state of the workbook is ignored');
+ await listing({headers:[{column:'C',heading:'Practice'}]});
+ assert.match(await sel.locator('#scope').textContent(),/^1 column from your worksheet selection · Only row 1$/);
+ await listing({skipped:2});
+ assert.match(await sel.locator('#activity').textContent(),/^No usable headings in the columns you selected\./);
+ assert.match(await sel.locator('#scope').textContent(),/^0 columns from your worksheet selection · 2 skipped · Only row 1$/);
+ await sel.close();
+ console.log('PASS the columns selected in the worksheet are listed unasked, with the row that was read, and a listing for an earlier state of the workbook is ignored');
+ // A workbook of StatsDirect 5.4.14 to 5.4.16 that holds two diagrams, with synthetic host answers only. The page shows them
+ // and never writes them: a changed diagram is saved as a file of its own.
+ const first='a'.repeat(32),second='b'.repeat(32);
  const savedDoc={...data,title:'Study diagram',groups:true};
  const alternate=structuredClone(savedDoc);alternate.title='Alternative';alternate.nodes[2].label='Practice – Mac';
  const ids=savedDoc.nodes.map(n=>n.id);
- const seed={canEmbed:true,embedError:'',library:{active:second,models:[
+ const seed={library:{active:second,models:[
    {id:first,diagram:savedDoc,verified:ids},{id:second,diagram:alternate,verified:ids}
  ]}};
  await page.goto('about:blank');
@@ -236,78 +261,82 @@ try{
  await text('#stats',/5 linked/);assert.equal(await q('#modelPick').inputValue(),second);
  assert.equal(await page.evaluate(()=>calls.includes('headers')),false);
  assert.equal(await q('#title').inputValue(),'Alternative');
+ await text('#subtitle',/^From the workbook · Coaching study\.xlsx$/);
+ await text('#modelList',/^Diagrams in this workbook/);await text('#modelNote',/Changes are not written to the workbook/);
+ assert.equal(await q('#embed').count(),0);
  await text('#assessment',/Sufficient/);await text('[data-node=C]',/Practice – Mac/);
  for(const [width,height] of [[850,545],[1080,680],[1450,885]]){
     await page.setViewportSize({width,height});
     const overflow=await page.evaluate(()=>Array.from(document.querySelectorAll('header,main,body,#left,#right,#middle,.bar,.composer')).filter(v=>v.scrollWidth>v.clientWidth+1).map(v=>v.id||v.className||v.tagName));
     assert.deepEqual(overflow,[]);
  }
- await shot('embedded');
+ await shot('workbook-diagram');
  assert.equal(await q('#savedLinks button').count(),5);
  await click('#savedLinks button:nth-child(3)');await text('#bound',/Study!C1/);
  assert.equal(await page.evaluate(()=>calls.includes('headers')),false);
  await click('#showEffect');
  await pick('#modelPick',first);await text('#stats',/5 linked/);
+ assert.equal(await q('#title').inputValue(),'Study diagram');
  const title=async s=>{await q('#title').fill(s);await q('#title').press('Tab')};
- await title('Draft');await pick('#modelPick',second);await text('#ask',/Unsaved changes/);await page.keyboard.press('Escape');
+ await title('Draft');await pick('#modelPick',second);await text('#ask',/Discard unsaved changes/);
+ assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#confirm button')].map(b=>b.textContent)),['Cancel','Discard']);
+ await page.keyboard.press('Escape');
  assert.equal(await q('#modelPick').inputValue(),first);
  assert.equal(await q('#title').inputValue(),'Draft');
- await click('#save');assert.equal((await state()).title,'Draft');assert.equal(await page.evaluate(()=>dirtyNow),true);
+ // Save: the first time with no file, afterwards with the token that StatsDirect gave for the file. Save As asks for another name.
  await page.keyboard.press('Control+s');
- const posted=await page.evaluate(()=>window.submitted);
- assert.equal(posted.id,first);assert.equal(posted.revision,'one');assert.equal(posted.bookId,'book');
- assert.deepEqual(posted.verified,ids);assert.equal(JSON.parse(posted.data).title,'Draft');
- assert.equal(await q('#embed').isDisabled(),true);
- await title('Newer edit');
- async function acknowledge(revision,message=''){
-   await page.evaluate(([revision,message])=>{
-     const save=window.submitted;
-     const id=save.id||'c'.repeat(32);
-     const entry={id,diagram:JSON.parse(save.data),verified:save.verified};
-     const models=ctx.library.models.slice();
-     const at=models.findIndex(m=>m.id===id);
-     if(at<0)models.push(entry);else models[at]=entry;
-     ctx.revision=revision;ctx.library={active:id,models};
-     reply({type:'stale'});reply({...ctx});reply({...ctx,type:'embedded',message});
-   },[revision,message]);
- }
- await acknowledge('two');
- await text('#activity',/Later edits/);await text('#stats',/5 linked/);
- assert.equal(await q('#title').inputValue(),'Newer edit');assert.equal(await page.evaluate(()=>dirtyNow),true);
- await page.evaluate(()=>{
-    ctx.revision='three';ctx.workbook='Renamed.xlsx';ctx.sheet='Revised';ctx.sheets=['Revised'];
+ assert.equal((await state()).title,'Draft');
+ assert.deepEqual(await page.evaluate(()=>[lastSave.file,lastSave.as]),['',false]);
+ assert.equal(await page.evaluate(()=>dirtyNow),false);
+ await text('#subtitle',/^Saved · test\.json$/);await text('#activity',/^Saved test\.json\.$/);
+ assert.equal(await q('#modelPick').inputValue(),first,'a diagram saved as a file is still the one that the workbook lists');
+ await title('Newer edit');await page.keyboard.press('Control+Shift+S');
+ assert.deepEqual(await page.evaluate(()=>[JSON.parse(lastSave.data).title,lastSave.file,lastSave.as]),['Newer edit','f'.repeat(32),true]);
+ await title('From the menu');await page.evaluate(()=>reply({type:'command',name:'save'}));
+ assert.deepEqual(await page.evaluate(()=>[JSON.parse(lastSave.data).title,lastSave.file,lastSave.as]),['From the menu','f'.repeat(32),false]);
+ await page.evaluate(()=>reply({type:'command',name:'saveAs'}));
+ assert.equal(await page.evaluate(()=>lastSave.as),true);
+ // The links follow their columns, with the user's unsaved edit and the history kept.
+ await title('Unsaved edit');
+ const moveColumns=revision=>page.evaluate(revision=>{
+    ctx.revision=revision;ctx.workbook='Renamed.xlsx';ctx.sheet='Revised';ctx.sheets=['Revised'];
     for(const m of ctx.library.models)for(const n of m.diagram.nodes){
       const l=n.link;l.sheet=ctx.sheet;l.workbook=ctx.workbook;l.column=String.fromCharCode(l.column.charCodeAt(0)+1);
     }
     reply({type:'stale'});reply({...ctx});
- });
- await text('#stats',/5 linked/);await click('#save');
- const updated=await state();assert.equal(updated.nodes[2].link.column,'D');assert.equal(updated.title,'Newer edit');
- await click('#undo');assert.equal(await q('#title').inputValue(),'Draft');
+ },revision);
+ await moveColumns('three');
+ await text('#stats',/5 linked/);await text('#activity',/^Workbook links checked\.$/);
+ assert.equal(await q('#title').inputValue(),'Unsaved edit');assert.equal(await page.evaluate(()=>dirtyNow),true);
+ await text('#subtitle',/^Unsaved changes · test\.json$/);
+ await click('#save');
+ const updated=await state();assert.equal(updated.nodes[2].link.column,'D');assert.equal(updated.nodes[2].link.workbook,'Renamed.xlsx');assert.equal(updated.title,'Unsaved edit');
+ assert.equal(await page.evaluate(()=>dirtyNow),false);
+ await click('#undo');assert.equal(await q('#title').inputValue(),'From the menu');
+ await text('#stats',/5 linked/);assert.equal(await page.evaluate(()=>dirtyNow),true);
+ await click('#redo');assert.equal(await page.evaluate(()=>dirtyNow),false);
+ // A diagram of the workbook that has not been changed follows its columns too, and still counts as unchanged.
+ await pick('#modelPick',second);await text('#stats',/5 linked/);await text('#subtitle',/^From the workbook · Renamed\.xlsx$/);
+ await moveColumns('four');
  await text('#stats',/5 linked/);assert.equal(await page.evaluate(()=>dirtyNow),false);
- await click('#redo');await click('#embed');await acknowledge('four','Save failed. Workbook has unsaved changes.');
- await text('#activity',/Save failed/);
- await pick('#modelPick','');await text('#stats',/0 variables/);
- await title('Third diagram');await q('#name').fill('Standalone variable');await click('#add');
- await click('#embed');assert.equal(await page.evaluate(()=>window.submitted.id),'');
- assert.deepEqual(await page.evaluate(()=>window.submitted.verified),[]);
- await page.evaluate(()=>reply({type:'error',message:'Read and confirm again.'}));await text('#activity',/Read and confirm/);
- assert.equal(await page.evaluate(()=>dirtyNow),true);assert.equal(await q('#embed').isEnabled(),true);
- await click('#embed');await acknowledge('five');assert.equal(await q('#modelPick').inputValue(),third);
- assert.equal(await q('#modelPick option').count(),4);
- await pick('#modelPick',second);await text('#stats',/5 linked/);
+ await text('#subtitle',/^From the workbook · Renamed\.xlsx$/);
+ await click('#savedLinks button:nth-child(3)');await text('#bound',/Revised!E1/);await click('#showEffect');
+ // A deleted column leaves its link to review: nothing takes its place by itself.
  await page.evaluate(()=>{
    const m=ctx.library.models[1];m.diagram.nodes[2].link.workbook='Missing column · Renamed.xlsx';m.verified=m.verified.filter(id=>id!=='C');
-   reply({type:'stale'});reply({...ctx,revision:'six'});
+   ctx.revision='five';reply({type:'stale'});reply({...ctx});
  });
  await text('#stats',/4 linked.*1 links to review/);await click('#read');
  assert.equal(await q('#review button').count(),0);
+ // A diagram with unsaved changes stays when another workbook comes to the front, and has its links again on the way back.
  await title('Draft before workbook change');
  await page.evaluate(()=>reply({...ctx,bookId:'other'}));
  assert.equal(await q('#title').inputValue(),'Draft before workbook change');
- await text('#stats',/0 linked/);await click('#embed');await text('#ask',/separate copy/);await page.keyboard.press('Escape');
- await page.evaluate(()=>reply({...ctx,revision:'seven'}));
+ await text('#stats',/0 linked/);await text('#activity',/^Kept the diagram from Renamed\.xlsx\.$/);
+ assert.equal(await q('#modelPick').inputValue(),'');
+ await page.evaluate(()=>{ctx.revision='six';reply({...ctx})});
  await text('#stats',/4 linked/);assert.equal(await q('#title').inputValue(),'Draft before workbook change');
+ assert.equal(await q('#modelPick').inputValue(),second);
  await pick('#modelPick',first);await click('#yes');
  assert.equal(await q('#modelPick').inputValue(),first);assert.equal(await page.evaluate(()=>dirtyNow),false);
  // A prior cancellation and the next model selection can share an event-loop turn.
@@ -322,11 +351,17 @@ try{
    return results;
  },[first,second]);
  assert.deepEqual(toggles,Array.from({length:10},(_,i)=>i%2?first:second));
- await page.evaluate(()=>reply({...ctx,bookId:'other'}));assert.equal(await q('#modelPick').inputValue(),third);
- await page.evaluate(()=>reply({...ctx,bookId:'none',canEmbed:false,embedError:'Save as .xlsx first.',library:{active:'',models:[]}}));
- assert.equal(await q('#embed').isDisabled(),true);await text('#embedError',/Save as/);
- assert.equal(await q('#modelList').isVisible(),false);
- console.log('PASS workbook model restore, picker, relink, save, undo after structural edit, draft protection, error handling and unsupported formats');
+ // An unchanged diagram of one workbook gives way to the diagram of the workbook that comes to the front. A diagram with a file
+ // of its own stays, and so does a new diagram that the user has begun.
+ await page.evaluate(()=>reply({...ctx,bookId:'other'}));assert.equal(await q('#modelPick').inputValue(),second);
+ await click('#save');await text('#subtitle',/^Saved · test\.json$/);
+ await page.evaluate(()=>reply({...ctx,bookId:'third'}));
+ assert.equal(await q('#modelPick').inputValue(),'');assert.equal(await q('#title').inputValue(),'Alternative');
+ await text('#subtitle',/^Saved · test\.json$/);
+ assert.equal(await page.evaluate(()=>calls.some(c=>['activate','update','embed'].includes(c))),false,'nothing is ever asked of the workbook but its headings');
+ await page.evaluate(()=>reply({...ctx,bookId:'none',library:{active:'',models:[]}}));
+ assert.equal(await q('#modelList').isVisible(),false);assert.equal(await q('#modelNote').isVisible(),false);
+ console.log('PASS a workbook\'s diagrams are shown with their links, chosen from the list and never written; a changed one is saved as a file; links follow moved columns with edits and history kept');
  console.log('PASS in-progress diagram edits preserved across delayed workbook refresh and a late heading response');
  console.log('PASS no stale heading request, tray or review button during a delayed refresh, range change or refresh error');
  assert.deepEqual(errors,[]);
