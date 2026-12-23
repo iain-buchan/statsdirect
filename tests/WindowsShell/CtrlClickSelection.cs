@@ -96,6 +96,18 @@ internal static partial class Program
             Console.WriteLine("      report: " + string.Join(" / ", text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).Take(24)));
             Check(text.Contains("older", StringComparison.Ordinal) && text.Contains("dose", StringComparison.Ordinal),
                   "its report names the two predictors, older and dose");
+
+            // The ordinary way to choose columns that lie apart: the first heading clicked without Ctrl, which replaces the cursor's
+            // cell, and the others with Ctrl held.
+            messages.Clear(); selections.Clear(); finished.Clear();
+            (completed, failure, requests) = await RunAsTheMenuDoes(main, workbook, TemplateFactory.Operations["LogisticRegression"],
+                new Queue<string>(new[] { "A1:A13", "B1:B13", "click C ctrl D" }), () => Task.CompletedTask, null, messages, selections);
+            foreach (string s in selections) Console.WriteLine("      selection: " + s);
+            foreach (string m in messages) Console.WriteLine("      message: " + m.Replace("\r\n", " "));
+            Check(selections.Count == 3 && selections[2] == "$B$1 -> $C:$C,$D:$D",
+                  "a first heading clicked without Ctrl replaces the cursor's cell, and the second with Ctrl held is added to it");
+            Check(completed && failure == null && finished.Contains("LogisticRegression") && !messages.Any(m => m.Contains("data row", StringComparison.Ordinal)),
+                  "the logistic regression runs with the two predictors chosen in that way");
         }
         finally
         {
