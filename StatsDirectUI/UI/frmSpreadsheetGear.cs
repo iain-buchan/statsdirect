@@ -828,7 +828,8 @@ namespace StatsDirect.UI
                 IGrid grid = this;
                 Range selection = grid.Selection;
                 Area usedArea = grid.UsedArea;
-                foreach (Area from in selection.Areas)
+                // The cell where the cursor stood when ranges were added to it with Ctrl is not one of the columns (Range.DataAreas)
+                foreach (Area from in selection.DataAreas)
                 {
                     Area usedFrom = from.Intersect(usedArea);
                     if (usedFrom.Cells > 0)

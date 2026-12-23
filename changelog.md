@@ -2,6 +2,11 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.17] 2026-12-23
+
+### Fixed
+- A worksheet selection made with Ctrl held from the first click no longer includes the cell where the cursor stood. An analysis could refuse such a selection, saying that a column provided 1 data row.
+
 ##[v5.4.16] 2026-12-23
 
 ### Added
