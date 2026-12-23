@@ -279,7 +279,8 @@ namespace StatsDirect.UI
                     frmSpreadsheetGear gearForm = (frmSpreadsheetGear)Form.ActiveMdiChild;
                     if (null == gearForm)
                         return;
-                    IRange range = gearForm.workbookView.RangeSelection.Areas[0];
+                    // The first area with data: not the cell where the cursor stood before a range was added to it with Ctrl
+                    IRange range = SelectedAreas.Of(gearForm.workbookView.RangeSelection)[0];
                     ctl = new ctlSort(range, gearForm.workbookView);
                     break;
                 case "Scores":

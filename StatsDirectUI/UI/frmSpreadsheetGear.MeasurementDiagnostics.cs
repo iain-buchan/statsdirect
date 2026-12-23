@@ -122,12 +122,14 @@ internal partial class frmSpreadsheetGear
     {
         try { CheckWorksheetAnalysisReady(); }
         catch (InvalidOperationException) { return 0; }
-        IRange selection = workbookView.RangeSelection, used = workbookView.ActiveWorksheet.UsedRange;
+        // Not the cell where the cursor stood before ranges were added to it with Ctrl (SelectedAreas), here and below
+        IList<IRange> areas = SelectedAreas.Of(workbookView.RangeSelection);
+        IRange used = workbookView.ActiveWorksheet.UsedRange;
         var counted = new HashSet<int>();
         int count = 0;
-        for (int index = 0; index < selection.AreaCount && count < limit; index++)
+        for (int index = 0; index < areas.Count && count < limit; index++)
         {
-            IRange area = selection.Areas[index];
+            IRange area = areas[index];
             int first = Math.Max(area.Row, used.Row), last = Math.Min(area.Row + area.RowCount, used.Row + used.RowCount) - 1;
             int left = Math.Max(area.Column, used.Column), right = Math.Min(area.Column + area.ColumnCount, used.Column + used.ColumnCount) - 1;
             for (int column = left; first <= last && column <= right && count < limit; column++)
@@ -157,11 +159,11 @@ internal partial class frmSpreadsheetGear
     /// </summary>
     internal int? SelectedColumnSpan() => workbookView.WithLock(() =>
     {
-        IRange selection = workbookView.RangeSelection;
+        IList<IRange> areas = SelectedAreas.Of(workbookView.RangeSelection);
         var columns = new HashSet<int>();
-        for (int index = 0; index < selection.AreaCount; index++)
+        for (int index = 0; index < areas.Count; index++)
         {
-            IRange area = selection.Areas[index];
+            IRange area = areas[index];
             if (area.ColumnCount >= workbookView.ActiveWorksheet.Cells.ColumnCount) return (int?)null;
             for (int column = area.Column; column < area.Column + area.ColumnCount; column++) columns.Add(column);
         }
@@ -233,12 +235,13 @@ internal partial class frmSpreadsheetGear
     /// </summary>
     private (int Left, int Right, int Row, int RowCount)? SelectedColumnPair()
     {
-        IRange selection = workbookView.RangeSelection;
-        if (selection.AreaCount == 1)
+        IList<IRange> areas = SelectedAreas.Of(workbookView.RangeSelection);
+        IRange selection = areas[0];
+        if (areas.Count == 1)
             return selection.ColumnCount == 2 && !IsHiddenColumn(selection.Column) && !IsHiddenColumn(selection.Column + 1)
                 ? (selection.Column, selection.Column + 1, selection.Row, selection.RowCount) : null;
-        if (selection.AreaCount != 2) return null;
-        IRange one = selection.Areas[0], other = selection.Areas[1];
+        if (areas.Count != 2) return null;
+        IRange one = areas[0], other = areas[1];
         if (one.ColumnCount != 1 || other.ColumnCount != 1 || one.Column == other.Column
             || one.Row != other.Row || one.RowCount != other.RowCount
             || IsHiddenColumn(one.Column) || IsHiddenColumn(other.Column)) return null;

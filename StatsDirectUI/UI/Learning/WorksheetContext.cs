@@ -24,7 +24,7 @@ internal partial class frmSpreadsheetGear
     {
         if (workbookView.ActiveWorksheet is not IWorksheet sheet || workbookView.RangeSelection is not IRange selection)
             return (string.Empty, string.Empty, false);
-        return (sheet.Name, selection.Address.Replace("$", string.Empty, StringComparison.Ordinal),
+        return (sheet.Name, SelectedAreas.Address(selection).Replace("$", string.Empty, StringComparison.Ordinal),
             selection.AreaCount == 1 && selection.RowCount == 1 && selection.ColumnCount == 1);
     });
 
@@ -45,7 +45,8 @@ internal partial class frmSpreadsheetGear
     internal (JsonObject Read, bool WholeWorksheet, string Notice) SnapshotRead(string provider, bool blockOnly = false) => workbookView.WithLock(() =>
     {
         if (workbookView.ActiveWorksheet is not IWorksheet sheet) return ((JsonObject)null, false, (string)null);
-        if (workbookView.RangeSelection is IRange range && range.AreaCount == 1 && (range.RowCount > 1 || range.ColumnCount > 1))
+        // One block: also the one range left when the cursor's cell led the selection (SelectedAreas)
+        if (workbookView.RangeSelection is IRange chosen && SelectedAreas.Of(chosen) is [IRange range] && (range.RowCount > 1 || range.ColumnCount > 1))
         {
             var read = new JsonObject { ["documentId"] = Id() };
             CheckSnapshotBlock(sheet, range, provider, read);
@@ -145,8 +146,8 @@ internal partial class frmSpreadsheetGear
     /// </summary>
     internal SelectionBounds LearningSelectionBounds() => workbookView.WithLock(() =>
     {
-        if (workbookView.ActiveWorksheet is not IWorksheet sheet || workbookView.RangeSelection is not IRange selected
-            || selected.AreaCount != 1 || selected.RowCount == 1 && selected.ColumnCount == 1
+        if (workbookView.ActiveWorksheet is not IWorksheet sheet || workbookView.RangeSelection is not IRange chosen
+            || SelectedAreas.Of(chosen) is not [IRange selected] || selected.RowCount == 1 && selected.ColumnCount == 1
             || selected.RowCount == sheet.Cells.RowCount) return null;
         // Headings that are formulas are current, as in the reads (A3)
         if (workbookView.ActiveWorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic)
@@ -179,7 +180,7 @@ internal partial class frmSpreadsheetGear
         var book = workbookView.ActiveWorkbook;
         return new JsonObject { ["documentId"] = Id(), ["workbook"] = Text, ["activeSheet"] = workbookView.ActiveWorksheet.Index,
             ["sheets"] = new JsonArray(book.Worksheets.Cast<SpreadsheetGear.IWorksheet>().Select(s => (JsonNode)new JsonObject { ["index"] = s.Index, ["name"] = s.Name }).ToArray()),
-            ["selection"] = workbookView.RangeSelection.Address,
+            ["selection"] = SelectedAreas.Address(workbookView.RangeSelection),
             ["usedRange"] = workbookView.ActiveWorksheet.UsedRange.Address,
             ["version"] = LearningVersion };
     });
@@ -211,15 +212,18 @@ internal partial class frmSpreadsheetGear
         int sheetIndex = options.I("sheetIndex", workbookView.ActiveWorksheet.Index);
         if (sheetIndex < 0 || sheetIndex >= book.Worksheets.Count) throw new ArgumentException("Choose an available worksheet.");
         var sheet = book.Worksheets[sheetIndex]; var used = sheet.UsedRange;
-        var selected = workbookView.ActiveWorksheet == sheet ? workbookView.RangeSelection : used;
+        // The cell where the cursor stood before ranges were added to it with Ctrl is not one of the areas (SelectedAreas)
+        var chosen = workbookView.ActiveWorksheet == sheet ? workbookView.RangeSelection : used;
+        var chosenAreas = SelectedAreas.Of(chosen);
+        var selected = SelectedAreas.Lead(chosen);
         // Several separate areas on the same rows (two columns picked with Ctrl, say) are read as they are selected: their columns
         // in the order selected, and nothing that lies between them. Areas on different rows cannot go in one read, so the
         // assistant is told which they are and reads each one. It is never told to have the user select one rectangle: a real
         // ChatGPT passed that on to the user (the rule of 22 December 2026, the same on the Mac).
         int[] apart = null;
-        if (selected.Areas.Count != 1 && options["columns"] == null)
+        if (chosenAreas.Count != 1 && options["columns"] == null)
         {
-            var areas = Enumerable.Range(0, selected.Areas.Count).Select(i => selected.Areas[i]).ToArray();
+            var areas = chosenAreas.ToArray();
             if (areas.Any(area => area.Row != areas[0].Row || area.RowCount != areas[0].RowCount || area.ColumnCount == 16384))
                 throw new ArgumentException("The selection has separate areas on different rows: "
                     + string.Join(", ", areas.Take(8).Select(area => area.Address.Replace("$", "", StringComparison.Ordinal)))
@@ -295,7 +299,7 @@ internal partial class frmSpreadsheetGear
             bool coversTop = first <= used.Row + 1 || first == 2 && headingColumns?.Count(InUsedColumns) == used.ColumnCount;
             bool coversUsedRange = coversTop && requestedLast >= used.Row + used.RowCount && columns.Count(InUsedColumns) == used.ColumnCount;
             // A single active cell or the fallback UsedRange on a different sheet is not a choice of data rows.
-            bool selectedRows = workbookView.ActiveWorksheet == sheet && selected.AreaCount == 1
+            bool selectedRows = workbookView.ActiveWorksheet == sheet && chosenAreas.Count == 1
                 && (selected.RowCount > 1 || selected.ColumnCount > 1)
                 && selected.RowCount != sheet.Cells.RowCount && selected.ColumnCount != sheet.Cells.ColumnCount
                 && selected.ColumnCount == columns.Length && columns.Min() == selected.Column

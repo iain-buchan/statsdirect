@@ -482,6 +482,20 @@ internal static partial class Program
                     && (await pane.Transcript.TextAsync()).Contains("Gemini requested")
                     && pane.Composer.Text == text && pane.Send.Enabled && service.Tutor.Connected,
                     "a refused tool request explains the missing answer in the transcript and restores the unshared draft");
+                // A user's selection with the workbook not shared, 23 December 2026: the message did not say how to share.
+                string shown = await pane.Transcript.TextAsync();
+                Check(pane.WorksheetMode && !pane.ShareWorkbook.Checked && shown.Contains(GeminiAcp.ToolBlocked
+                        + " To let Gemini see this workbook, choose Workbook not shared below, tick Share open workbook data and confirm, then send your question again.")
+                    && pane.SharingOptions.Text.StartsWith("Workbook not shared", StringComparison.Ordinal)
+                    && pane.ShareWorkbook.Text.StartsWith("Share open workbook data", StringComparison.Ordinal),
+                    "a tool request refused while the workbook is not shared names the sharing step in the words on the pane");
+                const string timedOut = "Gemini timed out. You can try again.";
+                Check(ScriptAIPane.GeminiFailureText(GeminiAcp.ToolBlocked, false, true, false) == GeminiAcp.ToolBlocked
+                    && ScriptAIPane.GeminiFailureText(timedOut, true, true, false) == timedOut
+                    && ScriptAIPane.GeminiFailureText(GeminiAcp.ToolBlocked, true, false, true).EndsWith(
+                        " To let Gemini see your report or data, choose Sharing options below, tick what to share and confirm, then send your question again.", StringComparison.Ordinal)
+                    && ScriptAIPane.GeminiFailureText(GeminiAcp.ToolBlocked, true, false, false).Contains(" To let Gemini see your script or data, choose Sharing options below,"),
+                    "the sharing step is named only for a blocked request with nothing shared, in each pane's own words");
                 await pane.SendAsync();
                 await pane.Transcript.SettledAsync().WaitAsync(TimeSpan.FromSeconds(40));
                 var messages = (JsonArray)Field(Field(pane, "chat"), "Messages");

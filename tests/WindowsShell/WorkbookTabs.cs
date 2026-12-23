@@ -65,6 +65,35 @@ internal static partial class Program
             Check(saved.Text == "test" && Tab(saved).Text == "test" && Tab(saved).ToolTipText == examplePath && (string)Get(saved, "Path") == examplePath,
                 "normal workbook keeps its filename and full-path tooltip");
             Check(File.ReadAllBytes(examplePath).SequenceEqual(exampleBytes), "tab regression never changes the installed example file");
+
+            // Iain's report of 23 December 2026: closing the window in front went to the first tab, whatever had been in front
+            // before. A TabControl selects its first tab when the selected one is removed, and that selection activated its window.
+            example.Activate(); await Task.Delay(150);
+            saved.Activate(); await Task.Delay(150);
+            var exampleTab = Tab(example);
+            Check(main.ActiveMdiChild == saved && tabs.SelectedTab == Tab(saved) && tabs.TabPages.IndexOf(exampleTab) > 0,
+                "a workbook is in front, the example was in front before it, and the example does not have the first tab");
+            saved.GetType().GetProperty("Dirty", Internal)!.SetValue(saved, false);
+            saved.Close(); saved.Dispose(); opened.Remove(saved);
+            await Task.Delay(500);   // the row of tabs activates a window a moment after its own change
+            Check(main.ActiveMdiChild == example && tabs.SelectedTab == exampleTab,
+                "closing the window in front returns to the window that was in front before it, not to the first tab");
+            temporary.GetType().GetProperty("Dirty", Internal)!.SetValue(temporary, false);
+            temporary.Close(); temporary.Dispose(); opened.Remove(temporary);
+            await Task.Delay(500);
+            Check(main.ActiveMdiChild == example && tabs.SelectedTab == exampleTab, "closing a window behind leaves the window in front where it is");
+            // The order goes further back than one window: with the example closed, the imported workbook returns, not the report.
+            report.Activate(); await Task.Delay(150);
+            imported.Activate(); await Task.Delay(150);
+            example.Activate(); await Task.Delay(150);
+            example.GetType().GetProperty("Dirty", Internal)!.SetValue(example, false);
+            example.Close(); example.Dispose(); opened.Remove(example);
+            await Task.Delay(500);
+            Check(main.ActiveMdiChild == imported && tabs.SelectedTab == Tab(imported), "the next window to close returns to the one in front before it");
+            imported.GetType().GetProperty("Dirty", Internal)!.SetValue(imported, false);
+            imported.Close(); imported.Dispose(); opened.Remove(imported);
+            await Task.Delay(500);
+            Check(main.ActiveMdiChild == report && tabs.SelectedTab == Tab(report), "and the one after that to the report, which was in front before those two");
         }
         finally
         {

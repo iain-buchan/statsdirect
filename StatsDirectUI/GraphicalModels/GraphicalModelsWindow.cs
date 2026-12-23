@@ -80,8 +80,8 @@ internal sealed class frmGraphicalModels : StatsDirectForm
         }
     }
 
-    // Save puts the diagram in the workbook where a workbook can take it, and otherwise saves a diagram file; Save As saves a
-    // diagram file. The page does the work and says what happened, as for its own buttons and keys.
+    // Save writes the diagram to its own file, and asks for a name the first time; Save As asks for another name. The page does
+    // the work and says what happened, as for its own buttons and keys.
     internal override bool SaveContents() { View.Command("save"); return false; }
     internal override bool SaveAsContents() { View.Command("saveAs"); return false; }
     internal override void EditUndo() => View.Command("undo");

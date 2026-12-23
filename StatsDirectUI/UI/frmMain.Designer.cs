@@ -1380,7 +1380,7 @@ namespace StatsDirect.UI
             // openFileDialog
             // 
             this.openFileDialog.DefaultExt = "xlsx";
-            this.openFileDialog.Filter = "Supported files|*.xls;*.xlsx;*.xlsm;*.xlsb;*.xlt;*.xltx;*.xltm;*.csv;*.tsv;*.tab;*.rds;*.rdata;*.rda;*.ipynb;*.html;*.htm;*.rtf;*.txt;*.sdw;*.cs;*.vb;*.r;*.sdrsession|Excel workbooks and templates|*.xls;*.xlsx;*.xlsm;*.xlsb;*.xlt;*.xltx;*.xltm|Delimited data|*.csv;*.tsv;*.tab|R data files|*.rds;*.rdata;*.rda|StatsDirect Jupyter notebooks (*.ipynb)|*.ipynb|Reports|*.htm;*.html;*.rtf;*.txt|Script files (*.cs, *.vb, *.r)|*.cs;*.vb;*.r|StatsDirect R sessions (*.sdrsession)|*.sdrsession|All files|*.*";
+            this.openFileDialog.Filter = "Supported files|*.xls;*.xlsx;*.xlsm;*.xlsb;*.xlt;*.xltx;*.xltm;*.csv;*.tsv;*.tab;*.rds;*.rdata;*.rda;*.ipynb;*.html;*.htm;*.rtf;*.txt;*.sdw;*.cs;*.vb;*.r;*.sdrsession;*.json|Excel workbooks and templates|*.xls;*.xlsx;*.xlsm;*.xlsb;*.xlt;*.xltx;*.xltm|Delimited data|*.csv;*.tsv;*.tab|R data files|*.rds;*.rdata;*.rda|StatsDirect Jupyter notebooks (*.ipynb)|*.ipynb|Reports|*.htm;*.html;*.rtf;*.txt|Script files (*.cs, *.vb, *.r)|*.cs;*.vb;*.r|StatsDirect R sessions (*.sdrsession)|*.sdrsession|Causal diagrams (*.json)|*.json|All files|*.*";
             // 
             // postTabTimer
             // 

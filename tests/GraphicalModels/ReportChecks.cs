@@ -138,7 +138,7 @@ internal static partial class Program
         Check(main.OpenFile(file,false) && main.ActiveMdiChild is frmSpreadsheetGear,"the study workbook opens");
         var grid=(frmSpreadsheetGear)main.ActiveMdiChild;
         using var view=await Editor(main,grid);
-        await Expect("t('#report')==='Add to report' && !q('#report').disabled && q('#report').nextElementSibling.id==='embed'","Add to report stands before Save in workbook, ready for a diagram with variables");
+        await Expect("t('#report')==='Add to report' && !q('#report').disabled && q('#report').classList.contains('primary') && !q('#report').nextElementSibling && !q('#embed')","Add to report is the main button, last in the toolbar and ready for a diagram with variables");
         Check(!main.MdiChildren.OfType<frmReportWebView>().Any(),"no report is open before the first use");
         // What the page sends is recorded on its way to the host: the page's own functions are not reachable from outside it.
         await Js("window.sentForTest=[];const w=window.chrome.webview,send=w.postMessage.bind(w);w.postMessage=m=>{sentForTest.push(m);send(m)};eventsForTest.length=0;");
@@ -181,11 +181,10 @@ internal static partial class Program
         var read=await report.LearningReport.CallAsync("analysisResults",new{offset=0,includeResultIds=false,latestOnly=false});
         Check(read.GetProperty("total").GetInt32()==0 && read.GetProperty("results").GetArrayLength()==0,"the item is a picture with notes, not an analysis: the results that AI Assist reads do not include it");
 
-        // The editor keeps its worksheet while the report is in front, and Save in workbook still works.
-        await Expect("t('#stats').includes('5 linked') && !q('#reader').hidden && q('#sheet').value==='Study' && !q('#embed').disabled && !eventsForTest.some(m=>m.type==='stale')",
+        // The editor keeps its worksheet while the report is in front.
+        await Expect("t('#stats').includes('5 linked') && !q('#reader').hidden && q('#sheet').value==='Study' && !eventsForTest.some(m=>m.type==='stale')",
             "with the report in front, the editor keeps its worksheet and its five checked links");
-        await SaveInside();
-        Check(!grid.Dirty && Active(FromBook(file))["title"]!.ToString()==title,"Save in workbook works with the report in front: the workbook on disk holds the diagram");
+        Check(!grid.Dirty,"adding the diagram to a report leaves the workbook unchanged");
 
         await Js("eventsForTest.length=0;");
         await Click("#report");
@@ -229,5 +228,19 @@ internal static partial class Program
         var keep=Environment.GetEnvironmentVariable("STATSDIRECT_GM_KEEP_REPORT");
         if(!string.IsNullOrEmpty(keep))
             foreach(var name in new[]{"diagram.docx","diagram.html","diagram.pdf"})File.Copy(Path.Combine(output,name),Path.Combine(Directory.CreateDirectory(keep).FullName,name),true);
+
+        // Iain's report of 23 December 2026: closing the report without saving it went to the first tab, the workbook. A window
+        // that closes returns to the window that was in front before it: here the Graphical models tab, where Add to report was chosen.
+        view.Window.Activate();
+        await Js("eventsForTest.length=0;");
+        await Click("#report");
+        await Answered("the host answered Add to report before the report closes");
+        await Wait(()=>Task.FromResult(main.ActiveMdiChild==report && Tabs(main).SelectedTab==TabOf(main,report)),"the report is in front after Add to report");
+        Check(Tabs(main).TabPages.IndexOf(TabOf(main,view.Window))>0,"the Graphical models tab is not the first tab");
+        typeof(StatsDirectForm).GetProperty("Dirty",Members)!.SetValue(report,false);
+        report.Close();
+        await Task.Delay(500);   // the row of tabs activates a window a moment after its own change
+        Check(main.ActiveMdiChild==view.Window && Tabs(main).SelectedTab==TabOf(main,view.Window),
+            "closing the report returns to the Graphical models tab, which was in front before it, not to the first tab");
     }
 }

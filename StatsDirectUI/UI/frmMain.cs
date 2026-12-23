@@ -60,6 +60,8 @@ namespace StatsDirect.UI
         /// A holder where we are activating a window via a tab.
         /// </summary>
         private Form mostRecentlySelectedWindow;
+        /// <summary>The open windows in the order in which they were last in front, the latest first: where a closing window returns to.</summary>
+        private readonly List<StatsDirectForm> recentWindows = [];
         private StatsDirectForm lastSelectedReport;
 
         /// <summary>
@@ -481,7 +483,8 @@ namespace StatsDirect.UI
             {
                 // This is a design tool. WorksheetCommands must never offer it as an analysis.
                 menuItem.Name = "graphicalModelsMenuItem";
-                menuItem.Click += (_, _) => BeginInvoke(new Action(() => ShowGraphicalModels()));
+                // The columns that are selected in the worksheet are listed in the editor, ready to become variables.
+                menuItem.Click += (_, _) => BeginInvoke(new Action(() => ShowGraphicalModels(withSelection: true)));
             }
             else
                 menuItem.Click += OperationMenuHandler;
@@ -1026,7 +1029,21 @@ namespace StatsDirect.UI
         internal void RemoveWindow(StatsDirectForm window)
         {
             if (lastSelectedReport == window) lastSelectedReport = null;
-            RemoveTab(window.WindowInformation.TabPage);
+            TabPage closing = window.WindowInformation.TabPage;
+            bool inFront = tabWindows.SelectedTab == closing;
+            recentWindows.Remove(window);
+            // A TabControl selects its first tab when the selected one is removed, and that selection used to bring the first
+            // window to the front whatever the user had been doing. The window to return to is the one that was in front before
+            // the closing one, so the row's own choice is kept from activating anything and the earlier window is chosen here.
+            bool viaWindow = activatingViaWindow;
+            activatingViaWindow = viaWindow || inFront;
+            try { RemoveTab(closing); }
+            finally { activatingViaWindow = viaWindow; }
+            if (!inFront) return;
+            var earlier = recentWindows.FirstOrDefault(w => !w.IsDisposed && w.WindowInformation?.TabPage is { } tab && tabWindows.TabPages.Contains(tab));
+            if (earlier != null) tabWindows.SelectedTab = earlier.WindowInformation.TabPage;
+            // The tab chosen may be the one the row had already selected, which raises no event: activate its window either way.
+            if (tabWindows.SelectedTab?.Tag is WindowInformation { HasWindow: true } info) ActivateWindowViaTab(info.Window);
         }
 
         private void RemoveTab(TabPage tabPage)
@@ -1073,6 +1090,11 @@ namespace StatsDirect.UI
             }
             var window = (tabPage?.Tag as WindowInformation)?.Window;
             if (window is IReport) lastSelectedReport = window;
+            if (window != null && (recentWindows.Count == 0 || recentWindows[0] != window))
+            {
+                recentWindows.Remove(window);
+                recentWindows.Insert(0, window);
+            }
         }
 
         private void newReportToolStripMenuItem_Click(object sender, EventArgs e)
@@ -1620,6 +1642,8 @@ namespace StatsDirect.UI
                     return CreateScriptWindow(path, isTempFile) != null;
                 if (extension == StatsDirect.R.Interactive.RSessionFile.Extension)
                     return OpenRSession(path);
+                if (extension == ".json")
+                    return OpenDiagram(path);
                 if (".sdw".Equals(extension))
                 {
                     return OpenSdwOrPrompt(path);

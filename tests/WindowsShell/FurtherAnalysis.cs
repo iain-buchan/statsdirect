@@ -193,11 +193,17 @@ internal static partial class Program
 
     /// <summary>Runs an operation through the main window as the menu does, answering its requests: options in the top bar are accepted
     /// with Run, each selection takes the next range of the queue and is accepted with OK, and a message in the top bar takes its first
-    /// button.  A request made by a follow-on (the window's title no longer names the operation) runs the callback once and is left with
+    /// button.  A range written "ctrl C D" is chosen as a user chooses columns that lie apart: by clicking those column headings with
+    /// Ctrl held, from the first click; one written "click C" by a click on that column's heading, and "click C ctrl D E" by that click
+    /// followed by Ctrl+clicks on the others.  The messages shown, and what was
+    /// selected before and after each choice, are recorded when lists are given for them.  Options in the top bar are first handed to
+    /// the callback given for them, which can choose among them.  A request made by a follow-on (the window's title no longer names the operation) runs the callback once and is left with
     /// Return, so that the suite cannot hang.</summary>
-    static async Task<(bool completed, Exception failure, int requests)> RunAsTheMenuDoes(frmMain main, SpreadsheetGear.Windows.Forms.WorkbookView workbook, Operation operation, Queue<string> ranges, Func<Task> whileFollowOnAsks, Action dispatch = null)
+    static async Task<(bool completed, Exception failure, int requests)> RunAsTheMenuDoes(frmMain main, SpreadsheetGear.Windows.Forms.WorkbookView workbook, Operation operation, Queue<string> ranges, Func<Task> whileFollowOnAsks, Action dispatch = null,
+        List<string> messages = null, List<string> selections = null, Action<Control> options = null)
     {
         bool done = false; Exception failure = null; int requests = 0;
+        string Selected() { workbook.GetLock(); try { return workbook.RangeSelection.Address; } finally { workbook.ReleaseLock(); } }
         main.BeginInvoke(() =>
         {
             try
@@ -225,6 +231,12 @@ internal static partial class Program
             bool inputting = (bool)Field(main, "inputtingData"), selecting = (bool)Field(main, "selectingData"), modal = (bool)Field(main, "waitingForModalMessage");
             if (!inputting && !selecting && !modal)
             {
+                if (messages != null && AnswerMessageBox("Worksheet Data Selection") is string said)
+                {   // a selection that the program refuses is refused in a message box of its own
+                    Console.WriteLine($"      message box: '{said.Replace("\r\n", " ")}' -> OK");
+                    messages.Add(said); idle = 0;
+                    continue;
+                }
                 if (++idle % 40 == 0) Console.WriteLine($"      ... waiting: panel {Field(main, "currentPanelType")}, title '{main.Text}', in operation {Get(main, "InOperation")}, top bar: {Describe(user)}");
                 continue;
             }
@@ -234,6 +246,7 @@ internal static partial class Program
             if (modal)
             {
                 Console.WriteLine($"      message in the top bar: '{modalText.Text.Replace("\r\n", " ")}' -> its first button, '{modalFirst.Text}'");
+                messages?.Add(modalText.Text);
                 modalFirst.PerformClick();
             }
             else if (!main.Text.StartsWith(title, StringComparison.Ordinal))   // the title carries the active document's caption after the operation's name
@@ -247,14 +260,28 @@ internal static partial class Program
                 string range = ranges.Count > 0 ? ranges.Dequeue() : null;
                 Console.WriteLine($"      selection asked: '{message.Text}' -> {range ?? "nothing left to select; Cancel"}");
                 if (range == null) { cancel.PerformClick(); continue; }
-                workbook.GetLock();
-                try { workbook.RangeSelection = workbook.ActiveWorksheet.Cells[range]; }
-                finally { workbook.ReleaseLock(); }
+                string before = Selected();
+                if (range.StartsWith("ctrl ", StringComparison.Ordinal))
+                    Console.WriteLine("      Ctrl+click on the column headings: " + ClickColumnHeadings(workbook, true, range.Substring(5).Split(' ')));
+                else if (range.StartsWith("click ", StringComparison.Ordinal))
+                {
+                    string[] parts = range.Substring(6).Split(" ctrl ", 2);
+                    Console.WriteLine("      click on the column heading: " + ClickColumnHeadings(workbook, false, parts[0]) +
+                        (parts.Length == 2 ? "; then Ctrl+click: " + ClickColumnHeadings(workbook, true, parts[1].Split(' ')) : ""));
+                }
+                else
+                {
+                    workbook.GetLock();
+                    try { workbook.RangeSelection = workbook.ActiveWorksheet.Cells[range]; }
+                    finally { workbook.ReleaseLock(); }
+                }
                 await Task.Delay(50);
+                selections?.Add(before + " -> " + Selected());
                 ok.PerformClick();
             }
             else
             {
+                options?.Invoke(user);
                 Console.WriteLine($"      options asked in the top bar: {Describe(user)}; Run");
                 run.PerformClick();
             }
