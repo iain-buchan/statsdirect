@@ -918,6 +918,10 @@ namespace StatsDirect.UI
                 };
                 tabWindows.TabPages.Add(tabPage);
                 tabWindows.SelectedTab = tabPage;
+                // A tab chosen a moment ago is brought to the front by a short timer (ActivateWindowViaTab), and so is the tab
+                // that a closing window returns to. A window opened before that timer has run is the newer choice: without
+                // this, the earlier tab's window came to the front again, over the window just opened.
+                mostRecentlySelectedWindow = null;
 
                 // Store the information about the window
                 WindowInformation info = new() { TabPage = tabPage, Window = child };
