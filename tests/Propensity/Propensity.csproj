@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Propensity Scores and Regression: the guide in the real main window, the worksheet reader, the report round trip, the
+       script behind Continue in R, and the teaching data in the Example workbook.
+       One mode per run, given as the program's only argument: guide (the default), guide-r, tab, writer, pairs, example
+       (see README.md).
+       The engine's comparisons with R and with MatchIt are the node tests beside this file (weighting.test.cjs,
+       matching.test.cjs, recipe.test.cjs); the page tests are guide.page.cjs and matching.page.cjs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><AssemblyName>StatsDirect.PropensityChecks</AssemblyName>
+    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings>
+    <StatsDirectBin Condition="'$(StatsDirectBin)' == ''">../../StatsDirectUI/bin/Release/net10.0-windows10.0.17763.0</StatsDirectBin>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="StatsDirect"><HintPath>$(StatsDirectBin)/StatsDirect.dll</HintPath></Reference>
+    <Reference Include="SpreadsheetGear"><HintPath>$(StatsDirectBin)/SpreadsheetGear.dll</HintPath></Reference>
+    <Reference Include="SpreadsheetGear.Windows.Forms"><HintPath>$(StatsDirectBin)/SpreadsheetGear.Windows.Forms.dll</HintPath></Reference>
+    <PackageReference Include="ExcelDataReader" Version="3.9.0" />
+    <PackageReference Include="RtfPipe" Version="2.0.7677.4303" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <Content Include="$(StatsDirectBin)/**" Exclude="$(StatsDirectBin)/TutorRuntime/**" Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RemoveUnusedWebView2WpfReference" BeforeTargets="ResolveAssemblyReferences"><ItemGroup><Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" /></ItemGroup></Target>
+</Project>

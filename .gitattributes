@@ -13,6 +13,8 @@ StatsDirectUI/Assets/R/data-files.R -text
 StatsDirectUI/Assets/Help/** -text
 # Graphical models fixtures: diagram files and workbooks as each platform wrote them, byte for byte.
 tests/GraphicalModels/fixtures/** -text
+# Propensity Scores and Regression fixtures: the public teaching data and MatchIt's recorded results, byte for byte.
+tests/Propensity/fixtures/** -text
 
 # R session test files are ZIP archives
 *.sdrsession binary

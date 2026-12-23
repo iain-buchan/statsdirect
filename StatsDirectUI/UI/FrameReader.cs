@@ -25,6 +25,9 @@ namespace StatsDirect.UI
             catch (Exception ex) { return new FrameValues { Unavailable = ex.Message }; }
             if (form is not IGrid grid)
                 return new FrameValues { Unavailable = $"the workbook {pointer.File} is not open and was not found at {file}" };
+            // Propensity Scores and Regression keeps whole worksheet columns by row number, text and blanks included.
+            if (pointer.Mode == PropensityRecord.Mode)
+                return PropensityRecord.Read(form as frmSpreadsheetGear, pointer);
             if (!Enum.TryParse(pointer.Mode, out DataAcquisitionMode mode) || mode == DataAcquisitionMode.NotSet)
                 mode = DataAcquisitionMode.NumericReplaceMissing;
             List<WorksheetOrigin> origins = new();

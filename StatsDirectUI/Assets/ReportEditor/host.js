@@ -100,6 +100,13 @@ document.addEventListener('focusin',tellContext);
 window.WindowsReport={async run(request){
   try {let value;
     switch(request.method){
+      case 'cleanResult':{
+        // A result made by another window of StatsDirect passes through the ordinary HTML importer before the host appends it
+        // as one section. The importer changes nothing silently here: a warning refuses the result.
+        const converted=JSON.parse(await StatsDirectReportImport.convert({html:request.args.html}));
+        if(converted.warnings.length || !converted.html.trim())throw Error('Could not import the complete result.');
+        value=converted.html;break;
+      }
       case 'append':{
         // Refused before anything changes: the host keeps an unchanged report unchanged (unchanged:true in the reply)
         if(entries.length>=MAXIMUM_ENTRIES)throw Object.assign(Error(FULL),{unchanged:true});

@@ -40,6 +40,9 @@
     <EmbeddedResource Include="GraphicalModels/editor.html;GraphicalModels/editor.css;GraphicalModels/graph.js;GraphicalModels/editor.js">
       <LogicalName>GraphicalModels.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Propensity/index.html;Propensity/style.css;Propensity/engine.js;Propensity/app.js;Propensity/analysis.R">
+      <LogicalName>Propensity.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <Compile Include="../StatsDirectRetire/ExcelAddInRetirer.cs" Link="Setup/ExcelAddInRetirer.cs" />
     <Content Include="Assets/Learn/katex/**" Link="Tutor/katex/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <AssemblyAttribute Include="StatsDirect.UI.SpreadsheetGearLicenseAttribute">
@@ -62,6 +65,9 @@
     </AssemblyAttribute>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>StatsDirect.GraphicalModelChecks</_Parameter1>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>StatsDirect.PropensityChecks</_Parameter1>
     </AssemblyAttribute>
   </ItemGroup>
 

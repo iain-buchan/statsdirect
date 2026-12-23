@@ -486,6 +486,13 @@ namespace StatsDirect.UI
                 // The columns that are selected in the worksheet are listed in the editor, ready to become variables.
                 menuItem.Click += (_, _) => BeginInvoke(new Action(() => ShowGraphicalModels(withSelection: true)));
             }
+            else if (sdMenuItem.Command == "propensity-scores")
+            {
+                // A guided analysis in a tab of its own. It starts with no variables chosen, whatever is selected in the worksheet,
+                // so it is not run as an operation and WorksheetCommands does not offer it.
+                menuItem.Name = "propensityMenuItem";
+                menuItem.Click += (_, _) => BeginInvoke(new Action(ShowPropensity));
+            }
             else
                 menuItem.Click += OperationMenuHandler;
             menuItem.MouseEnter += menuItem_MouseEnter;
