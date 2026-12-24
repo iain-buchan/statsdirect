@@ -546,7 +546,7 @@ internal sealed class GraphicalModelsView : UserControl
     /// Whether the columns that the diagram is linked to are still there. The page asks when it shows a diagram, and again when a
     /// worksheet has changed. They are looked for in the open workbook that the links name, whichever workbook is in front. When it is
     /// not open, the workbook in front is tried, and the page offers to link to it. The answer for each link is where its column is,
-    /// or that it was not found. What a cell holds in its place is never sent.
+    /// or that it was not found, and whether another column has the same heading. What a cell holds in its place is never sent.
     /// </summary>
     private void SendChecked(JsonElement request)
     {
@@ -576,7 +576,7 @@ internal sealed class GraphicalModelsView : UserControl
                     var found = window.workbookView.WithLock(() =>
                         GraphicalHeadings.Find(window.workbookView.ActiveWorkbook, asked.Select(i => links[i]).ToArray()));
                     for (int k = 0; k < asked.Length; k++)
-                        if (found[k] is { } place) answers[asked[k]] ??= new { state = present, workbook, sheet = place.Sheet, column = place.Column };
+                        if (found[k].Place is { } place) answers[asked[k]] ??= new { state = present, workbook, sheet = place.Sheet, column = place.Column, twin = found[k].Twin };
                 }
                 // A cell that is being edited holds the workbook. The end of the edit is a change, and the page asks again.
                 catch (Exception) when (present == "same") { missing = "unknown"; }

@@ -166,9 +166,10 @@ internal static class GraphicalHeadings
     /// Finds the columns of a diagram's links in one workbook. A column is in its own place while its heading is there. Otherwise it is
     /// the one other column with that heading in the same row: another column was inserted before it, or its worksheet was renamed.
     /// The answer is null when the heading is gone from the row, or is there more than once. Nothing outside the heading rows is
-    /// read. Read only under the workbook lock, as Read is.
+    /// read. Read only under the workbook lock, as Read is. A column that is found has a twin when another column of the row has its
+    /// heading: the heading alone cannot tell the two apart then, and the page says that there is another.
     /// </summary>
-    internal static Link[] Find(IWorkbook book, IReadOnlyList<Link> links)
+    internal static (Link Place, bool Twin)[] Find(IWorkbook book, IReadOnlyList<Link> links)
     {
         var sheets = book.Worksheets.Cast<IWorksheet>().ToArray();
         var rows = new Dictionary<(IWorksheet, int), (int Column, object Heading)[]>();
@@ -176,7 +177,10 @@ internal static class GraphicalHeadings
         // Two links that lead to one column cannot both be right. The one that is in its own place keeps it.
         return found.Select((place, i) => place == null || place == links[i] ||
             !found.Where((other, j) => j != i && other != null && other.Sheet == place.Sheet && other.Row == place.Row && other.Column == place.Column).Any()
-                ? place : null).ToArray();
+                ? place : null).Select(place => (place, place != null && Twin(place))).ToArray();
+
+        bool Twin(Link place) => place.Row > 0 && !string.IsNullOrWhiteSpace(place.Heading) &&
+            HeadingRow(sheets.First(sheet => sheet.Name == place.Sheet), place.Row).Count(cell => Says(cell.Heading, place.Heading)) > 1;
 
         Link Place(Link link)
         {

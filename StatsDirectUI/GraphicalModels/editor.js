@@ -182,13 +182,15 @@ function checkLinks(){
     asked={id:++checks,links,from:from.map(n=>({...n.link}))};
     post('check',{id:asked.id,links});
 }
+const twins=new Set();   // the linked columns whose heading is also that of another column in the row
 function onChecked(msg){
     if(msg.id!==asked?.id)return;
     const {from}=asked,moves=new Map();
     let moved=0;
     asked=null;
     from.forEach((link,i)=>{
-        const {state,workbook,sheet,column}=msg.links[i],to=column?{...link,workbook,sheet,column}:null;
+        const {state,workbook,sheet,column,twin}=msg.links[i],to=column?{...link,workbook,sheet,column}:null;
+        twins[twin&&state==='same'?'add':'delete'](key(to||link));
         if(state==='same'&&key(to)!==key(link)){
             // The column is in another place now, or its workbook has another name: the link follows it.
             if(sheet!==link.sheet||column!==link.column)moved++;
@@ -499,7 +501,7 @@ function renderInspector(){
     $('pin').checked=n.pin;$('role').value=role(n);
     $('groupList').replaceChildren(...Array.from(new Set(doc.nodes.map(m=>m.group).filter(Boolean)),v=>new Option(v,v)));
     const l=n.link;
-    $('bound').textContent=l?linkBook(n)+' · '+address(l)+'\n'+fallback(l)+({changed:'\nThis column was not found. Choose Read headings, then link the variable to the right heading.',closed:'\nThis workbook is not open.',here:'\nThis workbook is not open.'}[linkState(n)]||''):n.hidden?'Unmeasured. Linking a column marks this variable as measured.':'No column linked. The diagram still treats this variable as measured.';
+    $('bound').textContent=l?linkBook(n)+' · '+address(l)+'\n'+fallback(l)+({changed:'\nThis column was not found. Choose Read headings, then link the variable to the right heading.',closed:'\nThis workbook is not open.',here:'\nThis workbook is not open.'}[linkState(n)]||(linkState(n)==='same'&&twins.has(key(l))?'\nAnother column in this row has the same heading. Check that column '+l.column+' is the one you want.':'')):n.hidden?'Unmeasured. Linking a column marks this variable as measured.':'No column linked. The diagram still treats this variable as measured.';
     let index=l?tray.findIndex(m=>key(m)===key(l)):-1;
     if(index<0&&l?.heading.trim()){
         const candidates=tray.filter(m=>m.heading.normalize('NFC')===l.heading.normalize('NFC'));
