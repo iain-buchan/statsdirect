@@ -54,3 +54,34 @@ for (target in c("ATT","ATE","ATO")) {
             all(large$effect[1:2]-5e14 == c(2,1)))
 }
 cat("6 shift comparisons passed across ATT, ATE and ATO.\n")
+
+# A reviewed match is compared pair by pair, whatever the order of the rows of d.
+rematch <- function(d, reviewed) {
+  e <- list2env(list(d=d, spec=list(list(key="x1", name="X", kind="linear", levels=NULL)),
+                     matching=list(order="largest", caliper=NULL), target="ATT", interactionKeys=NULL,
+                     binary=FALSE, reportedMatch=reviewed, includeEffect=FALSE), parent=globalenv())
+  said <- character()
+  invisible(capture.output(withCallingHandlers(sys.source(recipe, envir=e), message=function(m) {
+    said <<- c(said, conditionMessage(m))
+    invokeRestart("muffleMessage")
+  })))
+  list(differ=any(grepl("Matches differ from the reviewed design", said, fixed=TRUE)),
+       treated=e$matched_pairs$treated_row, control=e$matched_pairs$control_row)
+}
+pairs <- function(m) sort(paste(m$treated, m$control))
+k <- 1:40
+d <- data.frame(row=k+1, treated=as.integer(k%%3==0), x1=(k*17)%%41 + k/100)
+stopifnot(!anyDuplicated(d$x1))
+first <- rematch(d, NULL)
+stopifnot(!first$differ, length(first$treated)==13L, !rematch(d, first)$differ)
+turned <- rematch(d[rev(seq_len(nrow(d))), ], first)
+stopifnot(!identical(turned$treated, first$treated), identical(pairs(turned), pairs(first)), !turned$differ)
+swapped <- first
+swapped$control[1:2] <- first$control[2:1]
+stopifnot(rematch(d, swapped)$differ)
+stopifnot(rematch(d, list(treated=first$treated[-1L], control=first$control[-1L]))$differ)
+edited <- d
+edited$x1[first$treated[1L]-1L] <- 60
+changed <- rematch(edited, first)
+stopifnot(!identical(pairs(changed), pairs(first)), changed$differ)
+cat("Reviewed pairs recognised in any row order, 3 real changes reported.\n")

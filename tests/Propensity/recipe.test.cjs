@@ -89,5 +89,6 @@ assert.match(matched, /^72 R replays passed, 3189 pairs/);
 console.log(matched);
 const stability = common.runR([path.join(__dirname,"r/recipe-stability.R"), common.recipe]).trim();
 assert.match(stability, /6 shift comparisons passed/);
+assert.match(stability, /Reviewed pairs recognised in any row order, 3 real changes reported/);
 console.log(stability);
-console.log("PASS recipe: " + (count + 29 + 72 + 78) + " checks" + (library ? ", MatchIt run afresh" : ", MatchIt as recorded"));
+console.log("PASS recipe: " + (count + 29 + 72 + 78 + 6) + " checks" + (library ? ", MatchIt run afresh" : ", MatchIt as recorded"));

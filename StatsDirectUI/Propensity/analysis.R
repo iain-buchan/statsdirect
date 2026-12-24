@@ -156,15 +156,16 @@ if (!is.null(matching)) {
     list(treated = treated[keep], control = chosen[keep])
   }
   fittedPairs <- nearest(a, distance, matching$order, width)
-  # Always use the new fit. Compare physical worksheet rows, not positions
-  # in a data frame that may have been reordered since the report.
+  # Always use the new fit. Compare worksheet rows pair by pair, because the
+  # rows of d may have been put in another order since the report.
   selected <- fittedPairs
   tr <- selected$treated
   co <- selected$control
-  if (exists("reportedMatch", inherits = FALSE) && !is.null(reportedMatch) &&
-      !(identical(as.numeric(worksheet[tr]), as.numeric(reportedMatch$treated)) &&
-        identical(as.numeric(worksheet[co]), as.numeric(reportedMatch$control))))
-    message("Matches differ from the reviewed design. Using the new matches. Review balance and retention.")
+  if (exists("reportedMatch", inherits = FALSE) && !is.null(reportedMatch)) {
+    reviewed <- reportedMatch$control[match(worksheet[tr], reportedMatch$treated)]
+    if (length(tr) != length(reportedMatch$treated) || anyNA(reviewed) || any(worksheet[co] != reviewed))
+      message("Matches differ from the reviewed design. Using the new matches. Review balance and retention.")
+  }
   if (!length(tr)) stop("No pairs found. Review overlap and the caliper.")
   stopifnot(length(tr) == length(co), all(a[tr]), all(!a[co]),
             !anyDuplicated(c(tr, co)), all(abs(distance[tr] - distance[co]) <= width + 1e-8))
