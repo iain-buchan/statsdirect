@@ -9,9 +9,9 @@ internal static partial class Program
     /// <summary>
     /// A page printed with the browser's header and footer shows no internal address (about:blank, or a name that ends in
     /// .invalid): two prints that differ only in the address of the browser's footer are the same on paper. A PDF saved
-    /// after a print is as it was before it.
+    /// after a print is as it was before it. Help and lessons leave Ctrl+P to the browser: they have the footer from the start.
     /// </summary>
-    private static async Task PrintedFooter(CoreWebView2 page, string name, Func<string, Task> savePdf = null)
+    private static async Task PrintedFooter(CoreWebView2 page, string name, Func<string, Task> savePdf = null, bool fromTheStart = false)
     {
         async Task<string> Printed(bool headerAndFooter, string address = "")
         {
@@ -29,6 +29,11 @@ internal static partial class Program
             for (int attempt = 0; attempt < 3; attempt++)
                 if (await Printed(true, page.Source) == await Printed(true, "https://another.example/page")) return false;
             return true;
+        }
+        if (fromTheStart)
+        {
+            Check(!await AddressPrints(), name + " prints no internal address by the browser's own command (Ctrl+P)");
+            await PagePrinting.RemoveFooterAsync(page);
         }
         string saved = await Printed(false);
         Check(saved.Length > 0 && await AddressPrints(), "without a footer of its own, " + name + " prints its internal address");

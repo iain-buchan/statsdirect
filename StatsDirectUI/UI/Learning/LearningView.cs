@@ -70,6 +70,7 @@ internal sealed class LearningView : StatsDirectForm
                 catch (Exception ex) { await CallAsync("notice", JsonValue.Create(ex.Message)); }
             };
             core.NavigationCompleted += (_, e) => { if (!e.IsSuccess && browser == Browser && !IsDisposed) Failed(browser); };
+            await PagePrinting.AddFooterToEveryPageAsync(core);
             core.Navigate(Page);
         }
         catch (Exception) { Failed(browser); }

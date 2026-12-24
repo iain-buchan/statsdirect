@@ -479,6 +479,18 @@ internal static partial class Program
             Check(printRequests == 1, "a reviewed current step can open the print preview");
             await PrintedFooter(browser.CoreWebView2, "the guide");
             await PrintedFooter(result.LearningReport.Browser.CoreWebView2, "a report", file => result.LearningReport.SaveAsync(file, "Report", "pdf"));
+            using (var window = new Form { Size = new Size(1000, 800), ShowInTaskbar = false })
+            using (var helpPage = new HelpView(new HelpCatalog(SDConfiguration.HelpDirectory)) { Dock = DockStyle.Fill })
+            {
+                window.Controls.Add(helpPage);
+                window.Show();
+                await helpPage.Ready;
+                var loaded = new TaskCompletionSource();
+                helpPage.Browser.CoreWebView2.NavigationCompleted += (_, _) => { if (helpPage.Browser.CoreWebView2.Source == Chapter) loaded.TrySetResult(); };
+                helpPage.ShowTopic(HelpTopic.ToString());
+                await loaded.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                await PrintedFooter(helpPage.Browser.CoreWebView2, "a Help page", fromTheStart: true);
+            }
             await Tab(grid);
             view.WithLock(() => { view.ActiveWorksheet = reg; reg.Cells["CK2"].Value = 38.0; });
             guide.Activate();

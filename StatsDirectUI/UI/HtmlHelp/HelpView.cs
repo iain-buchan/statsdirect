@@ -319,6 +319,7 @@ internal sealed class HelpView : UserControl
                 if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) status.Text = "The help page could not load: " + e.WebErrorStatus;
             };
             core.ProcessFailed += (_, _) => status.Text = "The help browser stopped. Close and reopen Help to continue.";
+            await PagePrinting.AddFooterToEveryPageAsync(core);
             ready.TrySetResult();
             if (requested == null) ShowTopic("1000"); else NavigateRequested();
         }

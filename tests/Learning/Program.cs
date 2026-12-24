@@ -198,6 +198,7 @@ internal static partial class Program
             service.State?["training"].S("assessmentType") == "self",
             "learner, course and assessment preferences persist as edited");
         using(var shot=File.Create(Path.Combine(artifacts,"learning-options.png")))await view.Browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,shot);
+        Check((await JS(view,"document.adoptedStyleSheets.some(s=>s===globalThis.statsDirectPrintFooter)")).GetValue<bool>(),"a lesson has page numbers at the foot of its prints, by Ctrl+P too");
         await TestSaveStatus(service,view);
         await TestCourses(service,view);
         await TestTutor(tutor);

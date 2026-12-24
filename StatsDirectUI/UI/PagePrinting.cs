@@ -18,8 +18,13 @@ internal static class PagePrinting
         browser.ShowPrintUI();
     }
 
+    internal static Task AddFooterAsync(CoreWebView2 browser) => browser.ExecuteScriptAsync(Footer);
+
+    /// <summary>Help and lessons leave Ctrl+P and the menu of the page to the browser: each page has the footer from the start.</summary>
+    internal static Task AddFooterToEveryPageAsync(CoreWebView2 browser) => browser.AddScriptToExecuteOnDocumentCreatedAsync(Footer);
+
     // An adopted style sheet is no part of the document: a page that is saved or exported after a print is as it was.
-    internal static Task AddFooterAsync(CoreWebView2 browser) => browser.ExecuteScriptAsync("""
+    private const string Footer = """
         (() => {
           if (globalThis.statsDirectPrintFooter) return;
           const sheet = new CSSStyleSheet();
@@ -27,7 +32,7 @@ internal static class PagePrinting
           document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
           globalThis.statsDirectPrintFooter = sheet;
         })()
-        """);
+        """;
 
     /// <summary>A report saved as PDF has no header or footer: the one that a print added is taken out first.</summary>
     internal static Task RemoveFooterAsync(CoreWebView2 browser) => browser.ExecuteScriptAsync("""
