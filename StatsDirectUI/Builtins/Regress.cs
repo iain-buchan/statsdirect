@@ -1624,18 +1624,22 @@ namespace StatsDirect.Builtins
             for (int i = 1; i <= context.N; i++)
             {
                 double wt = context.S[i];
-                double xcx = 0.0;
+                double xcx = 0.0, terms = 0.0;
                 int j;
                 for (j = 1; j <= context.P; j++)
                 {
                     double s = 0.0;
                     for (int k = 1; k <= context.P; k++)
-                        s += context.H[j, k] * context.X[i, k];
+                    {
+                        double term = context.H[j, k] * context.X[i, k];
+                        s += term;
+                        terms += Math.Abs(term * context.X[i, j]);
+                    }
                     xcx += s * context.X[i, j];
                 }
                 sey[i] = Math.Sqrt(rms * xcx);
                 hi[i] = wt * xcx;
-                if (wt == 0.0 || hi[i] == 0.0)
+                if (wt == 0.0 || hi[i] == 0.0 || IsFittedExactly(hi[i], wt * terms))
                 {
                     rstudent[i] = Constant.MISSING;
                     rstd[i] = Constant.MISSING;
@@ -1693,11 +1697,11 @@ namespace StatsDirect.Builtins
                 ParameterBag studentisedParameters = new();
                 studentisedList.Add(studentisedParameters);
                 studentisedParameters.AddOutput("index", i);
-                studentisedParameters.AddOutput("index_star", Math.Abs(rstd[i]) > srcrit ? Formatting.ASTERISK : string.Empty);
+                studentisedParameters.AddOutput("index_star", Mark(rstd[i], srcrit));
                 studentisedParameters.AddOutput("stu", rstd[i]);
-                studentisedParameters.AddOutput("stu_star", Math.Abs(hi[i]) > hicrit ? Formatting.ASTERISK : string.Empty);
+                studentisedParameters.AddOutput("stu_star", Mark(hi[i], hicrit));
                 studentisedParameters.AddOutput("hi", hi[i]);
-                studentisedParameters.AddOutput("hi_star", Math.Abs(cd[i]) > cdcrit ? Formatting.ASTERISK : string.Empty);
+                studentisedParameters.AddOutput("hi_star", Mark(cd[i], cdcrit));
                 studentisedParameters.AddOutput("cook", cd[i]);
             }
             if (shouldSaveStudentisedResidual)
@@ -1724,9 +1728,9 @@ namespace StatsDirect.Builtins
                 ParameterBag jackknifeParameters = new();
                 jackknifeList.Add(jackknifeParameters);
                 jackknifeParameters.AddOutput("index", i);
-                jackknifeParameters.AddOutput("index_star", Math.Abs(rstudent[i]) > jackcrit ? Formatting.ASTERISK : string.Empty);
+                jackknifeParameters.AddOutput("index_star", Mark(rstudent[i], jackcrit));
                 jackknifeParameters.AddOutput("jack", rstudent[i]);
-                jackknifeParameters.AddOutput("jack_star", Math.Abs(dff[i]) > dfcrit ? Formatting.ASTERISK : string.Empty);
+                jackknifeParameters.AddOutput("jack_star", Mark(dff[i], dfcrit));
                 jackknifeParameters.AddOutput("dfit", dff[i]);
             }
             if (shouldSaveJackknifeResidual)
@@ -2833,6 +2837,16 @@ namespace StatsDirect.Builtins
         }
 
         /// <summary>
+        /// Whether a leverage is 1, as far as the arithmetic can tell.  The fit goes through that observation whatever its value is, for example when it alone
+        /// has a category.  It has no standardised residual, nor any figure that comes from the fit without it: 1 - h is rounding error, not to be divided by.
+        /// </summary>
+        /// <param name="terms">The sum of the sizes of the terms that the leverage was added up from.  Its rounding error grows with them.</param>
+        private static bool IsFittedExactly(double leverage, double terms = 1.0) => 1.0 - leverage < Math.Max(1e-12, 1e-14 * terms);
+
+        /// <summary>The mark of a figure beyond its critical value.  A figure that is missing has none.</summary>
+        private static string Mark(double figure, double critical) => figure != Constant.MISSING && Math.Abs(figure) > critical ? Formatting.ASTERISK : string.Empty;
+
+        /// <summary>
         /// Whether a logistic regression was given prior weights.  The WEIGHT of its context does not say so: it is also set when the fit
         /// drops a record at the boundary, which it does by giving it no weight.
         /// </summary>
@@ -3376,12 +3390,12 @@ namespace StatsDirect.Builtins
                 pxi[i] = PP[i] != 0.0
                     ? (y[i] - t[i] * PP[i]) * Math.Sqrt(ww[i]) / Math.Sqrt(t[i] * PP[i] * (1.0 - PP[i]))
                     : Constant.MISSING;
-                xis[i] = 1.0 - hi[i] > 0.0 && pxi[i] != Constant.MISSING
+                xis[i] = !IsFittedExactly(hi[i]) && pxi[i] != Constant.MISSING
                     ? pxi[i] / Math.Sqrt(1.0 - hi[i])
                     : Constant.MISSING;
 
                 // Delta beta et al.  IEB July 2009
-                if (PP[i] * (1.0 - PP[i]) != 0.0)
+                if (PP[i] * (1.0 - PP[i]) != 0.0 && !IsFittedExactly(hi[i]))
                 {
                     double xi = (y[i] - t[i] * PP[i]) * Math.Sqrt(ww[i]) / Math.Sqrt(t[i] * PP[i] * (1.0 - PP[i]));
                     c[i] = Math.Pow(xi, 2.0) * hi[i] / Math.Pow(1.0 - hi[i], 2.0);
@@ -3679,7 +3693,7 @@ namespace StatsDirect.Builtins
                 double cbar;
                 double d;
                 double dc;
-                if (PP * (1.0 - PP) != 0.0)
+                if (PP * (1.0 - PP) != 0.0 && !IsFittedExactly(hi[i]))
                 {
                     double xi = (y[i] - t[i] * PP) * Math.Sqrt(ww) / Math.Sqrt(t[i] * PP * (1.0 - PP));
                     c = Math.Pow(xi, 2.0) * hi[i] / Math.Pow(1.0 - hi[i], 2.0);
@@ -5647,7 +5661,7 @@ namespace StatsDirect.Builtins
                 else
                 {
                     xi = (y[i] - fvl[i]) * Math.Sqrt(ww) / Math.Sqrt(fvl[i]);
-                    xis = 1.0 - hi[i] > 0.0 ? xi / Math.Sqrt(1.0 - hi[i]) : Constant.MISSING;
+                    xis = !IsFittedExactly(hi[i]) ? xi / Math.Sqrt(1.0 - hi[i]) : Constant.MISSING;
                 }
                 pearsonParameters.AddOutput("sres", xis);
             }
@@ -5756,7 +5770,7 @@ namespace StatsDirect.Builtins
                     { // Standardised Pearson residual
 
                         xi = (y[i] - fvl[i]) * Math.Sqrt(ww) / Math.Sqrt(fvl[i]);
-                        double xis = 1.0 - hi[i] > 0.0 ? xi / Math.Sqrt(1.0 - hi[i]) : Constant.MISSING;
+                        double xis = !IsFittedExactly(hi[i]) ? xi / Math.Sqrt(1.0 - hi[i]) : Constant.MISSING;
                         stdPearsonResidualVariable.SetData(i - 1, xis);
                     }
                 }

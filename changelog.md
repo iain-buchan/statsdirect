@@ -2,6 +2,12 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[Unreleased]
+
+### Fixed
+- The reports of fitted values after logistic regression (individual records) and Poisson regression show * where a record has no figure, and the decimal places that you set. They printed -1.7976931348623157E+308 for a missing figure and all of the digits of the others.
+- Multiple linear, logistic and Poisson regression: a record that the model fits exactly whatever its value is, such as the only one in its category, has * for its studentised residual, Cook's distance and other figures that come from the fit without it. Rounding could show 0 or another number there. A figure that is missing is no longer marked as beyond its critical value.
+
 ##[v5.4.19] 2026-12-24
 
 ### Added

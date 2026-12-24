@@ -233,22 +233,38 @@ internal static partial class Program
         double?[] dose = { 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6 }, answer = { 0, 1, 0, null, 1, 0, 0, 1, 1, null, 1, 1 }, prior = { 1, 2, 1, 1, 3, 1, 2, null, 1, 1, 2, 1 };
         foreach (bool weighted in new[] { false, true })
         {
-            double[][] Individual(int[] records)
+            ParameterBag Fit(int[] records)
             {
                 DataFrame Pick(double?[] values) => Rows(0, records.Select(i => values[i]).ToArray());
                 Dictionary<string, object> all = Defaults("LogisticRegression");
                 all["grouping"] = "individual"; all["weights"] = weighted; all["response"] = Pick(answer); all["predictors"] = Pick(dose);
                 if (weighted) all["weight"] = Pick(prior);
-                ParameterBag fit = Run("LogisticRegression", all).output.ParameterBag;
-                all = Defaults("LogisticRegressionFitToWorksheet"); all["row_type"] = "individual";
+                return Run("LogisticRegression", all).output.ParameterBag;
+            }
+            double[][] Individual(ParameterBag fit)
+            {
+                Dictionary<string, object> all = Defaults("LogisticRegressionFitToWorksheet"); all["row_type"] = "individual";
                 return Run("LogisticRegressionFitToWorksheet", all, fit).output.ParameterBag["fitsDump"].AsDataFrame.Variables.Select(v => ((DoubleVariable)v).Data.Take(v.Length).ToArray()).ToArray();
             }
             int[] every = Enumerable.Range(0, dose.Length).ToArray(), complete = every.Where(i => answer[i] != null && (!weighted || prior[i] != null)).ToArray();
-            double[][] got = Individual(every), expected = Individual(complete);
+            ParameterBag regression = Fit(every);
+            double[][] got = Individual(regression), expected = Individual(Fit(complete));
             Check(got.Length == expected.Length && got.Length > 5 && got.Zip(expected).All(pair => every.All(i => pair.First[i] == (Array.IndexOf(complete, i) is int at && at >= 0 ? pair.Second[at] : Constant.MISSING)))
                 && complete.All(i => got.Count(column => column[i] != Constant.MISSING) > 5),
                 "the individual rows of a logistic regression" + (weighted ? " with prior weights" : "") + $": {complete.Length} records have their own fits, and the {every.Length - complete.Length} without a response"
                 + (weighted ? " or weight" : "") + " have none");
+            Dictionary<string, object> asked = Defaults("LogisticRegressionFitToReport"); asked["row_type"] = "individual";
+            string[][][] tables = ReportTables("LogisticRegressionFitToReport", asked, regression);
+            Check(tables.Length > 2 && tables.Take(3).All(rows => rows.Length == every.Length && every.All(i => rows[i].Skip(rows == tables[0] ? 2 : 1).All(cell => cell == "*" == !complete.Contains(i)))),
+                "the report of the individual rows" + (weighted ? " with prior weights" : "") + " has * for every figure of the records without a fit, and figures for the others");
         }
+
+        CheckLeverageOfOne(Defaults, columns => Rows(0, columns));
+
+        // A record with a leverage of 1 has no standardised Pearson residual.
+        Dictionary<string, object> lone = Defaults("PoissonRegression");
+        lone["has-exposure"] = "false"; lone["response"] = Rows(0, new double?[] { 2, 3, 6, 7, 8, 9, 10, 12, 15, 4 }); lone["predictors"] = Rows(0, new double?[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 });
+        string[][] pearson = ReportTables("PoissonRegressionFitToReport", Defaults("PoissonRegressionFitToReport"), Run("PoissonRegression", lone).output.ParameterBag)[^2];
+        Check(pearson.Length == 10 && Enumerable.Range(0, 10).All(i => pearson[i][^1] == "*" == (i == 9)), "Poisson regression: the record with a leverage of 1 has * for its standardised Pearson residual, and the others have figures");
     }
 }

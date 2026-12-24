@@ -262,6 +262,7 @@ internal static partial class Program
         Host host = new(answers, amend);
         ITemplateProcessor processor = new TemplateProcessor(host);
         StepOutput output = processor.Execute(Load(name), context ?? new ParameterBag());   // a context: the earlier run a follow-on operation continues
+        CheckReportText(name, host);
         return (host.LastRun, output);
     }
 
@@ -272,6 +273,7 @@ internal static partial class Program
         Host host = new(answers) { Validates = true };
         ITemplateProcessor processor = new TemplateProcessor(host);
         StepOutput output = processor.Execute(Load(name), new ParameterBag());
+        CheckReportText(name, host);
         return (host.LastRun, output, host.Refusals);
     }
 
@@ -399,9 +401,11 @@ internal sealed class Host : ITemplateHost, IProgressBar
     public IScriptEngine GetScriptEngine(string language) => ScriptEngine.CanHandle(language) ? new ScriptEngine() : null;
     public void OutputFrame(DataFrame frame, bool keepSelection, bool isFormulae, string missingIndicator, PaneAndPosition preferredOutputLocation, RelativePosition defaultPosition) { }
     public object OutputReport(IRenderable renderable, Operation operation, object preferredOutputLocation, object run) { LastRun = run as OperationRun; LastReport = renderable; return null; }
-    public string pval(double p) => p.ToString("R", CultureInfo.InvariantCulture);
-    public string pval_half(double p) => p.ToString("R", CultureInfo.InvariantCulture);
-    public string RoundU(double amount) => amount.ToString("R", CultureInfo.InvariantCulture);
+    // a missing figure is shown as the program shows it, and any other with all of its digits
+    private static string Shown(double figure) => Math.Abs(figure) == double.MaxValue || double.IsNaN(figure) ? "*" : figure.ToString("R", CultureInfo.InvariantCulture);
+    public string pval(double p) => Shown(p);
+    public string pval_half(double p) => Shown(p);
+    public string RoundU(double amount) => Shown(amount);
     public IProgressBar StartProgress(string operationDescription, bool provideProgress, bool display = true) => this;
     public void Finish() { }
     public Func<bool> CancelProgress { get; init; }
