@@ -119,15 +119,16 @@ namespace StatsDirect.Builtins
 
         /// <summary>The rows, counted from 0, of the records in which nothing is missing: the time, the event code, each predictor and the stratum.</summary>
         /// <param name="parameters">The frames that were selected: times, events, predictors and, if there are any, strata.</param>
-        /// <param name="records">On return, the number of records that were selected.</param>
+        /// <param name="records">On return, the number of records that were selected, without the blank rows below the last of them.</param>
         private static int[] CompleteRecords(ParameterBag parameters, out int records)
         {
             List<double[]> columns = new();
-            foreach (string name in new[] { "times", "events", "predictors", "strata" })
+            string[] names = { "times", "events", "predictors", "strata" };
+            foreach (string name in names)
                 if (parameters.ContainsKey(name) && parameters[name] != null && parameters[name].AsDataFrame != null)
                     foreach (IVariable variable in parameters[name].AsDataFrame.Variables)
                         columns.Add(((GenericVariable<double>)variable).Data);
-            records = columns.Count > 0 ? columns[0].Length : 0;
+            records = columns.Count > 0 ? Math.Min(columns[0].Length, parameters.RowsWithData(names)) : 0;
             List<int> complete = new();
             for (int r = 0; r < records; r++)
             {

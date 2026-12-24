@@ -12,7 +12,7 @@ internal static partial class Program
         var people = People();
         // ExcelDataReader asks for the Windows code pages, which .NET provides on request.
         System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
-        const int cj = 87, cs = 96, ci = 86;   // zero-based columns CJ, CS and the empty column CI before them
+        const int ci = 86, cr = 95;   // zero-based columns CI and CR, the first and last of the training data
         var rows = new List<object[]>();
         int width = 0;
         var names = new List<string>();
@@ -36,9 +36,10 @@ internal static partial class Program
         static bool Empty(object v) => v == null || v is string s && s.Length == 0;
         int last = rows.FindLastIndex(row => row.Any(v => !Empty(v)));
         width = rows.Max(row => Array.FindLastIndex(row, v => !Empty(v))) + 1;
-        Check(last == 614 && width == cs + 1, "the worksheet's data end at row 615 and column CS");
-        Check(Enumerable.Range(cj, 10).Select(c => At(0, c) as string).SequenceEqual(Headings), "row 1 of CJ to CS holds the ten headings of the worked example");
-        Check(Enumerable.Range(0, 615).All(r => Empty(At(r, ci))), "column CI is empty: it separates the teaching data from the earlier data");
+        Check(last == 614 && width == cr + 1, "the worksheet's data end at row 615 and column CR");
+        Check(Enumerable.Range(ci, 10).Select(c => At(0, c) as string).SequenceEqual(Headings), "row 1 of CI to CR holds the ten headings of the worked example");
+        Check(Headings.All(h => Enumerable.Range(0, width).Count(c => At(0, c) as string == h) == 1), "each of the ten headings stands once on the worksheet: the guide finds the example's columns by heading");
+        Check(Enumerable.Range(0, width).All(c => !Empty(At(0, c)) && !Empty(At(1, c))), "every column has a heading and data: no empty column separates the teaching data from the earlier data");
         // The regression data that were there before are untouched in extent: they end at row 283 and column CH.
         Check(Enumerable.Range(0, ci).Count(c => !Empty(At(0, c))) > 20 && Enumerable.Range(0, ci).Any(c => !Empty(At(282, c))) &&
             Enumerable.Range(283, 332).All(r => Enumerable.Range(0, ci).All(c => Empty(At(r, c)))), "the earlier regression data still end at row 283");
@@ -49,16 +50,16 @@ internal static partial class Program
             var person = people[i];
             for (int c = 0; c < 10; c++)
             {
-                object cell = At(i + 1, cj + c);
+                object cell = At(i + 1, ci + c);
                 bool text = c is 0 or 4;
                 bool same = text ? cell is string s && s == person[c]
                     : cell is double d && d == double.Parse(person[c], CultureInfo.InvariantCulture);
                 if (!same) { differences++; first ??= "row " + (i + 2) + ", field " + Headings[c] + ": " + cell + " for " + person[c]; }
             }
-            if (At(i + 1, cj + 1) is double t && t == 1) treated++;
+            if (At(i + 1, ci + 1) is double t && t == 1) treated++;
         }
-        Check(differences == 0, "all 6,140 values of CJ2 to CS615 are those of the public teaching data, row for row" + (first == null ? "" : " (first difference: " + first + ")"));
-        Check(treated == 185 && people.Length - treated == 429 && At(1, cj) as string == "NSW1" && At(614, cj) as string == "PSID429",
+        Check(differences == 0, "all 6,140 values of CI2 to CR615 are those of the public teaching data, row for row" + (first == null ? "" : " (first difference: " + first + ")"));
+        Check(treated == 185 && people.Length - treated == 429 && At(1, ci) as string == "NSW1" && At(614, ci) as string == "PSID429",
             "185 people who were trained come first and 429 controls follow, from NSW1 to PSID429");
     }
 }

@@ -40,23 +40,24 @@ internal static partial class Program
         await WaitJs("t('#activity').startsWith('Saved ')","saved diagram acknowledged");
         return JsonNode.Parse(bytes);
     }
-    static async Task OpenFrom(string name,int count)
+    // The designer compares the links of an opened diagram with the open workbooks by itself. There is nothing to confirm.
+    static async Task OpenFrom(string name,int count,bool open=true)
     {
         var text=GraphicalModelsView.ReadModelFile(Exchanged(name));
+        await Fresh();
         Receive(new{type="opened",name,data=text});
-        await WaitJs("t('#activity').startsWith('Opened '+ "+JsonSerializer.Serialize(name)+")","Windows opened "+name);
-        await Expect("t('#stats').includes('0 linked') && t('#stats').includes('"+count+" links to review')","links retained pending review");
+        await WaitJs("t('#activity')==='Opened '+ "+JsonSerializer.Serialize(name)+"+'.'","Windows opened "+name);
+        await Known(string.Join(" ",Enumerable.Repeat(open?"same":"closed",count)),open?"its "+count+" columns are found in the open workbook":"and says that their workbook is not open");
+        await Expect("t('#stats').endsWith('"+count+" linked') && !t('#map').includes('?') && !q('#review button') && "+
+            (open?"q('#reviewArea').hidden":"t('#review').startsWith('The linked columns are in Coaching study.xlsx, which is not open.')"),"the links are shown plainly");
     }
+    // What the host last answered about the linked columns that the page asked about, in the order of the variables. The page asks again
+    // whenever a workbook or the diagram changes: Fresh first, where an earlier answer could be taken for the new one.
+    static Task Known(string states,string label)=>WaitJs("eventsForTest.filter(m=>m.type==='checked').at(-1)?.links.map(l=>l.state).join(' ')==="+JsonSerializer.Serialize(states),label);
+    static Task Fresh()=>Js("eventsForTest.length=0;");
     static async Task Change(string id,string value)
     {
         await Js($"const e=q('#{id}'); e.value={JsonSerializer.Serialize(value)}; e.dispatchEvent(new Event('change',{{bubbles:true}}));");
-    }
-    static async Task Confirm(int count)
-    {
-        await Expect("t('#review').includes('"+count+" matching links')","matching workbook links available");
-        await Click("#review button");
-        await Click("#yes");
-        await WaitJs("t('#stats').includes('"+count+" linked')","confirmed workbook links");
     }
     static async Task Interop(frmMain main)
     {
@@ -73,18 +74,17 @@ internal static partial class Program
         var bytes=File.ReadAllBytes(file);
         using(var standalone=await Editor(main,null)){
             Capture(standalone);
-            await OpenFrom("mac-origin.json",5);
+            await OpenFrom("mac-origin.json",5,open:false);
             await Expect("q('#reader').hidden&&!q('#review button')","Mac diagram opens before any workbook, with no implied match");
             await Change("title","Offline edit – Windows");
             var expected=JsonNode.Parse(File.ReadAllBytes(Path.Combine(fixtures,"exchange","mac-origin.json")));
             expected["title"]="Offline edit – Windows";
-            Check(JsonNode.DeepEquals(expected,await SaveTo("offline-control.json")),"offline edit left all diagram fields and five unresolved bindings intact");
+            Check(JsonNode.DeepEquals(expected,await SaveTo("offline-control.json")),"offline edit left all diagram fields and five links intact");
             Check(main.OpenFile(file,false),"real Windows workbook opens");
             await WaitJs("!q('#reader').hidden&&q('#sheet').value==='Study'","editor sees newly opened workbook");
-            await Expect("t('#stats').includes('0 linked')&&!q('#review button')","no silent attachment or read on workbook activation");
-            await Read(1,"A","E");
-            await Confirm(5);
-            Check(JsonNode.DeepEquals(expected,await SaveTo("online-control.json")),"reconfirming links left graph and offline edits intact");
+            await Known("same same same same same","its five columns are found when the workbook is open");
+            await Expect("q('#reviewArea').hidden&&!eventsForTest.some(m=>m.type==='headers')","without a heading list being read");
+            Check(JsonNode.DeepEquals(expected,await SaveTo("online-control.json")),"which left graph and offline edits intact");
         }
         var grid=(frmSpreadsheetGear)main.ActiveMdiChild;
         using(var f=await Editor(main,grid)){
@@ -100,7 +100,6 @@ internal static partial class Program
             Check(win["nodes"].AsArray().All(n=>n["link"]?["workbook"]?.GetValue<string>()=="Coaching study.xlsx"&&n["link"]["sheet"].GetValue<string>()=="Study"),"only portable name and sheet in five bindings");
             Check(win["nodes"][0]["pin"].GetValue<bool>()&&win["nodes"][0]["link"]["heading"].GetValue<string>()=="Prior score","display alias and pin retained alongside original heading");
             await OpenFrom("windows-origin.json",5);
-            await Confirm(5);
             Check(JsonNode.DeepEquals(win,await SaveTo("windows-control.json")),"Windows control reopens without losing fields");
         }
         foreach(var name in new[]{"mac-origin.json","mac-return.json"}){
@@ -118,7 +117,7 @@ internal static partial class Program
             await WaitJs("eventsForTest.some(m=>m.type==='context')&&!q('#refresh').disabled&&!q('#read').disabled","heading reader ready on receipt of workbook context");
             await Read(1,"A","E");
             await Expect("eventsForTest.filter(m=>m.type==='headers').length===1","one explicit range read after refresh");
-            await Confirm(5);
+            await Expect("t('#stats').endsWith('5 linked')&&q('#reviewArea').hidden","the refresh leaves the five links as they were");
             Check(JsonNode.DeepEquals(model,await SaveTo(Path.GetFileNameWithoutExtension(name)+"-control.json")),"all Mac fields preserved when saving from Windows");
             await Expect("t('#assessment').includes('Sufficient under this DAG')","adjustment remains sufficient on Windows");
             await Click("#showNode");
@@ -138,7 +137,7 @@ internal static partial class Program
                 changed["y"]=-6;
                 Check(JsonNode.DeepEquals(expected,model),"Mac changed only variable C label and coordinates, retaining pins, links, arrows and roles");
                 await Change("nodePick","C");
-                await Expect("q('#label').value==='Practice – Mac'&&t('#bound').includes('Study!C1')&&t('#bound').includes('Practice')&&!t('#bound').includes('Review')","Mac edit visible and linked to the original Study C1");
+                await Expect("q('#label').value==='Practice – Mac'&&t('#bound').includes('Study!C1')&&t('#bound').includes('Practice')&&!t('#bound').includes('not found')","Mac edit visible and linked to the original Study C1");
                 await Change("label","Editable after round trip");
                 await Expect("q('#label').value==='Editable after round trip'&&!q('#undo').disabled","Windows accepts a further edit on the returned variable");
                 await Click("#undo");

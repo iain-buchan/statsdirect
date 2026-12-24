@@ -40,6 +40,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         view.RRequested += id => _ = Guard(() => ContinueInRAsync(id));
         view.AIRequested += id => (MdiParent as frmMain)?.Learning.ShowReportAI(this, id);
         view.ChartSaveRequested += format => _ = Guard(() => SaveChartAsync(format));
+        view.DiagramRequested += diagram => (MdiParent as frmMain)?.EditDiagram(diagram, Text);
         view.CommandRequested += command => _ = Guard(async () =>
         {
             if (command == "open") await OpenDialogAsync();
@@ -137,7 +138,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
 
     internal Task<string> AppendROutputAsync(string html) => AppendPicturedAsync(html, "R output", 0);
 
-    /// <summary>A diagram from Graphical models with its notes. It is not an analysis: the item has no operation and no run record.</summary>
+    /// <summary>A diagram from the Graphical Model Designer with its notes. It is not an analysis: the item has no operation and no run record.</summary>
     internal Task<string> AppendDiagramAsync(string html) => AppendPicturedAsync(html, GraphicalReport.Title, GraphicalReport.HelpContext);
 
     private Task<string> AppendPicturedAsync(string html, string title, int helpContext)
@@ -293,7 +294,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
     internal override void EditCopy() => _ = view.ClipboardCommandAsync("copy");
     internal override void EditCut() => _ = view.ClipboardCommandAsync("cut");
     internal override void EditPaste() => _ = view.ClipboardCommandAsync("paste");
-    internal override void Print() => _ = Guard(async () => { await view.Ready; view.Browser.CoreWebView2.ShowPrintUI(); });
+    internal override void Print() => _ = Guard(async () => { await view.Ready; await PagePrinting.ShowAsync(view.Browser.CoreWebView2); });
     internal override void ShowHelp() => ShowTopic(view.HelpContext);
     private void ShowTopic(int context)
     {

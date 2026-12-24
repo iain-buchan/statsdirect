@@ -5,6 +5,7 @@ using StatsDirect.Templates;
 using StatsDirect.Utilities;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows.Forms;
 using StatsDirect.TemplateProcessing;
 
@@ -51,6 +52,57 @@ namespace StatsDirect.UI
             return null;
         }
 
+        /// <summary>How many rows the frame has down to the last one with a number in it, or 0 if a column does not hold numbers.</summary>
+        internal static int RowsWithNumbers(DataFrame frame)
+        {
+            int rows = 0;
+            foreach (IVariable variable in frame.Variables)
+            {
+                if (variable is not DoubleVariable numbers)
+                    return 0;
+                for (int row = numbers.Length; row > rows; row--)
+                    if (numbers.Data[row - 1] != Constant.MISSING)
+                        rows = row;
+            }
+            return rows;
+        }
+
+        /// <summary>Whether these labels fit numbers that were selected past their last row: they go at least as far as the last
+        /// number and, where the worksheet rows of both are known, start with the first. The rows after them have no number to label.</summary>
+        internal static bool LabelsEveryNumber(DataFrame labels, int requiredRows, int rowsWithNumbers, WorksheetOrigin reference, IGetCells cells) =>
+            rowsWithNumbers > 0 && labels.Variables.All(variable => variable.Length >= rowsWithNumbers && variable.Length < requiredRows
+                && !(variable.Origin is WorksheetOrigin origin && reference != null
+                    && CellArrayProcessor.WorksheetDataRows(reference, requiredRows, cells, origin) is int[] required
+                    && CellArrayProcessor.WorksheetDataRows(origin, variable.Length, cells, origin) is int[] rows && rows[0] != required[0]));
+
+        /// <summary>A whole column reaches down to the last used row of its sheet, which another column may have set. Where a selection keeps
+        /// its blank cells, those below the data were refused, as missing values or as more rows than the selection it is matched to.
+        /// This ends the frame after so many rows if the worksheet cells below them are empty, and otherwise leaves it as it is.</summary>
+        internal static void EndAfter(DataFrame frame, int rows, IGetCells cells)
+        {
+            var longer = new List<(IVariable variable, WorksheetOrigin origin, int[] places)>();
+            foreach (IVariable variable in frame.Variables)
+            {
+                if (variable.Length <= rows)
+                    continue;
+                if (rows < 1 || cells == null || variable.Origin is not WorksheetOrigin origin
+                    || CellArrayProcessor.WorksheetDataRows(origin, variable.Length, cells, origin) is not int[] places)
+                    return;
+                (object[,] below, int count) = cells.GetCellObjects(origin.Column, places[rows], places[^1]);
+                for (int row = 0; row < count; row++)
+                    if (below[row, 0] != null)
+                        return;
+                longer.Add((variable, origin, places));
+            }
+            foreach (var (variable, origin, places) in longer)
+            {
+                variable.TruncateDataToLength(rows);
+                origin.Rows = places[rows - 1] - origin.TopRow + 1;
+                if (origin.DataRowIndices != null)
+                    origin.DataRowIndices = places[..rows];
+            }
+        }
+
         internal ParameterBag FillFrameParameter(Parameter parameter, ITemplateProcessor processor, ParameterBag parameters)
         {
             FrameParameter frameParameter = (FrameParameter)parameter;
@@ -65,6 +117,7 @@ namespace StatsDirect.UI
                 if (frameParameter.ColumnsAreSameLength || frameParameter.HasLength || null != frameParameter.SameLengthAsParameter && frameParameter.SameLengthAsParameter.Count > 0)
                 {
                     int requiredLength = 0;
+                    int rowsWithNumbers = 0;
                     WorksheetOrigin rowReference = null;
                     if (frameParameter.HasLength)
                         requiredLength = frameParameter.Length(processor, parameters);
@@ -79,6 +132,7 @@ namespace StatsDirect.UI
                                 {
                                     DataFrame f = fp.AsDataFrame;
                                     requiredLength = f.MaxRows;
+                                    rowsWithNumbers = RowsWithNumbers(f);
                                     foreach (IVariable variable in f.Variables)
                                         if (variable.Length == requiredLength && variable.Origin is WorksheetOrigin origin)
                                         {
@@ -102,7 +156,7 @@ namespace StatsDirect.UI
                         false,
                         out userCancelled,
                         out wasPivoted,
-                        processor.NextOriginGroup(), rowReference, CoxCodingRows(frameParameter, parameters));
+                        processor.NextOriginGroup(), rowReference, CoxCodingRows(frameParameter, parameters), rowsWithNumbers);
                     // A count cannot show a column one row out. Where the worksheet rows of both are known, a row-matched column
                     // must cover the rows of the selection it is matched to; otherwise it is asked for again.
                     if (frame != null && MatchesWorksheetRows(frameParameter)
@@ -141,6 +195,9 @@ namespace StatsDirect.UI
                         if (!wasPivoted)
                             break;
                     }
+                    // Where a blank cell is refused, the empty cells below the last value are not part of the data.
+                    if (null != frame && frameParameter.PreserveRowAlignment && frameParameter.Validators?.Any(validator => validator.ValidatorName == "NoMissingData") == true)
+                        EndAfter(frame, ParameterBag.RowsWithData(frame.Variables.ToArray()), grid as IGetCells);
                 }
                 if (null != frame)
                 {
@@ -375,211 +432,189 @@ namespace StatsDirect.UI
                 DataAcquisitionWidth.Wide, false, out userCancelled, out wasPivoted, originGroup, rowReference);
         }
 
+        /// <summary>The data of a grouped covariance, selected by group identifier or as separate columns for each group.</summary>
         public GroupedCovarianceData FillGroupedCovarianceParameter(ITemplateProcessor processor)
         {
-            double[,,] y = null;
-            int k = 0;
-            int maxr = 0;
-            int maxreps = 0;
-            ColumnData[] cx = null;
-            string xlab = string.Empty;
-            MinMax minMax = null;
-
             ClearSelection();
             while (true)
             {
-                double[,] xt;
-                if (SdApplication.SoleInstance.Preferences.SelectGroupsByIdentifier)
+                bool wasPivoted;
+                GroupedCovarianceData data = SdApplication.SoleInstance.Preferences.SelectGroupsByIdentifier
+                    ? Gidxyr(out wasPivoted)
+                    : CovarianceFromColumns(AskForYReplicates, out wasPivoted);
+                if (data != null)
                 {
-                    bool ok = Gidxyr(out xt, ref y, ref k, ref maxr, ref maxreps, ref cx, ref xlab, ref minMax, out int[,] ny);
-                    if (ok)
-                    {
-                        double[] b = new double[k + 1];
-                        double[] a = new double[k + 1];
-                        string[] bnam = new string[k + 1];
-                        double[] rssx = new double[k + 1];
-                        double[] xmean = new double[k + 1];
-                        double[] ymean = new double[k + 1];
-                        int[] nxi = new int[k + 1];
-                        for (int g = 1; g <= k; g++)
-                            nxi[g] = cx[g].Rows;   // the levels of each group; the replicates present at each level are counted by the placing
-                        ITemplateHost host = SdApplication.SoleInstance;
-                        ConfidenceIntervalParameter ciParam = new() { CanDefault = true, Name = "ci" };
-                        ParameterBag filledCi = host.FillParameter(processor, ciParam, new ParameterBag(), false);
-
-                        // If we get here, the operation acquired all its parameters successfully
-                        GroupedCovarianceData gcd = new()
-                        {
-                            a = a,
-                            b = b,
-                            bnam = bnam,
-                            cx = cx,
-                            GAMMA = filledCi["ci"].AsDouble,
-                            k = k,
-                            maxr = maxr,
-                            maxreps = maxreps,
-                            minMax = minMax,
-                            nxi = nxi,
-                            ny = ny,
-                            rssx = rssx,
-                            xlab = xlab,
-                            xmean = xmean,
-                            xt = xt,
-                            y = y,
-                            ymean = ymean
-                        };
-                        return gcd;
-                    }
+                    ITemplateHost host = SdApplication.SoleInstance;
+                    ConfidenceIntervalParameter confidence = new() { CanDefault = true, Name = "ci" };
+                    data.GAMMA = host.FillParameter(processor, confidence, new ParameterBag(), false)["ci"].AsDouble;
+                    return data;
                 }
-                else
+                // After a change between groups by column and by identifier the data are selected in the other layout
+                if (!wasPivoted)
+                    throw new TemplateOperationCancelledException();
+            }
+        }
+
+        /// <summary>Whether Y has replicates, or null when the user cancelled.</summary>
+        private static bool? AskForYReplicates()
+        {
+            bool replicates = SdApplication.SoleInstance.GetBoolean("Use Y replicates", "Grouped linear covariance", false, out bool cancelled);
+            return cancelled ? null : replicates;
+        }
+
+        /// <summary>
+        /// The data of a grouped covariance from separate columns: a column of X for each group and then, for each group, either one column
+        /// of Y from the same worksheet rows or a column of Y replicates for each value of its X. Null when the user cancelled or changed the
+        /// layout.
+        /// </summary>
+        /// <param name="useReplicates">whether Y has replicates, or null when the user cancelled</param>
+        /// <param name="wasPivoted">true when the user changed to groups by identifier</param>
+        internal GroupedCovarianceData CovarianceFromColumns(Func<bool?> useReplicates, out bool wasPivoted)
+        {
+            DataFrame predictors;
+            while (true)
+            {
+                // The blank cells of X are kept, so that Y can be matched to it row by row
+                predictors = grid.GetCellArray(0, DataAcquisitionMode.NumericPreserveRows, 2, 200, "Select data for PREDICTOR (x axis) SERIES", null, true, false, out bool cancelled, out wasPivoted, 0);
+                if (cancelled || wasPivoted || predictors == null)
+                    return null;
+                NormalizePeerSelectedHeaders(predictors, grid as IGetCells);
+                IVariable empty = predictors.Variables.FirstOrDefault(variable => ((DoubleVariable)variable).Data.All(value => value == Constant.MISSING));
+                if (empty == null)
+                    break;
+                SdApplication.SoleInstance.MsgboxX(Formatting.ERRCOLON + "group " + empty.Title + " has no numeric observations.", MessageBoxButtons.OK, MessageBoxIcon.Exclamation, "Worksheet Data Selection", true);
+                ClearSelection();
+            }
+            if (useReplicates() is not bool replicates)
+                return null;
+
+            int k = predictors.VariableCount;
+            double[][] x = new double[k][];
+            double[][][] y = new double[k][][];   // for each group and each of its X values, the values of Y
+            for (int g = 0; g < k; g++)
+            {
+                DoubleVariable predictor = (DoubleVariable)predictors.Variables[g];
+                bool selected = replicates
+                    ? SelectCovarianceReplicates(predictor, g + 1, out x[g], out y[g])
+                    : SelectCovarianceOutcome(predictor, g + 1, out x[g], out y[g]);
+                if (!selected)
+                    return null;
+            }
+
+            int levels = x.Max(values => values.Length), mostReplicates = y.Max(group => group.Max(values => values.Length));
+            double[,] xByGroup = new double[k + 1, levels + 1];
+            double[,,] yByGroup = new double[k + 1, levels + 1, mostReplicates + 1];
+            int[,] replicatesByLevel = new int[k + 1, levels + 1];
+            ColumnData[] groups = new ColumnData[k + 1];
+            MinMax minMax = new() { MinX = double.MaxValue, MaxX = double.MinValue, MinY = double.MaxValue, MaxY = double.MinValue };
+            for (int g = 1; g <= k; g++)
+            {
+                groups[g] = new ColumnData { Title = predictors.Variables[g - 1].Title, Rows = x[g - 1].Length, Sum = x[g - 1].Sum() };
+                for (int j = 1; j <= groups[g].Rows; j++)
                 {
-                    minMax = new MinMax
+                    double level = xByGroup[g, j] = x[g - 1][j - 1];
+                    minMax.MinX = Math.Min(minMax.MinX, level);
+                    minMax.MaxX = Math.Max(minMax.MaxX, level);
+                    double[] values = y[g - 1][j - 1];
+                    replicatesByLevel[g, j] = values.Length;
+                    for (int r = 1; r <= values.Length; r++)
                     {
-                        MinX = double.MaxValue,
-                        MaxX = double.MinValue,
-                        MinY = double.MaxValue,
-                        MaxY = double.MinValue
-                    };
-                    DataFrame predictorsFrame = grid.GetCellArray(0, DataAcquisitionMode.NumericSkipMissing, 2, 200, "Select data for PREDICTOR (x axis) SERIES", null, true, false, out bool cancelled, out bool wasPivoted, 0);
-                    if (cancelled)
-                        break;
-                    if (wasPivoted)
-                        continue;
-
-                    k = predictorsFrame.VariableCount;
-                    // Store the X Data temporarily
-                    maxr = predictorsFrame.MaxRows;
-                    xt = new double[k + 1, maxr + 1];
-                    cx = new ColumnData[k + 1];
-                    for (int c = 1; c <= k; c++)
-                    {
-                        DoubleVariable v = (DoubleVariable)predictorsFrame.Variables[c - 1];
-                        cx[c] = new ColumnData { Title = v.Title, Rows = v.Length, Sum = v.Sum };
-                        xlab += v.Title + " ";
-                        for (int r = 1; r <= cx[c].Rows; r++)
-                        {
-                            xt[c, r] = v.Data[r - 1];
-                            if (xt[c, r] != Constant.MISSING)
-                            {
-                                if (xt[c, r] > minMax.MaxX)
-                                    minMax.MaxX = xt[c, r];
-                                if (xt[c, r] < minMax.MinX)
-                                    minMax.MinX = xt[c, r];
-                            }
-                        }
+                        double value = yByGroup[g, j, r] = values[r - 1];
+                        minMax.MinY = Math.Min(minMax.MinY, value);
+                        minMax.MaxY = Math.Max(minMax.MaxY, value);
                     }
-                    if (xlab.Length > 70)
-                        xlab = xlab.Substring(0, 70);
-
-                    bool yrep = SdApplication.SoleInstance.GetBoolean("Use Y replicates", "Grouped linear covariance", false, out cancelled);
-                    if (cancelled)
-                        break;
-                    double[] b = new double[k + 1];
-                    double[] a = new double[k + 1];
-                    string[] bnam = new string[k + 1];
-                    double[] rssx = new double[k + 1];
-                    double[] xmean = new double[k + 1];
-                    double[] ymean = new double[k + 1];
-                    int[] nxi = new int[k + 1];
-                    int[,] ny = new int[k + 1, maxr + 1];
-                    y = new double[k + 1, maxr + 1, 2];
-                    for (int g = 1; g <= k; g++)
-                    {
-                        int nx = cx[g].Rows;
-                        nxi[g] = nx;
-                        if (yrep)
-                        {
-                            // Get Y replicates
-                            ClearSelection();
-                            DataFrame replicatesFrame = grid.GetCellArray(0, DataAcquisitionMode.NumericSkipMissing, nx, nx, "Select Data for OUTCOME (Y axis) REPLICATES for x SERIES " + g.ToString() + " LEVELS", null, false, false, out cancelled, out wasPivoted, 0);
-                            if (cancelled || wasPivoted)
-                                break; // This data selection cancelled, try again!
-
-                            if (replicatesFrame.MaxRows > maxreps)
-                            {
-                                maxreps = replicatesFrame.MaxRows;
-                                double[,,] yNew = new double[k + 1, maxr + 1, maxreps + 1];
-                                for (int i0 = 0; i0 <= y.GetUpperBound(0); i0++)
-                                    for (int i1 = 0; i1 <= y.GetUpperBound(1); i1++)
-                                        for (int i2 = 0; i2 <= y.GetUpperBound(2); i2++)
-                                            yNew[i0, i1, i2] = y[i0, i1, i2];
-                                y = yNew;
-                            }
-                            for (int j = 1; j <= nx; j++)
-                            {
-                                DoubleVariable v = (DoubleVariable)replicatesFrame.Variables[j - 1];
-                                ny[g, j] = v.Length;
-                                for (int j2 = 1; j2 <= ny[g, j]; j2++)
-                                {
-                                    y[g, j, j2] = v.Data[j2 - 1];
-                                    if (y[g, j, j2] != Constant.MISSING)
-                                    {
-                                        if (y[g, j, j2] > minMax.MaxY)
-                                            minMax.MaxY = y[g, j, j2];
-                                        if (y[g, j, j2] < minMax.MinY)
-                                            minMax.MinY = y[g, j, j2];
-                                    }
-                                }
-                            }
-                        }
-                        else
-                        {
-                            // Get single column values for y
-                            double[,,] yNew = new double[k + 1, maxr + 1, 2];
-                            for (int i0 = 0; i0 <= y.GetUpperBound(0); i0++)
-                                for (int i1 = 0; i1 <= y.GetUpperBound(1); i1++)
-                                    for (int i2 = 0; i2 <= y.GetUpperBound(2); i2++)
-                                        yNew[i0, i1, i2] = y[i0, i1, i2];
-                            y = yNew;
-                            ClearSelection();
-                            DataFrame outcomeFrame = GetCellEqual(nx, DataAcquisitionMode.NumericSkipMissing, GroupIdentifierMode.GroupIdentifier, 1, 1, "Select Data for OUTCOME (Y) for PREDICTOR " + g + " {" + cx[g].Title.Substring(0, Math.Min(20, cx[g].Title.Length)) + "}", null, false, DataAcquisitionWidth.Wide, false, out cancelled, out wasPivoted, 0);
-                            if (cancelled || wasPivoted)
-                                break; // Failed selection, go round again
-                            DoubleVariable outcomeVariable = (DoubleVariable)outcomeFrame.Variables[0];
-                            for (int j = 1; j <= nx; j++)
-                            {
-                                ny[g, j] = 1;
-                                y[g, j, 1] = outcomeVariable.Data[j - 1];
-                                if (y[g, j, 1] != Constant.MISSING)
-                                {
-                                    if (y[g, j, 1] > minMax.MaxY)
-                                        minMax.MaxY = y[g, j, 1];
-                                    if (y[g, j, 1] < minMax.MinY)
-                                        minMax.MinY = y[g, j, 1];
-                                }
-                            }
-                        }
-                    }
-
-                    ConfidenceIntervalParameter ciParam = new() { CanDefault = true, Name = "ci" };
-                    ParameterBag filledCi = SdApplication.TemplateHost.FillParameter(new TemplateProcessor(SdApplication.TemplateHost), ciParam, new ParameterBag(), false);
-
-                    // If we get here, the operation acquired all its parameters successfully
-                    GroupedCovarianceData gcd = new()
-                    {
-                        a = a,
-                        b = b,
-                        bnam = bnam,
-                        cx = cx,
-                        GAMMA = filledCi["ci"].AsDouble,
-                        k = k,
-                        maxr = maxr,
-                        maxreps = maxreps,
-                        minMax = minMax,
-                        nxi = nxi,
-                        ny = ny,
-                        rssx = rssx,
-                        xlab = xlab,
-                        xmean = xmean,
-                        xt = xt,
-                        y = y,
-                        ymean = ymean
-                    };
-                    return gcd;
                 }
             }
-            // If we get here, the user cancelled the operation
-            throw new TemplateOperationCancelledException();
+            string label = string.Concat(predictors.Variables.Select(variable => variable.Title + " "));
+            return CovarianceData(xByGroup, yByGroup, replicatesByLevel, groups, levels, mostReplicates, label.Length > 70 ? label.Substring(0, 70) : label, minMax);
+        }
+
+        /// <summary>
+        /// The Y column of one group, from the worksheet rows of its X, and the rows in which both have a value. The blanks were once dropped
+        /// from X and from Y separately, which paired values from different rows when both columns had as many blanks.
+        /// </summary>
+        /// <returns>false when the user cancelled</returns>
+        private bool SelectCovarianceOutcome(DoubleVariable predictor, int group, out double[] x, out double[][] y)
+        {
+            WorksheetOrigin rows = predictor.Origin as WorksheetOrigin;
+            string prompt = "Select Data for OUTCOME (Y) for PREDICTOR " + group + " {" + predictor.Title.Substring(0, Math.Min(20, predictor.Title.Length)) + "}";
+            while (true)
+            {
+                ClearSelection();
+                DataFrame outcomeFrame = GetCellEqual(predictor.Length, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 1, 1, prompt, null, false, DataAcquisitionWidth.Wide, false, out _, out _, 0, rows);
+                if (outcomeFrame == null)
+                {
+                    x = null;
+                    y = null;
+                    return false;
+                }
+                double[] outcome = ((DoubleVariable)outcomeFrame.Variables[0]).Data;
+                string refusal = MismatchedRowsMessage(outcomeFrame, predictor.Length, rows, grid as IGetCells);
+                if (refusal == null)
+                {
+                    int[] complete = Enumerable.Range(0, predictor.Length).Where(row => predictor.Data[row] != Constant.MISSING && outcome[row] != Constant.MISSING).ToArray();
+                    if (complete.Length > 0)
+                    {
+                        x = Array.ConvertAll(complete, row => predictor.Data[row]);
+                        y = Array.ConvertAll(complete, row => new[] { outcome[row] });
+                        return true;
+                    }
+                    refusal = Formatting.ERRCOLON + "group " + predictor.Title + " has no rows with both X and Y observations.";
+                }
+                SdApplication.SoleInstance.MsgboxX(refusal, MessageBoxButtons.OK, MessageBoxIcon.Exclamation, "Worksheet Data Selection", true);
+            }
+        }
+
+        /// <summary>
+        /// The Y replicates of one group: a column for each value of its X. A blank X has no column, and a blank replicate is left out.
+        /// </summary>
+        /// <returns>false when the user cancelled</returns>
+        private bool SelectCovarianceReplicates(DoubleVariable predictor, int group, out double[] x, out double[][] y)
+        {
+            x = Array.FindAll(predictor.Data, value => value != Constant.MISSING);
+            while (true)
+            {
+                ClearSelection();
+                DataFrame replicates = grid.GetCellArray(0, DataAcquisitionMode.NumericSkipMissing, x.Length, x.Length, "Select Data for OUTCOME (Y axis) REPLICATES for x SERIES " + group + " LEVELS", null, false, false, out bool cancelled, out _, 0);
+                if (cancelled)
+                {
+                    y = null;
+                    return false;
+                }
+                if (replicates?.VariableCount == x.Length)
+                {
+                    y = replicates.Variables.Select(variable => ((DoubleVariable)variable).Data).ToArray();
+                    return true;
+                }
+                // The reader refuses a column of text itself; an empty column it leaves out without a word
+                if (replicates != null)
+                    SdApplication.SoleInstance.MsgboxX("You must select numerical data for this function", MessageBoxButtons.OK, MessageBoxIcon.Exclamation, "Worksheet Data Selection", true);
+            }
+        }
+
+        /// <summary>The data of a grouped covariance as its analysis takes them, 1-based, with room for the results of each group.</summary>
+        private static GroupedCovarianceData CovarianceData(double[,] x, double[,,] y, int[,] replicates, ColumnData[] groups, int levels, int mostReplicates, string xLabel, MinMax minMax)
+        {
+            int size = groups.Length;
+            return new GroupedCovarianceData
+            {
+                a = new double[size],
+                b = new double[size],
+                bnam = new string[size],
+                cx = groups,
+                k = size - 1,
+                maxr = levels,
+                maxreps = mostReplicates,
+                minMax = minMax,
+                nxi = Array.ConvertAll(groups, group => group?.Rows ?? 0),   // the levels of each group
+                ny = replicates,
+                rssx = new double[size],
+                xlab = xLabel,
+                xmean = new double[size],
+                xt = x,
+                y = y,
+                ymean = new double[size]
+            };
         }
 
         /// <summary>
@@ -600,7 +635,7 @@ namespace StatsDirect.UI
         /// <param name="wasPivoted">If true, the user switched from selecting groups by column to by identifier or vice versa.</param>
         /// <param name="originGroup"></param>
         /// <returns></returns>
-        private DataFrame GetCellEqual(int requiredRows, DataAcquisitionMode mode, GroupIdentifierMode groupIdentifierMode, int minimumColumns, int maximumColumns, string selectionMessage, string cancelButtonLabel, bool allowUserToPivot, DataAcquisitionWidth width, bool mightBeBatching, out bool userCancelled, out bool wasPivoted, int originGroup, WorksheetOrigin groupHeaderReference = null, IReadOnlyList<bool> codingRows = null)
+        private DataFrame GetCellEqual(int requiredRows, DataAcquisitionMode mode, GroupIdentifierMode groupIdentifierMode, int minimumColumns, int maximumColumns, string selectionMessage, string cancelButtonLabel, bool allowUserToPivot, DataAcquisitionWidth width, bool mightBeBatching, out bool userCancelled, out bool wasPivoted, int originGroup, WorksheetOrigin groupHeaderReference = null, IReadOnlyList<bool> codingRows = null, int rowsWithNumbers = 0)
         {
             while (true)
             {
@@ -663,6 +698,8 @@ namespace StatsDirect.UI
                     if (requiredRows == 0)
                         NormalizePeerSelectedHeaders(frame, grid as IGetCells);
                 }
+                if (requiredRows > 0 && frame.MinRows > requiredRows)
+                    EndAfter(frame, requiredRows, grid as IGetCells);
                 // Find the index of the first non-matching column - if everything matches, c will equal frame.Variables
                 int maxRows = frame.MaxRows;
                 int c;
@@ -687,6 +724,13 @@ namespace StatsDirect.UI
                 }
                 else if (requiredRows == frame.MinRows && allEqualLength)
                 {
+                    return frame;
+                }
+                else if (mode == DataAcquisitionMode.Text && LabelsEveryNumber(frame, requiredRows, rowsWithNumbers, groupHeaderReference, grid as IGetCells))
+                {
+                    PadAcquiredFrame(frame, requiredRows);
+                    foreach (StringVariable labels in frame.Variables.OfType<StringVariable>())
+                        Array.Fill(labels.Data, string.Empty, maxRows, requiredRows - maxRows);   // as a blank cell is read
                     return frame;
                 }
                 else
@@ -1407,7 +1451,12 @@ namespace StatsDirect.UI
                 }
         */
 
-        private bool Gidxyr(out double[,] x, ref double[,,] y, ref int ng, ref int maxgn, ref int nrep, ref ColumnData[] cd, ref string xlab, ref MinMax minMax, out int[,] ny)
+        /// <summary>
+        /// The data of a grouped covariance from rows that each have a group identifier, one X and one or more replicates of Y. Null when the
+        /// user cancelled or changed the layout.
+        /// </summary>
+        /// <param name="wasPivoted">true when the user changed to groups by column</param>
+        private GroupedCovarianceData Gidxyr(out bool wasPivoted)
         {
             const string msgTi = "StatsDirect Data Selection";
             const string labd = "Select DATA";
@@ -1420,13 +1469,11 @@ namespace StatsDirect.UI
             {
                 // call for group ID
                 ClearSelection();
-                DataFrame groupIdentifiers = grid.GetCellArray(0, DataAcquisitionMode.CategoryCombineAllColumns, 1, 10, "Select GROUP/SERIES IDENTIFIERS", null, true, false, out bool cancelled, out bool wasPivoted, 0);
-                if (cancelled)
-                    break;
-                if (wasPivoted)
-                    continue;
+                DataFrame groupIdentifiers = grid.GetCellArray(0, DataAcquisitionMode.CategoryCombineAllColumns, 1, 10, "Select GROUP/SERIES IDENTIFIERS", null, true, false, out bool cancelled, out wasPivoted, 0);
+                if (cancelled || wasPivoted)
+                    return null;
 
-                minMax = new MinMax();
+                MinMax minMax = new();
                 ClassifierVariable groupIdentifierVariable = (ClassifierVariable)groupIdentifiers.Variables[0];
                 int rows = groupIdentifierVariable.Length;
                 int cats = groupIdentifierVariable.GroupCount;
@@ -1443,7 +1490,7 @@ namespace StatsDirect.UI
                 }
 
                 // find number of categories
-                ng = 1;
+                int ng = 1;
                 double[] g = new double[rows + 1];
                 int[] gin = new int[rows + 1];
                 for (int j = 1; j <= rows; j++)
@@ -1488,7 +1535,7 @@ namespace StatsDirect.UI
                     continue;
                 }
 
-                maxgn = int.MinValue;
+                int maxgn = int.MinValue;
                 for (int i = 1; i <= ng; i++)
                 {
                     if (gin[i] > maxgn)
@@ -1501,9 +1548,9 @@ namespace StatsDirect.UI
                 ClearSelection();
                 DataFrame replicatesFrame = GetCellEqual(rows, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 1, 200, labd + " for Y (VERTICAL AXIS) REPLICATES", null, true, DataAcquisitionWidth.Wide, false, out cancelled, out wasPivoted, 0, groupIdentifierVariable.Origin as WorksheetOrigin);
                 if (cancelled || wasPivoted)
-                    break;
+                    return null;
 
-                nrep = replicatesFrame.VariableCount;
+                int nrep = replicatesFrame.VariableCount;
 
                 // a row that has a value but no identifier cannot be placed in a group: the selection is refused by the row, rather
                 // than the value being left out in silence (each replicate column in turn here, and the x column below)
@@ -1523,7 +1570,7 @@ namespace StatsDirect.UI
                 ClearSelection();
                 DataFrame xFrame = GetCellEqual(rows, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 1, 1, labd + " for X (HORIZONTAL AXIS)", null, true, DataAcquisitionWidth.Wide, false, out cancelled, out wasPivoted, 0, groupIdentifierVariable.Origin as WorksheetOrigin);
                 if (cancelled || wasPivoted)
-                    break;
+                    return null;
                 DoubleVariable xVariable = (DoubleVariable)xFrame.Variables[0];
                 unplaced = RowWithoutIdentifier(groupIdentifierVariable.Data, xVariable.Data, rows);
                 if (unplaced > 0)
@@ -1539,7 +1586,6 @@ namespace StatsDirect.UI
                     ClearSelection();
                     continue;
                 }
-                xlab = xVariable.Title;
 
                 // The rows placed in their groups with the missing values left out, as the selection by separate columns leaves them out of
                 // each series: a row whose x is missing is left out of its group, and a replicate of y that is missing is left out of its
@@ -1547,8 +1593,8 @@ namespace StatsDirect.UI
                 double[][] replicates = new double[nrep][];
                 for (int k = 1; k <= nrep; k++)
                     replicates[k - 1] = ((DoubleVariable)replicatesFrame.Variables[k - 1]).Data;
-                PlaceByGroup(groupIdentifierVariable.Data, g, ng, rows, maxgn, xVariable.Data, replicates, out x, out y, out ny, out int[] levels, out double[] sums);
-                cd = new ColumnData[ng + 1];
+                PlaceByGroup(groupIdentifierVariable.Data, g, ng, rows, maxgn, xVariable.Data, replicates, out double[,] x, out double[,,] y, out int[,] ny, out int[] levels, out double[] sums);
+                ColumnData[] cd = new ColumnData[ng + 1];
                 for (int i = 1; i <= ng; i++)
                 {
                     cd[i] = new ColumnData { Sum = sums[i], Rows = levels[i] };
@@ -1571,13 +1617,8 @@ namespace StatsDirect.UI
                         }
                     }
                 }
-                return true;
+                return CovarianceData(x, y, ny, cd, maxgn, nrep, xVariable.Title, minMax);
             }
-
-            // If we get here, the user cancelled
-            x = null;
-            ny = null;
-            return false;
         }
 
         public static void SelNumWarn(int min, int max, int totcols, string msg_ti)

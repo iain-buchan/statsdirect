@@ -276,7 +276,7 @@ internal static class PackageChecks
             });
             Check(GraphicalPackage.Read(ordinary)==null,"large unrelated custom XML and a workbook-relative custom part leave a normal workbook readable");
         }
-        Console.WriteLine($"PASS {checks} Graphical models checks (package)");
+        Console.WriteLine($"PASS {checks} Graphical Model Designer checks (package)");
         return 0;
     }
 }

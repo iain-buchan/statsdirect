@@ -181,6 +181,10 @@ internal static partial class Program
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "analysis-replay") { CheckAnalysisReplay(); Console.WriteLine($"PASS {checks} analysis replay checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "routed-replay") { CheckRoutedReplay(); Console.WriteLine($"PASS {checks} routed replay checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "records") { CheckRecord(); CheckThreshold(); CheckHash(); CheckScript(); CheckTable(); CheckFollowOn(); CheckRealRuns(); CheckRegressionFollowOn(); CheckTwoLevel(); CheckColumnLocator(); Console.WriteLine($"PASS {checks} saved record checks"); return 0; }
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "other-sizes") { CheckTwoLevel(); CheckOtherSizes(); Console.WriteLine($"PASS {checks} checks of scripts for other numbers of groups and doses"); return 0; }
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "unusual-data") { CheckUnusualData(); Console.WriteLine($"PASS {checks} checks of scripts for unusual data"); return 0; }
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "blank-below") { CheckBlankRowsBelow(); Console.WriteLine($"PASS {checks} checks of blank rows below the data"); return 0; }
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "zero-counts") { CheckZeroCounts(); Console.WriteLine($"PASS {checks} checks of scripts for zero counts"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "funnel-plot") { CheckFunnelPlot(); Console.WriteLine($"PASS {checks} funnel plot checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "follow-on-plots") { CheckFollowOnPlots(); Console.WriteLine($"PASS {checks} follow-on plot checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "acquisition-modes") { StatsDirect.R.RRecipes.Folder = Metadata("Recipes"); string folder = Path.Combine(TemporaryRoot, "statsdirect-acquisition-modes-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(folder); CheckAcquisitionModeReplay(folder); Console.WriteLine($"PASS {checks} acquisition-mode replay checks"); return 0; }
@@ -223,6 +227,10 @@ internal static partial class Program
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") != "headless") CheckScriptWindowNumbers();
             CheckRegressionFollowOn();
             CheckTwoLevel();
+            CheckOtherSizes();
+            CheckUnusualData();
+            CheckZeroCounts();
+            CheckBlankRowsBelow();
             CheckColumnLocator();
             CheckBoxWhisker();
             CheckTukeyHinges();
@@ -306,11 +314,21 @@ internal sealed class Host : ITemplateHost, IProgressBar
     public IDictionary<string, ParameterBag> SessionParametersPerOperation { get; } = new Dictionary<string, ParameterBag>();
     public ParameterBag SessionParametersAcrossOperations => new();
     public SDPreferences Preferences { get; } = System.Reflection.DispatchProxy.Create<SDPreferences, PreferencesProxy>();
-    public ParameterBag Amend(IFillable options, ParameterBag context) { amend?.Invoke(options); return context; }
+    public ParameterBag Amend(IFillable options, ParameterBag context)
+    {
+        amend?.Invoke(options);
+        // the scores of a table, which the program's dialog gives back under these two names
+        return options is StatsDirect.Builtins.ScoresOptions scores && answers.TryGetValue("scores", out object give) ? ((Func<StatsDirect.Builtins.ScoresOptions, ParameterBag>)give)(scores) : context;
+    }
     public bool CanCombine(Parameter parameter) => false;
     public void Error(string message, string caption) => throw new Exception("the operation refused: " + message);
     public void Warning(string message, string caption) { }
-    public bool GetBoolean(string prompt, string title, bool initialValue, out bool cancelled) { cancelled = false; return initialValue; }
+    /// <summary>A Yes/No question is answered by its title, one answer after another where it is asked again, and otherwise as the program offers it.</summary>
+    public bool GetBoolean(string prompt, string title, bool initialValue, out bool cancelled)
+    {
+        cancelled = false;
+        return !answers.TryGetValue(title, out object answer) ? initialValue : answer is Queue<bool> several ? several.Dequeue() : (bool)answer;
+    }
     public ParameterBag FillAndValidateCombinedParameters(ITemplateProcessor processor, ParameterBag context) => throw new NotImplementedException();
     public ParameterBag FillParameter(ITemplateProcessor processor, Parameter parameter, ParameterBag context, bool shouldCombine)
     {
@@ -335,6 +353,13 @@ internal sealed class Host : ITemplateHost, IProgressBar
             foreach (OptionsOption option in unnamed.Options)
                 ticks.AddInput(option.Name, unnamedChoices != null && unnamedChoices.TryGetValue(option.Name, out bool enabled) ? enabled : option.Selected);
             return ticks;
+        }
+        if (parameter is SpecialParameter { SpecialType: "scores" })
+        {
+            // the grid of the scores of a table's categories, which gives its two columns back under these names
+            ParameterBag grid = new();
+            foreach (string name in new[] { "values1", "values2" }) grid.AddInput(name, (double[])answers[name]);
+            return grid;
         }
         if (!answers.TryGetValue(parameter.Name, out object value)) throw new Exception($"the operation asked for {parameter.Name}, which these checks do not answer");
         if (value is Queue<object> passes) value = passes.Count > 0 ? passes.Dequeue() : throw new Exception($"the operation asked for {parameter.Name} more times than these checks answer");   // a prompt asked in each pass of a loop

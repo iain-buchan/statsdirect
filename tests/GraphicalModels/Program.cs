@@ -69,7 +69,7 @@ internal static partial class Program
         if(mode=="package") return PackageChecks.Run(fixtures);
         if(mode=="report-rules")
         {
-            try{ReportRules();Console.WriteLine("PASS "+checks+" Graphical models checks (report-rules)");return 0;}
+            try{ReportRules();Console.WriteLine("PASS "+checks+" Graphical Model Designer checks (report-rules)");return 0;}
             catch(Exception ex){Console.WriteLine("FAIL "+ex);return 1;}
         }
         ApplicationConfiguration.Initialize();
@@ -82,7 +82,7 @@ internal static partial class Program
         Factory.SetSignedLicense((string)license.GetType().GetProperty("LicenseString")!.GetValue(license)!);
         if(mode=="embedding"){
             CheckEmbeddedModel();
-            Console.WriteLine("PASS Graphical models checks (embedding)");
+            Console.WriteLine("PASS Graphical Model Designer checks (embedding)");
             return 0;
         }
         var appType=assembly.GetType("StatsDirect.UI.SdApplication")!;
@@ -105,9 +105,10 @@ internal static partial class Program
                 else if(mode=="tab") await Tab(main);
                 else if(mode=="files") await Files(main);
                 else if(mode=="report") await Report(main);
+                else if(mode=="links") await Links(main);
                 else throw new ArgumentException(mode);
                 Check(unexpected==0,"no unhandled exceptions on the UI thread");
-                Console.WriteLine("PASS "+checks+" Graphical models checks ("+mode+")");
+                Console.WriteLine("PASS "+checks+" Graphical Model Designer checks ("+mode+")");
                 result=0;
             }
             catch(Exception ex){Console.WriteLine("FAIL "+ex);}
@@ -154,10 +155,8 @@ internal static partial class Program
         {
             Check(front==linked,"the workbook to link was in front when the editor opened, and the editor works with it");
             // The example diagram comes as a diagram file whose five variables name the synthetic workbook's headings.
-            // Its links count only after the headings are read and the matching links confirmed, as a user confirms them.
             await OpenFrom("linked-example.json",5);
             await Read(1,"A","E");
-            await Confirm(5);
         }
         return form;
     }
@@ -197,7 +196,7 @@ internal static partial class Program
         var menu=main.MainMenuStrip.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text.Replace("&","")=="Graphics");
         var item=(ToolStripMenuItem)menu.DropDownItems.Find("graphicalModelsMenuItem",false).Single();
         int index=menu.DropDownItems.IndexOf(item);
-        Check(item.Text=="&Graphical models"&&menu.DropDownItems[index-1].Text=="&Forest (Meta-analysis)"&&menu.DropDownItems[index+1].Text=="&Histogram"&&menu.DropDownItems[index+2].Text=="H&istogram (Text)","menu order and label");
+        Check(item.Text=="&Graphical Model Designer"&&menu.DropDownItems[index-1].Text=="&Forest (Meta-analysis)"&&menu.DropDownItems[index+1].Text=="&Histogram"&&menu.DropDownItems[index+2].Text=="H&istogram (Text)","menu order and label");
         Check(main.ActiveMdiChild==null&&menu.Enabled&&item.Enabled&&item.Available,"command available without workbook");
         var commands=main.WorksheetCommands();
         Check(commands.Length>100&&!commands.Any(c=>c.Item==item)&&commands.Any(c=>c.Operation=="HistogramPlot"),"graphical editor excluded from automatic worksheet methods");
@@ -244,9 +243,11 @@ internal static partial class Program
             Check(!grid.Dirty && original.SequenceEqual(File.ReadAllBytes(sample)),"graph edits leave worksheet and source unchanged");
 
             view.WithLock(()=>view.ActiveWorksheet.Cells["A1"].Value="Changed title");
-            await WaitJs("t('#stats').includes('5 links to review') && q('#tray').children.length===0","header edit invalidates verified links and clears tray");
+            await Known("changed same same same same","a changed heading is noticed, and the four other columns are still there");
+            await Expect("t('#stats').endsWith('4 linked  ·  1 column not found') && t('[data-node=A]').includes('A not found') && q('#tray').children.length===0","it is said in words, and the heading list is cleared");
+            await Expect("eventsForTest.some(m=>m.type==='checked') && !JSON.stringify(eventsForTest.filter(m=>m.type==='checked')).includes('Changed')","the page is not told what the cell says now");
             await Read(1,"A","E");
-            await Expect("t('#review').includes('4 matching links')&&t('#tray').includes('Changed title')&&t('#stats').includes('0 linked')","renamed heading requires review, no silent reattachment");
+            await Expect("t('#review').startsWith('The linked column of Prior score (Study!A1) was not found.')&&t('#tray').includes('Changed title')","a renamed heading is not linked again without the user");
         }
         var workbook=(frmSpreadsheetGear)main.CreateGrid("Headings only");
         var w=workbook.workbookView;
@@ -353,7 +354,8 @@ internal static partial class Program
             await Expect("eventsForTest.at(-1).headers.length===255 && eventsForTest.at(-1).skipped===1","256-column boundary, excluding hidden column");
             await Js("window.oldRequest=eventsForTest.at(-1);");
             grid.Activate();
-            await WaitJs("q('#sheet').value==='Study' && q('#tray').children.length===0 && t('#stats').includes('5 links to review')","workbook switch drops previous range and verification");
+            await WaitJs("q('#sheet').value==='Study' && q('#tray').children.length===0","workbook switch drops previous range");
+            await Known("same same same same same","the links to the workbook that is not in front any more are compared with that workbook");
             await Js("window.eventsForTest=[];window.chrome.webview.postMessage({...oldRequest,type:'headers'});");
             await WaitJs("eventsForTest.some(e=>e.type==='error')","stale read request rejected");
             await Expect("!eventsForTest.some(e=>e.type==='headers')","stale request returns no headings");

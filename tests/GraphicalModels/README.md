@@ -1,6 +1,6 @@
-# Graphical models checks
+# Graphical Model Designer checks
 
-The causal diagram editor (Graphics > Graphical models), its diagram files, which are exchanged with StatsDirect for Mac,
+The causal diagram editor (Graphics > Graphical Model Designer), its diagram files, which are exchanged with StatsDirect for Mac,
 and the diagrams that StatsDirect 5.4.14 to 5.4.16 saved inside workbooks: they are read, shown and kept, and never written
 from the editor.
 
@@ -32,6 +32,7 @@ dotnet run --project tests/GraphicalModels -c Release -- editor
 | `tab` | The editor as a tab of the main window, with the full width of the workspace: one tab, Help in the page's own toolbar, Save, Save As, Close and Print in the File menu, Undo and Redo, the question when the tab or StatsDirect closes with unsaved diagram changes, and a workbook's diagram opening in a tab behind its workbook. |
 | `files` | A diagram as a file of its own: Save diagram asking for a name the first time and then saving to the same file, Save As, Ctrl+S and Ctrl+Shift+S, Export SVG, Open diagram, File > Open of a diagram file with its refusals, and that the page is told file names only. |
 | `report` | Add to report: the item in a real report, a second item beside it, the refusals, and the report saved as Word, HTML and PDF. With `STATSDIRECT_GM_KEEP_REPORT` set to a folder, the three saved files are kept there. |
+| `links` | The columns that a diagram is linked to: found again by themselves when a diagram is opened from a report or a file, when columns move, a worksheet or workbook is renamed, or another workbook is in front; and what is said when a column is gone or the workbook is not open. |
 | `interop` | Diagram files exchanged with the Mac, in both directions. |
 | `book-mac`, `book-return`, `book-suite` | Workbooks that hold diagrams, made on the Mac and on Windows: the diagrams open with their links, follow renamed sheets and moved columns, and are kept as they were when the workbook is saved. A changed diagram is saved as a file. |
 | `book-switch` | Several diagrams in one workbook, and looking at each in turn. |

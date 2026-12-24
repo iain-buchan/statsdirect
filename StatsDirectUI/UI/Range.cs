@@ -22,8 +22,9 @@ namespace StatsDirect.UI
         /// the grid keeps the cursor's cell as the first area.  That cell is the cursor, not a column of one row, and is left
         /// out; so a request for data, which clears the selection to the cursor's cell, can be answered with Ctrl held
         /// throughout.  A single cell added later was clicked with Ctrl held, and stays, as do selections of single cells only.
+        /// Cells merged into one are a single cell here: a title across the columns, where the cursor often stands.
         /// </summary>
-        public IList<Area> DataAreas => WithoutCursorCell(areas, IsSingleCell);
+        public IList<Area> DataAreas => WithoutCursorCell(areas, area => area.IsCell);
 
         /// <summary>The rule of DataAreas for areas of any kind, so that every reader of a selection applies the same one (SelectedAreas).</summary>
         internal static IList<T> WithoutCursorCell<T>(IList<T> areas, System.Func<T, bool> isSingleCell)
@@ -39,7 +40,5 @@ namespace StatsDirect.UI
                 }
             return areas;
         }
-
-        private static bool IsSingleCell(Area area) => area.Rows == 1 && area.Columns == 1;
     }
 }

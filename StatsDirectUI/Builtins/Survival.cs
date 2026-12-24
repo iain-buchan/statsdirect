@@ -134,6 +134,9 @@ namespace StatsDirect.Builtins
             {
                 if (t[r] != Constant.MISSING && d[r] != Constant.MISSING && g[r] != Constant.MISSING)
                 {
+                    // the survival curve and its mean start at time 0
+                    if (t[r] < 0)
+                        throw new TemplateOperationCancelledException("A time cannot be below zero: see row " + r + " of the times.", "Kaplan-Meier");
                     complete++;
                     t[complete] = t[r];
                     d[complete] = d[r];

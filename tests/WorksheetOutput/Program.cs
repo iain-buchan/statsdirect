@@ -256,8 +256,8 @@ internal static class Program
     }
 
     static object? ActiveGrid(object app) => Get(Get(app, "ActiveGrid")!, "Window");
-    static IList<Pane> Panes(IGrid grid) => (IList<Pane>)Get(grid, "AvailablePanes")!;
-    static PaneAndPosition Pick(Pane pane, RelativePosition position) =>
+    internal static IList<Pane> Panes(IGrid grid) => (IList<Pane>)Get(grid, "AvailablePanes")!;
+    internal static PaneAndPosition Pick(Pane pane, RelativePosition position) =>
         (PaneAndPosition)Activator.CreateInstance(typeof(PaneAndPosition), Members, null, new object[] { pane, position }, null)!;
 
     static DataFrame Frame(params string[] titles)

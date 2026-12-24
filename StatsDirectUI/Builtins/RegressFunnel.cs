@@ -25,7 +25,7 @@ namespace StatsDirect.Builtins
         {
             const string caption = "Logistic Regression";
             MultipleLinearRegressionContext context = (MultipleLinearRegressionContext)parameters["context"].AsObject;
-            if (context.WEIGHT)
+            if (HasPriorWeights(parameters))
                 throw new TemplateOperationCancelledException("A funnel plot counts each case once, so it cannot follow a model fitted with prior weights. Fit the model without prior weights, then choose Funnel plot again.", caption);
 
             bool grouped = "grouped".Equals(parameters["grouping"].AsString);
@@ -69,6 +69,8 @@ namespace StatsDirect.Builtins
             }
             double[] cases = new double[labels.Count], observed = new double[labels.Count], expected = new double[labels.Count];
 
+            // the blank rows that whole columns have below the data are not rows that the model could not use
+            rows = parameters.RowsWithData("total", "response", "predictors", "unit");
             int notInModel = 0, noUnit = 0;
             for (int i = 0; i < rows; i++)
             {

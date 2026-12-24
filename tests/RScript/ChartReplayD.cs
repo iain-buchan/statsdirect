@@ -183,6 +183,23 @@ internal static partial class Program
                 """;
             Replay(run,selected,check,"roc-"+(int)comparison+"-"+confidence);
         }
+        // The changes in probability after the test are differences of the figures before rounding (they were of whole percentages until
+        // 24 December 2026): the counts of the Help's example at its cut-off are 25, 5, 17 and 111
+        {
+            double[] Values(int low, int high) => Enumerable.Repeat(1d,low).Concat(Enumerable.Repeat(2d,high)).ToArray();
+            var (_,output)=Run("ROCPlot",new(){["series-count"]=1,["P1"]=Frame("Present",Values(17,25)),["A1"]=Frame("Absent",Values(111,5))},amend:value=>
+            {
+                if(value is not ChartDefinition d) return;
+                ROCOptions options=(ROCOptions)d.ChartOptions;
+                Common(options,"The counts of the Help's example", "1-Specificity", "Sensitivity",new[]{"Example"});
+                options.Comparison=Comparison.GreaterEqual;options.GAMMA=.95;options.Weight=1;options.ShowCutOffCalculator=false;options.ShowOptimumCutOff=true;
+            });
+            ParameterBag shown=((IList<ParameterBag>)output.ParameterBag["*datasets"].AsObject)[0];
+            string counts=string.Join(",",new[]{"a","b","c","d"}.Select(k=>shown[k].AsDouble.ToString(inv)));
+            double[] changes=new[]{"likely_change","likely_negative_change","likely_despite_change"}.Select(k=>shown[k].AsDouble).ToArray(),right={56.7511,13.3010,-13.3010};
+            Check(counts=="25,5,17,111" && changes.Zip(right,(x,y)=>Math.Abs(x-y)).All(x=>x<.0001),
+                $"the changes in probability of the ROC report for the counts {counts} are {string.Join(", ",changes.Select(x=>x.ToString("0.00",inv)))}");
+        }
         foreach (bool optimum in new[] { false,true })
         {
             ROCOptions selected=null;ChartDefinition nativeChart=null;int prompts=0;

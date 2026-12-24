@@ -2326,6 +2326,8 @@ namespace StatsDirect.Builtins
             ParameterBag outputParameters = new();
             List<ParameterBag> columnsList = new();
             outputParameters.AddOutput("*columns", columnsList);
+            // the scores that the user gave for the table of each column variable, for the record of the run and its R script
+            ParameterBag[] scores = new ParameterBag[c2Frame.VariableCount];
             for (int c = 0; c < c2Frame.VariableCount; c++)
             {
                 // each column variable starts from the categories that the row variable has
@@ -2453,6 +2455,10 @@ namespace StatsDirect.Builtins
                     }
                     if (xCategoryCount == 2 && yCategoryCount == 2)
                     {
+                        // The preferences that the pooling of the tables uses, for the record of the run and its R script
+                        outputParameters.AddInput("metaExact", host.Preferences.MetaExact);
+                        outputParameters.AddInput("metaCC", host.Preferences.MetaCC);
+                        outputParameters.AddInput("delayContinuityCorrection", host.Preferences.DelayContinuityCorrection);
                         string studyType = parameters["study_type"].AsString;
                         if ("casecontrol".Equals(studyType))
                         {
@@ -2559,9 +2565,13 @@ namespace StatsDirect.Builtins
                         // w() was passed to a FORTRAN routine so must redim to (1 to c, 1 to r)
                         ParameterBag chirxcParameters = SChi(host, ref cco, w, yCategoryCount, xCategoryCount, doExact, doMonteCarlo, pc, xp, cs, xs, specifyScores, mcci, iterations, seed);
                         chirxcList.Add(chirxcParameters);
+                        if (chirxcParameters.ContainsKey("scores"))
+                            scores[c] = chirxcParameters["scores"].AsObject as ParameterBag;
                     }
                 } // two factor <-----
             }
+            if (scores.Any(given => given != null))
+                outputParameters.AddInput("scores", scores.Select(given => given ?? new ParameterBag()).ToList());
             return new StepOutput(outputParameters);
         }
 
@@ -3090,6 +3100,14 @@ namespace StatsDirect.Builtins
             double setaubi = 2.0 * Math.Sqrt(vgi / (drx * dcx));
 
             ParameterBag outputParameters = new();
+            if (specifyScores)
+            {
+                // The scores that the user gave, for the record of the run and its R script
+                ParameterBag scores = new();
+                scores.AddInput("rows", rowScore[1..]);
+                scores.AddInput("columns", colScore[1..]);
+                outputParameters.AddInput("scores", scores);
+            }
             List<ParameterBag> rowsList = new();
             outputParameters.AddOutput("*rows", rowsList);
             for (int r = 1; r <= rows; r++)
@@ -3773,6 +3791,15 @@ namespace StatsDirect.Builtins
             const int indrow = 3;
             nclval[indrow] = irows;
             nclval[2] = istrata;
+            // The tests are of the scores up to their unit and their zero: from 0 to 1, whatever the user gave, a small variance is one
+            // of the counts and not of the unit
+            static double[] FromNoughtToOne(double[] scores, int number)
+            {
+                double least = scores.Skip(1).Take(number).Min(), range = scores.Skip(1).Take(number).Max() - least;
+                return range > 0.0 ? scores.Select(score => (score - least) / range).ToArray() : scores;
+            }
+            rowscr = FromNoughtToOne(rowscr, icols);
+            colscr = FromNoughtToOne(colscr, irows);
             Cmhexec(3, nclval, table, indrow, indcol, itype, 0, 0, rowscr, colscr, stat, istrata + 1, out ierr);
             x2 = stat[istrata + 1, 1];
             df = stat[istrata + 1, 2];
@@ -4243,17 +4270,10 @@ namespace StatsDirect.Builtins
             }
             if (nzt > 0)
             {
-                tol = 100 * Constant.EPSILON;
-                Matrix.mxfac(lm1, covsum, lm1, tol, ref m, cov, lm1, ref ierr);
-                Matrix.transrxb(lm1, cov, lm1, difsum, lm1, ref m, difvec, lm1, cov, lm1, ref ierr);
-                res[iq + 1, 2] = m;
-                res[iq + 1, 1] = 0.0;
-                for (j = 1; j <= lm1; j++)
-                    res[iq + 1, 1] = res[iq + 1, 1] + difvec[j] * difvec[j];
-                if (res[iq + 1, 2] > 0.0)
-                    res[iq + 1, 3] = PDF.chivalp(res[iq + 1, 1], res[iq + 1, 2]);
-                else
-                    res[iq + 1, 3] = Constant.MISSING;
+                double statistic = Matrix.QuadraticForm(lm1, covsum, lm1, difsum, 1e-12, out int rank);
+                res[iq + 1, 1] = rank > 0 ? statistic : Constant.MISSING;
+                res[iq + 1, 2] = rank > 0 ? rank : Constant.MISSING;
+                res[iq + 1, 3] = rank > 0 ? PDF.chivalp(statistic, rank) : Constant.MISSING;
             }
             else
             {
@@ -4426,18 +4446,10 @@ namespace StatsDirect.Builtins
             }
             if (nzt > 0)
             {
-                tol = 100 * Constant.EPSILON;
-                int m = 0;
-                Matrix.mxfac(ir - 1, cov, ir, tol, ref m, cov, ir, ref ierr);
-                Matrix.transrxb(ir - 1, cov, ir, difvec, ir, ref m, difvec, ir, cov, ir, ref ierr);
-                res[iq + 1, 2] = m;
-                res[iq + 1, 1] = 0.0;
-                for (int i = 1; i < ir; i++)
-                    res[iq + 1, 1] = res[iq + 1, 1] + difvec[i] * difvec[i];
-                if (res[iq + 1, 2] > 0.0)
-                    res[iq + 1, 3] = PDF.chivalp(res[iq + 1, 1], res[iq + 1, 2]);
-                else
-                    res[iq + 1, 3] = Constant.MISSING;
+                double statistic = Matrix.QuadraticForm(ir - 1, cov, ir, difvec, 1e-12, out int rank);
+                res[iq + 1, 1] = rank > 0 ? statistic : Constant.MISSING;
+                res[iq + 1, 2] = rank > 0 ? rank : Constant.MISSING;
+                res[iq + 1, 3] = rank > 0 ? PDF.chivalp(statistic, rank) : Constant.MISSING;
             }
             else
             {
@@ -7332,6 +7344,11 @@ namespace StatsDirect.Builtins
                 combinedWithHaldaneParameters.AddOutput("dfx", n2);
                 combinedWithHaldaneParameters.AddOutput("het_chi_px", PDF.chivalp(x2, n2));
             }
+            // With one table there is nothing to combine: a report that does not show the table's own figures either says so
+            List<ParameterBag> oneTableList = new();
+            outputParameters.AddOutput("*one_table", oneTableList);
+            if (combinedWithHaldaneList.Count == 0 && !showIntermediates)
+                oneTableList.Add(new ParameterBag());
             return outputParameters;
         }
 

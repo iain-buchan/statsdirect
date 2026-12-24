@@ -66,15 +66,21 @@ function demo(){
 }
 let doc=empty(), checkpoint=JSON.stringify(doc), pendingSave='', undo=[],redo=[];
 let selected='', editing=false, connecting=false, start='', cycle=null, highlighted=[], drag=null, pan={x:0,y:0},scale=1,autoFit=true;
-let context=null, tray=[],verified=new Set(),reading=false,refreshing=false;
+let context=null, tray=[],reading=false,refreshing=false;
+// What the host found for each linked column, by the key of its link: 'same' while the column has its heading, 'changed' when the
+// worksheet no longer has it, 'closed' when the link's workbook is not open, and 'here' when it is not open and the workbook in front
+// has the same column, whose place is then in offers. Nothing is said about a link that has not been compared.
+let linkStates=new Map(),offers=new Map(),asked=null,checks=0;
+// Two links of a diagram never have the same place. When a column is deleted, the next one moves into its place, and this is put before
+// the workbook's name in the link of the deleted one (giveUp). It is never shown.
+const MISSING='Missing column · ';
 // origin: the diagram came from the workbook in which StatsDirect 5.4.14 to 5.4.16 saved it. file: the diagram's own file, as
 // the host's token for it and its name. The page never learns where the file is.
 let origin=null, file=null, lastBook='', reporting=false;
 const node=id=>doc.nodes.find(n=>n.id===id), ids=()=>doc.nodes.map(n=>n.id);
 const edge=(u,v)=>doc.edges.some(([a,b])=>a===u&&b===v);
 const role=n=>n.hidden?'u':n.id===doc.exposure?'x':n.id===doc.outcome?'y':'other';
-// A JSON binding alone is a portable description. Only the workbook host can
-// confirm which of its saved references still point to the intended columns.
+// A link alone is a portable description. Only the host can say whether the column still has its heading.
 // Compare canonical Unicode equivalents without changing the original spelling.
 const locationKey=l=>JSON.stringify([l.workbook.normalize('NFC'),l.sheet.normalize('NFC'),l.row,l.column]);
 const key=l=>JSON.stringify([locationKey(l),l.heading.normalize('NFC')]);
@@ -82,8 +88,13 @@ const bounded=(s,max)=>s.slice(0,max).replace(/[\uD800-\uDBFF]$/,'');
 const limit=v=>Math.max(-50000,Math.min(50000,Math.round(v)));
 const validColumn=c=>typeof c==='string'&&/^[A-Z]{1,3}$/.test(c)&&(c.length<3||c<='XFD');
 const address=l=>l.sheet+'!'+l.column+(l.row||'');
-const binding=n=>JSON.stringify([n.id,key(n.link)]);
-const needsReview=n=>n.link&&!verified.has(binding(n));
+const linkState=n=>!n.link?'':linkStates.get(key(n.link))||(n.link.workbook.startsWith(MISSING)?'changed':'');
+const linkBook=n=>{
+    const book=n.link.workbook,rest=book.slice(MISSING.length);
+    return !book.startsWith(MISSING)?book:rest.startsWith(n.id+' · ')?rest.slice(n.id.length+3):rest;
+};
+const lost=n=>linkState(n)==='changed';
+const notFound=()=>{const c=doc.nodes.filter(lost).length;return c+(c===1?' linked column was':' linked columns were')+' not found. See Workbook links.'};
 const name=id=>{
     const n=node(id);
     if(!n)return '';
@@ -155,40 +166,85 @@ function renderStorage(){
     $('subtitle').textContent=where?note+' · '+where:note;
     $('subtitle').title=$('subtitle').textContent;
 }
+function forgetLinks(){linkStates.clear();offers.clear();asked=null}
+// A diagram inside the workbook: the workbook's own record says which of its links still have their column.
 function confirmAnchors(entry,d){
     const ids=new Set(entry.verified);
-    verified.clear();
-    for(const n of d.nodes)if(n.link&&ids.has(n.id))verified.add(binding(n));
+    forgetLinks();
+    for(const n of d.nodes)if(n.link)linkStates.set(key(n.link),ids.has(n.id)?'same':'changed');
+}
+// Every other link is compared by the host with the workbook that it names, whenever it has not been compared since that workbook
+// or the diagram changed. The page is told only whether the heading is there, and where. The user has nothing to confirm.
+function checkLinks(){
+    if(!context)return;
+    const from=doc.nodes.filter(n=>n.link&&!linkStates.has(key(n.link))),links=from.map(n=>({...n.link,workbook:linkBook(n)}));
+    if(!links.length||asked&&JSON.stringify(asked.links)===JSON.stringify(links))return;
+    asked={id:++checks,links,from:from.map(n=>({...n.link}))};
+    post('check',{id:asked.id,links});
+}
+function onChecked(msg){
+    if(msg.id!==asked?.id)return;
+    const {from}=asked,moves=new Map();
+    let moved=0;
+    asked=null;
+    from.forEach((link,i)=>{
+        const {state,workbook,sheet,column}=msg.links[i],to=column?{...link,workbook,sheet,column}:null;
+        if(state==='same'&&key(to)!==key(link)){
+            // The column is in another place now, or its workbook has another name: the link follows it.
+            if(sheet!==link.sheet||column!==link.column)moved++;
+            moves.set(key(link),to);linkStates.set(key(link),'changed');linkStates.set(key(to),'same');
+        }else{
+            linkStates.set(key(link),state);
+            if(state==='here')offers.set(key(link),to);
+        }
+    });
+    if(moves.size){
+        relocate(moves);normalise();dirty();
+        for(const n of doc.nodes)if(n.link&&!linkStates.has(key(n.link)))linkStates.set(key(n.link),linkState(n));   // those that gave up their place
+    }
+    render();
+    if(doc.nodes.some(lost))status(notFound(),'warning');
+    else if(moved)status(moved===1?'1 linked column has moved in the worksheet. Its link follows it.':moved+' linked columns have moved in the worksheet. Their links follow them.');
 }
 function showStored(entry){
     const d=parseModel(JSON.stringify(entry.diagram));
     load(d,entry);
-    const missing=d.nodes.filter(needsReview).length;
-    status('Opened '+d.title+' from '+context.workbook+'.'+(missing?' Review the unresolved column links.':''),missing?'warning':'');
+    const missing=d.nodes.some(lost);
+    status('Opened '+d.title+' from '+context.workbook+'.'+(missing?' '+notFound():''),missing?'warning':'');
 }
-// A diagram from the workbook follows its columns through a renamed sheet or an inserted column. A link that is still as the
-// workbook last recorded it moves to where the workbook has it now: in the diagram, in what Undo and Redo hold, and in the
-// state that counts as unchanged. The user's edits stay, and so does the diagram's own file.
-function syncAnchors(entry){
-    const next=parseModel(JSON.stringify(entry.diagram));
-    const oldLinks=new Map(JSON.parse(origin.seen).nodes.map(n=>[n.id,n.link]));
-    const newLinks=new Map(next.nodes.map(n=>[n.id,n.link]));
+// Links follow their columns through a renamed sheet or an inserted column, by the key that each had before: in the diagram, in what
+// Undo and Redo hold, and in the state that counts as unchanged. The user's edits stay, and so does the diagram's own file.
+function relocate(moves){
     function update(text){
-        const d=JSON.parse(text),used=new Set();
-        for(const n of d.nodes){
-            if(!n.link)continue;
-            const previous=oldLinks.get(n.id),link=newLinks.get(n.id);
-            if(link&&previous&&key(previous)===key(n.link))n.link=link;
-            const place=locationKey(n.link);
-            if(used.has(place))return text;
-            used.add(place);
+        const d=JSON.parse(text),linked=d.nodes.filter(n=>n.link),stay=[],places=new Set();
+        for(const n of linked){
+            const to=moves.get(key(n.link));
+            if(to){n.link=to;places.add(locationKey(to))}else stay.push(n);
         }
-        return JSON.stringify(d);
+        for(const n of stay){
+            if(places.has(locationKey(n.link)))giveUp(n,places);
+            places.add(locationKey(n.link));
+        }
+        return places.size===linked.length?JSON.stringify(d):text;
     }
     const now=JSON.stringify(doc),rebased=update(now);
     if(now!==rebased)doc=JSON.parse(rebased);
     checkpoint=update(checkpoint);
     undo=undo.map(update);redo=redo.map(update);
+}
+// Another linked column is now where this link's column was. The link keeps what it says, under a name that no workbook has.
+function giveUp(n,places){
+    const book=linkBook(n);
+    for(const mark of [MISSING,MISSING+n.id+' · ']){
+        n.link={...n.link,workbook:mark+book};
+        if(!places.has(locationKey(n.link)))return;
+    }
+}
+// A diagram from the workbook: a link that is still as the workbook last recorded it moves to where the workbook has it now.
+function syncAnchors(entry){
+    const next=parseModel(JSON.stringify(entry.diagram));
+    const links=new Map(next.nodes.map(n=>[n.id,n.link]));
+    relocate(new Map(JSON.parse(origin.seen).nodes.filter(n=>n.link&&links.get(n.id)).map(n=>[key(n.link),links.get(n.id)])));
     origin.seen=JSON.stringify(next);origin.workbook=context.workbook;
     // Confirmed are the links that the workbook itself records, where the diagram still has them.
     confirmAnchors(entry,next);
@@ -217,7 +273,7 @@ const fallback=l=>l.heading.trim()||'Column '+l.column;
 function insert(label,hidden,link=null,position=null){
     const {x,y}=position||freeSpot();
     const n={...makeNode(nextId(),label,limit(x),limit(y)),hidden,link};
-    if(link)verified.add(binding(n));
+    if(link)linkStates.set(key(link),'same');
     doc.nodes.push(n);return n.id;
 }
 function add(label,hidden,link=null,position=null){
@@ -238,11 +294,11 @@ function bind(id,link){
     const n=node(id);if(!n||!link)return;
     const used=findLink(link,n.id);
     if(used)return status('This column is already linked to '+name(used.id)+'. Unlink it there first.','warning');
-    const original=n.link?n.link.workbook+' · '+address(n.link)+' · '+fallback(n.link)+' → ':'';
+    const original=n.link?linkBook(n)+' · '+address(n.link)+' · '+fallback(n.link)+' → ':'';
     const read=tray;
     ask('Link '+name(n.id)+'?',original+link.workbook+' · '+address(link)+' · '+fallback(link)+'. The diagram label stays unchanged. The variable will be marked as measured.','Link column',()=>{
         if(read!==tray||!tray.includes(link)||node(id)!==n)return status('Read headings again before linking.','warning');
-        mutate(()=>{n.link=link;n.hidden=false;verified.add(binding(n))});
+        mutate(()=>{n.link=link;n.hidden=false;linkStates.set(key(link),'same')});
         status('Linked to '+address(link)+'.');
     });
 }
@@ -266,9 +322,9 @@ function renderTray(){
     $('emptyTray').textContent=saved.length?'Select a link to inspect its variable. Read headings to add or relink columns.':
         context?.bookId?'Select columns in the worksheet and choose Refresh, or choose Read headings.':'Click the tab of a workbook in StatsDirect and return here. You can also draw without a workbook.';
     for(const n of saved){
-        const link=n.link,review=needsReview(n);
+        const link=n.link,review=lost(n);
         const b=button(list,'',()=>{clearTool();selectNode(n.id)});
-        b.title=(review?'Review link':'View variable')+' · '+name(n.id)+' · '+address(link)+' · '+fallback(link);
+        b.title=(review?'Column not found':'View variable')+' · '+name(n.id)+' · '+address(link)+' · '+fallback(link);
         el(b,'span',link.column,'badge');el(b,'span',fallback(link),'name');el(b,'span',review?'!':'✓','marker');
         b.classList.toggle('unresolved',!!review);
     }
@@ -281,7 +337,7 @@ function renderTray(){
         b.ondragstart=e=>{e.dataTransfer.setData('application/x-statsdirect-heading',String(i));e.dataTransfer.effectAllowed='copy'};
         b.ondragend=()=>$('stage').classList.remove('dragOver');
         b.title=(n?'Edit link for '+name(n.id):'Add variable')+' · '+address(link)+' · '+fallback(link);
-        el(b,'span',link.column,'badge');el(b,'span',fallback(link),'name');el(b,'span',n?(needsReview(n)?'!':'✓'):'+','marker');
+        el(b,'span',link.column,'badge');el(b,'span',fallback(link),'name');el(b,'span',n?(lost(n)?'!':'✓'):'+','marker');
     });
     $('addall').hidden=more===0;
     $('addall').textContent='Add remaining ('+more+')';
@@ -298,7 +354,7 @@ function onContext(msg){
     const switched=lastBook!==msg.bookId, recheck=switched||context?.revision!==msg.revision;
     if(refreshing)status(msg.bookId?'Worksheet selection refreshed. Read headings to view the chosen columns.':'Click the tab of a workbook and return here.');
     refreshing=false;$('refresh').disabled=false;
-    if(recheck)verified.clear();
+    if(recheck)forgetLinks();
     context=msg;lastBook=msg.bookId;
     $('book').textContent=msg.workbook||'No workbook selected';$('book').title=msg.workbook||'';
     $('reader').hidden=!msg.bookId||!msg.sheets?.length;
@@ -308,8 +364,8 @@ function onContext(msg){
     const active=stored(msg.library?.active),current=localModel();
     if(recheck&&current){
         syncAnchors(current);
-        const missing=doc.nodes.some(needsReview);
-        status(missing?'Review unresolved column links.':'Workbook links checked.',missing?'warning':'');
+        const missing=doc.nodes.some(lost);
+        status(missing?notFound():'Workbook links checked.',missing?'warning':'');
     }else if(switched&&active&&!file&&!working()&&(origin||checkpoint===JSON.stringify(empty()))){
         showStored(active);return;
     }else if(switched&&origin&&origin.bookId!==msg.bookId){
@@ -319,7 +375,7 @@ function onContext(msg){
 }
 function onHeaders(msg){
     if(msg.preloaded){
-        // The columns that were selected in the worksheet when Graphical models was chosen, or at Refresh: the host has read
+        // The columns that were selected in the worksheet when Graphical Model Designer was chosen, or at Refresh: the host has read
         // their headings unasked. The row is the one it read, and the list holds the columns.
         if(context?.bookId!==msg.bookId||context?.revision!==msg.revision)return;
         $('sheet').value=msg.sheet;$('row').value=msg.row;
@@ -443,7 +499,7 @@ function renderInspector(){
     $('pin').checked=n.pin;$('role').value=role(n);
     $('groupList').replaceChildren(...Array.from(new Set(doc.nodes.map(m=>m.group).filter(Boolean)),v=>new Option(v,v)));
     const l=n.link;
-    $('bound').textContent=l?l.workbook+' · '+address(l)+'\n'+fallback(l)+(needsReview(n)?'\nReview this link. Read its headings again and confirm.':''):n.hidden?'Unmeasured. Linking a column marks this variable as measured.':'No column linked. The diagram still treats this variable as measured.';
+    $('bound').textContent=l?linkBook(n)+' · '+address(l)+'\n'+fallback(l)+({changed:'\nThis column was not found. Choose Read headings, then link the variable to the right heading.',closed:'\nThis workbook is not open.',here:'\nThis workbook is not open.'}[linkState(n)]||''):n.hidden?'Unmeasured. Linking a column marks this variable as measured.':'No column linked. The diagram still treats this variable as measured.';
     let index=l?tray.findIndex(m=>key(m)===key(l)):-1;
     if(index<0&&l?.heading.trim()){
         const candidates=tray.filter(m=>m.heading.normalize('NFC')===l.heading.normalize('NFC'));
@@ -452,20 +508,33 @@ function renderInspector(){
     fill('column',tray.map((m,i)=>[String(i),m.column+' · '+fallback(m)]),index<0?'':String(index),tray.length?'Choose a column':'Read headings first');
     $('link').disabled=index<0;$('unlink').disabled=!l;
 }
+// Two things are worth a word: a column that the worksheet no longer has, and a workbook that is not open.
 function renderLinks(){
-    const stale=doc.nodes.filter(needsReview),area=$('review');
-    $('reviewArea').hidden=!stale.length;
+    const gone=doc.nodes.filter(lost),away=doc.nodes.filter(n=>['closed','here'].includes(linkState(n))),area=$('review');
+    $('reviewArea').hidden=!gone.length&&!away.length;
+    $('reviewArea').classList.toggle('attention',!!gone.length);
     area.replaceChildren();
-    if(!stale.length)return;
-    el(area,'div','Review '+stale.map(n=>name(n.id)).join(', ')+'. Read the original headings or relink each variable. Graph checks still use your stated assumptions.');
-    const same=stale.filter(n=>tray.some(l=>key(l)===key(n.link)));
-    if(same.length)button(area,'Review '+same.length+' matching links',()=>{
-        const read=tray;
-        ask('Confirm matching columns?',tray[0].workbook+' · '+same.map(n=>name(n.id)+' → '+address(n.link)).join(', ')+'. Confirm the same variables are still in those positions. Only the filename, headings and locations were compared.','Confirm',()=>{
-            if(read!==tray||!same.every(n=>node(n.id)===n&&tray.some(l=>key(l)===key(n.link))))return status('Re-read the headings.','warning');
-            same.forEach(n=>verified.add(binding(n)));render();status('Matching links confirmed for this session.');
-        });
-    },'full');
+    if(gone.length)el(area,'div',(gone.length===1?'The linked column of '+linkName(gone[0])+' was not found.':'These linked columns were not found: '+gone.map(linkName).join(', ')+'.')+
+        ' To link again, choose Read headings and drag the right heading onto the variable.');
+    if(away.length){
+        const books=[...new Set(away.map(linkBook))],here=away.filter(n=>linkState(n)==='here');
+        el(area,'div','The linked columns are in '+books.join(', ')+', which '+(books.length===1?'is':'are')+' not open.'+
+            (here.length?' '+context.workbook+' has '+(here.length===away.length?'the same columns.':here.length+' of these '+away.length+' columns.'):''));
+        if(here.length)button(area,'Link to '+context.workbook,()=>linkHere(here.map(n=>n.id)),'full');
+    }
+    if(gone.length||away.length)el(area,'div','The adjustment sets do not depend on the links.');
+}
+const linkName=n=>name(n.id)+' ('+address(n.link)+')';
+function linkHere(list){
+    const book=context.workbook;
+    mutate(()=>{
+        for(const id of list){
+            const n=node(id),to=n?.link&&offers.get(key(n.link));
+            if(!to||findLink(to,id))continue;
+            n.link={...to};linkStates.set(key(to),'same');
+        }
+    });
+    status('Linked to '+book+'.');
 }
 // What the Total effect tab states, as data. The report item is written from the same findings, so the two cannot disagree.
 function analysed(){
@@ -546,8 +615,9 @@ function render(){
     fill('to',opts,second?opts[1][0]:$('to').value||doc.exposure||doc.nodes[1]?.id);
     $('welcome').hidden=!!doc.nodes.length;
     renderTray();renderInspector();renderLinks();renderAnalysis();hint();draw();
-    const linked=doc.nodes.filter(n=>n.link&&!needsReview(n)).length, stale=doc.nodes.filter(needsReview).length;
-    $('stats').textContent=doc.nodes.length+' variables  ·  '+doc.edges.length+' arrows  ·  '+linked+' linked'+(stale?'  ·  '+stale+' links to review':'');
+    const gone=doc.nodes.filter(lost).length,linked=doc.nodes.filter(n=>n.link).length-gone;
+    $('stats').textContent=doc.nodes.length+' variables  ·  '+doc.edges.length+' arrows  ·  '+linked+' linked'+(gone?'  ·  '+gone+(gone===1?' column':' columns')+' not found':'');
+    checkLinks();
 }
 // Positions are model coordinates. Resizing, zoom and panning only change the view.
 function bounds(ns,pad=24){
@@ -698,13 +768,13 @@ function draw(exported=false){
         const c=r==='x'?['#e0f4ef','#096a62']:r==='y'?['#dfedff','#175998']:z?['#f1effc','#65469b']:['#ffffff','#476580'];
         const group=svg(root,'g',{transform:'translate('+n.x+' '+n.y+')'});
         if(!exported){group.dataset.node=n.id;group.setAttribute('role','button');group.setAttribute('aria-label',name(n.id))}
-        const source=n.link?n.link.column+(needsReview(n)?' ?':'')+' · ':'';
+        const source=n.link?n.link.column+(lost(n)?' not found':'')+' · ':'';
         const caption=({x:'Exposure',y:'Outcome',u:'Unmeasured',other:z?'Adjusted':'Measured'})[r];
         svg(group,'title',{},exported?n.label:name(n.id)+(n.link?' · '+address(n.link)+' · '+fallback(n.link):'')+(n.time!=null?' · Time '+n.time:''));
         if(chosen)svg(group,'rect',{x:-width/2-4,y:-height/2-4,width:width+8,height:height+8,rx:13,stroke:'#398ce0',fill:'none','stroke-width':2});
         svg(group,'rect',{class:'outline',x:-width/2,y:-height/2,width,height,rx:10,stroke:!exported&&cycle?.includes(n.id)?colours.danger:c[1],'stroke-width':1.6,'stroke-dasharray':n.hidden?'6 4':'none',fill:c[0]});
         labelAt(group,0,-3,textFit(n.label,width-16,'600 15px'),{'font-weight':600,'font-size':15,fill:r==='other'&&!z?'#183550':c[1]});
-        labelAt(group,0,18,(exported?'':source)+caption+(!exported&&n.pin?' · Pinned':''),{'font-size':12,fill:!exported&&needsReview(n)?'#975409':c[1]});
+        labelAt(group,0,18,(exported?'':source)+caption+(!exported&&n.pin?' · Pinned':''),{'font-size':12,fill:!exported&&lost(n)?'#975409':c[1]});
         if(!exported){
             for(const side of [-1,1]){
                 const port=svg(group,'circle',{class:'port',cx:side*width/2,cy:0,r:7,fill:'white',stroke:'#135ca6','stroke-width':2});
@@ -808,6 +878,8 @@ function parseModel(text){
     check(d.adjust.every(id=>measured.includes(id)&&id!==d.exposure&&id!==d.outcome)&&new Set(d.adjust).size===d.adjust.length);
     return {format:d.format,version:1,title:d.title,nodes,edges:d.edges,exposure:d.exposure,outcome:d.outcome,adjust:d.adjust,groups:d.groups};
 }
+// The diagram on screen as a file of it would hold it. One that cannot be read back is refused here.
+const asFile=()=>JSON.stringify(parseModel(JSON.stringify(doc)));
 $('example').onclick=$('try').onclick=()=>replace(()=>{load(demo());status('Example only. Try Add arrow to see why the last link would create a loop.')});
 $('blank').onclick=()=>replace(()=>load(empty()));
 $('open').onclick=()=>replace(()=>post('open'));
@@ -837,13 +909,13 @@ function picture(){
     root.setAttribute('viewBox','0 0 '+w+' '+h);root.setAttribute('width',w);root.setAttribute('height',h);
     return new XMLSerializer().serializeToString(root);
 }
-// One report item: the picture, what the Total effect tab states, and the variables with their worksheet columns.
+// One report item: the picture with the diagram it carries, what the Total effect tab states, and the variables with their worksheet columns.
 function reportItem(){
     const caption=n=>({x:'Exposure',y:'Outcome',u:'Unmeasured',other:doc.adjust.includes(n.id)?'Adjusted':'Measured'})[role(n)];
     const pair=doc.exposure&&doc.outcome&&doc.exposure!==doc.outcome;
-    const item={title:doc.title.trim()||'Untitled diagram',svg:picture(),exposure:pair?name(doc.exposure):'',outcome:pair?name(doc.outcome):'',sets:[],own:null,notes:[],
+    const item={title:doc.title.trim()||'Untitled diagram',svg:picture(),diagram:asFile(),exposure:pair?name(doc.exposure):'',outcome:pair?name(doc.outcome):'',sets:[],own:null,notes:[],
         unmeasured:doc.nodes.filter(n=>n.hidden).map(n=>name(n.id)),
-        variables:doc.nodes.map(n=>({name:name(n.id),role:caption(n),column:n.link?address(n.link):'',heading:n.link?n.link.heading:'',workbook:n.link?n.link.workbook:'',review:!!needsReview(n)}))};
+        variables:doc.nodes.map(n=>({name:name(n.id),role:caption(n),column:n.link?address(n.link):'',heading:n.link?n.link.heading:'',workbook:n.link?linkBook(n):'',review:lost(n)}))};
     const found=analysed();
     if(found.state==='time')item.notes.push('Adjustment was not checked: an arrow runs from '+name(found.conflict[0])+' to '+name(found.conflict[1])+', but '+name(found.conflict[0])+' is later in the time order.');
     else if(found.state==='choose')item.notes.push('Adjustment was not checked: the diagram needs two different measured variables as exposure and outcome.');
@@ -855,8 +927,9 @@ function reportItem(){
         item.notes.push(qualifier(r));
         if(doc.adjust.length){const v=verdict(r,doc.adjust);item.own={names:doc.adjust.map(name),title:v.title,why:v.why}}
     }
-    const stale=doc.nodes.filter(needsReview);
-    if(stale.length)item.notes.push('Column links to review: '+stale.map(n=>name(n.id)).join(', ')+'.');
+    const gone=doc.nodes.filter(lost),away=[...new Set(doc.nodes.filter(n=>['closed','here'].includes(linkState(n))).map(linkBook))];
+    if(gone.length)item.notes.push('Linked columns not found in the worksheet: '+gone.map(n=>name(n.id)).join(', ')+'.');
+    if(away.length)item.notes.push('The linked columns were not compared with '+away.join(', ')+', which '+(away.length===1?'was':'were')+' not open.');
     return item;
 }
 $('report').onclick=()=>{
@@ -898,23 +971,35 @@ bridge.addEventListener('message',event=>{
         switch(msg.type){
         case 'context':onContext(msg);break;
         case 'headers':onHeaders(msg);break;
+        case 'checked':onChecked(msg);break;
         case 'stale':
-            context=null;verified.clear();resetTray();$('reader').hidden=true;
-            renderStorage();render();status('The worksheet changed. Read the headings again to review links.','warning');break;
+        {
+            const listed=tray.length;
+            context=null;forgetLinks();resetTray();$('reader').hidden=true;
+            renderStorage();render();
+            // The links are compared again by themselves. Only a list of headings that was on screen has gone.
+            if(listed)status('The worksheet changed. Choose Refresh or Read headings to list its headings again.','warning');
+            break;
+        }
         case 'opened':{
             const d=parseModel(msg.data);
+            // A diagram from a report has no file: Save asks for a name. The report keeps its picture.
+            const what=msg.report?'the diagram in '+msg.name:msg.name;
             const take=()=>{
-                verified.clear();load(d,null,{token:msg.file||'',name:msg.name});
-                status('Opened '+msg.name+'.'+(d.nodes.some(n=>n.link)?' Confirm the column links before relying on them.':''));
+                forgetLinks();load(d,null,msg.report?null:{token:msg.file||'',name:msg.name});
+                status('Opened '+what+'.'+(msg.report?' Add to report adds the changed diagram as a new item.':''));
             };
+            const same=()=>{try{return asFile()===JSON.stringify(d)}catch{return false}};
             // A file opened from the main window's File menu waits for the answer about unsaved changes, as Open diagram does.
             if(!msg.offered)take();
-            else if($('confirm').open||$('help').open)status('Finish what is on screen, then open '+msg.name+' again.','warning');
+            else if($('confirm').open||$('help').open)status('Finish what is on screen, then open '+what+' again.','warning');
+            // The diagram on screen is the one in the report: it stays, with its undo, its file and its checked links.
+            else if(msg.report&&same())status('This is the diagram in '+msg.name+'.');
             else replace(take);
             break;
         }
         case 'reported':
-            reporting=false;renderStorage();status('Added to '+msg.name+'.');break;
+            reporting=false;renderStorage();status('Added to '+msg.name+'. Double-click the diagram there to edit it.');break;
         case 'reportFailed':
             reporting=false;renderStorage();status(msg.message,'error');break;
         case 'command':command(msg.name);break;

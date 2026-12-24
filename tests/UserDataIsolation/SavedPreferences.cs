@@ -161,6 +161,8 @@ internal static partial class Program
                 fontsKept.Add(font);
         }
         Check(fontsKept.Count == 0, "a damaged chart font gives way to the default fonts" + (fontsKept.Count == 0 ? "" : ": kept " + string.Join("; ", fontsKept)));
+        Check(ChartPreferences.DefaultAxisTitleFont.Equals(new FontDescriptor("Arial", 0, 15)) && ChartPreferences.DefaultAxisLabelFont.Equals(ChartPreferences.DefaultAxisTitleFont),
+            "without saved fonts, axis titles are in the regular type of the axis labels, as they are once fonts are saved");
     }
 
     // The loader: missing, damaged and older files, each preference's own validation, the window's bounds, recent files, and no writes

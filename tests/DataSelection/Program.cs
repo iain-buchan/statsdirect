@@ -185,11 +185,13 @@ static class Program
         failures += MixedSelectionChecks.Run();
         failures += ValidationPolicyChecks.Run();
         failures += ApplyFunctionSelectionChecks.Run();
+        failures += UnitConversionChecks.Run();
         failures += PairwiseDifferencesChecks.Run();
         failures += LogisticStackingChecks.Run();
         failures += CategoryTitleChecks.Run();
         failures += DateTitleChecks.Run();
         failures += CursorCellChecks.Run();
+        failures += CovarianceColumnsChecks.Run();
         Console.WriteLine(failures == 0 ? "ALL CHECKS PASS" : $"{failures} CHECKS FAILED");
         return failures == 0 ? 0 : 1;
     }

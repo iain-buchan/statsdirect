@@ -59,7 +59,7 @@ internal static class SequentialSelectionChecks
         var methodParameters = equal.GetParameters();
         object[] args = { reference.MaxRows, parameter.SelectionMode,
             Enum.Parse(methodParameters[2].ParameterType, "GroupIdentifier"), 1, 1, "sequential fixture", null, false,
-            Enum.Parse(methodParameters[8].ParameterType, "Wide"), false, false, false, 13, reference.Variables[0].Origin as WorksheetOrigin, null };
+            Enum.Parse(methodParameters[8].ParameterType, "Wide"), false, false, false, 13, reference.Variables[0].Origin as WorksheetOrigin, null, 0 };
         using var guard = new MatchedSelectionChecks.UnexpectedDialogGuard();
         var result = (DataFrame)equal.Invoke(Activator.CreateInstance(selector, new object[] { grid }), args);
         if (guard.Blocked || (bool)args[10] || (bool)args[11] || proxy.ReadCount != 1)
@@ -167,11 +167,36 @@ internal static class SequentialSelectionChecks
             Replays(cells, range, weights, "multi-column weights/header-excluded=" + excludeWeightHeader);
         }
     }
+    // Whole columns, on a sheet where another column is longer: the empty cells below the data are not rows of the analysis. A value or a
+    // typed missing marker below them is, and so is a blank among the data.
+    static void WholeColumns()
+    {
+        MethodInfo end = selector.GetMethod("EndAfter", flags), rowsOf = selector.Assembly.GetType("StatsDirect.UI.CellArrayProcessor").GetMethod("WorksheetDataRows", flags);
+        object[] ids = { "Subject", "p1", "p2", "p1", "p2" }, blank = new object[4];
+        foreach (var (label, column, hidden, kept) in new (string, object[], int[], int)[] {
+            ("empty cells below", ids.Concat(blank).ToArray(), Array.Empty<int>(), 4),
+            ("empty cells below and a hidden row", ids.Append("p1").Concat(blank).ToArray(), new[] { 2 }, 4),
+            ("a blank last identifier and empty cells below", ids.SkipLast(1).Append(null).Concat(blank).ToArray(), Array.Empty<int>(), 4),
+            ("a value below the empty cells", ids.Concat(blank).Append("p3").ToArray(), Array.Empty<int>(), 9),
+            ("a typed missing marker below", ids.Append("*").Concat(blank).ToArray(), Array.Empty<int>(), 9) })
+        {
+            var cells = new MatchedCells(new[] { column }, hidden);
+            DataFrame frame = Acquire(cells, (0, 0, column.Length), Parameter("TimeSeriesSummary", "subjectIds"));
+            var origin = (WorksheetOrigin)frame.Variables[0].Origin;
+            int[] Places() => (int[])rowsOf.Invoke(null, new object[] { origin, frame.MaxRows, cells, origin });
+            int[] before = Places();
+            var values = ((ClassifierVariable)frame.Variables[0]).Data.Take(kept).ToArray();
+            end.Invoke(null, new object[] { frame, 4, cells });
+            Check(frame.MaxRows == kept && ((ClassifierVariable)frame.Variables[0]).Data.SequenceEqual(values) && Places().SequenceEqual(before.Take(kept)),
+                $"a whole column with {label} has {kept} rows, each at its own place in the sheet");
+        }
+    }
     internal static int Run()
     {
         checks = failures = 0;
         try
         {
+            WholeColumns();
             var gold = Gold();
             foreach (var (operation, firstName, secondName, firstColumn) in new[] {
                 ("SimpleLinearRegression", "y", "x", 1), ("WeightedUnivariateSummary", "data", "weights", 0),

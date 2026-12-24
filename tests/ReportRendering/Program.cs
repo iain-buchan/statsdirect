@@ -66,6 +66,14 @@ static class Program
         Check("a title with an ampersand and angle brackets", Rendered("Title: @{title}", ("title", "A & B <c>")), "A &amp; B &lt;c&gt;", "<c>");
         Check("the text of the template, as before (an ampersand is written as an entity there)", Rendered("By Smith &amp; Jones"), "Smith &amp; Jones", "Smith & Jones");
         Check("a rounded number, as before", Rendered("Value: @{v:roundu}", ("v", 1.25)), "1.25", null);
+        // the ROC report's own sentences: the change in the probability of disease to two places, and * when there is none to give
+        string roc = File.ReadAllText(Path.Combine(typeof(Program).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(a => a.Key == "Templates").Value, "roc.creole"));
+        foreach (string change in new[] { "likely_change", "likely_negative_change", "likely_despite_change" })
+        {
+            string sentence = System.Text.RegularExpressions.Regex.Match(roc, "&#x7b;change = @[^&]*" + change + "[^&]*&#x7d;").Value;
+            Check("ROC, " + change, Rendered(sentence, (change, -17.576543)), "change = -17.58%", "17.576");
+            Check("ROC, " + change + " that cannot be given", Rendered(sentence, (change, double.MinValue)), "change = *%", "E+308");
+        }
         Console.WriteLine("An R chart as a vector picture: the svg element inline, sized from its width and height");
         // R's svg device writes an XML declaration and then the svg element with its size in points and a viewBox
         string r = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"432pt\" height=\"288pt\" viewBox=\"0 0 432 288\">\n<rect x=\"0\" y=\"0\" width=\"432\" height=\"288\" fill=\"white\"/>\n</svg>\n";

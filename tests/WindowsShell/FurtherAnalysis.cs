@@ -56,9 +56,23 @@ internal static partial class Program
                 await Probe(name + " after the run");
                 Check(completed && failure == null && result.shown, name + "'s follow-ons fill the Further analysis drop-down, shown within the top bar under its own arrow");
                 Check(result.opens, "the Further analysis drop-down opens after " + name + " to a property, to a click on its arrow and to F4");
+                if (name == "SimpleLinearRegression")   // two follow-ons that name no Help topic, one after the other: the first clears the topic
+                    foreach (string follower in new[] { "PlotPredictionInterval", "PlotResidualsSimple" })
+                    {
+                        Operation plot = TemplateFactory.Operations[follower];
+                        (bool drawn, Exception fault, _) = await RunAsTheMenuDoes(main, workbook, plot, new Queue<string>(), () => Task.CompletedTask,
+                            dispatch: () => Call(main, "DoOperationOnceOrUntilCancelled", plot, Field(main, "knownParameters")));
+                        Check(drawn && fault == null && plot.HelpContext == null, follower + ", which names no Help topic, runs after its regression");
+                    }
                 Call(main, "CloseCurrentOperation");
                 await Task.Delay(50);
             }
+            string saved = Path.Combine(Path.GetTempPath(), "StatsDirect-follow-on-help-" + Guid.NewGuid().ToString("N") + ".html");
+            Check(await (Task<bool>)Call(report, "SaveReportFileAsync", saved, 1), "the report of the regressions and their follow-ons is saved");
+            int[] topics = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(saved), @"helpContextId\W+(\d+)").Select(m => int.Parse(m.Groups[1].Value)).ToArray();
+            File.Delete(saved);
+            int simple = TemplateFactory.Operations["SimpleLinearRegression"].HelpContext.ChmId, multiple = TemplateFactory.Operations["MultipleLinearRegression"].HelpContext.ChmId;
+            Check(topics.SequenceEqual(new[] { simple, simple, simple, multiple }), $"each follow-on is saved with the Help topic of its analysis, the second as well as the first: {string.Join(", ", topics)}");
             report.Activate(); await Task.Delay(150);   // a report in front, as after a run: the main toolbar hides and the default panel is short
             Check(main.ActiveMdiChild == report && !((Control)Field(main, "toolStrip")).Visible, "a report is in front and the main toolbar is hidden, so the default panel is at its short height");
             await SweepFollowOnSuggestions(main);

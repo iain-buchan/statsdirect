@@ -31,14 +31,15 @@ internal static class ApplyFunctionSelectionChecks
         throw new FileNotFoundException("Cannot locate the actual ApplyFunction operation definition.");
     }
     static void Case(Operation operation, string label, object[][] columns, double[] expected,
-        string expression = "X1 - X2", bool headers = false, bool excludeHeaders = false, int[] hidden = null)
+        string expression = "X1 - X2", bool headers = false, bool excludeHeaders = false, int[] hidden = null, int blankBelow = 0)
     {
         var definition = operation.Steps.OfType<ParametersStep>().SelectMany(s => s.Parameters).OfType<FrameParameter>().Single();
         var cells = new MatchedCells(columns, hidden ?? Array.Empty<int>());
         int first = headers && excludeHeaders ? 1 : 0;
         int count = columns[0].Length - first;
         DataFrame frame = MatchedSelectionChecks.Acquire(cells, new[] { (0, first, count), (1, first, count) }, definition.SelectionMode);
-        Check(frame.VariableCount == 2 && frame.MinRows == expected.Length && frame.MaxRows == expected.Length,
+        int rows = expected.Length + blankBelow;
+        Check(frame.VariableCount == 2 && frame.MinRows == rows && frame.MaxRows == rows,
             label + " acquires the intended number of matched rows without padding or retries");
         foreach (IVariable variable in frame.Variables)
         {
@@ -93,7 +94,11 @@ internal static class ApplyFunctionSelectionChecks
             Case(operation, "hidden first and interior rows", Values(), new[] { -5.0, -17, -5, -5 }, hidden: new[] { 0, 4 });
             Case(operation, "selected header and hidden observations", Header(Values(), true), new[] { -5.0, -17, -5, -5 }, headers: true, hidden: new[] { 1, 5 });
             var tails = Values().Select(c => c.Concat(new object[3]).ToArray()).ToArray();
-            Case(operation, "common empty selected tail", tails, new[] { -9.0, -5, -17, -5, -35, -5, missing, missing, missing });
+            // The result ends with the data: whole columns reach down to the last used row of the sheet, and there is nothing to save beside its blank rows.
+            Case(operation, "common empty selected tail", tails, complete, blankBelow: 3);
+            tails[1][7] = 4.0;
+            Case(operation, "empty selected tail with one value in it", tails, complete.Concat(new[] { missing, missing }).ToArray(), blankBelow: 1);
+            Case(operation, "nothing but empty rows", new[] { new object[4], new object[4] }, Enumerable.Repeat(missing, 4).ToArray());
             Case(operation, "second arithmetic expression", Values(), new[] { 21.0, 16, 43, 22, 85, 28 }, expression: "X1 + 2 * X2");
         }
         catch (Exception error)

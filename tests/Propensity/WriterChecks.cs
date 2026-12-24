@@ -101,6 +101,13 @@ internal static partial class Program
                 (!include ? "stopifnot(!exists('effect'), !('outcome' %in% names(d)))\n" : "") +
                 (binary ? "stopifnot(abs(difference)<1, is.finite(se), se>0)\n" : ""));
             Check(output.Contains("99.8154"), kind + ": the script runs in R and gives the weights and the estimate of the guide");
+            if (include && !binary)
+            {
+                var edited = script.Text.Replace("# 1. Check the study population", "spec <- rev(spec[-6L])\n# 1. Check the study population");
+                RunR(edited + "\nstopifnot(abs(difference-995.53543174)<1e-6, keys[1]=='x7'," +
+                    "balance$label[1]=='1975', abs(balance$t0[1]-mean(d$x7[a]))<1e-8)");
+                Check(true, "after dropping 1974 and reversing the terms, the label and values still refer to 1975");
+            }
         }
     }
 
@@ -204,6 +211,10 @@ internal static partial class Program
                 Check(edited != script.Text, "the editable matching line is in the script");
                 RunR(edited + "\nstopifnot(identical(fittedPairs,selected), length(tr)<185)");
                 Check(true, "an edited order and caliper give the match for those choices in R");
+                var refit = script.Text.Replace("# 1. Check the study population", "d$x1[1] <- 27\n# 1. Check the study population");
+                RunR(refit + "\nstopifnot(abs(difference-729.35735595)<1e-6, identical(fittedPairs,selected)," +
+                    "sum(matched_pairs$control_row != reportedMatch$control)==93L)");
+                Check(true, "editing age recomputes 93 changed controls against the reviewed worksheet rows");
             }
         }
     }

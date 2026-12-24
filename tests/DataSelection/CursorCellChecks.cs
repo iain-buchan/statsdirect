@@ -55,6 +55,12 @@ internal static class CursorCellChecks
         Check(Read("C1:C13", "B1") == Plain("C1:C13", "B1"), "a single cell added after a range was clicked with Ctrl held, and stays");
         Check(Read("B1", "B1", "C1:C13") == Plain("B1", "C1:C13"), "the cursor's cell clicked again with Ctrl held is chosen, and stays once");
         Check(Read("A1:B1", "C:C") == Plain("A1:B1", "C:C") && Read("A1:A2", "C:C") == Plain("A1:A2", "C:C"), "a first area of two cells is a range, and stays");
+        // The cursor often stands in a title that was merged across the columns
+        var title = new Area(null, 0, 1, 0, 4, merged: true);
+        string Areas(params Area[] areas) => string.Join(",", new StatsDirect.UI.Range(areas).DataAreas.Select(a => $"{a.Top}.{a.Left}-{a.Bottom}.{a.Right}"));
+        Check(Areas(title, At("C:C"), At("D:D")) == Plain("C:C", "D:D"), "cells merged into one are the cursor's cell too when ranges are added to them");
+        Check(Areas(title) == Plain("B1:E1") && Areas(title, At("G1")) == Plain("B1:E1", "G1") && Areas(At("C1:C13"), title) == Plain("C1:C13", "B1:E1"),
+              "and stay when they are chosen alone, with single cells only, or after a range");
         Console.WriteLine($"cursor cell: {checks - failures} of {checks} checks passed");
         return failures;
     }

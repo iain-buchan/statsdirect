@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Net;
+using Microsoft.Web.WebView2.WinForms;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -63,7 +65,11 @@ internal static partial class Program
         foreach(var (what,svg) in pictures)Check(Refused(()=>GraphicalReport.Picture(svg),NotAPicture),"refused as a picture: "+what);
 
         object Variable(string name,string role,string column="",string heading="",string workbook="",bool review=false)=>new{name,role,column,heading,workbook,review};
-        var item=new{type="report",title="Coaching <b> & scores",svg=good,exposure="Coaching",outcome="Exam score",
+        // a name with what a report's sanitizer acts on
+        const string awkward="a --> b ]]> </title><b>&amp; url(http://invalid.example/x) \"q\" 'r' \u2013 Gr\u00F6\u00DFe";
+        JsonObject model=JsonNode.Parse(File.ReadAllText(Exchanged("linked-example.json")))!.AsObject();
+        model["nodes"]![0]!["label"]=awkward;
+        var item=new{type="report",title="Coaching <b> & scores",diagram=model.ToJsonString(new JsonSerializerOptions{WriteIndented=true}),svg=good,exposure="Coaching",outcome="Exam score",
             sets=new[]{new[]{"Prior score"},new[]{"Motivation","Age: years"},Array.Empty<string>()},
             own=new{names=new[]{"Prior score"},title="Sufficient under this DAG",why="All non-causal paths are blocked for this total effect."},
             unmeasured=new[]{"Motivation"},notes=new[]{"Under the arrows and measurement assumptions shown."},
@@ -73,6 +79,10 @@ internal static partial class Program
         string Html(JsonObject o)=>GraphicalReport.Html(JsonSerializer.SerializeToElement(o));
         string html=Html(Fresh());
         Check(html.StartsWith("<h2>Graphical model</h2><p><strong>Coaching &lt;b&gt; &amp; scores</strong></p><svg ") && !html.Contains("<b>"),"the item starts with its heading, the diagram's name as text, and the picture");
+        string carried=WebUtility.HtmlDecode(Regex.Match(html,"<svg [^>]* data-statsdirect-diagram=\"([^\"]*)\"").Groups[1].Value);
+        Check(carried.Length>0 && Regex.Matches(html,"data-statsdirect-diagram").Count==1 && JsonNode.DeepEquals(JsonNode.Parse(carried),model),"the picture carries the diagram, the same as a diagram file holds it");
+        Check(carried.All(c=>c is >=' ' and <='~') && carried.IndexOfAny("<>&'(".ToCharArray())<0,"on one line of plain ASCII, without the characters that a sanitizer acts on");
+        Check(GraphicalReport.Carried(carried)==carried,"what a picture carries reads and writes back as it was");
         var unnamed=Fresh();unnamed["title"]="Untitled diagram";
         Check(Html(unnamed).StartsWith("<h2>Graphical model</h2><svg "),"a diagram that has no name of its own goes in under the heading alone");
         Check(html.Contains("<p>Exposure: <strong>Coaching</strong><br>Outcome: <strong>Exam score</strong></p>"),"the exposure and the outcome are named");
@@ -80,7 +90,7 @@ internal static partial class Program
         Check(html.Contains("<p>Adjusted for in this diagram: <strong>Prior score</strong><br>Sufficient under this DAG. All non-causal paths are blocked for this total effect.</p>"),"the user's own adjustment set is stated with its finding");
         Check(html.Contains("<p>Unmeasured variables: Motivation</p>") && html.Contains("<p>Under the arrows and measurement assumptions shown.</p>"),"unmeasured variables and the notes follow");
         Check(html.Contains("<table><tr><th>Variable</th><th>Role</th><th>Worksheet column</th><th>Column heading</th></tr><tr><td>Coaching</td><td>Exposure</td><td>Study!B1</td><td>Coaching</td></tr>") &&
-            html.Contains("<tr><td>Exam score</td><td>Outcome</td><td>Study!D1 (link to review)</td><td>Exam &lt;score&gt;</td></tr>") &&
+            html.Contains("<tr><td>Exam score</td><td>Outcome</td><td>Study!D1 (not found)</td><td>Exam &lt;score&gt;</td></tr>") &&
             html.Contains("<tr><td>Motivation</td><td>Unmeasured</td><td>Not linked</td><td></td></tr>") &&
             html.EndsWith("</table><p>The worksheet columns are in Coaching study.xlsx.</p>"),"the variables are listed with role, worksheet column and heading, and the workbook is named once");
 
@@ -109,6 +119,13 @@ internal static partial class Program
             ("an adjustment set of its own with no names",o=>o["own"]!["names"]=new JsonArray(),Unreadable),
             ("a missing part",o=>o.Remove("notes"),Unreadable),
             ("a picture that is not text",o=>o["svg"]=5,Unreadable),
+            ("no diagram for the picture to carry",o=>o.Remove("diagram"),Unreadable),
+            ("a diagram that is not text",o=>o["diagram"]=5,Unreadable),
+            ("a diagram that is not JSON",o=>o["diagram"]="{",Unreadable),
+            ("a diagram of another format",o=>o["diagram"]=o["diagram"]!.GetValue<string>().Replace("StatsDirect-DAG","Another-DAG"),Unreadable),
+            ("a diagram with a property given twice",o=>o["diagram"]="{\"format\":\"StatsDirect-DAG\",\"format\":\"StatsDirect-DAG\"}",Unreadable),
+            ("a diagram whose arrows form a loop",o=>{var d=JsonNode.Parse(o["diagram"]!.GetValue<string>())!;string A(int i)=>d["nodes"]![i]!["id"]!.GetValue<string>();
+                d["edges"]=new JsonArray(new JsonArray(A(0),A(1)),new JsonArray(A(1),A(0)));o["diagram"]=d.ToJsonString();},Unreadable),
             ("a name that is not text",o=>o["variables"]![0]!["name"]=5,Unreadable),
             ("a picture with a script",o=>o["svg"]=Svg("<script>alert(1)</script>"),NotAPicture),
         };
@@ -154,13 +171,13 @@ internal static partial class Program
         string own=await Js("return t('#assessment');");
         Check(own.Contains(item.GetProperty("own").GetProperty("title").GetString()),"the item states the finding that the Total effect tab shows");
         var report=main.MdiChildren.OfType<frmReportWebView>().Single();
-        await Expect("eventsForTest.some(m=>m.type==='reported') && t('#activity')==="+JsonSerializer.Serialize("Added to "+report.Text+".")+" && q('#activity').dataset.tone==='' && !q('#report').disabled",
+        await Expect("eventsForTest.some(m=>m.type==='reported') && t('#activity')==="+JsonSerializer.Serialize("Added to "+report.Text+". Double-click the diagram there to edit it.")+" && q('#activity').dataset.tone==='' && !q('#report').disabled",
             "the editor says which report took the diagram, and the button is ready again");
         Check(main.ActiveMdiChild==report && report.Dirty,"the report comes to the front, marked as changed");
         Check(Tabs(main).SelectedTab==TabOf(main,report) && Tabs(main).SelectedTab.Text==report.Text,"the report's tab is the one selected: the user sees the report with the diagram added to it");
-        // Back on the Graphical models tab the diagram is as it was, still with the workbook that was last in front.
+        // Back on the Graphical Model Designer tab the diagram is as it was, still with the workbook that was last in front.
         view.Window.Activate();
-        Check(main.ActiveMdiChild==view.Window && Tabs(main).SelectedTab==TabOf(main,view.Window),"the Graphical models tab comes back to the front");
+        Check(main.ActiveMdiChild==view.Window && Tabs(main).SelectedTab==TabOf(main,view.Window),"the Graphical Model Designer tab comes back to the front");
         await Expect("t('#stats').includes('5 variables') && t('#stats').includes('5 linked') && t('#book')==='Coaching study.xlsx' && !q('#report').disabled && errorsForTest.length===0",
             "there the diagram is as it was, with its links to the workbook that was last in front");
         report.Activate();
@@ -197,6 +214,9 @@ internal static partial class Program
             "return [...s.querySelectorAll('[marker-end]')].every(p=>s.querySelector('#'+CSS.escape(p.getAttribute('marker-end').slice(5,-1))))})})()",
             "two diagrams in one report keep their own arrowheads");
 
+        // Iain's wish of 23 and 24 December 2026: a diagram in a report opens in the designer again, by a double-click or by Edit diagram.
+        await EditFromReport(main,view,report,item.GetProperty("diagram").GetString(),title);
+
         // A refusal is said plainly in the editor, adds nothing, and leaves the button ready.
         await Js("eventsForTest.length=0;window.chrome.webview.postMessage({type:'report',title:'x'});");
         await Answered("an item that cannot be read is answered");
@@ -224,23 +244,90 @@ internal static partial class Program
         Check(saved.Contains("<svg") && saved.Contains("marker-end") && saved.Contains("Graphical model") && saved.Contains(exposure),"the saved HTML report holds the pictures with their arrowheads");
         await page.SaveAsync(Path.Combine(output,"diagram.pdf"),"Diagram","pdf");
         Check(new FileInfo(Path.Combine(output,"diagram.pdf")).Length>10_000,"the report with the diagrams prints to PDF");
+        Check(Regex.Matches(saved,"<svg [^>]*data-statsdirect-diagram=").Count==2,"each picture in the saved HTML report still carries its diagram");
         // For a local look at the item (see README.md): keep the files that the report saved.
         var keep=Environment.GetEnvironmentVariable("STATSDIRECT_GM_KEEP_REPORT");
         if(!string.IsNullOrEmpty(keep))
             foreach(var name in new[]{"diagram.docx","diagram.html","diagram.pdf"})File.Copy(Path.Combine(output,name),Path.Combine(Directory.CreateDirectory(keep).FullName,name),true);
 
         // Iain's report of 23 December 2026: closing the report without saving it went to the first tab, the workbook. A window
-        // that closes returns to the window that was in front before it: here the Graphical models tab, where Add to report was chosen.
+        // that closes returns to the window that was in front before it: here the Graphical Model Designer tab, where Add to report was chosen.
         view.Window.Activate();
         await Js("eventsForTest.length=0;");
         await Click("#report");
         await Answered("the host answered Add to report before the report closes");
         await Wait(()=>Task.FromResult(main.ActiveMdiChild==report && Tabs(main).SelectedTab==TabOf(main,report)),"the report is in front after Add to report");
-        Check(Tabs(main).TabPages.IndexOf(TabOf(main,view.Window))>0,"the Graphical models tab is not the first tab");
+        Check(Tabs(main).TabPages.IndexOf(TabOf(main,view.Window))>0,"the Graphical Model Designer tab is not the first tab");
         typeof(StatsDirectForm).GetProperty("Dirty",Members)!.SetValue(report,false);
         report.Close();
         await Task.Delay(500);   // the row of tabs activates a window a moment after its own change
         Check(main.ActiveMdiChild==view.Window && Tabs(main).SelectedTab==TabOf(main,view.Window),
-            "closing the report returns to the Graphical models tab, which was in front before it, not to the first tab");
+            "closing the report returns to the Graphical Model Designer tab, which was in front before it, not to the first tab");
+
+        await EditFromSavedReport(main,view,Path.Combine(output,"diagram.html"),item.GetProperty("diagram").GetString(),title);
+    }
+
+    private static Task DoubleClick(frmReportWebView report,int picture)=>ReportJs(report,
+        "const s=document.querySelectorAll('.report-entry .report-media svg')["+picture+"];s.scrollIntoView({block:'center'});const r=s.getBoundingClientRect();"+
+        "document.elementFromPoint(r.left+r.width/2,r.top+r.height/2).dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2}));");
+
+    // The report and the designer are open, and both of the report's items hold the diagram that is on screen in the designer.
+    private static async Task EditFromReport(frmMain main,GraphicalModelsView view,frmReportWebView report,string sent,string title)
+    {
+        string kept=JsonSerializer.Deserialize<string>(await ReportJs(report,"return document.querySelector('.report-entry svg').getAttribute('data-statsdirect-diagram');"))!;
+        Check(JsonNode.DeepEquals(JsonNode.Parse(kept),JsonNode.Parse(sent)),"the picture in the report carries the diagram that the page sent");
+        long revision=report.LearningReport.Revision;
+        async Task Shown(string test,string label){await Wait(()=>Task.FromResult(main.ActiveMdiChild==view.Window && Tabs(main).SelectedTab==TabOf(main,view.Window)),"the Graphical Model Designer comes to the front");await WaitJs(test,label);}
+        report.Activate();
+        await Js("eventsForTest.length=0;");
+        await DoubleClick(report,0);
+        await Shown("eventsForTest.some(m=>m.type==='opened') && t('#activity')==="+JsonSerializer.Serialize("This is the diagram in "+report.Text+"."),"a double-click on the diagram that is on screen shows it");
+        await Expect("!q('#confirm').open && t('#stats').includes('5 linked')","without a question, and with its links still checked");
+        await Change("title","Changed in the designer");
+        report.Activate();
+        await DoubleClick(report,1);
+        await Shown("q('#confirm').open && t('#ask')==='Discard unsaved changes?'","with other work on screen it asks first");
+        await Click("#confirm button[value=cancel]");
+        await Expect("q('#title').value==='Changed in the designer'","Cancel keeps that work");
+        // Edit diagram in the report's menu asks the page for the diagram under the pointer, and goes the same way.
+        report.Activate();
+        await ReportJs(report,"const s=document.querySelector('.report-entry .report-media svg');s.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));");
+        var target=await report.LearningReport.CallAsync("contextTarget");
+        string asked=(await report.LearningReport.CallAsync("contextDiagram")).GetString();
+        Check(target.GetProperty("diagram").GetBoolean() && asked==kept,"a right-click on the picture knows that it is a diagram, and gives it");
+        Check(main.EditDiagram(asked,report.Text),"Edit diagram opens it");
+        await Shown("q('#confirm').open","and asks about the work on screen as well");
+        await Click("#yes");
+        await WaitJs("t('#activity')==="+JsonSerializer.Serialize("Opened the diagram in "+report.Text+". Add to report adds the changed diagram as a new item."),"Discard opens the diagram of the report");
+        await Expect("q('#title').value==="+JsonSerializer.Serialize(title)+" && t('#subtitle')==='Not saved as a file' && t('#stats').includes('5 variables')","as it was put there, without a file of its own");
+        Check(report.LearningReport.Revision==revision,"the report is unchanged by all of this");
+        // A picture whose copy was damaged outside StatsDirect names the report and the way on.
+        var (said,refused)=(new List<string>(),GraphicalModelsView.Refused);
+        GraphicalModelsView.Refused=said.Add;
+        try{Check(!main.EditDiagram("{\"format\":\"StatsDirect-DAG\"}",report.Text) && said.Count==1 && said[0]=="The diagram in "+report.Text+" cannot be edited, because the copy of it in the picture is damaged. Open the diagram's own file if you saved one, or draw it again.","a damaged diagram is refused in plain words");}
+        finally{GraphicalModelsView.Refused=refused;}
+        await Known("same same same same same","its columns are found in the worksheet, with nothing to confirm");
+        report.Activate();
+    }
+
+    // The next day: the designer is closed, and the report is opened from its file.
+    private static async Task EditFromSavedReport(frmMain main,GraphicalModelsView view,string file,string sent,string title)
+    {
+        view.Dispose();
+        Check(!main.MdiChildren.OfType<frmGraphicalModels>().Any(),"the designer is closed");
+        Check(main.OpenFile(file,false),"the saved report opens");
+        var report=main.MdiChildren.OfType<frmReportWebView>().Single();
+        await report.LearningReport.Ready;
+        await WaitReport(report,"document.querySelectorAll('.report-entry .report-media svg').length===2","with its two diagrams");
+        await DoubleClick(report,1);
+        await Wait(()=>Task.FromResult(main.MdiChildren.OfType<frmGraphicalModels>().Count()==1),"a double-click starts the designer");
+        using var again=main.MdiChildren.OfType<frmGraphicalModels>().Single().View;
+        browser=(WebView2)again.Controls["browser"];
+        await Wait(()=>Task.FromResult(browser.CoreWebView2!=null),"its page starts");
+        await WaitJs("document.querySelector('#activity') && document.querySelector('#activity').textContent.startsWith("+JsonSerializer.Serialize("Opened the diagram in "+report.Text+".")+") && document.querySelector('#title').value==="+JsonSerializer.Serialize(title),"and it opens the diagram of the saved report");
+        Check(!again.Window.Text.EndsWith("*"),"which has no unsaved changes");
+        await Task.Delay(1500);
+        await Expect("!t('#map').includes('?') && q('#reviewArea').hidden && t('#stats').endsWith('5 linked')","and it looks as it did when it went into the report");
+        Check(!report.Dirty,"the saved report is unchanged");
     }
 }

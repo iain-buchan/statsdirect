@@ -12,15 +12,23 @@ namespace StatsDirect.UI
         private readonly int left;
         private readonly int bottom;
         private readonly int right;
+        private readonly bool merged;
 
-        public Area(IGrid grid, int top, int left, int bottom, int right)
+        /// <param name="merged">The area is one merged cell of the sheet</param>
+        public Area(IGrid grid, int top, int left, int bottom, int right, bool merged = false)
         {
+            this.merged = merged;
             this.grid = grid;
             this.top = top;
             this.left = left;
             this.bottom = bottom;
             this.right = right;
         }
+
+        /// <summary>
+        /// One cell of the sheet, or one merged cell: a place for the cursor, not a block of data
+        /// </summary>
+        public bool IsCell => merged || Rows == 1 && Columns == 1;
 
         /// <summary>
         /// The total number of cells included in this area (minimum 0)

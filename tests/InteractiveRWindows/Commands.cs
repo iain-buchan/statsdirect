@@ -144,6 +144,30 @@ internal static partial class Program
         await opened.Start(); RememberWorker(opened);
         await opened.Run("cat('OPENED_NOT_RUN=',!exists('fileOnly'),'\\n',sep='')", "OPENED_NOT_RUN=TRUE");
         Check(File.ReadAllText(path) == afterSave, "running Console code does not rewrite the saved R file");
+
+        // The settings of a script from the propensity guide are in its first lines
+        string longPath = Path.Combine(artifacts, "opened-long.R"), longScript = string.Concat(Enumerable.Range(1, 200).Select(i => $"line{i} <- {i}\n"));
+        File.WriteAllText(longPath, longScript);
+        Check((bool)Call(main, "OpenFile", longPath, false)! && main.ActiveMdiChild is frmScript, "File > Open opens a long R script");
+        var lengthy = new ConsoleHost(main.ActiveMdiChild!); hosts.Add(lengthy); await lengthy.Ready();
+        async Task<string> Place()
+        {
+            string place = "";
+            for (int i = 0; i < 200 && !place.Contains("shown"); i++)
+            {
+                await Task.Delay(25);
+                place = await lengthy.JS("(()=>{const s=document.getElementById('script-source');return document.activeElement===s&&s.value.length>2000?['shown',s.selectionStart,s.selectionEnd,Math.round(s.scrollTop),s.scrollHeight>2*s.clientHeight].join(' '):''})()");
+            }
+            return place;
+        }
+        string first = await Place();
+        Check(first.Contains("shown 0 0 0 true"), "a long script that is opened is shown from its first line, with the cursor there: " + first);
+        await lengthy.JS("(()=>{const s=document.getElementById('script-source');s.value='';s.dispatchEvent(new Event('input',{bubbles:true}));s.blur()})()");
+        await Wait(() => ((string)Get(lengthy.View, "Script")!).Length == 0, "The emptied script did not reach the document.");
+        Set(lengthy.View, "Script", longScript);
+        await (Task)Call(lengthy.View, "SetModeAsync", "script")!;
+        first = await Place();
+        Check(first.Contains("shown 0 0 0 true"), "a script that is put into an empty page is shown from its first line: " + first);
         host.Document.Activate();
     }
 }

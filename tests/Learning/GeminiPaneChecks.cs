@@ -499,9 +499,26 @@ internal static partial class Program
                 const string mayAnswer = "\n\nThis StatsDirect Help page may answer your question: [";
                 Check(Page("How do I run a propensity score analysis in StatsDirect?")
                         == mayAnswer + "Propensity Scores and Regression](https://www.statsdirect.com/help/regression_and_correlation/propensity_scores.htm)"
-                    && Page("How do I draw a causal diagram?").StartsWith(mayAnswer + "Graphical Models (Causal Diagrams)](", StringComparison.Ordinal)
+                    && Page("How do I draw a causal diagram?").StartsWith(mayAnswer + "Graphical Model Designer (Causal Diagrams)](", StringComparison.Ordinal)
                     && Page("How do I do a paired t test?").StartsWith(mayAnswer + "Paired Student t Test](", StringComparison.Ordinal),
                     "a blocked how-to question names the closest Help page, with its link");
+                Check(new[] { "How do I do inverse probability weighting?", "How do I fit inverse-probability weighted regression?",
+                              "How do I use IPTW?", "How do I check covariate balance?", "How can I check balance with an SMD?",
+                              "How do I balance covariates after matching?", "How do I use standardised mean differences in matching?",
+                              "How do I choose a caliper?", "Check balance after weighting", "How do I check the balance of the weighted groups?" }.All(s => Page(s) == Page("Propensity scores"))
+                    && Page("How do I draw a DAG?") == Page("Graphical models")
+                    && Page("How do I draw a directed acyclic graph?") == Page("Graphical models")
+                    && Page(null) == "" && Page("   ") == ""
+                    && Page("How do I use an SMD?") != Page("Propensity scores")
+                    && Page("How do I use an SMD for meta-analysis?") != Page("Propensity scores")
+                    && Page("How do I use inverse variance weighting for SMD in a meta-analysis?") != Page("Propensity scores")
+                    && new[] { "How do I use IPW for missing data?", "IPW for censoring", "Inverse probability weighting for nonresponse", "IPW for non-response",
+                               "IPW for attrition", "IPW for drop-out", "IPW for loss to follow-up" }.All(s => Page(s) != Page("Propensity scores"))
+                    && Page("How do I check scale?").Contains("Check Scale", StringComparison.Ordinal)
+                    && new[] { "Check my data", "How do I check weights?", "Check balance" }.All(s => !Page(s).Contains("Check Scale", StringComparison.Ordinal))
+                    && Page("How do I use IPW?", questionOnly: false) == ""
+                    && Page("How do I draw a DAG?", message: "Gemini timed out.") == "",
+                    "blocked question-only Help links recognise the names used for weighting, matching and causal diagrams");
                 Check(new[] { "What is the mean of my data?", "Can you see my data?", "Which test should I use for my two columns?", "Analyse this", "" }
                         .All(asked => Page(asked) == "")
                     && Page("How do I calculate a median?", questionOnly: false) == ""

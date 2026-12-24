@@ -59,16 +59,16 @@ internal static partial class Program
         var data = PropensitySheet.Read(grid);
         Check(data.sheet == "Regression" && data.example && data.type == "sheet", "verified Regression worksheet reaches local analysis");
         var columns = data.columns.ToDictionary(c => c.letter);
-        Check(columns.Count > 10 && !columns.ContainsKey("CI"), "original columns retained and blank separator ignored");
+        Check(columns.Count > 10 && columns.ContainsKey("CH") && !columns.ContainsKey("CS"), "original columns retained, the training data follow them without a gap and the empty column after the data is not offered");
         var block = data.columns.TakeLast(10).ToArray();
-        Check(block.Select(c => c.letter).SequenceEqual(new[] { "CJ", "CK", "CL", "CM", "CN", "CO", "CP", "CQ", "CR", "CS" }),
-            "training variables occupy CJ through CS");
+        Check(block.Select(c => c.letter).SequenceEqual(new[] { "CI", "CJ", "CK", "CL", "CM", "CN", "CO", "CP", "CQ", "CR" }),
+            "training variables occupy CI through CR");
         Check(block.Select(c => c.name).SequenceEqual(Headings), "all ten training headings");
         Check(block.All(c => c.values.Length == 614 && c.values.All(v => v != null)), "614 complete aligned records");
-        Check(columns["CK"].values.Count(v => Equals(v, 1d)) == 185 && columns["CK"].values.Count(v => Equals(v, 0d)) == 429,
+        Check(columns["CJ"].values.Count(v => Equals(v, 1d)) == 185 && columns["CJ"].values.Count(v => Equals(v, 0d)) == 429,
             "185 participants and 429 controls");
-        Check(Equals(columns["CJ"].values[0], "NSW1") && Equals(columns["CJ"].values[^1], "PSID429") &&
-            Equals(columns["CN"].values[0], "black") && Math.Abs((double)columns["CS"].values[^1] - 1495.459) < 1e-8,
+        Check(Equals(columns["CI"].values[0], "NSW1") && Equals(columns["CI"].values[^1], "PSID429") &&
+            Equals(columns["CM"].values[0], "black") && Math.Abs((double)columns["CR"].values[^1] - 1495.459) < 1e-8,
             "mixed types and first/last row alignment");
         Check(!main.MdiChildren.Any(c => c is frmScript or frmReportWebView), "no result or R window on entry");
 
@@ -215,13 +215,57 @@ internal static partial class Program
             }
             finally { if (main.IsSelecting) main.NoteEndOfSelection(false); }
         }
+        async Task<string> EditBeforeRun()
+        {
+            var reports = main.MdiChildren.OfType<frmReportWebView>().ToArray();
+            var scripts = main.MdiChildren.OfType<frmScript>().ToArray();
+            var previous = reports.Single();
+            var revision = previous.LearningReport.Revision;
+            await Until("q('#editScript') && !q('#editScript').disabled && !q('#run').disabled", "both last-step actions available");
+            Check(await Js("const e=q('#editScript'); e.focus(); return e.matches('button') && e.tabIndex>=0 && " +
+                           "e===document.activeElement && e.innerText.trim()==='Edit R script…' && q('#run').classList.contains('primary')") == "true",
+                "Edit R script is keyboard accessible and Run remains the primary action");
+            await Click("#editScript");
+            await Wait(() => Task.FromResult(main.ActiveMdiChild is frmScript active && !scripts.Contains(active)),
+                "Edit R script brings a new document to the front");
+            var draft = (frmScript)main.ActiveMdiChild;
+            var draftTab = draft.WindowInformation.TabPage;
+            var console = draft.InteractiveConsole;
+            await console.Ready.WaitAsync(TimeSpan.FromSeconds(30));
+            await Wait(async () => await console.ExecuteAsync(
+                "(()=>{const e=document.querySelector('#script-source');return " +
+                "document.querySelector('#script-tab')?.getAttribute('aria-selected')==='true' && " +
+                "e?.getClientRects().length>0 && !e.disabled && !e.readOnly && e.value.includes('d <- data.frame(');})()") == "true",
+                "the Script panel is visible and editable before running");
+            var source = await console.GetScriptAsync();
+            Check(source.Contains("includeEffect <- TRUE") && !source.Contains("NSW1") && !source.Contains("PSID429") &&
+                  !source.Contains(Eligibility), "draft includes the approved outcome without IDs or the study note");
+            Check(console.Session == null && !draft.LearningRunning && !console.HasOutput && !draft.Dirty,
+                "opening an unedited draft starts no R session and produces no output");
+            Check(tabs.SelectedTab == draftTab && tabs.TabPages.Contains(page) &&
+                  main.MdiChildren.OfType<frmScript>().Count() == scripts.Length + 1,
+                "one separate script opens and leaves the guide in place");
+            draft.Close();
+            await Wait(() => Task.FromResult(draft.IsDisposed && !tabs.TabPages.Contains(draftTab)),
+                "an unedited draft closes without a save prompt");
+            await Tab(guide);
+            await Until("q('#editScript') && !q('#editScript').disabled && q('#run') && !q('#run').disabled",
+                "the guide keeps its reviewed design ready to run");
+            Check(main.MdiChildren.OfType<frmReportWebView>().Single() == previous &&
+                  previous.LearningReport.Revision == revision && previous.LearningReport.SectionsWithPending == sectionCount,
+                "editing creates no report and leaves existing sections untouched");
+            return source;
+        }
         async Task<(frmReportWebView report, JsonElement record)> Report(bool effect, int matched = 0)
         {
             int scripts = main.MdiChildren.OfType<frmScript>().Count();
+            Check(await Js("return !q('#editScript')") == "true", "no outcome script before balance and overlap approval");
+            string draft = null;
             if (effect)
             {
                 await Click("#accept");
                 await Click("#next");
+                if (continueInR) draft = await EditBeforeRun();
             }
             await Click(effect ? "#run" : "#design");
             await Wait(() => Task.FromResult(main.ActiveMdiChild is frmReportWebView r &&
@@ -232,13 +276,29 @@ internal static partial class Program
             Check(!guide.IsDisposed && tabs.TabPages.Contains(page) && tabs.SelectedTab == report.WindowInformation.TabPage,
                 "the report comes to the front and the guide stays open behind it");
             var record = await VerifyReport(report, ++sectionCount, effect, matched);
+            if (draft != null)
+            {
+                // The draft and report are separate runs. Only their first-line timestamps can differ.
+                static string Body(string text) => text.ReplaceLineEndings("\n").Split('\n', 2)[1].TrimEnd();
+                var replay = RScriptWriter.Write(record, Title, FrameReader.Read);
+                Check(replay.HasRecipe && !replay.DataUnavailable && Body(draft) == Body(replay.Text),
+                    "the draft and the subsequent report reproduce the same analysis and worksheet rows");
+                // Opt-in capture of this public example for independent checks of edited scripts.
+                string folder = Environment.GetEnvironmentVariable("STATSDIRECT_PROPENSITY_SCRIPTS");
+                if (!string.IsNullOrWhiteSpace(folder))
+                {
+                    if (!Path.IsPathFullyQualified(folder)) throw new InvalidOperationException("An absolute capture path is required.");
+                    Directory.CreateDirectory(folder);
+                    File.WriteAllText(Path.Combine(folder, "script-" + matched + ".R"), draft, new UTF8Encoding(false));
+                }
+            }
             return (report, record);
         }
         try
         {
             const string emptyRoles = "['exposure','outcome','baseline','id'].every(k=>role(k)==='')";
             await Until("q('#pool') && " + emptyRoles, "new analysis starts with no preselected columns on the verified Example");
-            Check(await Js("return !q('#reset') && !q('#accept') && !q('#run') && !q('#design')") == "true",
+            Check(await Js("return !q('#reset') && !q('#accept') && !q('#run') && !q('#design') && !q('#editScript')") == "true",
                 "no automatic worked example or report action on entry");
             Check(Offscreen(main) && guide.MdiParent == main && !guide.Modal && guide.Text == Title &&
                   guide.WindowState == FormWindowState.Maximized && page.Text == Title && tabs.SelectedTab == page,
@@ -264,7 +324,7 @@ internal static partial class Program
             await VerifyHelp(guide, "Guide context help");
 
             await Tab(grid);
-            view.WithLock(() => reg.Cells["CK2"].Select());
+            view.WithLock(() => reg.Cells["CJ2"].Select());
             var unrelated = (frmSpreadsheetGear)main.CreateGrid("Unrelated workbook");
             unrelated.workbookView.WithLock(() => unrelated.workbookView.ActiveWorksheet.Cells["B2"].Select());
             await Tab(guide);
@@ -283,43 +343,43 @@ internal static partial class Program
             await Until("q('#notice').innerText.includes('Select columns on Regression') && " + emptyRoles,
                 "wrong-sheet selection leaves all roles blank");
             await Tab(grid);
-            view.WithLock(() => { view.ActiveWorksheet = reg; reg.Cells["CI1"].Select(); });
+            view.WithLock(() => { view.ActiveWorksheet = reg; reg.Cells["CS1"].Select(); });
             await Tab(guide);
             await Click("#useSelection");
             await Until("q('#notice').innerText.includes('visible worksheet column') && " + emptyRoles,
                 "an unheaded selection assigns no variable");
             await Tab(grid);
-            view.WithLock(() => reg.Cells["CI1:CJ1"].Select());
+            view.WithLock(() => reg.Cells["CR1:CS1"].Select());
             await Tab(guide);
             await Click("#useSelection");
-            await Until("q('#notice').innerText.includes('Column CI is hidden or has no heading') && " + emptyRoles,
-                "a mixed selection containing an unheaded separator assigns no variable");
+            await Until("q('#notice').innerText.includes('Column CS is hidden or has no heading') && " + emptyRoles,
+                "a mixed selection containing an unheaded column assigns no variable");
 
-            await Pick("CK2", "Cancel", "treatment");
+            await Pick("CJ2", "Cancel", "treatment");
             await Until(emptyRoles, "Cancel leaves all roles empty");
-            await Pick("CK2:CL3", "OK", "treatment");
+            await Pick("CJ2:CK3", "OK", "treatment");
             await Until("q('#notice').innerText.includes('just one visible column') && " + emptyRoles,
                 "two columns rejected for a single treatment role");
-            await Pick("CK3:CK4", "OK", "treatment");
-            await Until("role('exposure')==='CK' && !role('outcome') && !role('baseline') && !role('id')",
+            await Pick("CJ3:CJ4", "OK", "treatment");
+            await Until("role('exposure')==='CJ' && !role('outcome') && !role('baseline') && !role('id')",
                 "choosing Training populates only treatment");
-            await Pick("CS2", "Escape", "outcome");
-            await Until("role('exposure')==='CK' && !role('outcome')", "Escape preserves previous assignments");
-            await Column("CS");
-            await Until("role('outcome')==='CS' && !role('baseline') && !role('id')", "choose Earnings 1978");
+            await Pick("CR2", "Escape", "outcome");
+            await Until("role('exposure')==='CJ' && !role('outcome')", "Escape preserves previous assignments");
+            await Column("CR");
+            await Until("role('outcome')==='CR' && !role('baseline') && !role('id')", "choose Earnings 1978");
             await Tab(grid);
-            view.WithLock(() => reg.Cells["CL3:CR4"].Select());
+            view.WithLock(() => reg.Cells["CK3:CQ4"].Select());
             await Tab(guide);
             Check(await Js("return role('baseline')===''") == "true", "selection changes never assign columns on their own");
             await Click("#useSelection");
-            await Until("role('baseline')==='CL,CM,CN,CO,CP,CQ,CR' && !role('id')",
+            await Until("role('baseline')==='CK,CL,CM,CN,CO,CP,CQ' && !role('id')",
                 "select seven baseline variables from the worksheet");
-            Check(main.ActiveMdiChild == guide && view.WithLock(() => view.RangeSelection.Column == reg.Cells["CL3"].Column &&
+            Check(main.ActiveMdiChild == guide && view.WithLock(() => view.RangeSelection.Column == reg.Cells["CK3"].Column &&
                     view.RangeSelection.Row == 2 && view.RangeSelection.ColumnCount == 7 && view.RangeSelection.RowCount == 2),
                 "selection import leaves the guide active and the worksheet range unchanged");
             await Click("[data-role='id']");
-            await Column("CJ");
-            await Until("role('id')==='CJ'", "choose the identifier explicitly");
+            await Column("CI");
+            await Until("role('id')==='CI'", "choose the identifier explicitly");
             await Click("#next");
             await Until("q('#treated')?.value==='' && q('#scale')?.value===''", "no treatment or outcome coding supplied");
             await Choose("#treated", "1");
@@ -412,23 +472,52 @@ internal static partial class Program
             if (continueInR) await ContinueInR(main, caliperReport, caliper, 117);
             Check(grid.IsDistributedExample && !grid.Dirty && original.SequenceEqual(File.ReadAllBytes(DistributedExample.BundledPath)),
                 "all designs and regressions leave the Example workbook unchanged");
+            await Tab(guide);
+            int printRequests = 0;
+            Task PrintPreview() { printRequests++; return Task.CompletedTask; }
+            await guide.PrintStep(PrintPreview);
+            Check(printRequests == 1, "a reviewed current step can open the print preview");
+            await PrintedFooter(browser.CoreWebView2, "the guide");
+            await PrintedFooter(result.LearningReport.Browser.CoreWebView2, "a report", file => result.LearningReport.SaveAsync(file, "Report", "pdf"));
+            using (var window = new Form { Size = new Size(1000, 800), ShowInTaskbar = false })
+            using (var helpPage = new HelpView(new HelpCatalog(SDConfiguration.HelpDirectory)) { Dock = DockStyle.Fill })
+            {
+                window.Controls.Add(helpPage);
+                window.Show();
+                await helpPage.Ready;
+                var loaded = new TaskCompletionSource();
+                helpPage.Browser.CoreWebView2.NavigationCompleted += (_, _) => { if (helpPage.Browser.CoreWebView2.Source == Chapter) loaded.TrySetResult(); };
+                helpPage.ShowTopic(HelpTopic.ToString());
+                await loaded.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                await PrintedFooter(helpPage.Browser.CoreWebView2, "a Help page", fromTheStart: true);
+            }
             await Tab(grid);
-            view.WithLock(() => { view.ActiveWorksheet = reg; reg.Cells["CL2"].Value = 38.0; });
+            view.WithLock(() => { view.ActiveWorksheet = reg; reg.Cells["CK2"].Value = 38.0; });
+            guide.Activate();
+            Check(main.ActiveMdiChild == guide, "guide active before its queued source check");
+            await guide.PrintStep(PrintPreview);
+            Check(printRequests == 1, "an edit blocks print even before the queued source check");
             await Tab(guide);
             await Until("q('#reload') && !q('#reload').disabled", "editing worksheet marks existing analysis stale");
             Check(await Js("return document.body.innerText.includes('The worksheet has changed. Reload the data and review your design again.')") == "true",
                 "the guide says that the worksheet has changed and what to do");
             Check(await Js("return !q('#run') || q('#run').disabled || q('#run').closest('[inert]')!=null") == "true", "stale regression cannot run");
+            Check(await Js("return !q('#editScript') || q('#editScript').disabled || q('#editScript').closest('[inert]')!=null") == "true",
+                "a stale design cannot open an outcome script");
+            await guide.PrintStep(PrintPreview);
+            Check(printRequests == 1, "a stale analysis cannot open the print preview");
             var stale = RScriptWriter.Write(match, Title, FrameReader.Read);
             Check(stale.DataUnavailable, "Continue in R refuses altered source columns");
             await Click("#reload");
-            await Until("role('exposure')==='CK' && !q('#run') && !q('#reload')", "reload restarts review after an edit");
+            await Until("role('exposure')==='CJ' && !q('#run') && !q('#editScript') && !q('#reload')", "reload restarts review after an edit");
+            await guide.PrintStep(PrintPreview);
+            Check(printRequests == 2, "reloading the changed sheet restores printing of the new step");
             await Click("#close");
             await Wait(() => Task.FromResult(guide.IsDisposed && !tabs.TabPages.Contains(page) && main.MdiChildren.OfType<frmPropensity>().Count() == 0),
                 "Close removes just the guide");
             Check(!grid.IsDisposed && !result.IsDisposed, "workbook and normal report stay open");
             await Tab(grid);
-            view.WithLock(() => reg.Cells["CJ1:CS615"].Select());
+            view.WithLock(() => reg.Cells["CI1:CR615"].Select());
             await Open();
             guide = (frmPropensity)main.ActiveMdiChild;
             browser = (WebView2)guide.Controls["browser"];
@@ -439,11 +528,15 @@ internal static partial class Program
             await Tab(grid);
             view.WithLock(() =>
             {
-                reg.Cells["CL1"].EntireColumn.Hidden = true;
-                reg.Cells["CK1:CM1"].Select();
+                reg.Cells["CK1"].EntireColumn.Hidden = true;
+                reg.Cells["CJ1:CL1"].Select();
+                reg.Cells["CT1"].Value = "Score";
+                reg.Cells["CU1"].Value = "Score";
+                reg.Cells["CT2"].Value = 11.0;
+                reg.Cells["CU2"].Value = 22.0;
             });
             var hidden = PropensitySheet.Read(grid);
-            Check(!hidden.columns.Any(c => c.letter == "CL") && hidden.columns.Count(c => c.letter is "CK" or "CM") == 2,
+            Check(!hidden.columns.Any(c => c.letter is "CK" or "CS") && hidden.columns.Count(c => c.letter is "CJ" or "CL") == 2,
                 "hidden baseline omitted from the list of selectable columns");
             await Open();
             guide = (frmPropensity)main.ActiveMdiChild;
@@ -451,10 +544,30 @@ internal static partial class Program
             await Until("q('#pool') && " + emptyRoles, "hidden-column fixture starts unassigned");
             await Click("[data-role='baseline']");
             await Click("#useSelection");
-            await Until("q('#notice').innerText.includes('Column CL is hidden or has no heading') && " + emptyRoles,
+            await Until("q('#notice').innerText.includes('Column CK is hidden or has no heading') && " + emptyRoles,
                 "a hidden baseline between two valid headings rejects the entire selection");
+            await Click("[data-role='baseline']");
+            await Column("CU");
+            await Until("role('baseline')==='CU'", "choose the second of two adjacent Score headings");
+            // Simulate inserting a column. CU is still called Score, but now holds the first measure.
+            await Tab(grid);
+            view.WithLock(() =>
+            {
+                reg.Cells["CV1"].Value = "Score";
+                reg.Cells["CV2"].Value = 22.0;
+                reg.Cells["CU2"].Value = 11.0;
+                reg.Cells["CT1"].Value = "New column";
+                reg.Cells["CT2"].Value = 0.0;
+            });
+            await Tab(guide);
+            await Click("#reload");
+            await Until("q('#pool') && q('#notice').innerText.includes('duplicated') && " + emptyRoles,
+                "reload rejects ambiguous column identity even when letter and heading still match");
+            await Click("[data-role='baseline']");
+            await Column("CV");
+            await Until("role('baseline')==='CV'", "the intended column can be explicitly reselected after the move");
             await Click("#close");
-            Check(original.SequenceEqual(File.ReadAllBytes(DistributedExample.BundledPath)), "hidden-column check leaves the bundled Example unchanged");
+            Check(original.SequenceEqual(File.ReadAllBytes(DistributedExample.BundledPath)), "column tests leave the bundled Example unchanged");
         }
         catch
         {
@@ -483,7 +596,7 @@ internal static partial class Program
         var frame = record.GetProperty("inputs")[0];
         Check(parameters.GetProperty("target").GetString() == "ATT" &&
               parameters.GetProperty("includeEffect").GetBoolean() == effect &&
-              parameters.GetProperty("exposure").GetString() == "CK", "expected population, treatment and outcome-release choice");
+              parameters.GetProperty("exposure").GetString() == "CJ", "expected population, treatment and outcome-release choice");
         Check(parameters.GetProperty("vars").GetArrayLength() == 7 && parameters.GetProperty("rows").GetArrayLength() == 614,
             "seven reviewed baseline variables and 614 aligned rows retained");
         var paired = parameters.TryGetProperty("matching", out var matching) && matching.ValueKind == JsonValueKind.Object;

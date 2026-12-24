@@ -69,7 +69,7 @@ window.statsDirectReportHost={post(m){
     case 'editing':editing=!!m.value;break;
     case 'editBody':edits([{id:m.resultID,html:m.html}],m.typing);break;
     case 'editBodies':edits(m.edits,false,m.remove??[]);break;
-    case 'context':{const result=entryOf(m.resultId);contextTarget={resultId:m.resultId??null,helpContextId:result?.helpContextId??0,operation:result?.operation??'',hasRecord:isRecord(result?.record),chart:!!m.picture,chartKind:m.chartKind??null,hasSelection:!!m.hasSelection,editable:!!m.editable,picture:!!m.picture,pictureWidth:m.pictureWidth??null};break;}
+    case 'context':{const result=entryOf(m.resultId);contextTarget={resultId:m.resultId??null,helpContextId:result?.helpContextId??0,operation:result?.operation??'',hasRecord:isRecord(result?.record),chart:!!m.picture,chartKind:m.chartKind??null,diagram:!!m.diagram,hasSelection:!!m.hasSelection,editable:!!m.editable,picture:!!m.picture,pictureWidth:m.pictureWidth??null};break;}
     // A full report adds nothing and says why; it is not marked changed (Codex's retest of f7995dbe)
     case 'addText':if(entries.length>=MAXIMUM_ENTRIES){post({action:'transferNotice',text:FULL});break;}append({id:crypto.randomUUID(),title:'Text',operation:'',helpContextId:0,html:'<p>Enter your text here.</p>'});StatsDirectReportEditor.setEditing(true);changed();break;
     case 'undoText':case 'redoText':{
@@ -85,6 +85,8 @@ window.statsDirectReportHost={post(m){
       StatsDirectReportEditor.replaceEntries(restored,order());
       changed();history();break;
     }
+    // A diagram from the Graphical Model Designer, double-clicked: its picture carries it, and C# opens it there
+    case 'editDiagram':post({action:'editDiagram',diagram:m.diagram});break;
     case 'clipboard':case 'transferNotice':post(m);break;
   }
 }};
@@ -148,6 +150,7 @@ window.WindowsReport={async run(request){
         value={...state,reportHtml:portable.html};break;
       }
       case 'contextTarget':value=contextTarget;break;
+      case 'contextDiagram':value=StatsDirectReportEditor.contextDiagram();break;
       // The result for the toolbar's R button: the one the selection or focus is in, else the latest with a record of its run; none in a report with neither
       case 'currentTarget':{const sel=getSelection();const at=resultAt(sel?.rangeCount?sel.anchorNode:null)??resultAt(document.activeElement);const latest=entries.findLast(e=>isRecord(e.record))?.id??null;const e=entryOf(at??latest);value={resultId:e?e.id:null,how:e?(at?'selection':'latest'):'none',title:e?.title??null,operation:e?.operation??'',hasRecord:isRecord(e?.record)};break;}
       case 'selectResult':StatsDirectReportEditor.selectResult(request.args.id);value=true;break;

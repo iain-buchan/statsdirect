@@ -114,11 +114,13 @@ used <- rep(TRUE, nrow(outcome))
 if (length(omitted)) used[omitted] <- FALSE
 if (length(used) != nrow(outcome) || sum(used) != m$n)
   stop("Cannot match the LOESS fit to the original worksheet rows.")
+# Whole columns reach down to the last used row of the sheet: the saved columns end at the last row with a value.
+filled <- max(which(rowSums(!is.na(cbind(outcome, predictors))) > 0))
 padded <- function(v) {
   if (length(v) != sum(used)) stop("Cannot match LOESS output to the fitted observations.")
   out <- rep(NA_real_, length(used))
   out[used] <- v
-  out
+  out[seq_len(filled)]
 }
 
 shouldPlot <- ncol(predictors) == 1 # Plots are only valid if there is a single predictor

@@ -33,7 +33,7 @@ internal static partial class Program
                     if(columns[i]=='-'){
                         await Expect("q('"+button+"').classList.contains('unresolved')","only deleted Practice needs review");
                         await Click(button);
-                        await Expect("t('#bound').includes('Missing column')","no fallback to adjacent variable");
+                        await Expect("t('#bound').includes('This column was not found')","no fallback to adjacent variable");
                         continue;
                     }
                     string reference=sheet+"!"+columns[i]+"1";
@@ -51,7 +51,7 @@ internal static partial class Program
             else{
                 Check(main.OpenFile(file,false),"opened Excel file with deleted column");
                 grid=(frmSpreadsheetGear)main.ActiveMdiChild;
-                await WaitJs("t('#stats').includes('4 linked') && t('#stats').includes('1 links to review')","one deleted link requires review");
+                await WaitJs("t('#stats').includes('4 linked') && t('#stats').endsWith('1 column not found')","one deleted link requires review");
             }
             grid.workbookView.WithLock(()=>{
                 var s=grid.workbookView.ActiveWorksheet;

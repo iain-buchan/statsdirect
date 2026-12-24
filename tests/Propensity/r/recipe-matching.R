@@ -38,16 +38,16 @@ fixture <- function(kind, priority, caliper, stage) {
   e$d <- with(lalonde, data.frame(row = c(3:42, 44:617), treated = treat, x1 = age, x2 = educ,
                                   x3 = as.character(race), x4 = as.character(married),
                                   x5 = as.character(nodegree), x6 = re74, x7 = re75))
-  e$spec <- Map(function(name, type, values) list(name = name, kind = type,
+  e$spec <- Map(function(key, name, type, values) list(key = key, name = name, kind = type,
       levels = if (type == "factor") sort(unique(values), method = "radix") else NULL),
-      c("Age (training)", "Education", "Race", "Married", "No diploma", "1974", "1975"),
+      paste0("x", 1:7), c("Age (training)", "Education", "Race", "Married", "No diploma", "1974", "1975"),
       c(if (kind == "interaction") "linear" else kind, "linear", rep("factor", 3), "linear", "linear"),
       e$d[3:9])
   e$target <- "ATT"
   e$binary <- stage == "binary"
   e$includeEffect <- stage != "design"
   if (e$includeEffect) e$d$outcome <- if (e$binary) as.numeric(lalonde$re78 > 0) else lalonde$re78
-  e$interactionIndex <- if (kind == "interaction") c(1L, 2L) else NULL
+  e$interactionKeys <- if (kind == "interaction") c("x1", "x2") else NULL
   e$matching <- list(order = priority, caliper = caliper)
   run(e)
 }

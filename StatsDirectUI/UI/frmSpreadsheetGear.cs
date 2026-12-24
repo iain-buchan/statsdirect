@@ -28,7 +28,7 @@ namespace StatsDirect.UI
         /// </summary>
         private CellSelection mostRecentCellSelectionDuringBatch;
         private RDataFiles.Metadata rDataMetadata = new();
-        /// <summary>The diagrams that StatsDirect 5.4.14 to 5.4.16 saved inside this workbook: read, shown by Graphical models,
+        /// <summary>The diagrams that StatsDirect 5.4.14 to 5.4.16 saved inside this workbook: read, shown by the Graphical Model Designer,
         /// and kept when the workbook is saved. Diagrams are now files of their own.</summary>
         internal GraphicalWorkbook GraphicalModels { get; private set; } = new();
 
@@ -488,8 +488,9 @@ namespace StatsDirect.UI
                 // Work out the first column we're going to insert into, moving the existing contents out of the way if we're inserting in existing data
                 int firstColumnOfData;
                 bool shouldMove = false;
-                // Beside the selection as it is read: not the cell where the cursor stood before ranges were added to it with Ctrl
-                IRange beside = SelectedAreas.Lead(workbookView.RangeSelection);
+                // Beside the selection as it is read: all of its areas, and not the cell where the cursor stood before ranges were added to it with Ctrl
+                int[] selected = SelectedAreas.Columns(workbookView.RangeSelection);
+                int[] replaced = null;
                 switch (writePosition)
                 {
                     case RelativePosition.FirstColumn:
@@ -499,18 +500,23 @@ namespace StatsDirect.UI
                         break;
                     case RelativePosition.BeforeSelection:
                         // The first column is the first column of the current selection
-                        firstColumnOfData = beside.Column;
+                        firstColumnOfData = selected.Min();
                         // Move existing contents out of the way
                         shouldMove = true;
                         break;
                     case RelativePosition.ReplaceSelection:
                         // The first column is the first column of the current selection
-                        firstColumnOfData = beside.Column;
+                        firstColumnOfData = selected[0];
                         // Destroy existing contents
+                        // Of columns that were selected apart, each result takes the place of one, in the order in which an analysis takes them.
+                        // What lies between them was not selected, nor was a hidden column, and stays; results beyond them follow the last.
+                        int[] shown = selected.Where(c => !worksheet.Cells[0, c].EntireColumn.Hidden).ToArray();
+                        if (shown.Length > 0 && !shown.SequenceEqual(Enumerable.Range(selected[0], shown.Length)))
+                            replaced = shown.Take(frame.VariableCount).ToArray();
                         break;
                     case RelativePosition.AfterSelection:
                         // The first column is just past the current selection
-                        firstColumnOfData = beside.Column + beside.ColumnCount;
+                        firstColumnOfData = selected.Max() + 1;
                         // Move existing contents out of the way
                         shouldMove = true;
                         break;
@@ -521,8 +527,12 @@ namespace StatsDirect.UI
                         throw new ArgumentOutOfRangeException(nameof(writePosition), writePosition, "Unknown write position");
                 }
 
-                IRange range = worksheet.Range[0, firstColumnOfData, usedRange.Row + usedRange.RowCount + offsetForTitles - 1, firstColumnOfData + frame.VariableCount - 1];
-                workbookView.ActiveCommandManager.Execute(new WriteDataFrameCommand(this, frame, isFormulae, missingIndicator, range, shouldMove, offsetForTitles));
+                int[] columns = replaced == null ? Enumerable.Range(firstColumnOfData, frame.VariableCount).ToArray()
+                    : replaced.Concat(Enumerable.Range(replaced.Max() + 1, frame.VariableCount - replaced.Length)).ToArray();
+                int lastRow = usedRange.Row + usedRange.RowCount + offsetForTitles - 1;
+                IRange range = worksheet.Range[0, columns.Min(), lastRow, columns.Max()];
+                IRange moved = shouldMove ? range : replaced == null || replaced.Length == columns.Length ? null : worksheet.Range[0, replaced.Max() + 1, lastRow, columns.Max()];
+                workbookView.ActiveCommandManager.Execute(new WriteDataFrameCommand(this, frame, isFormulae, missingIndicator, range, columns, moved, offsetForTitles));
                 workbookView.Focus();
             });
         }
@@ -633,25 +643,28 @@ namespace StatsDirect.UI
             }
         }
 
-        private void WriteDataFrameInternal(DataFrame frame, bool isFormulae, string missingIndicator, IRange range, bool shouldMove, int offsetForTitles)
+        /// <param name="range">The rows and columns from the first column written to the last</param>
+        /// <param name="columns">The column of each variable</param>
+        /// <param name="moved">The cells to move out of the way first, or null</param>
+        private void WriteDataFrameInternal(DataFrame frame, bool isFormulae, string missingIndicator, IRange range, int[] columns, IRange moved, int offsetForTitles)
         {
             workbookView.WithLock(() =>
             {
                 // The sheet of the range, which is the active sheet at the first write and may not be at a redo
                 IWorksheet worksheet = range.Worksheet;
                 IValues values = (IValues)worksheet;
-                // Work out the first column we're going to insert into, moving the existing contents out of the way if we're inserting in existing data
-                int firstColumnOfData = range.Column;
-                if (shouldMove)
-                {
-                    // Move existing contents out of the way
-                    range.Insert(InsertShiftDirection.Right);
-                }
-                else
-                {
-                    // We might be in clear space at the end of the sheet, or we might be replacing an existing selection.  Either way, blank the contents of the existing selection.
-                    range.ClearContents();
-                }
+                // Move the existing contents out of the way if we're inserting in existing data
+                moved?.Insert(InsertShiftDirection.Right);
+                // Each run of neighbouring columns, as an address
+                List<string> runs = new();
+                for (int v = 0, first = 0; v < columns.Length; v++)
+                    if (v == columns.Length - 1 || columns[v + 1] != columns[v] + 1)
+                    {
+                        // We might be in clear space at the end of the sheet, or we might be replacing an existing selection.  Either way, blank the contents of the columns.
+                        worksheet.Range[0, columns[first], range.RowCount - 1, columns[v]].ClearContents();
+                        runs.Add(worksheet.Range[0, columns[first], frame.MaxRows + offsetForTitles - 1, columns[v]].Address);
+                        first = v + 1;
+                    }
 
                 // Now do the inserts.  Frames may contain any types of variables.
                 for (int v = 0; v < frame.VariableCount; v++)
@@ -659,13 +672,15 @@ namespace StatsDirect.UI
                     IVariable variable = frame.Variables[v];
                     string title = variable.Title;
                     if (null != title)
-                        values.SetText(0, firstColumnOfData + v, title);
-                    variable.Accept(new VariableInsertionVisitor { Column = firstColumnOfData + v, IsFormulae = isFormulae, OffsetForTitles = offsetForTitles, MissingIndicator = missingIndicator, Values = values });
+                        values.SetText(0, columns[v], title);
+                    variable.Accept(new VariableInsertionVisitor { Column = columns[v], IsFormulae = isFormulae, OffsetForTitles = offsetForTitles, MissingIndicator = missingIndicator, Values = values });
                 }
-                IRange insertedRange = range[0, 0, frame.MaxRows + offsetForTitles - 1, range.ColumnCount - 1];
-                insertedRange.Select();
-                insertedRange.NumberFormat = string.Empty;
-                insertedRange.Columns.AutoFit();
+                worksheet.Cells[string.Join(",", runs)].Select();
+                foreach (string run in runs)
+                {
+                    worksheet.Cells[run].NumberFormat = string.Empty;
+                    worksheet.Cells[run].Columns.AutoFit();
+                }
                 Dirty = true;
             });
         }
@@ -711,7 +726,7 @@ namespace StatsDirect.UI
         bool IGrid.HasSelection()
         {
             IRange rawSelection = workbookView.RangeSelection;
-            return rawSelection.AreaCount > 1 || rawSelection.RowCount > 1 || rawSelection.ColumnCount > 1;
+            return rawSelection.AreaCount > 1 || !SelectedAreas.IsCell(rawSelection);
         }
 
         public void ClearSelection()
@@ -721,7 +736,7 @@ namespace StatsDirect.UI
 
         private static Area IRangeToArea(IGrid grid, IRange range)
         {
-            return new Area(grid, range.Row, range.Column, range.Row + range.RowCount - 1, range.Column + range.ColumnCount - 1);
+            return new Area(grid, range.Row, range.Column, range.Row + range.RowCount - 1, range.Column + range.ColumnCount - 1, SelectedAreas.IsCell(range));
         }
 
         private static void DoOrWarn(Action func, string explanation)
@@ -911,7 +926,17 @@ namespace StatsDirect.UI
 
             try
             {
-                return CellArrayProcessor.ProcessCellArrayWithReference(cellSelection, mode, rowLengthHint, false, false, originGroup, ((WindowInformation)Tag).FriendlyName, rowReference, codingRows);
+                DataFrame frame = CellArrayProcessor.ProcessCellArrayWithReference(cellSelection, mode, rowLengthHint, false, false, originGroup, ((WindowInformation)Tag).FriendlyName, rowReference, codingRows);
+                // Columns with no data are left out: those that remain must still be enough
+                int withData = cellSelection.TotalColumns - (frame?.ColumnsLeftOut ?? 0);
+                if (frame?.ColumnsLeftOut > 0 && withData < minimumColumns)
+                {
+                    SdApplication.SoleInstance.MsgboxX(Formatting.ERRCOLON + "you must select " + minimumColumns + " columns" + (minimumColumns == maximumColumns ? "" : " or more") + " that have data, but "
+                        + (withData == 1 ? "only one" : "only " + withData) + " of the " + cellSelection.TotalColumns + " that you selected has data.",
+                        MessageBoxButtons.OK, MessageBoxIcon.Exclamation, "Worksheet Data Selection", true);
+                    return null;
+                }
+                return frame;
             }
             catch (WorksheetNumberFormatException ex)
             {
@@ -2110,12 +2135,13 @@ namespace StatsDirect.UI
             private readonly bool isFormulae;
             private readonly int offsetForTitles;
             private readonly IRange range;
-            private readonly bool shouldMove;
+            private readonly int[] columns;
+            private readonly IRange inserted; // the cells that are moved out of the way, or null
             private DataFrame frame; // kept for Redo, until the command leaves the undo history
             private string missingIndicator;
             private bool moved;
 
-            public WriteDataFrameCommand(frmSpreadsheetGear form, DataFrame frame, bool isFormulae, string missingIndicator, IRange range, bool shouldMove, int offsetForTitles)
+            public WriteDataFrameCommand(frmSpreadsheetGear form, DataFrame frame, bool isFormulae, string missingIndicator, IRange range, int[] columns, IRange inserted, int offsetForTitles)
                 : base(range.EntireColumn)
             {
                 this.form = form;
@@ -2123,7 +2149,8 @@ namespace StatsDirect.UI
                 this.isFormulae = isFormulae;
                 this.missingIndicator = missingIndicator;
                 this.range = range;
-                this.shouldMove = shouldMove;
+                this.columns = columns;
+                this.inserted = inserted;
                 this.offsetForTitles = offsetForTitles;
             }
 
@@ -2135,8 +2162,8 @@ namespace StatsDirect.UI
             {
                 if (null == frame)
                     return false;
-                form.WriteDataFrameInternal(frame, isFormulae, missingIndicator, range, shouldMove, offsetForTitles);
-                moved = shouldMove;
+                form.WriteDataFrameInternal(frame, isFormulae, missingIndicator, range, columns, inserted, offsetForTitles);
+                moved = inserted != null;
                 return true;
             }
 
@@ -2145,7 +2172,7 @@ namespace StatsDirect.UI
                 if (moved)
                 {
                     moved = false;
-                    form.workbookView.WithLock(() => range.Delete(DeleteShiftDirection.Left));
+                    form.workbookView.WithLock(() => inserted.Delete(DeleteShiftDirection.Left));
                 }
                 return base.Undo();
             }

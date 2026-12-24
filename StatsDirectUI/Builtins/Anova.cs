@@ -910,15 +910,15 @@ namespace StatsDirect.Builtins
         public static StepOutput RptTwoWay(ParameterBag parameters)
         {
             DataFrame frame = parameters["data"].AsDataFrame;
-            DoubleVariable v0 = frame.Variables[0]as DoubleVariable;
 
             int nc = frame.VariableCount;
             int nr = 0;
             int[] tnx = new int[nc + 1];
-            double[,,] y = new double[2, v0.Length + 1, nc + 1];
+            int rows = parameters.RowsWithData("data");
+            double[,,] y = new double[2, rows + 1, nc + 1];
 
             int skipped = 0;
-            for (int N = 0; N < v0.Length; N++)
+            for (int N = 0; N < rows; N++)
             {
                 bool skip = false;
                 for (int d = 0; d < frame.VariableCount; d++)
@@ -2279,7 +2279,7 @@ namespace StatsDirect.Builtins
             // Group 1
             DataFrame group1DrugFrame = parameters["group1drug"].AsDataFrame;
             double[] group1DrugData = (group1DrugFrame.Variables[0] as DoubleVariable).Data;
-            int rows = group1DrugData.Length;
+            int rows = parameters.RowsWithData("group1drug", "group1placebo", "group1baseline");
 
             DataFrame group1PlaceboFrame = parameters["group1placebo"].AsDataFrame;
             double[] group1PlaceboData = (group1PlaceboFrame.Variables[0] as DoubleVariable).Data;
@@ -2312,7 +2312,8 @@ namespace StatsDirect.Builtins
             // Group 2
             DataFrame group2DrugFrame = parameters["group2drug"].AsDataFrame;
             double[] group2DrugData = (group2DrugFrame.Variables[0] as DoubleVariable).Data;
-            rows = group2DrugData.Length;
+            int skipped = rows - ng1;
+            rows = parameters.RowsWithData("group2drug", "group2placebo", "group2baseline");
 
             DataFrame group2PlaceboFrame = parameters["group2placebo"].AsDataFrame;
             double[] group2PlaceboData = (group2PlaceboFrame.Variables[0] as DoubleVariable).Data;
@@ -2381,7 +2382,7 @@ namespace StatsDirect.Builtins
             double dbar2 = dsum / ng2;
             double pbar2 = psum / ng2;
             ParameterBag outputParameters = new();
-            int skipped = (group1DrugData.Length - ng1) + (group2DrugData.Length - ng2);
+            skipped += rows - ng2;
             if (skipped > 0)
             {
                 IList<ParameterBag> warnList = new List<ParameterBag>();

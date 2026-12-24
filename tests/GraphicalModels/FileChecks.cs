@@ -63,14 +63,14 @@ internal static partial class Program
             await Expect("t('#subtitle')==='Causal diagram' && q('#modelList').hidden && q('#modelNote').hidden","a new diagram is no file yet, and no workbook diagrams are listed");
             await Click("#example");
             await Expect("t('#stats').includes('5 variables') && t('#subtitle')==='Not saved as a file'","the example is not saved as a file");
-            Check(tab.Text=="Graphical models","the example is not an unsaved change");
+            Check(tab.Text=="Graphical Model Designer","the example is not an unsaved change");
             await Change("title","Coaching: effect on exam score?");
-            await Wait(()=>Task.FromResult(tab.Text=="Graphical models *"),"a change is marked on the tab");
+            await Wait(()=>Task.FromResult(tab.Text=="Graphical Model Designer *"),"a change is marked on the tab");
             await Expect("t('#subtitle')==='Unsaved changes'","and it is said under the title");
 
             // Save diagram: a name the first time, then the same file.
             await Answered(()=>Click("#save"),"cancelled","Save diagram asks for a name the first time, and the dialog is cancelled");
-            Check(asked.Count==1 && asked[0]==("save","Coaching effect on exam score.json") && Directory.GetFiles(folder).Length==0 && tab.Text=="Graphical models *",
+            Check(asked.Count==1 && asked[0]==("save","Coaching effect on exam score.json") && Directory.GetFiles(folder).Length==0 && tab.Text=="Graphical Model Designer *",
                 "the name suggested is the diagram's title, as far as a file can have it; Cancel saves nothing and the change stays unsaved");
             string first=Diagram("First diagram.json");
             saveAnswers.Enqueue(first);
@@ -79,7 +79,7 @@ internal static partial class Program
             Check(asked.Count==2 && one["format"]!.ToString()=="StatsDirect-DAG" && one["title"]!.ToString()=="Coaching: effect on exam score?" && one["nodes"]!.AsArray().Count==5,"the file holds the diagram");
             await Expect("t('#activity')==='Saved First diagram.json.' && t('#subtitle')==='Saved · First diagram.json' && /^[0-9a-f]{32}$/.test(eventsForTest.find(m=>m.type==='saved').file)",
                 "the page names the file, and holds a token for it in place of its folder");
-            await Wait(()=>Task.FromResult(tab.Text=="Graphical models"),"the tab is no longer marked");
+            await Wait(()=>Task.FromResult(tab.Text=="Graphical Model Designer"),"the tab is no longer marked");
             await Change("title","Second title");
             await Expect("t('#subtitle')==='Unsaved changes · First diagram.json'","a further change is unsaved in that file");
             await Answered(()=>Click("#save"),"saved","Save diagram again");
@@ -116,8 +116,8 @@ internal static partial class Program
             openAnswers.Enqueue(third);
             await Answered(()=>Click("#open"),"opened","Open diagram");
             Check(opens==1,"Open diagram asks for the file");
-            await Expect("t('#activity')==='Opened Opened.json. Confirm the column links before relying on them.' && t('#subtitle')==='Saved · Opened.json' && t('#stats').includes('5 links to review')",
-                "the opened diagram is shown with its file's name, and its column links wait for review");
+            await Expect("t('#activity')==='Opened Opened.json.' && t('#subtitle')==='Saved · Opened.json' && t('#stats').endsWith('5 linked')",
+                "the opened diagram is shown with its file's name and its five linked columns");
             await Change("title","Edited after opening");
             await Answered(()=>Click("#save"),"saved","Save diagram for an opened file");
             Check(asked.Count==5 && Saved(third)["title"]!.ToString()=="Edited after opening","Save writes an opened diagram back to its file without asking");
@@ -130,7 +130,7 @@ internal static partial class Program
             await Expect("!eventsForTest.some(m=>m.type==='saved')","the host does not call it saved");
             await Expect("t('#activity')==='Could not open or save the diagram. Check the file and folder and try again.' && q('#activity').dataset.tone==='error' && t('#subtitle')==='Unsaved changes · Opened.json'",
                 "a save that fails says so, and the change stays unsaved");
-            Check(asked.Count==5 && Saved(third)["title"]!.ToString()=="Edited after opening" && tab.Text=="Graphical models *","the file is as it was, nothing was asked, and the tab is still marked");
+            Check(asked.Count==5 && Saved(third)["title"]!.ToString()=="Edited after opening" && tab.Text=="Graphical Model Designer *","the file is as it was, nothing was asked, and the tab is still marked");
             File.SetAttributes(third,File.GetAttributes(third)&~FileAttributes.ReadOnly);
             await Answered(()=>Click("#save"),"saved","Save diagram once the file can be written");
             Check(asked.Count==5 && Saved(third)["title"]!.ToString()=="While the file is read-only","the next Save writes the change");
@@ -146,7 +146,7 @@ internal static partial class Program
             Check(opens==2,"the dialog was shown once more");
 
             // The main window's File, Open takes a diagram file to the tab, which asks first about unsaved changes.
-            Check(main.OpenFile(first,false) && main.ActiveMdiChild==tab && main.MdiChildren.OfType<frmGraphicalModels>().Count()==1,"File, Open of a diagram file goes to the Graphical models tab");
+            Check(main.OpenFile(first,false) && main.ActiveMdiChild==tab && main.MdiChildren.OfType<frmGraphicalModels>().Count()==1,"File, Open of a diagram file goes to the Graphical Model Designer tab");
             await WaitJs("q('#confirm').open && t('#ask')==='Discard unsaved changes?'","with unsaved changes in the tab it asks first");
             await Expect("q('#title').value==='Not yet saved'","and the diagram is still there");
             await Click("#yes");
@@ -179,17 +179,17 @@ internal static partial class Program
 
             // Closing: unsaved changes are asked about, a saved diagram is not.
             await Change("title","Changed before closing");
-            await Wait(()=>Task.FromResult(tab.Text=="Graphical models *"),"an unsaved change in a diagram with a file is marked on the tab");
+            await Wait(()=>Task.FromResult(tab.Text=="Graphical Model Designer *"),"an unsaved change in a diagram with a file is marked on the tab");
             Check(!view.MayClose(false) && questions.Count==1 && questions[0]=="Discard your unsaved diagram changes and close? Choose No to return to the diagram and save it.","closing the tab with unsaved changes asks, as before");
             await Answered(()=>Click("#save"),"saved","Save diagram before closing");
-            await Wait(()=>Task.FromResult(tab.Text=="Graphical models"),"the saved diagram is not marked");
+            await Wait(()=>Task.FromResult(tab.Text=="Graphical Model Designer"),"the saved diagram is not marked");
             Check(view.MayClose(false) && questions.Count==1,"a saved diagram closes without a question");
             tab.Close();
             Check(tab.IsDisposed && field.GetValue(main)==null,"the tab closes");
 
             // With no tab open, File, Open of a diagram file opens one; a refused file opens none.
             Check(!main.OpenFile(notDiagram,false) && field.GetValue(main)==null && messages.Count==4,"a refused file opens no tab");
-            Check(main.OpenFile(first,false) && field.GetValue(main) is GraphicalModelsView,"File, Open of a diagram file with no Graphical models tab opens one");
+            Check(main.OpenFile(first,false) && field.GetValue(main) is GraphicalModelsView,"File, Open of a diagram file with no Graphical Model Designer tab opens one");
             view=(GraphicalModelsView)field.GetValue(main)!;
             browser=(WebView2)view.Controls["browser"];
             await Wait(()=>Task.FromResult(browser.CoreWebView2!=null),"the new tab's WebView2 is ready");

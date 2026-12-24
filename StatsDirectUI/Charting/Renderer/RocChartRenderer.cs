@@ -242,7 +242,7 @@ namespace StatsDirect.Charting.Renderer
                     {
                         ptld = seriesRecord.a / Convert.ToDouble(seriesRecord.a + seriesRecord.b);
                         temp1 = ptld * 100.0;
-                        temp2 = Convert.ToInt64(ptld * 100.0) - Convert.ToInt64(prevel * 100.0);
+                        temp2 = 100.0 * (ptld - prevel);
                     }
                     else
                     {
@@ -269,7 +269,7 @@ namespace StatsDirect.Charting.Renderer
                     {
                         ptlng = seriesRecord.d / (double)(seriesRecord.d + seriesRecord.c);
                         temp1 = ptlng * 100.0;
-                        temp2 = Convert.ToInt32(ptlng * 100.0) - Convert.ToInt32((seriesRecord.b + seriesRecord.d) / n * 100.0);
+                        temp2 = 100.0 * (ptlng - (seriesRecord.b + seriesRecord.d) / n);
                     }
                     else
                     {
@@ -296,7 +296,7 @@ namespace StatsDirect.Charting.Renderer
                     {
                         ptlnd = 1.0 - seriesRecord.d / (double)(seriesRecord.d + seriesRecord.c);
                         temp1 = ptlnd * 100.0;
-                        temp2 = Convert.ToInt32(ptlnd * 100.0) - Convert.ToInt32(prevel * 100.0);
+                        temp2 = 100.0 * (ptlnd - prevel);
                     }
                     else
                     {

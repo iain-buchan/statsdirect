@@ -228,7 +228,11 @@
     window.StatsDirectRHost = {
       setScript(value) {
         if (typeof value !== 'string') return false;
-        if (script.value !== value) { script.value = value; changed(script); }
+        if (script.value !== value) {
+          const opened = !script.value;
+          script.value = value; changed(script);
+          if (opened) { script.setSelectionRange(0, 0); script.scrollTop = 0; }   // from its first line, as in console.js
+        }
         return true;
       },
       edit, selectedText, selectAll, findNext, replaceSelection, replaceAll,

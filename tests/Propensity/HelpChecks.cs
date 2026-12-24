@@ -14,7 +14,7 @@ internal static partial class Program
         var catalog = new HelpCatalog(directory);
         Check(catalog.Resolve(HelpTopic.ToString())?.AbsoluteUri == Chapter && catalog.Resolve("PROPENSITY_SCORES")?.AbsoluteUri == Chapter,
             "the Help topic number and its name open the chapter");
-        Check(catalog.Resolve("1407")?.AbsoluteUri.EndsWith("/graphics/graphical_models.htm") == true, "the topic number before it still opens Graphical models");
+        Check(catalog.Resolve("1407")?.AbsoluteUri.EndsWith("/graphics/graphical_models.htm") == true, "the topic number before it still opens its page");
         string page = File.ReadAllText(Path.Combine(directory, Topic.Replace('/', Path.DirectorySeparatorChar)));
         Check(page.Contains("<h1") && page.Contains("Propensity Scores and Regression") && page.Contains("Earnings 1978") && page.Contains("propensitybalance."),
             "the packaged chapter has its title, the worked example and its figure");

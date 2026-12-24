@@ -115,4 +115,25 @@ fit.w.fill(0); fit.ps.fill(0);
 assert.deepEqual(estimates(IPW.effect(fit, y)), result);
 ++extra;
 console.log(extra + ' further validation, failure and state checks passed.');
-console.log('PASS weighting: ' + (checks + extra) + ' checks');
+// Subtraction of large displayed means can hide a balance warning.
+{
+    const i=Array.from({length:13},(_,k)=>k), a=i.map(k=>+(k%3===1||k%7===2));
+    const inspect=offset=>IPW.fit({a,target:"ATT",
+        vars:[{name:"x",kind:"linear",values:i.map(k=>offset+k%3)}]}).balance[0];
+    const ordinary=inspect(0), shifted=inspect(9e14);
+    assert.ok(Math.abs(ordinary.smd1+0.10240012)<1e-7);
+    for (const k of ["smd0","smd1","diff0","diff1"])
+        assert.ok(Math.abs(ordinary[k]-shifted[k])<1e-11,k);
+    assert.ok(Math.abs(shifted.smd1)>.1 && shifted.diff1<0);
+    console.log("PASS 6 checks on balance and the 0.10 threshold after a large shift.");
+}
+// The weighted regression and sandwich interval use a common outcome origin.
+for (const target of ["ATT","ATE","ATO"]) {
+    const a=Array.from({length:4000},(_,i)=>+(i<2000));
+    const model=IPW.fit({a,target,vars:[{name:"index",kind:"linear",values:a.map((_,i)=>1+i%1000)}]});
+    const y=a.map((v,i)=>v+2*((i+1)%2));
+    const reference=IPW.effect(model,y), shifted=IPW.effect(model,y.map(v=>v+5e14));
+    assert.ok(Math.abs(shifted.diff-1)<1e-10);
+    for(const k of ["diff","se","lo","hi"]) assert.ok(Math.abs(shifted[k]-reference[k])<1e-10);
+}
+console.log('PASS weighting: ' + (checks + extra + 6 + 15) + ' checks');

@@ -396,6 +396,7 @@ namespace StatsDirect.R
             }
             if (binding != null)
             {
+                HashSet<string> given = new(StringComparer.Ordinal);
                 foreach ((string variable, string parameter) in binding.Settings)
                 {
                     JsonElement value = default;
@@ -403,8 +404,11 @@ namespace StatsDirect.R
                         : parameter == "statsdirectRootOperation" ? record.TryGetProperty("rootOperation", out value)
                         : parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty(parameter, out value);
                     if (found && (IsScalar(value) || value.ValueKind is JsonValueKind.Array or JsonValueKind.Object or JsonValueKind.Null))
+                    {
                         AppendSetting(s, variable, value);
-                    else
+                        given.Add(variable);
+                    }
+                    else if (!given.Contains(variable))   // (a section after the recipe may name a setting as its own analysis does: the recipe's value stands)
                         s.Append(variable).Append(" <- NULL   # the run had no ").Append(Plain(parameter)).Append('\n');   // an option the run was not asked, or skipped
                 }
             }

@@ -4450,8 +4450,9 @@ namespace StatsDirect.Builtins
                 outputList.Add(varParameters);
                 varParameters.AddOutput("ti", v.Title);
                 varParameters.AddOutput("n", rx);
-                if (rawR.Length != v.Length)
-                    varParameters.AddOutput("msg", "(note " + (v.Length - rawR.Length) + " other observation(s) not used)" + bcaNote);
+                int notUsed = (weightsFrame == null ? ParameterBag.RowsWithData(v) : ParameterBag.RowsWithData(v, weightsFrame.Variables[k])) - rawR.Length;
+                if (notUsed != 0)
+                    varParameters.AddOutput("msg", "(note " + notUsed + " other observation(s) not used)" + bcaNote);
                 else
                     varParameters.AddOutput("msg", bcaNote.TrimStart());
                 varParameters.AddOutput("cv", cv);

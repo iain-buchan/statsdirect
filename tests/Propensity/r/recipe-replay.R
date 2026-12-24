@@ -32,14 +32,14 @@ fixture <- function(mode, population, stage) {
   }
   env$spec <- lapply(seq_along(header), function(i) {
     levels <- if (types[i] == "factor") sort(unique(d[[paste0("x", i)]]), method = "radix") else NULL
-    list(name = header[i], kind = types[i], levels = levels)
+    list(key = paste0("x", i), name = header[i], kind = types[i], levels = levels)
   })
   env$target <- population
   env$includeEffect <- stage != "design"
   env$binary <- stage == "binary"
-  env$interactionIndex <- switch(mode, product = c(1L, 2L), squareInteraction = c(1L, 4L),
-                                  group = c(1L, 3L), both = c(3L, 4L),
-                                  splineInteraction = c(1L, 4L), hostile = c(3L, 4L), NULL)
+  env$interactionKeys <- switch(mode, product = c("x1", "x2"), squareInteraction = c("x1", "x4"),
+                                  group = c("x1", "x3"), both = c("x3", "x4"),
+                                  splineInteraction = c("x1", "x4"), hostile = c("x3", "x4"), NULL)
   if (stage != "design") d$outcome <- if (stage == "binary") as.numeric(cases$re78 > 0) else cases$re78
   env$d <- d
   env
@@ -71,9 +71,9 @@ reject <- function(change) {
   stopifnot(inherits(try(run(e), silent = TRUE), "try-error"))
 }
 reject(function(e) e$spec[[1]]$kind <- "linear + stop()")
-reject(function(e) e$interactionIndex <- c(1, 1))
-reject(function(e) e$interactionIndex <- c("1", "stop()"))
-reject(function(e) e$interactionIndex <- c(1, 2.5))
+reject(function(e) e$interactionKeys <- c("x1", "x1"))
+reject(function(e) e$interactionKeys <- c("1", "stop()"))
+reject(function(e) e$interactionKeys <- c(1, 2.5))
 reject(function(e) e$spec[[3]]$levels <- c("blue", "red"))
 reject(function(e) e$includeEffect <- NA)
 reject(function(e) e$d$outcome <- NULL)

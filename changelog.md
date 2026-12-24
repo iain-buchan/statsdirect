@@ -2,6 +2,58 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.19] 2026-12-24
+
+### Added
+- A diagram in a report can be changed: double-click it, or right-click it and choose Edit diagram, and it opens in the Graphical Model Designer. The report keeps the picture that it has, and Add to report adds the changed diagram as a new item. The report carries the diagram for this, also when it is saved and opened again. Copies in Word, PDF and other programs hold the picture alone. This works with diagrams that are added to a report from this version on.
+- Propensity Scores and Regression has an optional Edit R script… button beside Run. It opens the analysis in a separate tab and waits for you to run it.
+- AI Assist with Google Gemini: when nothing is shared, questions about IPW or IPTW, calipers, covariate balance and DAGs also link to their Help pages.
+- Continue in R after the log-rank test gives the test for trend and every pair of groups, as the report does.
+
+### Changed
+- Graphics, Graphical models is now called Graphical Model Designer in the menu, on its tab and in the Help.
+- Example workbook: the training data of the Regression worksheet follow the other data without an empty column between them. To use Continue in R on a report made from these data in 5.4.18, run the analysis again.
+- The Help chapter and the lesson on propensity scores name the variables, not worksheet columns.
+- Graphical Model Designer: a diagram that you open from a file or a report finds its worksheet columns by itself, also when they have moved or the worksheet has another name. A column that is not found is named in words. Until now each column letter had a question mark until you had read the headings and confirmed the links.
+- An analysis asks for the selection again when too few of its columns hold data. A blank column was left out without a word.
+- Labels that reach the last number, with or without their heading, fit numbers that were selected past their last row, for example the study names of a meta-analysis.
+- Kaplan-Meier refuses a time below zero.
+- Woolf chi-square: with one table, the report says why it has no combined figures.
+
+### Fixed
+- An R script from the propensity guide gives the right result after you edit it. In 5.4.18, removing a term from the model could give another term the wrong data, and a matched script whose data were changed kept the earlier pairs. Unedited scripts and the results in reports were not affected. Open a new script from the report or the guide in place of any that you saved from 5.4.18.
+- The propensity guide refuses a caliper when the scores have no measurable spread.
+- The propensity guide asks you to choose columns again if a repeated heading makes a worksheet change ambiguous. Withdrawing approval for excluded rows now requires a fresh review.
+- Small differences in balance and in weighted outcomes are preserved when measurements have a large common offset.
+- The propensity guide keeps keyboard focus as you select the population and review overlap. Wide tables can be scrolled on narrow screens, by keyboard as well.
+- If the worksheet changes, the propensity guide asks you to reload before printing the current step.
+- Printed reports, Help, lessons, diagrams and propensity steps have page numbers at the foot in place of an internal address.
+- The propensity guide and its R script make the same pairs when scores are tied. Rounding could decide the pairs in the script.
+- Grouped Covariance: x and y in separate columns are paired by worksheet row, and a row in which either is blank is left out. Blanks could pair x with the y of another row: repeat such an analysis. Cancel at a selection now ends the analysis.
+- Conditional logistic regression: a predictor that does not vary within the strata, or that can be worked out from the others, is left out of the model and marked in the report. It made the results of the other predictors wrong.
+- Best subset regression: Mallows' Cp was 2 too high, which did not change the subset chosen. Without an intercept, F used one degree of freedom too few, which could change it.
+- Simple linear regression: the standard error of the slope is shown as * when all the values of x or of y are the same. It was a meaningless number, beside a statement about the correlation that could not be tested.
+- Linearity with replicates: with two levels of x the report says that linearity cannot be tested, where it said that linearity was supported. Data with one level of x, or without replicates, are refused.
+- Universal agreement: data with one observer or one object are refused; the analysis did not end. P is 1 when the measure of agreement cannot vary; it was shown as P < 0.0001.
+- ROC curve: the change in probability is worked out before rounding and shown to two decimal places, and as * when it cannot be given. It was made from whole percentages.
+- Results for columns selected apart with Ctrl: "after the selection" is now after the last of them and "before the selection" before the first. Replace selection puts each result in the place of one selected column, and the columns between them stay as they are.
+- Sort says that it needs one block when separate areas are selected, and sorts nothing. It sorted the first area only, without a word.
+- A cursor left in a merged title no longer counts as part of the data selected with Ctrl.
+- Whole columns selected on a sheet with a longer column: the results that User-defined Function, LOESS, Cox and logistic regression put in the worksheet end with the data. They were filled with * down to the last used row.
+- Blank rows below the data are no longer counted as missing observations in the reports of multiple, polynomial, logistic, Poisson and Cox regression, two way and crossover analyses of variance and Gini coefficients.
+- Time Series Summary and Contract accept whole columns when another column of the sheet is longer.
+- Logistic regression: in the table of individual fits, a record without a response or prior weight has no fit. It could have the fit of another record with the same predictors, or the table stopped with an error.
+- Logistic regression: the funnel plot is no longer refused for prior weights when none were given.
+- Convert Units: the conversion of atmospheres to pounds per square inch has its right name; it was called Pounds/sq ft. Conversions of cubic centimetres to US gallons, millilitres to British fluid ounces, millimetres to inches and feet per minute to metres per second are more exact. They were up to 1.6% too low.
+- Crosstabs in strata: the generalised Cochran-Mantel-Haenszel tests are given for a table with an empty row or column, such as one that is made symmetrical, and with small scores such as 0.001. They could be shown as *.
+- Help opens the page of the analysis from the second of its further analyses as well as from the first.
+- An R script that is opened is shown from its first line. The view went to the last line.
+- Chart axis titles are in regular type in the first session after installation, as in later sessions.
+- AI Assist with Google Gemini: a question such as "check my data" no longer links to the Help page Check Scale.
+- Continue in R after Crosstabs covers every column variable, and the strata of a third classifier with their pooled analysis. It covered the first column variable only.
+- Continue in R gives the figures of the report in these cases, where a script gave others: Crosstabs with categories other than 1, 2, 3 and so on; Crosstabs and the r by c chi-square with scores that you enter; grouped covariance and grouped linearity with other than three groups or doses (P values); survival analyses with more than one death in a row; the 2 by 2 chi-square with the count above its expectation (one-sided Fisher P); prospective risk with an exposure entered (limits of the attributable risk); number needed to treat with the expected risk as a percentage; standardized rates with the binomial model; the exact limits of the Mantel-Haenszel odds ratio with large studies; sample sizes for the unpaired t test and for survival without accrual; text histograms; polynomials of degree 8 and 9; best subset regression. Continue in R from the report again if you used such a script.
+- Continue in R no longer stops, or shows NA, with blanks, counts of zero, constant data, equal predictors, few rows, large tables or part-units of person-time. It follows the rules of the report.
+
 ##[v5.4.18] 2026-12-23
 
 ### Added

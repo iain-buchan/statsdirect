@@ -59,13 +59,14 @@ namespace StatsDirect.UI
                                 break;
                             }
                             bool export = mode == DataAcquisitionMode.Text && SdApplication.SoleInstance.Operation?.Name == "ExportWorksheet";
-                            if (!PreprocessCellArrayGroupsOrText(cellSelection, rowLengthHint, isRefill, titleWasInData, out int topRow, out string[,] hold, export))
+                            bool headed = mode == DataAcquisitionMode.Text && StartsAboveData(cellSelection, rowReference, rowLengthHint);
+                            if (!PreprocessCellArrayGroupsOrText(cellSelection, rowLengthHint, isRefill, titleWasInData, headed, out int topRow, out string[,] hold, export))
                                 return null;
 
                             if (DataAcquisitionMode.CategoryReplaceMissing == mode)
                                 PreprocessCellArrayCategoryReplaceMissing(topRow, hold);
                             if (DataAcquisitionMode.Text == mode)
-                                frame = ProcessCellArrayText(cellSelection, mode, topRow, hold, originGroup, export);
+                                frame = ProcessCellArrayText(cellSelection, mode, topRow, hold, originGroup, export, rowLengthHint);
                             else if (mode == DataAcquisitionMode.CategoryCombineAllColumns)
                                 frame = ProcessCellArrayCategoryCombineAllColumns(cellSelection, mode, topRow, hold, originGroup);
                             else
@@ -95,7 +96,7 @@ namespace StatsDirect.UI
                     frame.Name = frameName;
 
                 // #1131: If the frame contains multiple variables, remove any that have no data.  Single variables are retained.
-                // TODO: How does this affect minimum-column requirements?  Do they need checking later?
+                // The frame says how many, so that the selection can be refused when too few columns are left.
                 if (null != frame && frame.VariableCount > 1)
                 {
                     List<IVariable> toRemove = new();
@@ -104,6 +105,7 @@ namespace StatsDirect.UI
                             toRemove.Add(v);
                     foreach (IVariable v in toRemove)
                         frame.Variables.Remove(v);
+                    frame.ColumnsLeftOut = toRemove.Count;
                 }
 
                 return frame;
@@ -307,10 +309,11 @@ namespace StatsDirect.UI
         /// <param name="rowLengthHint"></param>
         /// <param name="isRefill"></param>
         /// <param name="titleWasInData"></param>
+        /// <param name="headed">The first row is known to be a heading, from where the selection begins</param>
         /// <param name="topRow"></param>
         /// <param name="hold"></param>
         /// <returns>False if the user cancelled in response to a question (implying selection should not proceed), true otherwise.</returns>
-        private static bool PreprocessCellArrayGroupsOrText(CellSelection cellSelection, int rowLengthHint, bool isRefill, bool titleWasInData, out int topRow, out string[,] hold, bool export)
+        private static bool PreprocessCellArrayGroupsOrText(CellSelection cellSelection, int rowLengthHint, bool isRefill, bool titleWasInData, bool headed, out int topRow, out string[,] hold, bool export)
         {
             // code text categories as numbers
 
@@ -357,6 +360,8 @@ namespace StatsDirect.UI
             }
             if (isRefill)
                 topRow = titleWasInData ? 1 : 0;
+            else if (headed)
+                topRow = 1;
             else if (minRowCount == maxRowCount && minRowCount == rowLengthHint)
                 topRow = 0;
             else if (minRowCount == maxRowCount && minRowCount == rowLengthHint + 1)
@@ -495,15 +500,27 @@ namespace StatsDirect.UI
             return frame;
         }
 
-        private static DataFrame ProcessCellArrayText(CellSelection cellSelection, DataAcquisitionMode mode, int topRow, string[,] hold, int originGroup, bool export)
+        /// <summary>Whether every column begins in the worksheet row above the first row of the data that it belongs to, where a heading stands.
+        /// Labels can be fewer than the rows selected for the numbers, so that their count does not show it.</summary>
+        private static bool StartsAboveData(CellSelection selection, WorksheetOrigin reference, int requiredRows)
+        {
+            if (reference == null || selection.ColumnSelections.Count == 0)
+                return false;
+            int[] required = WorksheetDataRows(reference, requiredRows, selection.ColumnSelections[0].CellGetter, reference);
+            return required != null && selection.ColumnSelections.TrueForAll(column => column.RowIndex == required[0] - 1
+                && string.Equals(column.WorkbookPath, reference.WorkbookPath, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(column.WorksheetName, reference.WorksheetName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static DataFrame ProcessCellArrayText(CellSelection cellSelection, DataAcquisitionMode mode, int topRow, string[,] hold, int originGroup, bool export, int requiredRows)
         {
             DataFrame frame = new();
             for (int c = 0; c < cellSelection.TotalColumns; c++)
             {
                 CellColumnSelection ccs = cellSelection.ColumnSelections[c];
                 int totRows = ccs.RowCount;
-                // Remove any trailing blanks from the selection
-                while (totRows > topRow && hold[totRows - 1, c].Length == 0)
+                // Remove any trailing blanks from the selection, as far as the rows that it has to match
+                while (totRows > topRow + requiredRows && hold[totRows - 1, c].Length == 0)
                     totRows--;
 
                 string title = 0 == topRow

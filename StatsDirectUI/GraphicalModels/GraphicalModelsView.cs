@@ -76,7 +76,7 @@ public partial class frmMain
 
     /// <summary>
     /// Opens a causal diagram that was kept as a file of its own, from the File menu, the recent files or a file dropped on the
-    /// window: the Graphical models tab takes it, and asks first when the diagram on screen has unsaved changes.
+    /// window: the Graphical Model Designer tab takes it, and asks first when the diagram on screen has unsaved changes.
     /// </summary>
     private bool OpenDiagram(string path)
     {
@@ -96,24 +96,43 @@ public partial class frmMain
         SdApplication.SoleInstance.NoteRecentFile(path, true);
         return true;
     }
+
+    /// <summary>
+    /// Opens the diagram that a picture in a report carries (<see cref="GraphicalReport.Carried"/>): a double-click on the picture, or
+    /// Edit diagram in its menu. The report keeps its picture, and Add to report adds the changed diagram as a new item.
+    /// </summary>
+    internal bool EditDiagram(string diagram, string report)
+    {
+        try { diagram = GraphicalReport.Carried(diagram); }
+        catch (InvalidDataException)
+        {
+            GraphicalModelsView.Refused("The diagram in " + report + " cannot be edited, because the copy of it in the picture is damaged. " +
+                "Open the diagram's own file if you saved one, or draw it again.");
+            return false;
+        }
+        var editor = ShowGraphicalModels();
+        if (editor == null) return false;
+        editor.Offer(report, diagram, inReport: true);
+        return true;
+    }
 }
 
-/// <summary>The diagram editor's page and its work with the worksheet. It fills the Graphical models tab.</summary>
+/// <summary>The diagram editor's page and its work with the worksheet. It fills the Graphical Model Designer tab.</summary>
 internal sealed class GraphicalModelsView : UserControl
 {
-    internal const string Caption = "Graphical models";
+    internal const string Caption = "Graphical Model Designer";
     private const string HelpTopic = "1407";   // graphics/graphical_models.htm
     private const int FileLimit = 4 * 1024 * 1024;
     private readonly frmMain main;
     private readonly WebView2 browser = new() { Name = "browser", Dock = DockStyle.Fill, AllowExternalDrop = false, TabIndex = 0 };
-    private readonly Label loading = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Opening graphical models…" };
+    private readonly Label loading = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Opening the Graphical Model Designer…" };
     private frmSpreadsheetGear grid;
     private GraphicalHeadings.Context context;
     private string bookId = "", revision = "";
     private bool ready, dirty, stale, dialogOpen, reporting, gridClosed, discardAgreed, ending, selectionDue;
     // The diagram files of this session, by the token that the page holds for each: the page never learns where a file is.
     private readonly Dictionary<string, string> diagramFiles = new();
-    private (string path, string data)? offered;
+    private (string from, string data, bool inReport)? offered;
 
     /// <summary>The page could not run. Such an editor is ended, and the next use starts a new one.</summary>
     internal bool CouldNotRun { get; private set; }
@@ -191,10 +210,10 @@ internal sealed class GraphicalModelsView : UserControl
     }
 
     /// <summary>Prints the diagram. The page's print layout leaves the lists and the tools out.</summary>
-    internal void Print()
+    internal async void Print()
     {
         if (!ready || CouldNotRun || dialogOpen || IsDisposed || Disposing) return;
-        try { browser.CoreWebView2?.ShowPrintUI(); }
+        try { await PagePrinting.ShowAsync(browser.CoreWebView2); }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             Post(new { type = "notice", message = "The diagram could not be printed. Export SVG gives a picture that other programs print." });
@@ -286,7 +305,7 @@ internal sealed class GraphicalModelsView : UserControl
         if (IsDisposed || Disposing) return;
         ready = false;
         CouldNotRun = true;
-        loading.Text = "The diagram editor could not run. Close this tab and choose Graphics, Graphical models again. Check the WebView2 runtime if this continues.";
+        loading.Text = "The diagram editor could not run. Close this tab and choose Graphics, Graphical Model Designer again. Check the WebView2 runtime if this continues.";
         loading.Visible = true;
         loading.BringToFront();
     }
@@ -320,11 +339,14 @@ internal sealed class GraphicalModelsView : UserControl
             switch (type)
             {
                 case "refresh":
-                    // Refresh takes the worksheet's selection again, as the Graphical models command does.
+                    // Refresh takes the worksheet's selection again, as the Graphical Model Designer command does.
                     SendContext(withSelection: true);
                     break;
                 case "headers":
                     SendHeaders(request);
+                    break;
+                case "check":
+                    SendChecked(request);
                     break;
                 case "dirty":
                     dirty = request.GetProperty("value").GetBoolean();
@@ -440,7 +462,7 @@ internal sealed class GraphicalModelsView : UserControl
         var next = current == null ? null : GraphicalHeadings.Describe(current);
         bool bookChanged = current != grid || next?.Book != context?.Book;
         bool changed = stale || bookChanged || (next != null && !next.Matches(context));
-        // The columns that are selected in the worksheet, read as headings: asked for by the Graphical models command and by
+        // The columns that are selected in the worksheet, read as headings: asked for by the Graphical Model Designer command and by
         // Refresh, and by nothing else. Coming back to the tab reads nothing.
         var found = withSelection && next != null ? SelectedHeadings(current, next) : null;
         // The command chosen again with nothing to list and nothing changed: the tab comes to the front as it is.
@@ -451,6 +473,7 @@ internal sealed class GraphicalModelsView : UserControl
         if (changed || initial) revision = Guid.NewGuid().ToString("N");
         stale = false;
         context = next;
+        if (next != null) current.GraphicalModels.Named(next.Workbook);
         // The diagrams that StatsDirect 5.4.14 to 5.4.16 saved inside the workbook: they are shown, and never written.
         var library = next == null ? null : current.workbookView.WithLock(() =>
             current.GraphicalModels.Preview(next.Book, next.Workbook));
@@ -470,7 +493,7 @@ internal sealed class GraphicalModelsView : UserControl
     }
 
     /// <summary>
-    /// The Graphical models command was chosen: the headings of the columns that are selected in the worksheet are listed, with
+    /// The Graphical Model Designer command was chosen: the headings of the columns that are selected in the worksheet are listed, with
     /// no further request. A page that is still loading lists them when it is ready.
     /// </summary>
     internal void TakeSelection()
@@ -517,6 +540,51 @@ internal sealed class GraphicalModelsView : UserControl
             throw new ArgumentException("The worksheet changed. Review the selection and read the headings again.");
         }
         Post(new { type = "headers", workbook = context.Workbook, bookId, revision, sheet, row, first, last, headers, skipped });
+    }
+
+    /// <summary>
+    /// Whether the columns that the diagram is linked to are still there. The page asks when it shows a diagram, and again when a
+    /// worksheet has changed. They are looked for in the open workbook that the links name, whichever workbook is in front. When it is
+    /// not open, the workbook in front is tried, and the page offers to link to it. The answer for each link is where its column is,
+    /// or that it was not found. What a cell holds in its place is never sent.
+    /// </summary>
+    private void SendChecked(JsonElement request)
+    {
+        var links = request.GetProperty("links").EnumerateArray().Select(link => new GraphicalHeadings.Link(
+            link.GetProperty("workbook").GetString(), link.GetProperty("sheet").GetString(), link.GetProperty("row").GetInt32(),
+            link.GetProperty("column").GetString(), link.GetProperty("heading").GetString())).ToArray();
+        var front = Current;
+        var open = main.MdiChildren.OfType<frmSpreadsheetGear>().Where(window => window is { IsDisposed: false, Disposing: false })
+            .OrderByDescending(window => window == front).ToArray();
+        var answers = new object[links.Length];
+        foreach (var group in Enumerable.Range(0, links.Length).GroupBy(i => links[i].Workbook))
+        {
+            int[] asked = group.ToArray();
+            var books = open.Where(window => GraphicalHeadings.SameName(GraphicalHeadings.NameOf(window), group.Key)).ToArray();
+            if (books.Length == 0) books = open.Where(window => window.GraphicalModels.WasNamed(group.Key)).ToArray();
+            string missing = "changed", present = "same";
+            if (books.Length == 0)
+            {
+                (missing, present) = ("closed", "here");
+                if (front != null) books = new[] { front };
+            }
+            foreach (var window in books)
+            {
+                try
+                {
+                    string workbook = GraphicalHeadings.NameOf(window);
+                    var found = window.workbookView.WithLock(() =>
+                        GraphicalHeadings.Find(window.workbookView.ActiveWorkbook, asked.Select(i => links[i]).ToArray()));
+                    for (int k = 0; k < asked.Length; k++)
+                        if (found[k] is { } place) answers[asked[k]] ??= new { state = present, workbook, sheet = place.Sheet, column = place.Column };
+                }
+                // A cell that is being edited holds the workbook. The end of the edit is a change, and the page asks again.
+                catch (Exception) when (present == "same") { missing = "unknown"; }
+                catch (Exception) { }
+            }
+            foreach (int i in asked) answers[i] ??= new { state = missing };
+        }
+        Post(new { type = "checked", id = request.GetProperty("id").GetInt32(), links = answers });
     }
 
     private string Token(string path)
@@ -586,13 +654,14 @@ internal sealed class GraphicalModelsView : UserControl
     }
 
     /// <summary>
-    /// A diagram file opened from the main window: the page takes it as it takes one from Open diagram, and asks first when
-    /// the diagram on screen has unsaved changes. A page that is still loading takes it when it is ready.
+    /// A diagram file opened from the main window, or the diagram of a picture in a report (<paramref name="inReport"/>, with the
+    /// report's name for its path): the page takes it as it takes one from Open diagram, and asks first when the diagram on screen
+    /// has unsaved changes. A page that is still loading takes it when it is ready.
     /// </summary>
-    internal void Offer(string path, string data)
+    internal void Offer(string from, string data, bool inReport = false)
     {
         if (IsDisposed || Disposing || CouldNotRun) return;
-        offered = (path, data);
+        offered = (from, data, inReport);
         if (ready) SendOffered();
     }
 
@@ -600,7 +669,11 @@ internal sealed class GraphicalModelsView : UserControl
     {
         if (offered is not { } given) return;
         offered = null;
-        Post(new { type = "opened", data = given.data, name = Path.GetFileName(given.path), file = Token(given.path), offered = true });
+        Post(new
+        {
+            type = "opened", data = given.data, offered = true, report = given.inReport,
+            name = given.inReport ? given.from : Path.GetFileName(given.from), file = given.inReport ? "" : Token(given.from)
+        });
     }
 
     /// <summary>The text of a diagram file, when the file is one: a StatsDirect causal diagram.</summary>

@@ -108,7 +108,7 @@ internal sealed class HelpView : UserControl
         VisibleChanged += (_, _) => { if (!Visible) CloseIndex(); };
         ParentChanged += (_, _) => CloseIndex();
         toolbar.Items.AddRange([back, forward, new ToolStripButton("Home", null, (_, _) => ShowTopic("1000")), browse, index,
-            new ToolStripSeparator(), new ToolStripButton("Print", null, (_, _) => Browser.CoreWebView2?.ShowPrintUI())]);
+            new ToolStripSeparator(), new ToolStripButton("Print", null, async (_, _) => await PagePrinting.ShowAsync(Browser.CoreWebView2))]);
         var searchbar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Top, CanOverflow = false, TabStop = true, TabIndex = 2 };
         var searchLabel = new ToolStripLabel("Search:");
         var searchButton = new ToolStripButton("Search", null, (_, _) => Search(search.Text));
@@ -319,6 +319,7 @@ internal sealed class HelpView : UserControl
                 if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) status.Text = "The help page could not load: " + e.WebErrorStatus;
             };
             core.ProcessFailed += (_, _) => status.Text = "The help browser stopped. Close and reopen Help to continue.";
+            await PagePrinting.AddFooterToEveryPageAsync(core);
             ready.TrySetResult();
             if (requested == null) ShowTopic("1000"); else NavigateRequested();
         }
