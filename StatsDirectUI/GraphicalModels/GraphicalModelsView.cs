@@ -68,7 +68,7 @@ public partial class frmMain
     // to come to the front. The wait passes to the document that is meant to be in front now.
     private void KeepInFront(Form document)
     {
-        if (postTabTimer.Enabled) mostRecentlySelectedWindow = document;
+        if (mostRecentlySelectedWindow != null) mostRecentlySelectedWindow = document;
     }
 
     /// <summary>False when the user keeps unsaved diagram edits, so that the main window stays open.</summary>
@@ -293,8 +293,8 @@ internal sealed class GraphicalModelsView : UserControl
                 else if (e.IsSuccess && !IsDisposed)
                 {
                     loading.Visible = false;
-                    // An editor opened behind a workbook leaves the keys with that workbook.
-                    if (main.ActiveMdiChild == Window) browser.Focus();
+                    // An editor opened behind a workbook leaves the keys with that workbook, and one still loading leaves them with a tool.
+                    if (main.ActiveMdiChild == Window && !main.ToolHasKeyboard) browser.Focus();
                 }
             };
             core.NavigateToString(html);

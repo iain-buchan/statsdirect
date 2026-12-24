@@ -28,6 +28,17 @@ namespace StatsDirect.UI
 
         private static int NEXT_ID = 1;
 
+        /// <summary>This document is coming to the front of the main window: Windows Forms then selects its first control, as the Tab key would.</summary>
+        public bool ComingToFront { get; private set; }
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_MDIACTIVATE = 0x222;
+            bool before = ComingToFront;
+            ComingToFront |= m.Msg == WM_MDIACTIVATE;
+            try { base.WndProc(ref m); }
+            finally { ComingToFront = before; }
+        }
+
         protected StatsDirectForm()
         {
             id = "StatsDirectForm:" + NEXT_ID++.ToString(CultureInfo.InvariantCulture);

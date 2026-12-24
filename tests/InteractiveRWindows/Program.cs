@@ -55,6 +55,7 @@ internal static partial class Program
                 if (testingExit) { if (args[0] == "--real-session-quit") await QuitWithSession(main); else await CloseBusyRWindow(main); return; }
                 if (args.Contains("--r-isolation", StringComparer.Ordinal)) await CheckRIsolation(main);
                 else if (args.Contains("--page-menus", StringComparer.Ordinal)) await CheckMenusOverPage(main, await NewConsole(main), requireAlt: true);
+                else if (args.Contains("--tab-keyboard", StringComparer.Ordinal)) await CheckTabGivesKeyboardToThePage(main, await NewConsole(main));
                 else if (args.Contains("--session-files", StringComparer.Ordinal)) await CheckSessionFiles(main);
                 else if (args.Contains("--stress-output", StringComparer.Ordinal)) await CheckHeavyOutput(main, lines: 200_000);
                 else if (args.Contains("--heavy-output", StringComparer.Ordinal)) await CheckHeavyOutput(main);
@@ -179,6 +180,7 @@ internal static partial class Program
         await CheckDomAndWheel(host);
         await CheckKeyboardStaysWhereItIs(host);
         await CheckKeyboardStaysInABoxBesideThePage(main, host);
+        await CheckTabGivesKeyboardToThePage(main, host);
         await CheckClearOutput(host);
         await CheckRestartAndIsolation(main, host);
         await CheckRscriptFallback(main);

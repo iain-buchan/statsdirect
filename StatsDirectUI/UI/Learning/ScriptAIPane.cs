@@ -1631,7 +1631,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         }
         catch (Exception ex) { if (!disposed) status.Text = ex.Message; }
     }
-    internal void Hide() { nextWorksheet = null; SaveDraft(); Stop(); ClearWorksheetAnalysis(); session.Hide(); script?.Activate(); }
+    internal void Hide() { nextWorksheet = null; SaveDraft(); Stop(); ClearWorksheetAnalysis(); session.Hide(); }
     internal void NewConversation()
     {
         Stop(); ClearWorksheetAnalysis();

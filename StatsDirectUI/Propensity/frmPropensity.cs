@@ -134,7 +134,7 @@ internal sealed class frmPropensity : StatsDirectForm
     internal const int HelpContextId = 1408;   // regression_and_correlation/propensity_scores.htm
     internal static string HelpTopic => HelpContextId.ToString(System.Globalization.CultureInfo.InvariantCulture);
     private readonly frmSpreadsheetGear grid;
-    private readonly WebView2 browser = new() { Name = "browser", Dock = DockStyle.Fill, AllowExternalDrop = false };
+    private readonly WebView2 browser = new WebReports.DocumentBrowser { Name = "browser", Dock = DockStyle.Fill, AllowExternalDrop = false };
     private readonly Label loading = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Opening analysis…" };
     private bool writing, picking, failed, stale, checkQueued;
     private readonly SpreadsheetGear.IWorksheet source;
@@ -194,8 +194,10 @@ internal sealed class frmPropensity : StatsDirectForm
     {
         if (Tag is WindowInformation info) SdApplication.SoleInstance.NoteFormActivated(info);
         QueueSourceCheck(this, EventArgs.Empty);
-        if (browser.CoreWebView2 != null && !loading.Visible) browser.Focus();
+        TakeKeyboard();
     }
+
+    internal void TakeKeyboard() { if (browser.CoreWebView2 != null && !loading.Visible) browser.Focus(); }
 
     private void SourceClosed(object sender, FormClosedEventArgs args)
     {
@@ -291,7 +293,8 @@ internal sealed class frmPropensity : StatsDirectForm
                 else if (e.IsSuccess && !IsDisposed && !Disposing && !failed)
                 {
                     loading.Visible = false;
-                    if (MdiParent?.ActiveMdiChild == this) browser.Focus();
+                    // A guide that is still loading leaves the keys with a workbook in front of it or with a tool.
+                    if (MdiParent is frmMain { ToolHasKeyboard: false } main && main.ActiveMdiChild == this) browser.Focus();
                 }
             };
             core.NavigateToString(html);

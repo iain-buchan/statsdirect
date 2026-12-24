@@ -399,6 +399,13 @@ namespace StatsDirect.UI
 
         void IFindTarget.FocusContent() { if (IsInteractiveR) InteractiveConsole.FocusInput(); else rtbDoc.Focus(); }
 
+        /// <summary>The window in front has the keyboard. The page of an interactive R window can put its caret in place without having it.</summary>
+        internal void TakeKeyboard()
+        {
+            if (IsInteractiveR) InteractiveConsole.Browser.Focus();
+            ((IFindTarget)this).FocusContent();
+        }
+
         async Task<bool> IFindTarget.FindNextAsync(string term, bool matchCase) => IsInteractiveR ? System.Text.Json.JsonSerializer.Deserialize<bool>(await InteractiveConsole.ExecuteAsync("window.StatsDirectRHost.findNext(" + System.Text.Json.JsonSerializer.Serialize(term) + "," + (matchCase ? "true" : "false") + ")")) : FindNext(term, matchCase);
 
         async Task<bool> IFindTarget.ReplaceSelectionAsync(string term, string replacement, bool matchCase)

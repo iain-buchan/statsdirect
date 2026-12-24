@@ -131,6 +131,14 @@ internal static partial class Program
                 await VerifyPairedResult(created);
                 await SelectTab(grid);
             }
+
+            // The page of a report can still be answering when the report is closed, just after a result for instance.
+            var closing = await NewReport();
+            _ = (Task)Call(closing, "Guard", (Func<Task>)(() => (Task)Call(Field(closing, "view"), "CallAsync", "snapshot", null, null)));
+            Call(closing, "DiscardNotebookImport");
+            await Task.Delay(300);
+            Check(closing.IsDisposed && !(bool)Field(main, "waitingForModalMessage"), "closing a report while its page is still answering shows no message");
+            await SelectTab(grid);
         }
         finally
         {

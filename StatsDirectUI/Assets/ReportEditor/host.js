@@ -34,9 +34,7 @@ function append(e,focusResult=false){
   StatsDirectReportEditor.replaceEntries([{id:e.id,html:entryHTML(e)}],order());
   history();
   if(focusResult){
-    const result=document.getElementById('result-'+e.id);
-    document.getElementById('results').focus({preventScroll:true});
-    getSelection().collapse(result,0);
+    StatsDirectReportEditor.focusResult(e.id);
     // Publish the new topic before replying, so native Help can use it immediately.
     tellContext();
   }

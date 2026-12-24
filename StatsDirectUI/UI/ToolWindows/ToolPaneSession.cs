@@ -111,9 +111,10 @@ internal sealed class ToolPaneSession : IDisposable
         ParkView();
         CloseFrame();
         dock.SetVisible(false);
-        if (!host.Enabled) return;
+        // Another pane, the Find bar or a dialog may have the keyboard.
+        if (!held || !IsInteractive(host)) return;
         host.ActiveMdiChild?.Activate();
-        if (held) (host as IDocumentHost)?.KeyboardToDocument();
+        (host as IDocumentHost)?.KeyboardToDocument();
     }
 
     private void CheckModality(object sender, EventArgs e)

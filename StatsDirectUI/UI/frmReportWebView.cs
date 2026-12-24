@@ -96,6 +96,8 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
     private async Task Guard(Func<Task> action)
     {
         try { await action(); }
+        // The report has closed while its page was still answering: nothing is left to complete, and there is nothing to tell.
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException && (IsDisposed || Disposing)) { }
         catch (Exception ex) { status.Text = ex.Message; SdApplication.SoleInstance.FriendlyError("The Web Report command could not be completed", ex, false); }
     }
 

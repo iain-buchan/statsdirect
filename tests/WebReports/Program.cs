@@ -41,6 +41,8 @@ internal static partial class Program
             else if (args.Contains("--click-mouse")) { await CheckReportMouse(); }
             else if (args.Contains("--click-history")) { await CheckClickHistory(); }
             else if (args.Any(a => a.StartsWith("--click-rare"))) { await CheckClickRare(); }
+            else if (args.Contains("--click-inline")) { await CheckClickInline(); }
+            else if (args.Contains("--click-focus")) { await CheckClickFocus(); }
             else if (args.Contains("--typing-metadata")) { await CheckMetadataAfterTyping(); }
             else if (args.Contains("--typing-boundaries")) { await CheckTypingBoundaries(); }
             else if (args.Contains("--typing-only")) { await CheckTypingAfterDeletion(); }

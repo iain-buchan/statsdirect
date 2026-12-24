@@ -2,6 +2,23 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.21] 2026-12-24
+
+### Fixed
+- The row of tabs can be used with the keyboard and with a screen reader again: the arrow keys choose a window, and Enter or Space goes into it. In 5.4.20 the keyboard went back to the document at once.
+- The Tab key goes from the Find bar of a report to the report's first button again. In 5.4.20 it went to the text.
+- Closing AI Assist leaves the window that you are using in front. The window where the conversation began came forward.
+- An interactive R window takes what you type after a click on its own tab.
+- Propensity Scores and Regression and the Learning window take what you type after you come back to them or close a tool beside them.
+- The calculator, Find or another window that you open just after a click on a tab keeps the keyboard, and so does a tool that you use while the Graphical Model Designer loads.
+- Reports: Return after a chart inside a line of text keeps the line's format, such as centred text or a heading.
+- Reports: what you type with a chart selected inside formatted text goes between the chart and the next word, also from the emoji panel and with dictation.
+- Reports: the Down arrow goes below the charts that end a report, also when there are several.
+- Reports: letters typed on a chart's size button do nothing. They went into the text.
+- Reports: after you type a chart's width in the toolbar and press Return, Undo and the other keys act on the chart. They went to the box.
+- Reports: a key pressed as soon as a new chart arrives acts on that chart. Delete could remove the chart that was selected before.
+- Closing a report just after a result arrives no longer shows an error message.
+
 ##[v5.4.20] 2026-12-24
 
 ### Changed

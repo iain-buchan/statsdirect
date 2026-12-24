@@ -59,7 +59,11 @@ internal static partial class Program
         var settled = DateTime.UtcNow.AddSeconds(5);
         while (!(main.ActiveMdiChild == document && analysis.Enabled && calculator.Enabled) && DateTime.UtcNow < settled) await Task.Delay(30);
         Check(main.ActiveMdiChild == document && analysis.Enabled && calculator.Enabled,
-            "Analysis > Calculator remains available with " + context);
+            "Analysis > Calculator remains available with " + context +
+            $" (in front {main.ActiveMdiChild?.GetType().Name ?? "nothing"} '{main.ActiveMdiChild?.Text}', Analysis {analysis.Enabled}, Calculator {calculator.Enabled}; "
+            + string.Join(", ", main.MdiChildren.Select(c => $"{c.GetType().Name} '{c.Text}' visible {c.Visible} enabled {c.Enabled} {c.WindowState} {c.Bounds}"))
+            + $"; main visible {main.Visible} enabled {main.Enabled}; pending {(Field(main, "mostRecentlySelectedWindow") as Form)?.Text ?? "none"}"
+            + ((bool)Field(main, "waitingForModalMessage") ? "; the program is asking: " + ((Control)Field(main, "lblModalMessageText")).Text : "") + ")");
         var documents = main.MdiChildren.ToHashSet();
         var panel = Field(main, "currentPanelType");
         calculator.PerformClick();

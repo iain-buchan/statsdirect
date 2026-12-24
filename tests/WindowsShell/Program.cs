@@ -139,6 +139,13 @@ internal static partial class Program
             await CheckCtrlClickSelectionInFile(main);
             return;
         }
+        if (selectedCheck == "new-r-session")
+        {
+            Call(main, "AddTemplates");
+            await CheckReportDestination(main);
+            await CheckNewRSession(main, app);
+            return;
+        }
         if (selectedCheck == "report-destination")
         {
             Call(main, "AddTemplates");

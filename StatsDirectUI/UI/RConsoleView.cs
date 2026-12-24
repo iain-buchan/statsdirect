@@ -30,7 +30,7 @@ internal sealed partial class RConsoleView : UserControl
     private const int SessionOutputDrainLimit = 48 * 1024;
     private const int BrowserBatchCharacterLimit = 512 * 1024;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    internal WebView2 Browser { get; private set; } = new() { Dock = DockStyle.Fill };
+    internal WebView2 Browser { get; private set; } = new WebReports.DocumentBrowser { Dock = DockStyle.Fill };
     private TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly SemaphoreSlim startingR = new(1, 1);
     private readonly CancellationTokenSource endingR = new();
@@ -732,7 +732,7 @@ internal sealed partial class RConsoleView : UserControl
             if (browserFailed)
             {
                 Browser.Dispose();
-                Browser = new WebView2 { Dock = DockStyle.Fill };
+                Browser = new WebReports.DocumentBrowser { Dock = DockStyle.Fill };
                 Controls.Add(Browser); Browser.BringToFront(); displayFailure.BringToFront();
                 browserFailed = false;
                 await InitializePageAsync();

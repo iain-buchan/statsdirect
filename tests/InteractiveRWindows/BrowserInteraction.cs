@@ -41,6 +41,46 @@ internal static partial class Program
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetFocus();
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+    /// <summary>A click on the window's own tab, or on it from another document, gives the Windows keyboard to the page: to the Console's input or the Script.</summary>
+    static async Task CheckTabGivesKeyboardToThePage(frmMain main, ConsoleHost host)
+    {
+        var tabs = (TabControl)Get(main, "tabWindows")!;
+        async Task ClickTab(Form child)
+        {
+            // The whole suite has many windows open by now: the row is scrolled to the tab first, as its arrows do.
+            int index = tabs.TabPages.IndexOf((TabPage)Get(child.Tag!, "TabPage")!);
+            SendMessage(tabs.Handle, 0x0114, (IntPtr)(4 | index << 16), IntPtr.Zero);
+            var box = tabs.GetTabRect(index);
+            if (!tabs.ClientRectangle.Contains(box.Left + box.Width / 2, box.Top + box.Height / 2)) throw new InvalidOperationException($"The tab is not in view: {box} in {tabs.ClientSize}");
+            var at = (IntPtr)((box.Top + box.Height / 2) << 16 | (box.Left + box.Width / 2));
+            PostMessage(tabs.Handle, 0x0201, 1, at); PostMessage(tabs.Handle, 0x0202, 0, at);
+            await Task.Delay(500);
+        }
+        var other = (Form)Call(main, "CreateReport")!;
+        try
+        {
+            foreach (var (mode, field) in new[] { ("console", "console-input"), ("script", "script-source") })
+            {
+                await ClickTab(host.Document);
+                await (Task)Call(host.View, "SetModeAsync", mode)!;
+                await host.TwoFrames();
+                await ClickTab(host.Document);
+                string own = await host.JS("document.hasFocus()+' '+(document.activeElement?.id||'')");
+                bool ownKept = host.Browser.ContainsFocus && !tabs.Focused;
+                await ClickTab(other); await ClickTab(host.Document);
+                string back = await host.JS("document.hasFocus()+' '+(document.activeElement?.id||'')");
+                bool backKept = host.Browser.ContainsFocus && !tabs.Focused && main.ActiveMdiChild == host.Document;
+                Check(ownKept && backKept && own == back && own == $"\"true {field}\"",
+                    $"a click on the R window's own tab, or on it from a report, gives its {mode} the keyboard (own tab {ownKept} {own}, back {backKept} {back}, wanted {field})"
+                    + ((bool)Get(main, "waitingForModalMessage")! ? "; the program is asking: " + ((Control)Get(main, "lblModalMessageText")!).Text : ""));
+            }
+            await (Task)Call(host.View, "SetModeAsync", "console")!;
+        }
+        finally { other.Close(); host.Document.Activate(); await host.TwoFrames(); }
+    }
+
     /// <summary>
     /// The same question for the Windows keyboard itself. A box of the main window beside the documents, as AI Assist's
     /// question box is, holds the keyboard while the page is told to show the Script, to show the Console and to load

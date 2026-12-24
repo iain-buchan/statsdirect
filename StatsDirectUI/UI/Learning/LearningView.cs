@@ -14,7 +14,7 @@ namespace StatsDirect.UI.Learning;
 
 internal sealed class LearningView : StatsDirectForm
 {
-    internal WebView2 Browser { get; private set; } = new() { Dock = DockStyle.Fill };
+    internal WebView2 Browser { get; private set; } = new WebReports.DocumentBrowser { Dock = DockStyle.Fill };
     private readonly LearningService service;
     private readonly string storage;
     private readonly Label notice = new() { Dock = DockStyle.Bottom, AutoSize = true, Text = "Opening Learning…" };
@@ -87,7 +87,7 @@ internal sealed class LearningView : StatsDirectForm
         if (IsDisposed || !NeedsRecovery) return;
         var previous = Browser;
         Controls.Remove(previous); previous.Dispose();
-        Browser = new WebView2 { Dock = DockStyle.Fill };
+        Browser = new WebReports.DocumentBrowser { Dock = DockStyle.Fill };
         Controls.Add(Browser); Browser.BringToFront();
         Generation = Guid.NewGuid().ToString("N");
         Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
