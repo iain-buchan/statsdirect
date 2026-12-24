@@ -76,6 +76,11 @@ internal static partial class Program
             await CheckImmediateTabOpen(main);
             return;
         }
+        if (selectedCheck == "tab-keyboard")
+        {
+            await CheckTabKeyboard(main, app);
+            return;
+        }
         if (selectedCheck == "main-window-placement")
         {
             CheckMainWindowPlacement(main, app);

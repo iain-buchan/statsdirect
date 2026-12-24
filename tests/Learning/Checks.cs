@@ -56,8 +56,11 @@ internal static partial class Program
         Check(reply.Text.Contains("paired")&&streamed==reply.Text&&reply.Model=="mock-no-network","mocked text streams and completes without a live model request");
         try{await tutor.ConverseAsync("",Message("FORCE_ERROR"),new(),true,null,(_,_)=>Task.FromResult<JsonNode>(new JsonObject()),CancellationToken.None);throw new Exception("missing provider error");}
         catch(IOException ex){Check(!ex.Message.Contains("SECRET")&&ex.Message.Contains("sign-in"),"provider authentication errors are redacted and actionable");}
-        using var stop=new CancellationTokenSource(100);
-        await Reject(()=>tutor.ConverseAsync("",Message("SLOW_REPLY"),new(),true,null,(_,_)=>Task.FromResult<JsonNode>(new JsonObject()),stop.Token),"cancel interrupts a pending mocked reply");
+        using var stop=new CancellationTokenSource();
+        var slow=tutor.ConverseAsync("",Message("SLOW_REPLY"),new(),true,null,(_,_)=>Task.FromResult<JsonNode>(new JsonObject()),stop.Token);
+        // Stop once the component has acknowledged the question. An earlier Stop retires the component, as AIConnection.cs tests.
+        await Wait(()=>Field(tutor,"reply") is { } session&&Field(session,"Turn")!=null,"the mocked question is acknowledged before Stop");
+        stop.Cancel();await Reject(()=>slow,"cancel interrupts a pending mocked reply");
         reply=await tutor.ConverseAsync("",Message("retry"),new(),true,null,(_,_)=>Task.FromResult<JsonNode>(new JsonObject()),CancellationToken.None);
         Check(reply.Text.Length>0,"a question can be retried after cancellation");
         int calls=0;var tools=new QuestionContext([],true,CancellationToken.None).Tools;

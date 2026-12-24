@@ -124,7 +124,7 @@ internal sealed class GraphicalModelsView : UserControl
     private const string HelpTopic = "1407";   // graphics/graphical_models.htm
     private const int FileLimit = 4 * 1024 * 1024;
     private readonly frmMain main;
-    private readonly WebView2 browser = new() { Name = "browser", Dock = DockStyle.Fill, AllowExternalDrop = false, TabIndex = 0 };
+    private readonly WebView2 browser = new UI.WebReports.DocumentBrowser { Name = "browser", Dock = DockStyle.Fill, AllowExternalDrop = false, TabIndex = 0 };
     private readonly Label loading = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Opening the Graphical Model Designer…" };
     private frmSpreadsheetGear grid;
     private GraphicalHeadings.Context context;
@@ -199,9 +199,11 @@ internal sealed class GraphicalModelsView : UserControl
     internal void CameToFront()
     {
         if (IsDisposed || Disposing) return;
-        if (!loading.Visible) browser.Focus();
+        TakeKeyboard();
         CheckSource();
     }
+
+    internal void TakeKeyboard() { if (!loading.Visible) browser.Focus(); }
 
     /// <summary>Save, Save As, Undo and Redo from the main window's menus: the page does what its own buttons and keys do.</summary>
     internal void Command(string name)

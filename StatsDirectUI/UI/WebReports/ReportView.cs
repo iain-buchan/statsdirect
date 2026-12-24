@@ -16,11 +16,20 @@ namespace StatsDirect.UI.WebReports;
 /// <summary>The report editor refused a request before changing anything, such as a result for a report that is full.</summary>
 internal sealed class ReportRefusedException(string message) : InvalidOperationException(message);
 
+/// <summary>
+/// The browser of a document window. A window that comes to the front passes the keyboard on as the Tab key does, and WebView2 then goes to the
+/// first button of the page: Save, in a report. Here the page has the keyboard where it had it before: at the caret in the report.
+/// </summary>
+internal sealed class DocumentBrowser : WebView2
+{
+    protected override void Select(bool directed, bool forward) => base.Select(directed && !forward, forward);
+}
+
 /// <summary>The browser boundary; it has no access to the engine or arbitrary native objects.</summary>
 internal sealed class ReportView : UserControl
 {
     internal const string Origin = "https://reports.statsdirect.invalid";
-    internal readonly WebView2 Browser = new() { Dock = DockStyle.Fill };
+    internal readonly WebView2 Browser = new DocumentBrowser { Dock = DockStyle.Fill };
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Dictionary<string, TaskCompletionSource<JsonElement>> requests = new();
     private readonly string assets, userData;

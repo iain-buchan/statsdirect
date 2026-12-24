@@ -7,6 +7,9 @@ using System.Windows.Forms;
 
 namespace StatsDirect.UI.ToolWindows;
 
+/// <summary>The main window: once a tool that had the keyboard is closed, the document in front has it.</summary>
+public interface IDocumentHost { void KeyboardToDocument(); }
+
 /// <summary>Owns one live tool session and its presentation. Docking never creates an MDI document.</summary>
 internal sealed class ToolPaneSession : IDisposable
 {
@@ -101,13 +104,16 @@ internal sealed class ToolPaneSession : IDisposable
     internal void Hide()
     {
         if (view == null || disposed) return;
+        bool held = view.ContainsFocus;
         visible = false;
         temporary = false;
         UnhookModal();
         ParkView();
         CloseFrame();
         dock.SetVisible(false);
-        if (host.Enabled) host.ActiveMdiChild?.Activate();
+        if (!host.Enabled) return;
+        host.ActiveMdiChild?.Activate();
+        if (held) (host as IDocumentHost)?.KeyboardToDocument();
     }
 
     private void CheckModality(object sender, EventArgs e)
