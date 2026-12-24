@@ -2,17 +2,25 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[Unreleased]
+##[v5.4.19] 2026-12-24
 
 ### Added
 - Propensity Scores and Regression has an optional Edit R script… button beside Run. It opens the analysis in a separate tab and waits for you to run it.
+- AI Assist with Google Gemini: when nothing is shared, questions about IPW or IPTW, calipers, covariate balance and DAGs also link to their Help pages.
+
+### Changed
+- Graphical Models has a capital M in the menu, on its tab and in the Help.
+- Example workbook: the training data of the Regression worksheet follow the other data without an empty column between them. To use Continue in R on a report made from these data in 5.4.18, run the analysis again.
+- The Help chapter and the lesson on propensity scores name the variables, not worksheet columns.
 
 ### Fixed
-- When you change a propensity model in R, each term keeps its own data column and matching uses the new fit. A caliper now requires a measurable spread of scores.
+- An R script from the propensity guide gives the right result after you edit it. In 5.4.18, removing a term from the model could give another term the wrong data, and a matched script whose data were changed kept the earlier pairs. Unedited scripts and the results in reports were not affected. Open a new script from the report or the guide in place of any that you saved from 5.4.18.
+- The propensity guide refuses a caliper when the scores have no measurable spread.
 - The propensity guide asks you to choose columns again if a repeated heading makes a worksheet change ambiguous. Withdrawing approval for excluded rows now requires a fresh review.
 - Small differences in balance and in weighted outcomes are preserved when measurements have a large common offset.
 - The propensity guide keeps keyboard focus as you select the population and review overlap. Wide tables can be scrolled on narrow screens.
 - If the worksheet changes, the propensity guide asks you to reload before printing the current step.
+- Printed reports, Help, lessons, diagrams and propensity steps have page numbers at the foot in place of an internal address.
 
 ##[v5.4.18] 2026-12-23
 
