@@ -19,7 +19,7 @@ using System.Reflection;
 // The others are the worksheet's own commands that insert or delete rows, columns or cells, run by the handlers of their menu items, the
 // Insert Cells and Delete Cells dialogs answered as a user answers them; and the Insert... and Delete... of the right-click menu of the
 // grid that a prompt shows for data that are typed, which has its own undo history (Ctrl+Z).
-internal static class UndoChecks
+internal static partial class UndoChecks
 {
     const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     const string Region = "A1:L40";
@@ -35,7 +35,7 @@ internal static class UndoChecks
     {
         List<(bool Passed, string Description)> results = new();
         ApplyFunctionCase(main, app, results, "one range B12:B21, X1", "B12:B21", "X1", 2, Second);
-        ApplyFunctionCase(main, app, results, "separate ranges A1:A10 then B12:B21, X1 - X2", "A1:A10,B12:B21", "X1 - X2", 1, First.Zip(Second, (a, b) => a - b).ToArray());
+        ApplyFunctionCase(main, app, results, "separate ranges A1:A10 then B12:B21, X1 - X2", "A1:A10,B12:B21", "X1 - X2", 2, First.Zip(Second, (a, b) => a - b).ToArray());
         ApplyFunctionCase(main, app, results, "separate ranges B12:B21 then A1:A10, X1 - X2", "B12:B21,A1:A10", "X1 - X2", 2, Second.Zip(First, (b, a) => b - a).ToArray());
 
         // The worksheet's own commands: the menu item's handler, the selection, the dialog's choice if it has a dialog, and where the
@@ -59,6 +59,7 @@ internal static class UndoChecks
         HistoryCase(main, app, results);
         OtherSheetCase(main, app, results);
         PromptGridCase(main, app, results);
+        PlacementCases(main, app, results);
 
         // Every case is run and what it showed is printed before the first failure stops the checks
         foreach ((_, string description) in results.Where(result => !result.Passed)) Console.WriteLine("OBSERVED " + description);

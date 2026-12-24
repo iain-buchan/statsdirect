@@ -40,7 +40,7 @@ internal static class GraphicalHeadings
         var areas = selected == null ? null : SelectedAreas.Of(selected);
         var lead = areas?[0];
         var suggested = lead != null && (areas.Count > 1 || lead.ColumnCount < sheet.Cells.ColumnCount &&
-            (lead.RowCount > 1 || lead.ColumnCount > 1)) ? lead : sheet.UsedRange;
+            !SelectedAreas.IsCell(lead)) ? lead : sheet.UsedRange;
         int first = suggested?.Column ?? 0;
         int last = first + Math.Clamp(suggested?.ColumnCount ?? 1, 1, MaximumColumns) - 1;
         var displayName = string.IsNullOrEmpty(grid.Path) ? grid.Text : System.IO.Path.GetFileName(grid.Path);
@@ -90,7 +90,7 @@ internal static class GraphicalHeadings
         if (view.ActiveWorksheet is not IWorksheet sheet || sheet.Visible != SheetVisibility.Visible ||
             view.RangeSelection is not IRange selection || sheet.UsedRange is not IRange used) return null;
         var areas = SelectedAreas.Of(selection);
-        if (areas.Count == 1 && areas[0].RowCount == 1 && areas[0].ColumnCount == 1) return null;
+        if (areas.Count == 1 && SelectedAreas.IsCell(areas[0])) return null;
         int usedFirst = used.Column, usedLast = used.Column + used.ColumnCount - 1;
         var columns = new SortedSet<int>();
         foreach (var area in areas)

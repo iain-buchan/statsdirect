@@ -18,7 +18,32 @@ internal static class SelectedAreas
     {
         var areas = new List<IRange>(selection.AreaCount);
         for (int index = 0; index < selection.AreaCount; index++) areas.Add(selection.Areas[index]);
-        return Range.WithoutCursorCell(areas, area => area.RowCount == 1 && area.ColumnCount == 1);
+        return Range.WithoutCursorCell(areas, IsCell);
+    }
+
+    /// <summary>One cell, or the cells that were merged into one: a place for the cursor, not a block of data.</summary>
+    internal static bool IsCell(IRange area)
+    {
+        if (area.RowCount == 1 && area.ColumnCount == 1) return true;
+        // Unlike the place and size of a range, its merged cells are read under the workbook's lock
+        return area.AreaCount == 1 && area.WorkbookSet.WithLock(() => area.MergeCells && area[0, 0].MergeArea is IRange merged
+            && merged.Row == area.Row && merged.Column == area.Column && merged.RowCount == area.RowCount && merged.ColumnCount == area.ColumnCount);
+    }
+
+    /// <summary>The columns of the areas with data, each once, in the order in which they were selected: the order in which an
+    /// analysis takes them.</summary>
+    internal static int[] Columns(IRange selection) =>
+        Of(selection).SelectMany(area => Enumerable.Range(area.Column, area.ColumnCount)).Distinct().ToArray();
+
+    /// <summary>The one block that the areas with data make up: the only one, or neighbours on the same rows.  Null when they are apart.</summary>
+    internal static IRange Block(IRange selection)
+    {
+        var areas = Of(selection);
+        if (areas.Count == 1) return areas[0];
+        int[] columns = Columns(selection);
+        int first = columns.Min();
+        return columns.Max() - first + 1 == columns.Length && areas.All(area => area.Row == areas[0].Row && area.RowCount == areas[0].RowCount)
+            ? selection.Worksheet.Range[areas[0].Row, first, areas[0].Row + areas[0].RowCount - 1, first + columns.Length - 1] : null;
     }
 
     /// <summary>The range from which a reader takes the selection's place and size (its row, column and counts): the selection

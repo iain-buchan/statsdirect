@@ -25,7 +25,7 @@ internal partial class frmSpreadsheetGear
         if (workbookView.ActiveWorksheet is not IWorksheet sheet || workbookView.RangeSelection is not IRange selection)
             return (string.Empty, string.Empty, false);
         return (sheet.Name, SelectedAreas.Address(selection).Replace("$", string.Empty, StringComparison.Ordinal),
-            selection.AreaCount == 1 && selection.RowCount == 1 && selection.ColumnCount == 1);
+            selection.AreaCount == 1 && SelectedAreas.IsCell(selection));
     });
 
     /// <summary>What the pane says after a question that went without cells because the worksheet in view could not be sent whole.</summary>
@@ -46,7 +46,7 @@ internal partial class frmSpreadsheetGear
     {
         if (workbookView.ActiveWorksheet is not IWorksheet sheet) return ((JsonObject)null, false, (string)null);
         // One block: also the one range left when the cursor's cell led the selection (SelectedAreas)
-        if (workbookView.RangeSelection is IRange chosen && SelectedAreas.Of(chosen) is [IRange range] && (range.RowCount > 1 || range.ColumnCount > 1))
+        if (workbookView.RangeSelection is IRange chosen && SelectedAreas.Of(chosen) is [IRange range] && !SelectedAreas.IsCell(range))
         {
             var read = new JsonObject { ["documentId"] = Id() };
             CheckSnapshotBlock(sheet, range, provider, read);
@@ -147,7 +147,7 @@ internal partial class frmSpreadsheetGear
     internal SelectionBounds LearningSelectionBounds() => workbookView.WithLock(() =>
     {
         if (workbookView.ActiveWorksheet is not IWorksheet sheet || workbookView.RangeSelection is not IRange chosen
-            || SelectedAreas.Of(chosen) is not [IRange selected] || selected.RowCount == 1 && selected.ColumnCount == 1
+            || SelectedAreas.Of(chosen) is not [IRange selected] || SelectedAreas.IsCell(selected)
             || selected.RowCount == sheet.Cells.RowCount) return null;
         // Headings that are formulas are current, as in the reads (A3)
         if (workbookView.ActiveWorkbookSet.Calculation != SpreadsheetGear.Calculation.Automatic)
@@ -300,7 +300,7 @@ internal partial class frmSpreadsheetGear
             bool coversUsedRange = coversTop && requestedLast >= used.Row + used.RowCount && columns.Count(InUsedColumns) == used.ColumnCount;
             // A single active cell or the fallback UsedRange on a different sheet is not a choice of data rows.
             bool selectedRows = workbookView.ActiveWorksheet == sheet && chosenAreas.Count == 1
-                && (selected.RowCount > 1 || selected.ColumnCount > 1)
+                && !SelectedAreas.IsCell(selected)
                 && selected.RowCount != sheet.Cells.RowCount && selected.ColumnCount != sheet.Cells.ColumnCount
                 && selected.ColumnCount == columns.Length && columns.Min() == selected.Column
                 && columns.Max() == selected.Column + selected.ColumnCount - 1

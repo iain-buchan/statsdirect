@@ -279,8 +279,8 @@ namespace StatsDirect.UI
                     frmSpreadsheetGear gearForm = (frmSpreadsheetGear)Form.ActiveMdiChild;
                     if (null == gearForm)
                         return;
-                    // The first area with data: not the cell where the cursor stood before a range was added to it with Ctrl
-                    IRange range = SelectedAreas.Of(gearForm.workbookView.RangeSelection)[0];
+                    // One block, or the command was refused (SdApplication.SortInPlace)
+                    IRange range = gearForm.workbookView.WithLock(() => SelectedAreas.Block(gearForm.workbookView.RangeSelection));
                     ctl = new ctlSort(range, gearForm.workbookView);
                     break;
                 case "Scores":
