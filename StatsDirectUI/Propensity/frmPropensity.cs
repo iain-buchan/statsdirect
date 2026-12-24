@@ -10,6 +10,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace StatsDirect.UI;
@@ -345,16 +346,16 @@ internal sealed class frmPropensity : StatsDirectForm
     internal override void EditCut() => browser.CoreWebView2?.ExecuteScriptAsync("document.execCommand('cut')");
     internal override void EditPaste() => browser.CoreWebView2?.ExecuteScriptAsync("document.execCommand('paste')");
     /// <summary>Prints the step in view. The page's print layout leaves the step bar and the buttons out.</summary>
-    internal override void Print() => PrintStep(() => browser.CoreWebView2?.ShowPrintUI());
+    internal override void Print() => _ = PrintStep(() => PagePrinting.ShowAsync(browser.CoreWebView2));
 
-    internal void PrintStep(Action showPrintUI)
+    internal async Task PrintStep(Func<Task> showPrintUI)
     {
         if (failed || writing || picking || IsDisposed || Disposing || loading.Visible || stale || snapshot == null ||
             MdiParent?.ActiveMdiChild != this) return;
         // A workbook edit may still be waiting for the queued activation check.
         try { CheckSource(); }
         catch (InvalidDataException error) { MarkStale(error.Message); return; }
-        try { showPrintUI(); }
+        try { await showPrintUI(); }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             Post(new { type = "error", message = "This step could not be printed. Add a Design report or Run, then print the report." });

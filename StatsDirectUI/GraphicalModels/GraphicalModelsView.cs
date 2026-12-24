@@ -191,10 +191,10 @@ internal sealed class GraphicalModelsView : UserControl
     }
 
     /// <summary>Prints the diagram. The page's print layout leaves the lists and the tools out.</summary>
-    internal void Print()
+    internal async void Print()
     {
         if (!ready || CouldNotRun || dialogOpen || IsDisposed || Disposing) return;
-        try { browser.CoreWebView2?.ShowPrintUI(); }
+        try { await PagePrinting.ShowAsync(browser.CoreWebView2); }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             Post(new { type = "notice", message = "The diagram could not be printed. Export SVG gives a picture that other programs print." });

@@ -346,6 +346,7 @@ internal sealed class ReportView : UserControl
             // rules: a file the viewer's own process creates can carry rules of its own (Codex, from CI run 50507224167: an explicit
             // Administrators grant added to a PDF whose rules were mixed).
             byte[] pdf;
+            await PagePrinting.RemoveFooterAsync(Browser.CoreWebView2);
             using (Stream printed = await Browser.CoreWebView2.PrintToPdfStreamAsync(null))
             {
                 if (printed == null) throw new IOException("The report could not be printed to PDF.");

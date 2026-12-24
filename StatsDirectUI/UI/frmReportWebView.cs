@@ -293,7 +293,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
     internal override void EditCopy() => _ = view.ClipboardCommandAsync("copy");
     internal override void EditCut() => _ = view.ClipboardCommandAsync("cut");
     internal override void EditPaste() => _ = view.ClipboardCommandAsync("paste");
-    internal override void Print() => _ = Guard(async () => { await view.Ready; view.Browser.CoreWebView2.ShowPrintUI(); });
+    internal override void Print() => _ = Guard(async () => { await view.Ready; await PagePrinting.ShowAsync(view.Browser.CoreWebView2); });
     internal override void ShowHelp() => ShowTopic(view.HelpContext);
     private void ShowTopic(int context)
     {

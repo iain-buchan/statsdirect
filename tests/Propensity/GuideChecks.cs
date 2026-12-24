@@ -474,14 +474,16 @@ internal static partial class Program
                 "all designs and regressions leave the Example workbook unchanged");
             await Tab(guide);
             int printRequests = 0;
-            void PrintPreview() => printRequests++;
-            guide.PrintStep(PrintPreview);
+            Task PrintPreview() { printRequests++; return Task.CompletedTask; }
+            await guide.PrintStep(PrintPreview);
             Check(printRequests == 1, "a reviewed current step can open the print preview");
+            await PrintedFooter(browser.CoreWebView2, "the guide");
+            await PrintedFooter(result.LearningReport.Browser.CoreWebView2, "a report", file => result.LearningReport.SaveAsync(file, "Report", "pdf"));
             await Tab(grid);
             view.WithLock(() => { view.ActiveWorksheet = reg; reg.Cells["CL2"].Value = 38.0; });
             guide.Activate();
             Check(main.ActiveMdiChild == guide, "guide active before its queued source check");
-            guide.PrintStep(PrintPreview);
+            await guide.PrintStep(PrintPreview);
             Check(printRequests == 1, "an edit blocks print even before the queued source check");
             await Tab(guide);
             await Until("q('#reload') && !q('#reload').disabled", "editing worksheet marks existing analysis stale");
@@ -490,13 +492,13 @@ internal static partial class Program
             Check(await Js("return !q('#run') || q('#run').disabled || q('#run').closest('[inert]')!=null") == "true", "stale regression cannot run");
             Check(await Js("return !q('#editScript') || q('#editScript').disabled || q('#editScript').closest('[inert]')!=null") == "true",
                 "a stale design cannot open an outcome script");
-            guide.PrintStep(PrintPreview);
+            await guide.PrintStep(PrintPreview);
             Check(printRequests == 1, "a stale analysis cannot open the print preview");
             var stale = RScriptWriter.Write(match, Title, FrameReader.Read);
             Check(stale.DataUnavailable, "Continue in R refuses altered source columns");
             await Click("#reload");
             await Until("role('exposure')==='CK' && !q('#run') && !q('#editScript') && !q('#reload')", "reload restarts review after an edit");
-            guide.PrintStep(PrintPreview);
+            await guide.PrintStep(PrintPreview);
             Check(printRequests == 2, "reloading the changed sheet restores printing of the new step");
             await Click("#close");
             await Wait(() => Task.FromResult(guide.IsDisposed && !tabs.TabPages.Contains(page) && main.MdiChildren.OfType<frmPropensity>().Count() == 0),
