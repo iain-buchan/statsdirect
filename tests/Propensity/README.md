@@ -21,7 +21,7 @@ node tests/Propensity/recipe.test.cjs
 |---|---|
 | `weighting.test.cjs` | The engine's scores, weights, balance, effective sample sizes, estimates and sandwich standard errors with independent R code (`r/weighting-oracle.R`), for the three target populations, each form of term, an interaction and a binary outcome. |
 | `matching.test.cjs` | The engine's matched pairs, balance and paired results with MatchIt's, as recorded in `fixtures/matching-reference.txt` (MatchIt 4.8.2, R 4.6.2; made by `r/matching-reference.R`). |
-| `recipe.test.cjs` | The script behind Continue in R (`StatsDirectUI/Propensity/analysis.R`) with the engine, for weighting and for matching. |
+| `recipe.test.cjs` | The script behind Continue in R (`StatsDirectUI/Propensity/analysis.R`) with the engine, for weighting and for matching. 540 designs of few categories (`r/recipe-ties.R`) give scores that are equal but for rounding: the engine and the script must make the same pairs. |
 
 They need node and R (`STATSDIRECT_RSCRIPT`, else the newest R under Program Files); no browser, no licence and no R
 package. With `STATSDIRECT_MATCHIT_LIB` naming an R library that holds MatchIt, the matching tests also run MatchIt

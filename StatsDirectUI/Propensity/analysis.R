@@ -114,6 +114,11 @@ if (!is.null(matching)) {
         spread <= 64 * .Machine$double.eps * max(1, abs(distance)))
       stop("The caliper has no usable width. Check the model and caliper.")
   }
+  # Scores that are equal in theory can differ in their last digits. Give each
+  # run of them one value, so that rounding decides no pair.
+  sorted <- order(distance, method = "radix")
+  new_value <- c(TRUE, diff(distance[sorted]) > 64 * .Machine$double.eps * max(1, abs(distance)))
+  distance[sorted] <- distance[sorted][which(new_value)[cumsum(new_value)]]
   nearest <- function(a, distance, priority, width) {
     treated <- which(a)
     if (priority == "largest")

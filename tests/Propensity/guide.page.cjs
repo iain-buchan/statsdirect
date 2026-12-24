@@ -3,7 +3,7 @@
 // path and the rules of the six steps; matching.page.cjs runs the matching path through the same helper.
 // Needs a Playwright package and the installed Microsoft Edge:
 //   STATSDIRECT_PLAYWRIGHT_PATH=<folder of playwright-core> node guide.page.cjs
-// Without the variable the checks are skipped, as the Graphical Models page checks are.
+// Without the variable the checks are skipped, as the Graphical Model Designer page checks are.
 // STATSDIRECT_PROPENSITY_PICTURES=<folder> keeps a picture of each step there.
 if(!process.env.STATSDIRECT_PLAYWRIGHT_PATH){console.log('SKIP Propensity page checks: STATSDIRECT_PLAYWRIGHT_PATH names no Playwright package');process.exit(0)}
 const {chromium}=require(process.env.STATSDIRECT_PLAYWRIGHT_PATH), assert=require('node:assert/strict');
@@ -37,9 +37,19 @@ async function run(test) {
    const size=p.viewportSize(),top=await q('main').evaluate(m=>m.scrollTop);
    for(const width of [320,420]){
     await p.setViewportSize({width,height:760});
-    const result=await p.evaluate(()=>{
+    const result=await p.evaluate(async()=>{
      const main=document.querySelector('main');
+     // the boxes are looked at after the page has been laid out in its new size
+     await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
      const tables=[...main.querySelectorAll('table')].filter(t=>t.offsetWidth);
+     const before=document.activeElement;
+     const keyboard=[...main.querySelectorAll('.tableScroll')].filter(box=>box.clientWidth).every(box=>{
+      const wide=box.scrollWidth>box.clientWidth;
+      if(wide)box.focus({preventScroll:true});
+      return wide?box.getAttribute('tabindex')==='0'&&document.activeElement===box&&!!box.getAttribute('aria-label'):!box.hasAttribute('tabindex')&&!box.hasAttribute('role');
+     });
+     before.focus({preventScroll:true});
+     if(before===document.body)document.activeElement.blur();
      let wide=0;
      const visible=tables.every(t=>{
       const box=t.parentElement;
@@ -52,9 +62,10 @@ async function run(test) {
       return t.getBoundingClientRect().left>=0;
      });
      tables.find(t=>t.offsetWidth>t.parentElement.clientWidth)?.querySelector('th').scrollIntoView({block:'center'});
-     return {ok:tables.length>0&&visible&&main.scrollWidth<=main.clientWidth+1&&document.body.scrollWidth<=innerWidth,wide};
+     return {ok:tables.length>0&&visible&&main.scrollWidth<=main.clientWidth+1&&document.body.scrollWidth<=innerWidth,wide,keyboard};
     });
     check(result.ok&&(!expectWide||result.wide>0),name+' tables fit or scroll locally to the final column at '+width+' px');
+    check(result.keyboard,name+' tables that scroll, and no others, can be reached by keyboard at '+width+' px');
     await pic(name+'-'+width);
    }
    await p.setViewportSize(size);await q('main').evaluate((m,y)=>m.scrollTop=y,top);
