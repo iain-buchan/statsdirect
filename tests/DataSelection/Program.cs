@@ -185,6 +185,7 @@ static class Program
         failures += MixedSelectionChecks.Run();
         failures += ValidationPolicyChecks.Run();
         failures += ApplyFunctionSelectionChecks.Run();
+        failures += UnitConversionChecks.Run();
         failures += PairwiseDifferencesChecks.Run();
         failures += LogisticStackingChecks.Run();
         failures += CategoryTitleChecks.Run();

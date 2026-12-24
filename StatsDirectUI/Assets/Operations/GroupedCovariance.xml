@@ -14,7 +14,7 @@
     <parameters>
       <double>
         <name>mx0-prompted</name>
-        <prompt>Enter basline mean for predictors (default is the overall mean of predictor values)</prompt>
+        <prompt>Enter baseline mean for predictors (default is the overall mean of predictor values)</prompt>
         <must-request>true</must-request>
         <default-value>=parameters["mx0"].AsDouble</default-value>
       </double>

@@ -21,7 +21,7 @@
             <option value="X*76|CM of Mercury (0&#176;C)">Atmospheres to CM of Mercury (0&#176;C)</option>
             <option value="X*29.921|Inches of Mercury (32&#176;F)">Atmospheres to Inches of Mercury (32&#176;F)</option>
             <option value="X*2116.32|Pounds/sq ft">Atmospheres to Pounds/sq ft</option>
-            <option value="X*14.696|Pounds/sq ft">Atmospheres to Pounds/sq ft</option>
+            <option value="X*14.696|Pounds/sq in">Atmospheres to Pounds/sq in</option>
             <option value="X*42|Gallon (US)">Barrels, oil to Gallon (US)</option>
             <option value="X*0.159|Meter&#179;">Barrels (API) to Meter&#179;</option>
             <option value="X*1055|Joule">BTU (15.56&#176;C) to Joule</option>
@@ -30,7 +30,7 @@
             <option value="X*0.3937|Inches">Centimetres to Inches</option>
             <option value="X*0.061|Cubic inches">Cubic centimetres to Cubic inches</option>
             <option value="X*0.00022|Gallons (British)">Cubic Centimetres to Gallons (British)</option>
-            <option value="X*0.00026|Gallons (US)">Cubic Centimetres to Gallons (US)</option>
+            <option value="X*0.000264172|Gallons (US)">Cubic Centimetres to Gallons (US)</option>
             <option value="X*0.037|Cubic Yards (US)">Cubic Feet to Cubic Yards (US)</option>
             <option value="X*6.2288|Gallons (British)">Cubic Feet to Gallons (British)</option>
             <option value="X*7.4805|Gallons (US)">Cubic Feet to Gallons (US)</option>
@@ -45,7 +45,7 @@
             <option value="X*0.8826|Inches of Mercury (32&#176;F)">Feet of Water (39.2&#176;F) to Inches of Mercury (32&#176;F)</option>
             <option value="X*62.427|Pounds/sq ft">Feet of Water (39.2&#176;F) to Pounds/sq ft</option>
             <option value="X*0.0183|Kilometres/hour">Feet/minute to Kilometres/hour</option>
-            <option value="X*0.005|Meters/second">Feet/minute to Meters/second</option>
+            <option value="X*0.00508|Meters/second">Feet/minute to Meters/second</option>
             <option value="X*0.1605|Cubic Ft">Gallons (British) to Cubic Ft</option>
             <option value="X*1.2009|Gallons(US)">Gallons (British) to Gallons(US)</option>
             <option value="X*4.5459|Litres">Gallons (British) to Litres</option>
@@ -69,9 +69,9 @@
             <option value="X*1.6093|Kilometres">Miles to Kilometres</option>
             <option value="X*320|Rods">Miles to Rods</option>
             <option value="X*6080|Feet">Miles (nautical) to Feet</option>
-            <option value="X*0.035|Ounces (Fluid-British)">Millilitres to Ounces (Fluid-British)</option>
+            <option value="X*0.0351951|Ounces (Fluid-British)">Millilitres to Ounces (Fluid-British)</option>
             <option value="X*0.0338|Ounces (Fluid-US)">Millilitres to Ounces (Fluid-US)</option>
-            <option value="X*0.039|Inches">Millimetres to Inches</option>
+            <option value="X*0.0393701|Inches">Millimetres to Inches</option>
             <option value="X*28.3495|Grams">Ounces to Grams</option>
             <option value="X*28.413|Cubic centimetres">Ounces (British) to Cubic centimetres</option>
             <option value="X*29.5737|Cubic centimetres">Ounces (US) to Cubic centimetres</option>
