@@ -208,7 +208,111 @@ internal static partial class Program
         await RemoveLast(kept+chart);
         await Js("(()=>{const s=getSelection(),n=s.anchorNode;s.setBaseAndExtent(n,0,qa.all()[0].querySelector('p').firstChild,2)})()");
         Check(!(await view.CallAsync("prepareClipboard",new{cut=false})).GetRawText().Contains("data-report-caret"),"a copy omits the temporary insertion point");
-        await Js("qa.root.style.removeProperty('padding-bottom');delete window.qa");
+        // Anywhere on the page. Each block of a section is told apart here, so that words in the wrong paragraph, or in none, are seen.
+        await Js("qa.root.style.removeProperty('padding-bottom')");
+        await Js("""
+            qa.shape=nodes=>nodes.map(e=>[...e.childNodes].filter(n=>n.nodeType!==3||n.data.trim()).map(n=>n.nodeType===3?'LOOSE '+n.data:n.matches('.report-media,svg')?'[chart]':n.matches('table')?'T('+n.textContent+')':
+                [...n.childNodes].map(k=>k.nodeType===3?k.data:k.nodeName==='BR'?'':k.matches('.report-media,svg')?'[chart]':k.textContent).join('')).join('/')).join(' | ').replaceAll('\u00a0',' ');
+            qa.at=(sel,k,x,y)=>{const all=qa.all(),r=(sel?all.at(k).querySelector(sel):all.at(k)).getBoundingClientRect(),w=document.documentElement.clientWidth;return {x:x==='left'?2:x==='right'?w-2:x==='beside'?r.right+25:r.x+Math.min(r.width/2,60),
+                y:y==='low'?innerHeight-12:y==='above'?qa.root.getBoundingClientRect().top+2:y==='under'?r.bottom+10:y==='over'?r.top+5:r.y+r.height/2};}
+            """);
+        const string title="<h3>Kept</h3>", finding="<p>Finding</p>", table="<table><tbody><tr><td>Mean</td><td>12.5</td></tr></tbody></table>";
+        async Task<string> Shape()=>(await Js("qa.shape(qa.all())")).GetString();
+        async Task Words(){foreach(char c in "one two")await Key(c.ToString(),c==' '?"Space":"Key"+char.ToUpper(c),c==' '?32:char.ToUpper(c),c.ToString());}
+        async Task Click(string at)
+        {
+            var xy=await Js(at);
+            foreach(string type in new[]{"mousePressed","mouseReleased"})
+                await Input("dispatchMouseEvent",new {type,x=xy.GetProperty("x").GetDouble(),y=xy.GetProperty("y").GetDouble(),button="left",buttons=type=="mousePressed"?1:0,clickCount=1});
+        }
+        // What is on the page and in the saved report, and what the given number of Undo steps goes back to.
+        async Task Shows(string name,string expected,string start=null,int undo=1)
+        {
+            string shown=await Shape(),saved=(await Js("qa.shape("+(await view.CallAsync("snapshot")).GetProperty("entries").GetRawText()+".map(e=>{const d=document.createElement('div');d.innerHTML=e.html;return d;}))")).GetString(),back=start;
+            if(start!=null){for(int i=0;i<undo;i++)await Undo();back=await Shape();}
+            if(shown==expected&&saved==expected&&back==start){checks++;Console.WriteLine("PASS "+name);return;}
+            errors.Add(name);Console.WriteLine($"OBSERVED {name}: {shown}, saved {saved}, expected {expected}, after Undo {back}");
+        }
+        foreach(var (name,bodies,at,expected) in new (string,string[],string,string)[]
+        {
+            ("low on the page, below text",new[]{title+finding},"qa.at('',-1,'','low')","Kept/Findingone two"),
+            ("low on the page, below a chart",new[]{title+chart},"qa.at('',-1,'','low')","Kept/[chart]/one two"),
+            ("low on the page, below a chart alone",new[]{chart},"qa.at('',-1,'','low')","[chart]/one two"),
+            ("low on the page, below a table",new[]{title+table},"qa.at('',-1,'','low')","Kept/T(Mean12.5)/one two"),
+            ("low on the page, below a table alone",new[]{finding,table},"qa.at('',-1,'','low')","Finding | T(Mean12.5)/one two"),
+            ("above the first result",new[]{title+finding},"qa.at('h3',0,'left','above')","one twoKept/Finding"),
+            ("above a chart alone",new[]{chart},"qa.at('',0,'','above')","one two/[chart]"),
+            ("on a chart alone",new[]{chart},"qa.at('svg',0,'','')","[chart]/one two"),
+            ("on a chart between paragraphs",new[]{title+chart+finding},"qa.at('svg',0,'','')","Kept/[chart]/one two/Finding"),
+            ("to the right of a chart alone",new[]{chart},"qa.at('svg',0,'beside','')","[chart]/one two"),
+            ("to the right of a chart that ends a result",new[]{title+chart},"qa.at('svg',0,'beside','')","Kept/[chart]/one two"),
+            ("in the left margin, the result above ending with a chart",new[]{title+chart,title+finding},"qa.at('p',-1,'left','')","Kept/[chart] | Kept/one twoFinding"),
+            ("in the right margin",new[]{title+chart,title+finding},"qa.at('p',-1,'right','')","Kept/[chart] | Kept/Findingone two"),
+            ("between two charts, under the first",new[]{chart,chart},"qa.at('',0,'','under')","[chart]/one two | [chart]"),
+            ("between two charts, over the second",new[]{chart,chart},"qa.at('',1,'','over')","[chart] | one two/[chart]"),
+        })
+        {
+            await Load(bodies);await Js("getSelection().removeAllRanges();document.activeElement?.blur();qa.all().at(-1).scrollIntoView({block:'nearest'})");
+            var before=await view.CallAsync("snapshot");string start=await Shape();
+            await Click(at);await Task.Delay(30);await Unchanged("a click "+name+" changes nothing",before);
+            await Words();await Shows("words after a click "+name,expected,start);
+        }
+        foreach(string body in new[]{title+finding,title+finding+"<p><br></p>",title+table})
+        {
+            await Load(body);await Click("qa.at('',-1,'','low')");await Paste("Café");await Letter();
+            await Shows("paste after a click below "+(body.EndsWith("table>")?"a table":body.EndsWith("<br></p>")?"an empty line":"text"),body.EndsWith("table>")?"Kept/T(Mean12.5)/Caféx":body.EndsWith("<br></p>")?"Kept/Finding/Caféx":"Kept/FindingCaféx");
+        }
+        foreach(string links in new[]{"<div class='report-links'><a href='#'>Help</a></div>","<details><summary>More</summary><p>Detail</p></details>"})
+        {
+            await Load(title+finding+links);await Click("qa.at('',-1,'','low')");await Task.Delay(30);await Words();await Task.Delay(30);
+Check(await True("qa.shape(qa.all()).includes('one two')"),"words after a click below protected content are not lost");
+        }
+        await Load(title+chart);await Click("qa.at('',-1,'','low')");await Task.Delay(30);
+        Check(await True("!!qa.root.querySelector('[data-report-caret]')"),"the line opened by a click is there for typing");
+        await Js("window.qaPrinted='';addEventListener('beforeprint',()=>{qaPrinted=getComputedStyle(qa.root.querySelector('[data-report-caret]')).display},{once:true})");
+        using(var printed=await view.Browser.CoreWebView2.PrintToPdfStreamAsync(null))Check(printed.Length>0&&await True("qaPrinted==='none'&&getComputedStyle(qa.root.querySelector('[data-report-caret]')).display==='block'"),"an empty line opened by a click is not printed");
+        await Words();await Shows("words after printing","Kept/[chart]/one two","Kept/[chart]");
+        await RemoveLast(title+table);await Words();await Shows("words where a result was, below a table","Kept/T(Mean12.5)/one two","Kept/T(Mean12.5)");
+        await Load(gone,table+finding);await ClickReport(".report-entry:first-child h1");await Key("Delete","Delete",46);await Words();
+        await Shows("words where a result was, above a table","one two/T(Mean12.5)/Finding","T(Mean12.5)/Finding");
+        foreach(var (key,body,place,expected) in new[]{("End",title+chart,"'h3',0","Kept/[chart]/one two"),("End",title+table,"'h3',0","Kept/T(Mean12.5)/one two"),("End",title+finding,"'h3',0","Kept/Findingone two"),
+            ("Home",chart+finding,"'p',3","one two/[chart]/Finding"),("Home",title+finding,"'p',3","one twoKept/Finding")})
+        {
+            await Load(body);await Js("qa.place("+place+")");string start=await Shape();
+            await Key(key,key,key=="End"?35:36,null,2);await Words();await Shows($"words after Ctrl+{key}: {expected}",expected,start);
+        }
+        // A selected chart: letters go below it, or beside it in a line of text. Delete and a paste act on the chart.
+        foreach(var (body,letters,pasted,left) in new[]{(chart,"[chart]/W","W",""),(title+chart+finding,"Kept/[chart]/W/Finding","Kept/W/Finding","Kept/Finding"),("<p>abc"+chart+"def</p>","abc[chart]Wdef","abcWdef","abcdef"),("<p>abc"+chart+"</p>","abcW[chart]","abcW","abc")})
+            foreach(var way in new[]{"letters","euro","accent","ime","cancel","insert","paste","delete","backspace"})
+            {
+                if(body==chart&&way=="insert")continue; // Without any text the browser has no place at all for a text service.
+                await Load(body);string start=await Shape();var before=await view.CallAsync("snapshot");await Click("qa.at('svg',0,'','')");await Task.Delay(30);string word="";
+                switch(way)
+                {
+                    case "letters": await Words();word="one two";break;
+                    case "euro": await Euro();await Letter();word="€x";break;
+                    case "accent": await Dead();await Key("é","KeyE",69,"é");await Letter();word="éx";break;
+                    case "ime": await Key("Process","KeyA",229);await Compose("ni");await Compose("你");await Commit("你好");await Letter();word="你好x";break;
+                    case "cancel": await Key("Process","KeyA",229);await Compose("ni");await Compose("");await Key("ArrowUp","ArrowUp",38);break;
+                    case "insert": await Commit("αβ");if(!body.Contains("abc")){await Task.Delay(30);await Letter();word="αβx";}else word="αβ";break;
+                    case "paste": await Paste("Café");await Letter();word="Caféx";break;
+                    case "delete": await Key("Delete","Delete",46);break;
+                    case "backspace": await Key("Backspace","Backspace",8);break;
+                }
+                string name=$"{way} with the chart selected in {start}";
+                if(way=="cancel")await Unchanged(name,before);
+                else await Shows(name,way is "delete" or "backspace"?left:(way=="paste"?pasted:letters).Replace("W",word),start,way is "ime" or "paste"?2:1);
+            }
+        // A report without any text has no place for a caret, and the browser lets go of the selected chart at a key.
+        foreach(string key in new[]{"c","x"})
+        {
+            await Load(chart,chart);await Click("qa.at('svg',0,'','')");await Task.Delay(30);await Key("Control","ControlLeft",17,null,2);await Key(key,"Key"+key.ToUpper(),char.ToUpper(key[0]),null,2);
+            var copied=await view.CallAsync("prepareClipboard",new{cut=key=="x"});
+            Check(copied.ValueKind==JsonValueKind.Object&&copied.GetProperty("html").GetString().Split("<svg").Length==2,"Ctrl+"+key.ToUpper()+" takes the selected chart in a report without any text");
+        }
+        await Load(title+chart+finding,title+chart+finding);await Js("qa.place('p',3,3,1)");await Letter();await Undo();
+        Check(await True("qa.shape(qa.all())==='Kept/[chart]/Finding | Kept/[chart]/Finding'&&document.querySelector('[data-command=undo]').disabled"),"a letter changes its own section alone, and one Undo takes it away");
+        await Js("delete window.qa");
         Check(errors.Count==0,$"report typing boundaries ({errors.Count} wrong)");
     }
 }

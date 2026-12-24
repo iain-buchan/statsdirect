@@ -87,7 +87,7 @@ internal static partial class Program
             foreach (var (ending, body, kept) in new[] { ("a table", "<h1>Kept result</h1>" + table, "Kept result | Mean12.5"), ("a chart", "<h1>Kept result</h1>" + chart, "Kept result | chart"), ("a chart alone", chart, "chart") })
             {
                 await Load(body, results[0]); await ClickReport(".report-entry:nth-child(2) h1"); await Press(first + words, quick);
-                await Expect($"{name} over a result after {ending}{pace}", kept + (name == "Delete" && ending == "a table" ? " | LOOSE " : " | ") + words);
+                await Expect($"{name} over a result after {ending}{pace}", kept + " | " + words);
                 await Load(results[0], body); await ClickReport(".report-entry:nth-child(1) h1"); await Press(first + words, quick);
                 await Expect($"{name} over a result before {ending}{pace}", words + (name == "Delete" && kept.StartsWith("Kept") ? "" : " | ") + kept);
             }
