@@ -14,6 +14,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Graphics, Graphical models is now called Graphical Model Designer in the menu, on its tab and in the Help.
 - Example workbook: the training data of the Regression worksheet follow the other data without an empty column between them. To use Continue in R on a report made from these data in 5.4.18, run the analysis again.
 - The Help chapter and the lesson on propensity scores name the variables, not worksheet columns.
+- Graphical Model Designer: a diagram that you open from a file or a report finds its worksheet columns by itself, also when they have moved or the worksheet has another name. A column that is not found is named in words. Until now each column letter had a question mark until you had read the headings and confirmed the links.
 - An analysis asks for the selection again when too few of its columns hold data. A blank column was left out without a word.
 - Labels that reach the last number, with or without their heading, fit numbers that were selected past their last row, for example the study names of a meta-analysis.
 - Kaplan-Meier refuses a time below zero.
@@ -38,8 +39,15 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Results for columns selected apart with Ctrl: "after the selection" is now after the last of them and "before the selection" before the first. Replace selection puts each result in the place of one selected column, and the columns between them stay as they are.
 - Sort says that it needs one block when separate areas are selected, and sorts nothing. It sorted the first area only, without a word.
 - A cursor left in a merged title no longer counts as part of the data selected with Ctrl.
+- Whole columns selected on a sheet with a longer column: the results that User-defined Function, LOESS, Cox and logistic regression put in the worksheet end with the data. They were filled with * down to the last used row.
+- Blank rows below the data are no longer counted as missing observations in the reports of multiple, polynomial, logistic, Poisson and Cox regression, two way and crossover analyses of variance and Gini coefficients.
+- Time Series Summary and Contract accept whole columns when another column of the sheet is longer.
+- Logistic regression: in the table of individual fits, a record without a response or prior weight has no fit. It could have the fit of another record with the same predictors, or the table stopped with an error.
+- Logistic regression: the funnel plot is no longer refused for prior weights when none were given.
+- Convert Units: the conversion of atmospheres to pounds per square inch has its right name; it was called Pounds/sq ft. Conversions of cubic centimetres to US gallons, millilitres to British fluid ounces, millimetres to inches and feet per minute to metres per second are more exact. They were up to 1.6% too low.
 - Crosstabs in strata: the generalised Cochran-Mantel-Haenszel tests are given for a table with an empty row or column, such as one that is made symmetrical, and with small scores such as 0.001. They could be shown as *.
 - Help opens the page of the analysis from the second of its further analyses as well as from the first.
+- An R script that is opened is shown from its first line. The view went to the last line.
 - Chart axis titles are in regular type in the first session after installation, as in later sessions.
 - AI Assist with Google Gemini: a question such as "check my data" no longer links to the Help page Check Scale.
 - Continue in R after Crosstabs covers every column variable, and the strata of a third classifier with their pooled analysis. It covered the first column variable only.
