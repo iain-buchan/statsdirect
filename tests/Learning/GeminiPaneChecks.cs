@@ -505,14 +505,17 @@ internal static partial class Program
                 Check(new[] { "How do I do inverse probability weighting?", "How do I fit inverse-probability weighted regression?",
                               "How do I use IPTW?", "How do I check covariate balance?", "How can I check balance with an SMD?",
                               "How do I balance covariates after matching?", "How do I use standardised mean differences in matching?",
-                              "How do I choose a caliper?" }.All(s => Page(s) == Page("Propensity scores"))
+                              "How do I choose a caliper?", "Check balance after weighting", "How do I check the balance of the weighted groups?" }.All(s => Page(s) == Page("Propensity scores"))
                     && Page("How do I draw a DAG?") == Page("Graphical models")
                     && Page("How do I draw a directed acyclic graph?") == Page("Graphical models")
                     && Page(null) == "" && Page("   ") == ""
                     && Page("How do I use an SMD?") != Page("Propensity scores")
                     && Page("How do I use an SMD for meta-analysis?") != Page("Propensity scores")
                     && Page("How do I use inverse variance weighting for SMD in a meta-analysis?") != Page("Propensity scores")
-                    && Page("How do I use IPW for missing data?") != Page("Propensity scores")
+                    && new[] { "How do I use IPW for missing data?", "IPW for censoring", "Inverse probability weighting for nonresponse", "IPW for non-response",
+                               "IPW for attrition", "IPW for drop-out", "IPW for loss to follow-up" }.All(s => Page(s) != Page("Propensity scores"))
+                    && Page("How do I check scale?").Contains("Check Scale", StringComparison.Ordinal)
+                    && new[] { "Check my data", "How do I check weights?", "Check balance" }.All(s => !Page(s).Contains("Check Scale", StringComparison.Ordinal))
                     && Page("How do I use IPW?", questionOnly: false) == ""
                     && Page("How do I draw a DAG?", message: "Gemini timed out.") == "",
                     "blocked question-only Help links recognise the names used for weighting, matching and causal diagrams");

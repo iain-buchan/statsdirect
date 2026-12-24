@@ -114,11 +114,13 @@ internal static class WorksheetAIHelp
         // Help index for this local lookup only, without changing the user's question.
         const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
         if (Regex.IsMatch(question, @"\b(?:dags?|directed[\s-]+acyclic[\s-]+graphs?)\b", options))
-            question = "graphical models " + question;
-        // Weighting for missing data or meta-analysis can refer to other techniques.
-        bool otherUse = Regex.IsMatch(question, @"\b(?:missing[\s-]+(?:data|values?)|meta[\s-]?analys(?:is|es)|inverse[\s-]+variance)\b", options);
+            question = "graphical model designer " + question;
+        // Weighting for missing data, censoring, people who did not respond or left, or meta-analysis is another technique.
+        bool otherUse = Regex.IsMatch(question, @"\b(?:missing[\s-]+(?:data|values?)|censor(?:ing|ed)|non[\s-]?respon(?:se|ders?)|attrition|drop[\s-]?outs?"
+            + @"|loss[\s-]+to[\s-]+follow[\s-]?up|meta[\s-]?analys(?:is|es)|inverse[\s-]+variance)\b", options);
         bool balance = Regex.IsMatch(question, @"\b(?:balance|matching)\b", options)
-            && Regex.IsMatch(question, @"\b(?:smds?|standardi[sz]ed[\s-]+mean[\s-]+differences?|covariates?)\b", options);
+                && Regex.IsMatch(question, @"\b(?:smds?|standardi[sz]ed[\s-]+mean[\s-]+differences?|covariates?)\b", options)
+            || Regex.IsMatch(question, @"\bbalance\b", options) && Regex.IsMatch(question, @"\bweight(?:ing|ed|s)\b", options);
         if (!otherUse && (balance || Regex.IsMatch(question,
             @"\b(?:iptw|ipw|inverse[\s-]+probability(?:[\s-]+of[\s-]+treatment)?[\s-]+weight(?:ing|ed|s)?|calipers?)\b", options)))
             question = "propensity " + question;
@@ -131,6 +133,8 @@ internal static class WorksheetAIHelp
             JsonElement terms = parsed.RootElement.GetProperty("terms");
             var telling = Words.Matches(question.ToLowerInvariant()).Select(m => m.Value).Where(word => !CommonWords.Contains(word)
                 && terms.TryGetProperty(word, out JsonElement postings) && postings.GetArrayLength() * 10 <= pages).ToHashSet();
+            // "Check" is what a user does with any data: it is about the page Check Scale only when the question names a scale.
+            if (!Regex.IsMatch(question, @"\bscales?\b", options)) telling.Remove("check");
             return topics.OfType<JsonObject>().FirstOrDefault(topic =>
                 Words.Matches(topic.S("title").ToLowerInvariant()).Any(m => telling.Contains(m.Value)));
         }
