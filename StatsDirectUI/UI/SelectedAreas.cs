@@ -9,7 +9,7 @@ namespace StatsDirect.UI;
 /// added to it with Ctrl held from the first click, which the grid keeps as the selection's first area (the rule of
 /// Range.DataAreas; a user's report of 23 December 2026).  The analyses' requests for data apply that rule themselves.  This is
 /// for the readers that take the selection without asking for it: the worksheet's data for R, AI Assist's reads and its method
-/// cards, Sort, the place of results written beside the selection, and the headings for Graphical Models.  Editing commands act
+/// cards, Sort, the place of results written beside the selection, and the headings for the Graphical Model Designer.  Editing commands act
 /// on the whole selection, as they do in Excel.
 /// </summary>
 internal static class SelectedAreas

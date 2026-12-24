@@ -742,7 +742,7 @@ namespace StatsDirect.UI
                     if (opened && newGrid is frmSpreadsheetGear { GraphicalModels.HasModels: true } linked)
                         BeginInvoke(new Action(() =>
                         {
-                            // The workbook stays in front: the Graphical Models tab opens behind it.
+                            // The workbook stays in front: the Graphical Model Designer tab opens behind it.
                             if (!IsDisposed && !linked.IsDisposed && ActiveMdiChild == linked)
                                 ShowGraphicalModels(inFront: false);
                         }));
@@ -2056,6 +2056,24 @@ namespace StatsDirect.UI
             }
         }
 
+        /// <summary>
+        /// The Help topic of an operation.  A follow-on that names none is explained on the page of the analysis that it follows, which is the latest of
+        /// the operations that have run with its parameters to suggest it.  The topic is cleared after each follow-on, so the second one after an
+        /// analysis can't rely on finding the analysis's topic still set.
+        /// </summary>
+        /// <returns>Null if there is no topic to be found, and the topic is then left as it is.</returns>
+        internal static HelpContext HelpFor(Operation operation, ParameterBag inputParameters)
+        {
+            if (null != operation.HelpContext || null == inputParameters || !inputParameters.ContainsKey(OPERATION_MEMORY_NAME))
+                return operation.HelpContext;
+            List<Operation> explained = inputParameters[OPERATION_MEMORY_NAME].AsStringList
+                .Select(name => TemplateFactory.Operations.TryGetValue(name, out Operation earlier) ? earlier : null)
+                .Where(earlier => null != earlier?.HelpContext)
+                .Reverse()
+                .ToList();
+            return (explained.Find(earlier => earlier.SuggestedOperations.Any(suggested => suggested.Name == operation.Name)) ?? explained.FirstOrDefault())?.HelpContext;
+        }
+
         private static void ResetHelp()
         {
             SdApplication.SoleInstance.ActiveHelpUrl = null;
@@ -2103,11 +2121,12 @@ namespace StatsDirect.UI
                 mostRecentOperation = operation;
 
                 // Set help
-                if (null != operation.HelpContext)
+                HelpContext help = HelpFor(operation, inputParameters);
+                if (null != help)
                 {
-                    SdApplication.SoleInstance.ActiveHelpTopic = operation.HelpContext.ChmId;
-                    if (null != operation.HelpContext.Url)
-                        SdApplication.SoleInstance.ActiveHelpUrl = operation.HelpContext.Url;
+                    SdApplication.SoleInstance.ActiveHelpTopic = help.ChmId;
+                    if (null != help.Url)
+                        SdApplication.SoleInstance.ActiveHelpUrl = help.Url;
                 }
 
                 // Self-referential operations are assumed to be instant and repeatable, so are set up immediately in the interface.  Others are run normally, and only then do they get any follow-on operations.

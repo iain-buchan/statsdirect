@@ -316,9 +316,9 @@ with this same pane; the separate calculator application has been removed.
 `tests/WorksheetOutput` checks the writing of an operation's output frames to a picked
 sheet by the real document host, with the main window opened off screen.
 
-### Graphical Models
+### Graphical Model Designer
 
-Graphics > Graphical Models is a local editor for causal diagrams: the page in
+Graphics > Graphical Model Designer is a local editor for causal diagrams: the page in
 `StatsDirectUI/GraphicalModels` (`graph.js` is the graph engine, `editor.js` the
 page) runs in a WebView2 window that is given column headings only. Diagrams are
 saved in the workbook as a custom XML part, with hidden names as anchors for the

@@ -104,6 +104,12 @@ internal static partial class Program
             await CheckMenusOverReport(main);
             return;
         }
+        if (selectedCheck == "further-analysis")
+        {
+            Call(main, "AddTemplates");
+            await CheckFurtherAnalysis(main, (Form)Call(main, "CreateGrid"));
+            return;
+        }
         if (selectedCheck == "funnel-plot")
         {
             Call(main, "AddTemplates");
@@ -114,6 +120,12 @@ internal static partial class Program
         {
             Call(main, "AddTemplates");
             await CheckCtrlClickSelection(main);
+            return;
+        }
+        if (selectedCheck == "selection-without-data")
+        {
+            Call(main, "AddTemplates");
+            await CheckSelectionWithoutData(main);
             return;
         }
         if (selectedCheck == "ctrl-click-file")
@@ -197,6 +209,7 @@ internal static partial class Program
         await CheckFunnelPlotFollowOn(main, grid);
         Console.WriteLine("BEGIN Ctrl+click selection checks");
         await CheckCtrlClickSelection(main);
+        await CheckSelectionWithoutData(main);
         grid.Activate();
         CheckPasteDecision();
         await CheckTutorEncoding();

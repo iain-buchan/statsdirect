@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Graphical Models: the editor in the real main window, diagram files and their exchange with the Mac, the diagrams that
+  <!-- Graphical Model Designer: the editor in the real main window, diagram files and their exchange with the Mac, the diagrams that
        earlier versions saved in workbooks, workbooks saved by Excel, the package format and the validation rules.
        One mode per run, given as the program's only argument: editor (the default), tab, files, report, interop, embedding,
        validation, package, report-rules, book-mac, book-return, book-suite, book-switch, book-export, book-excel, book-excelmac

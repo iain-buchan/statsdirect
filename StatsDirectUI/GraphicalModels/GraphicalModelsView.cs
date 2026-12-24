@@ -76,7 +76,7 @@ public partial class frmMain
 
     /// <summary>
     /// Opens a causal diagram that was kept as a file of its own, from the File menu, the recent files or a file dropped on the
-    /// window: the Graphical Models tab takes it, and asks first when the diagram on screen has unsaved changes.
+    /// window: the Graphical Model Designer tab takes it, and asks first when the diagram on screen has unsaved changes.
     /// </summary>
     private bool OpenDiagram(string path)
     {
@@ -98,15 +98,15 @@ public partial class frmMain
     }
 }
 
-/// <summary>The diagram editor's page and its work with the worksheet. It fills the Graphical Models tab.</summary>
+/// <summary>The diagram editor's page and its work with the worksheet. It fills the Graphical Model Designer tab.</summary>
 internal sealed class GraphicalModelsView : UserControl
 {
-    internal const string Caption = "Graphical Models";
+    internal const string Caption = "Graphical Model Designer";
     private const string HelpTopic = "1407";   // graphics/graphical_models.htm
     private const int FileLimit = 4 * 1024 * 1024;
     private readonly frmMain main;
     private readonly WebView2 browser = new() { Name = "browser", Dock = DockStyle.Fill, AllowExternalDrop = false, TabIndex = 0 };
-    private readonly Label loading = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Opening Graphical Models…" };
+    private readonly Label loading = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Opening the Graphical Model Designer…" };
     private frmSpreadsheetGear grid;
     private GraphicalHeadings.Context context;
     private string bookId = "", revision = "";
@@ -286,7 +286,7 @@ internal sealed class GraphicalModelsView : UserControl
         if (IsDisposed || Disposing) return;
         ready = false;
         CouldNotRun = true;
-        loading.Text = "The diagram editor could not run. Close this tab and choose Graphics, Graphical Models again. Check the WebView2 runtime if this continues.";
+        loading.Text = "The diagram editor could not run. Close this tab and choose Graphics, Graphical Model Designer again. Check the WebView2 runtime if this continues.";
         loading.Visible = true;
         loading.BringToFront();
     }
@@ -320,7 +320,7 @@ internal sealed class GraphicalModelsView : UserControl
             switch (type)
             {
                 case "refresh":
-                    // Refresh takes the worksheet's selection again, as the Graphical Models command does.
+                    // Refresh takes the worksheet's selection again, as the Graphical Model Designer command does.
                     SendContext(withSelection: true);
                     break;
                 case "headers":
@@ -440,7 +440,7 @@ internal sealed class GraphicalModelsView : UserControl
         var next = current == null ? null : GraphicalHeadings.Describe(current);
         bool bookChanged = current != grid || next?.Book != context?.Book;
         bool changed = stale || bookChanged || (next != null && !next.Matches(context));
-        // The columns that are selected in the worksheet, read as headings: asked for by the Graphical Models command and by
+        // The columns that are selected in the worksheet, read as headings: asked for by the Graphical Model Designer command and by
         // Refresh, and by nothing else. Coming back to the tab reads nothing.
         var found = withSelection && next != null ? SelectedHeadings(current, next) : null;
         // The command chosen again with nothing to list and nothing changed: the tab comes to the front as it is.
@@ -470,7 +470,7 @@ internal sealed class GraphicalModelsView : UserControl
     }
 
     /// <summary>
-    /// The Graphical Models command was chosen: the headings of the columns that are selected in the worksheet are listed, with
+    /// The Graphical Model Designer command was chosen: the headings of the columns that are selected in the worksheet are listed, with
     /// no further request. A page that is still loading lists them when it is ready.
     /// </summary>
     internal void TakeSelection()

@@ -9,7 +9,7 @@ namespace StatsDirect.UI;
 // Keep this picker independent of the worksheet analysis, R and AI readers. An
 // editor with no requested heading row must work without a single cell value.
 // A heading row is requested by Read headings, or by selecting columns in the
-// worksheet and then choosing the Graphical Models command or Refresh.
+// worksheet and then choosing the Graphical Model Designer command or Refresh.
 internal static class GraphicalHeadings
 {
     internal const int MaximumColumns = 256;
