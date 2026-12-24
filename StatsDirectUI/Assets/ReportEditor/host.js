@@ -99,6 +99,14 @@ let toldContext=null;
 function tellContext(){const context=currentHelpContext();if(context===toldContext)return;toldContext=context;post({action:'context',context});}
 document.addEventListener('selectionchange',tellContext);
 document.addEventListener('focusin',tellContext);
+// An empty report has no result to type in, and what was typed there was lost: the first key starts a section of text, as Add text does.
+document.addEventListener('keydown',event=>{
+  if(entries.length||!editing||event.defaultPrevented||event.isComposing||!(event.key.length===1||['Enter','Dead','Process'].includes(event.key)))return;
+  if((event.ctrlKey||event.altKey)&&!event.getModifierState('AltGraph')||event.metaKey)return;
+  const root=document.getElementById('results'),at=document.activeElement;if(at!==root&&at!==document.body)return;
+  append({id:crypto.randomUUID(),title:'Text',operation:'',helpContextId:0,html:'<p><br></p>'});
+  root.focus({preventScroll:true});getSelection().collapse(root.querySelector('p'),0);changed();
+});
 window.WindowsReport={async run(request){
   try {let value;
     switch(request.method){
