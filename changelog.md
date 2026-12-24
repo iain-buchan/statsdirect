@@ -5,6 +5,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ##[v5.4.19] 2026-12-24
 
 ### Added
+- A diagram in a report can be changed: double-click it, or right-click it and choose Edit diagram, and it opens in the Graphical Model Designer. The report keeps the picture that it has, and Add to report adds the changed diagram as a new item. The report carries the diagram for this, also when it is saved and opened again. Copies in Word, PDF and other programs hold the picture alone. This works with diagrams that are added to a report from this version on.
 - Propensity Scores and Regression has an optional Edit R script… button beside Run. It opens the analysis in a separate tab and waits for you to run it.
 - AI Assist with Google Gemini: when nothing is shared, questions about IPW or IPTW, calipers, covariate balance and DAGs also link to their Help pages.
 - Continue in R after the log-rank test gives the test for trend and every pair of groups, as the report does.
@@ -33,12 +34,15 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Simple linear regression: the standard error of the slope is shown as * when all the values of x or of y are the same. It was a meaningless number, beside a statement about the correlation that could not be tested.
 - Linearity with replicates: with two levels of x the report says that linearity cannot be tested, where it said that linearity was supported. Data with one level of x, or without replicates, are refused.
 - Universal agreement: data with one observer or one object are refused; the analysis did not end. P is 1 when the measure of agreement cannot vary; it was shown as P < 0.0001.
-- ROC curve: the change in probability is shown to two decimal places, and as * when it cannot be given.
+- ROC curve: the change in probability is worked out before rounding and shown to two decimal places, and as * when it cannot be given. It was made from whole percentages.
+- Results for columns selected apart with Ctrl: "after the selection" is now after the last of them and "before the selection" before the first. Replace selection puts each result in the place of one selected column, and the columns between them stay as they are.
+- Sort says that it needs one block when separate areas are selected, and sorts nothing. It sorted the first area only, without a word.
+- A cursor left in a merged title no longer counts as part of the data selected with Ctrl.
 - Help opens the page of the analysis from the second of its further analyses as well as from the first.
 - Chart axis titles are in regular type in the first session after installation, as in later sessions.
 - AI Assist with Google Gemini: a question such as "check my data" no longer links to the Help page Check Scale.
-- Continue in R gives the figures of the report in these cases, where a script gave others: grouped covariance and grouped linearity with other than three groups or doses (P values); survival analyses with more than one death in a row; the 2 by 2 chi-square with the count above its expectation (one-sided Fisher P); prospective risk with an exposure entered (limits of the attributable risk); number needed to treat with the expected risk as a percentage; standardized rates with the binomial model; sample sizes for the unpaired t test and for survival without accrual; text histograms; polynomials of degree 8 and 9; best subset regression. Continue in R from the report again if you used such a script.
-- Continue in R no longer stops, or shows NA, with blanks, counts of zero, constant data, equal predictors, few rows or large tables. It follows the rules of the report.
+- Continue in R gives the figures of the report in these cases, where a script gave others: grouped covariance and grouped linearity with other than three groups or doses (P values); survival analyses with more than one death in a row; the 2 by 2 chi-square with the count above its expectation (one-sided Fisher P); prospective risk with an exposure entered (limits of the attributable risk); number needed to treat with the expected risk as a percentage; standardized rates with the binomial model; the exact limits of the Mantel-Haenszel odds ratio with large studies; sample sizes for the unpaired t test and for survival without accrual; text histograms; polynomials of degree 8 and 9; best subset regression. Continue in R from the report again if you used such a script.
+- Continue in R no longer stops, or shows NA, with blanks, counts of zero, constant data, equal predictors, few rows, large tables or part-units of person-time. It follows the rules of the report.
 
 ##[v5.4.18] 2026-12-23
 
