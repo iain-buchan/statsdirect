@@ -79,8 +79,8 @@ internal static partial class Program
         (run, output) = Run("Effect", new() { ["gamma"] = 0.95, ["type"] = "m", ["strata"] = null, ["en"] = Sheet(("en", en)), ["em"] = Sheet(("em", em)), ["es"] = Sheet(("es", es)), ["cn"] = Sheet(("cn", cn)), ["cm"] = Sheet(("cm", cm)), ["cs"] = Sheet(("cs", cs)) });
         script = Script(run);
         r = Rr(script, Path.Combine(folder, "effect-m"));
-        double rPooled = Numbers(r, "^Pooled effect size d\\+ = (-?[0-9.]+)")[0], enginePooled = Found(output.ParameterBag, "dplus")[0];
-        Console.WriteLine($"      weighted mean difference: engine d+ {enginePooled:G7}, R {rPooled:G7}");
+        double rPooled = Numbers(r, "^Pooled effect size wmd\\+ = (-?[0-9.]+)")[0], enginePooled = Found(output.ParameterBag, "dplus")[0];
+        Console.WriteLine($"      weighted mean difference: engine wmd+ {enginePooled:G7}, R {rPooled:G7}");
         Check(script.Contains("type <- \"m\"") && Near(rPooled, enginePooled, 1e-4), "R's pooled weighted mean difference gives the engine's");
         double[] gGiven = { 0.5, 0.3, 0.8 };
         (run, output) = Run("Effect", new() { ["gamma"] = 0.95, ["type"] = "g", ["strata"] = null, ["en"] = Sheet(("en", en)), ["cn"] = Sheet(("cn", cn)), ["g"] = Sheet(("g", gGiven)) });

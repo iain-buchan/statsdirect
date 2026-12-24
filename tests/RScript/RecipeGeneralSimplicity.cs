@@ -43,10 +43,13 @@ internal static partial class Program
                 Recipe("mcnemar.R", $"counts<-matrix(c(21,6,13,17),2);confidence<-{confidence}"),
                 "stopifnot(near(exact$conf.int,c(qbeta((1-confidence)/2,b,cc+1),qbeta((1+confidence)/2,b+1,cc))))");
             Probe("standardized-rate component intervals use " + level,
-                Recipe("stdrr.R", $"a<-c(4,7,12);b<-c(3,5,9);pt1<-c(100,140,180);pt2<-c(160,210,240);ref<-NULL;strata<-NULL;per<-1000;confidence<-{confidence}"), """
+                Recipe("stdrr.R", $"a<-c(4,7,12);b<-c(3,5,9);pt1<-c(100,140,180);pt2<-c(160,210,240);ref<-NULL;strata<-NULL;per<-1000;model<-'poisson';confidence<-{confidence}"), """
                 events <- sum(a); exposure <- sum(pt1)
                 expected <- c(events/exposure,qchisq((1-confidence)/2,2*events)/(2*exposure),qchisq((1+confidence)/2,2*(events+1))/(2*exposure))*per
-                stopifnot(near(e,expected),near(attr(crude$conf.int,'conf.level'),confidence))
+                share <- sum(pt1)/sum(pt2); events2 <- sum(b)
+                stopifnot(near(e,expected),near(crude_limits,c(
+                  events/(events2+1)/share/qf((1+confidence)/2,2*(events2+1),2*events),
+                  (events+1)/events2/share*qf((1+confidence)/2,2*(events+1),2*events2))))
                 stopifnot(all(vapply(seq_along(a),function(i) near(exact[,i],c(
                   pt2[i]/pt1[i]*a[i]/(b[i]+1)/qf((1+confidence)/2,2*(b[i]+1),2*a[i]),
                   pt2[i]/pt1[i]*(a[i]+1)/b[i]*qf((1+confidence)/2,2*(a[i]+1),2*b[i]))),logical(1))))

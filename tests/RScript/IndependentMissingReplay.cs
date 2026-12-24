@@ -48,7 +48,7 @@ internal static partial class Program
             double singlePower=Power.ptpower(1-confidence,Num(s,"sam_mean")-12,Num(s,"sd"),Num(s,"size"));
             Execute("TSingle",label,Frame(("Chosen score",x)),singleSettings,
                 Equal("c(n,mean(bp),sd(bp),unname(r$parameter),unname(r$statistic),r$p.value,r$conf.int[1]-mu,r$conf.int[2]-mu)",new[]{Num(s,"size"),Num(s,"sam_mean"),Num(s,"sd"),Num(s,"df"),Num(s,"t"),Num(s,"p_2"),Num(s,"from"),Num(s,"to")})+
-                Equal("pw$power",new[]{singlePower})+"stopifnot(identical(bp,"+Vector(first)+"),alpha==1-confidence)\n");
+                Equal("power",new[]{singlePower})+"stopifnot(identical(bp,"+Vector(first)+"),alpha==1-confidence)\n");
 
             var (_,unpaired)=Run("TUnpaired",new(){{"data",Frame(("Long observed group",x),("Short observed group",y))},{"gamma",confidence}});
             ParameterBag u=unpaired.ParameterBag;
