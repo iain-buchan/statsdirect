@@ -1,7 +1,7 @@
 // The matching path of Propensity Scores and Regression in a real browser: see guide.page.cjs, whose helper this uses.
 //   STATSDIRECT_PLAYWRIGHT_PATH=<folder of playwright-core> node matching.page.cjs
 const run=require('./guide.page.cjs');
-run(async({p,q,c,sel,read,pic,check,inject,last,next,to,stage,guard,column,bound,use,pick,code,design,fit,review,found,fresh,sheet,rows})=>{
+run(async({p,q,c,sel,read,pic,narrowTables,check,inject,last,next,to,stage,guard,column,bound,use,pick,code,design,fit,review,found,fresh,sheet,rows})=>{
  check(await q('[data-role][data-bound=""]').count()===4,'no automatic matching inputs');
  await pick();await code();
  await c('#match');
@@ -17,10 +17,15 @@ run(async({p,q,c,sel,read,pic,check,inject,last,next,to,stage,guard,column,bound
  await c('#noCaliper');await next();
  check(await found('.metrics',/185/) && await found('.metrics',/244/),'185 pairs and 244 unused controls');
  check(await found('main',/1\.026/)&&await found('main',/0\.072/),'default matched race and age balance');
- check(!await found('main',/894\.37/),'outcome withheld');
+ check(!await found('main',/894\.37/)&&!await q('#editScript').count(),'outcome and editor withheld');
  await pic('matched-balance');await c('#tab2');
  check(await found('main',/Matched SMD/)&&await found('main',/Matched treated/)&&!(await found('main',/Weighted SMD/)),'matched means and SMD labels');
+ await narrowTables('matched-means',true);
+ await q('#next').press('Enter');
+ check(await q('#tab1:focus[aria-pressed=true]').count()===1,'Review overlap places focus on the active matching tab');
+ await narrowTables('matched-overlap');
  await c('#tab4');await pic('pairs');
+ await narrowTables('matched-pairs',true);
  check(await q('#pairItems tbody tr').count()===15&&await found('#pairItems',/185 pairs/),'pair listing and paging');
  await c('#nextPairs');check(await found('#pairItems',/16–30/),'second page');await c('#prevPairs');
  await sel('#pairOrder','row');await q('#pairQuery').fill('NSW1');check(await found('#pairItems',/NSW1/),'find by ID');
@@ -29,7 +34,11 @@ run(async({p,q,c,sel,read,pic,check,inject,last,next,to,stage,guard,column,bound
  await sel('#pairOrder','treated');check(await found('#pairItems',/No matching rows/),'all treated matched');
  await c('#design');let a=await last();check(a.type==='report'&&a.spec.matching.pairs.length===185&&!a.spec.includeEffect&&!a.html.includes('894.37')&&!a.html.includes('NSW1'),'design only');
  await inject({type:'reported'});check(await q('#tab4').isEnabled()&&await q('#pairItems').isVisible(),'tab state survives design report');
- await review();await c('#run');a=await last();
+ await review();await c('#editScript');
+ const first=await last();
+ check(first.type==='editScript'&&first.spec.matching.pairs.length===185&&first.spec.includeEffect&&!first.html&&await p.evaluate(()=>window.effectCount===0),'matched script requests reviewed pairs without computing an effect');
+ await inject({type:'reported',message:'R script opened in a separate tab.'});await c('#run');a=await last();
+ check(JSON.stringify(first.spec)===JSON.stringify(a.spec),'matched script and report use identical specifications');
  check(a.spec.includeEffect&&a.html.includes('894.37')&&a.html.includes('-495.12')&&a.html.includes('2,283.86')&&!a.html.includes('weighted regression'),'paired difference, interval and method');
  await inject({type:'reported'});await c('nav [data-step="3"]');
  await c('#useCaliper');check(!await q('#caliper').inputValue(),'no default width');await guard(3,'blank caliper blocked');await q('#caliper').fill('0');await next();check(await found('#notice',/positive caliper/),'zero caliper blocked');
@@ -40,6 +49,10 @@ run(async({p,q,c,sel,read,pic,check,inject,last,next,to,stage,guard,column,bound
  await c('#tab3');check(await q('[data-recall]').count()===2,'matching fits retained across caliper');await pic('compare-matching');
  await c('#tab1');await pic('matched-overlap');check(!await q('#accept').isChecked()&&await q('#next').isDisabled(),'fresh approval required');
  await c('#accept');await next();await pic('paired-outcome');check(await found('main',/matched subset/),'limited target explained');
+ await c('#editScript');const limited=await last();
+ check(limited.type==='editScript'&&limited.spec.matching.caliper===.2&&limited.spec.matching.pairs.length===117&&
+    await p.evaluate(()=>window.effectCount===1),'caliper and retained pairs carried to the editor without triggering another comparison');
+ await inject({type:'reported',message:'R script opened in a separate tab.'});
  await c('#run');a=await last();check(a.spec.matching.caliper===.2&&a.html.includes('1,770.60')&&a.html.includes('3,597.23')&&a.html.includes('117')&&a.html.includes('matched subset'),'caliper report');
  await inject({type:'reported'});await c('nav [data-step="3"]');await sel('#order','data');await next();
  check(await found('.metrics',/114/),'worksheet order');
@@ -57,11 +70,15 @@ run(async({p,q,c,sel,read,pic,check,inject,last,next,to,stage,guard,column,bound
  a=await last();check(a.spec.binary&&a.html.includes('discordant pairs')&&a.html.includes('Risk difference'),'binary paired risk difference');
  await fresh();await p.setViewportSize({width:785,height:526});await fit('match');await c('#tab4');await pic('pairs-small');
  check(await p.evaluate(()=>document.body.scrollWidth<=innerWidth&&document.querySelector('main').scrollWidth<=document.querySelector('main').clientWidth+2),'pair list fits narrow tab');
+ await review();
+ check(await p.evaluate(()=>['#editScript','#run'].every(s=>{const b=document.querySelector(s).getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.bottom<=innerHeight&&b.top>=0})),'both final actions fit a narrow tab');
+ await c('#editScript');await inject({type:'stale',message:'Worksheet edited'});await inject({type:'reported',message:'R script opened in a separate tab.'});
+ check(await q('#reload').isVisible()&&!await q('#run,#editScript').count(),'a late editor reply cannot restore a stale design');
  const little=structuredClone(sheet);little.example=false;
  little.columns=[{letter:'A',name:'Treatment',values:[1,1,1,1,0,0,0,0]},{letter:'B',name:'Predictor',values:[1,4,7,10,1,3,6,11]},{letter:'C',name:'Outcome',values:[10,12,14,16,10,20,30,40]}];
  await inject(little);await pick({a:'A',y:'C',vars:['B'],id:''});await code();await design('match');
  await next();await c('#allLinear');await sel('#order','largest');
  await c('#useCaliper');await q('#caliper').fill('.03');await next();await c('#tab1');
- check(await q('#accept').count()===0&&await q('#adjust').isVisible()&&await q('#design').isEnabled(),'one pair permits a design report only');
+ check(await q('#accept,#editScript').count()===0&&await q('#adjust').isVisible()&&await q('#design').isEnabled(),'one pair permits a design report only');
  await c('#adjust');check(await q('#caliper').isVisible(),'single pair returns to caliper settings');
 }).catch(e=>{console.error(e);process.exitCode=1})

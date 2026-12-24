@@ -103,7 +103,9 @@ public static partial class RScriptWriter
             s.Append("target <- ").Append(Quote(p.target)).Append('\n');
             s.Append("includeEffect <- ").Append(Logical(p.includeEffect)).Append('\n');
             s.Append("binary <- ").Append(Logical(p.binary)).Append('\n');
-            s.Append("interactionIndex <- ").Append(p.interaction == null ? "NULL" : Indices(p.interaction, 1)).Append('\n');
+            static string Key(int index) => "x" + (index + 1).ToString(CultureInfo.InvariantCulture);
+            s.Append("interactionKeys <- ").Append(p.interaction == null ? "NULL" :
+                Values(p.interaction.Select(Key).ToArray())).Append('\n');
             static string MatchingOptions(PropensityRecord.Matching m) =>
                 "list(order = " + Quote(m.order) + ", caliper = " +
                 (m.caliper is double width ? Number(width, true) : "NULL") + ")";
@@ -116,7 +118,7 @@ public static partial class RScriptWriter
             {
                 var t = p.vars[i];
                 if (i > 0) s.Append(",\n");
-                s.Append("  list(name = ").Append(Quote(t.name)).Append(", kind = ").Append(Quote(t.kind))
+                s.Append("  list(key = ").Append(Quote(Key(i))).Append(", name = ").Append(Quote(t.name)).Append(", kind = ").Append(Quote(t.kind))
                     .Append(", levels = ").Append(t.levels == null ? "NULL" : Values(t.levels)).Append(')');
             }
             s.Append("\n)\n\nd <- data.frame(\n  row = ").Append(Indices(p.rows, 0));
@@ -136,7 +138,7 @@ public static partial class RScriptWriter
                 object[] values = t.kind == "factor" ? Select(i + 1, v => Category(v)) : Select(i + 1, Numeric);
                 if (t.kind == "factor" && !values.Cast<string>().Distinct().OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(t.levels))
                     throw new InvalidDataException();
-                s.Append(",\n  x").Append((i + 1).ToString(inv)).Append(" = ").Append(Values(values));
+                s.Append(",\n  ").Append(Key(i)).Append(" = ").Append(Values(values));
             }
             if (p.includeEffect)
             {
@@ -147,14 +149,10 @@ public static partial class RScriptWriter
             s.Append(",\n  stringsAsFactors = FALSE\n)\n\n");
             if (p.matching is PropensityRecord.Matching match)
             {
-                // Recompute matching in the script. Keep a reference to the
-                // reviewed pairs, including decisions between tied scores.
-                s.Append("# Reference pairs use row indices in d. The matched_pairs table gives worksheet rows.\n")
-                    .Append("reportedMatch <- list(\n  options = ").Append(MatchingOptions(match))
-                    .Append(",\n  kinds = ").Append(Values(p.vars.Select(t => t.kind).ToArray()))
-                    .Append(",\n  interactionIndex = ").Append(p.interaction == null ? "NULL" : Indices(p.interaction, 1))
-                    .Append(",\n  treated = ").Append(Indices(match.pairs.Select(z => z[0]).ToArray(), 1))
-                    .Append(",\n  control = ").Append(Indices(match.pairs.Select(z => z[1]).ToArray(), 1))
+                // Store only the original row identities for comparison with a fresh match.
+                s.Append("# Reviewed worksheet rows for comparison only. The script always matches afresh.\n")
+                    .Append("reportedMatch <- list(\n  treated = ").Append(Indices(match.pairs.Select(z => p.rows[z[0]]).ToArray(), 0))
+                    .Append(",\n  control = ").Append(Indices(match.pairs.Select(z => p.rows[z[1]]).ToArray(), 0))
                     .Append("\n)\n\n");
             }
             else s.Append("reportedMatch <- NULL\n");

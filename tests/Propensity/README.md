@@ -53,8 +53,24 @@ dotnet run --project tests/Propensity -c Release -- guide
 | `writer` | The script behind Continue in R for weighting, written from a report's record and run in R: awkward values stay data, rows outside the analysis stay out, a changed column is refused. Needs R. No window. |
 | `pairs` | The same for matched pairs, with MatchIt's pairs: the script matches afresh in R and arrives at them, and records that cannot be right are refused. Needs R. No window. |
 | `guide` (the default) | The worked example of the Help chapter in the real main window: variables by list, by the selection bar and from the worksheet selection, coding, design, weighting, matching without and with a caliper, the design report, the results in an ordinary report, Help with its references, a second workbook, a changed worksheet and a hidden column. |
-| `guide-r` | The same walk, and Continue in R on each of the three results in the ordinary R window. Needs R. |
+| `guide-r` | The same walk, including opening an unexecuted R draft beside the guide and using Continue in R on the three results. Needs R. |
 | `tab` | The guide's tab among the other documents: a new, empty workbook, Reload worksheet, the File menu, F1, a selection made with Ctrl held, closing order, one tab for each worksheet, what the worksheet reader refuses, and closing the workbook. |
 
 The window modes keep the main window off the screen, send no keystrokes and do not use the pointer. Everything a run
-writes goes to a scratch folder beside the test profile; the fixtures are read and never written.
+writes goes to a scratch folder beside the test profile. The fixtures are read and never written.
+
+### Optional independent check of edited drafts
+
+For a comparison with MatchIt, set `STATSDIRECT_MATCHIT_LIB` to its R library directory and
+`STATSDIRECT_PROPENSITY_SCRIPTS` to a new, empty, absolute directory for this run of `guide-r`.
+The latter saves only the public Example drafts. Run the following against that directory immediately after the test.
+It executes the three scripts, so use only the files produced by this test.
+
+```powershell
+Rscript --vanilla tests/Propensity/r/edited-drafts.R $env:STATSDIRECT_PROPENSITY_SCRIPTS $env:STATSDIRECT_MATCHIT_LIB
+```
+
+The check compares fitted probabilities after removing and reordering terms, including an interaction.
+It compares every worksheet pair, the estimate and the standard error with fresh matching after edits
+to an age, the term list, matching options or row order. The ordinary recipe test also covers large
+offsets and calipers when the fitted scores differ only by rounding.

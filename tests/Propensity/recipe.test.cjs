@@ -87,4 +87,7 @@ const matched = common.runR([path.join(__dirname, "r/recipe-matching.R"), common
     path.join(__dirname, "fixtures/matching-reference.txt"), ...(library ? [library] : [])]).trim().split(/\r?\n/).at(-1);
 assert.match(matched, /^72 R replays passed, 3189 pairs/);
 console.log(matched);
-console.log("PASS recipe: " + (count + 29 + 72) + " checks" + (library ? ", MatchIt run afresh" : ", MatchIt as recorded"));
+const stability = common.runR([path.join(__dirname,"r/recipe-stability.R"), common.recipe]).trim();
+assert.match(stability, /6 shift comparisons passed/);
+console.log(stability);
+console.log("PASS recipe: " + (count + 29 + 72 + 78) + " checks" + (library ? ", MatchIt run afresh" : ", MatchIt as recorded"));

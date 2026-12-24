@@ -33,13 +33,39 @@ async function run(test) {
   const q=s=>p.locator(s),c=s=>q(s).click(),sel=(s,v)=>q(s).selectOption(v),read=s=>q(s).innerText();
   const pic=async name=>{if(process.env.STATSDIRECT_PROPENSITY_PICTURES)await p.screenshot({path:join(process.env.STATSDIRECT_PROPENSITY_PICTURES,name+'.png')})};
   const check=(a,label)=>{assert.ok(a,label);console.log('PASS '+(++n)+' '+label)};
+  const narrowTables=async(name,expectWide=false)=>{
+   const size=p.viewportSize(),top=await q('main').evaluate(m=>m.scrollTop);
+   for(const width of [320,420]){
+    await p.setViewportSize({width,height:760});
+    const result=await p.evaluate(()=>{
+     const main=document.querySelector('main');
+     const tables=[...main.querySelectorAll('table')].filter(t=>t.offsetWidth);
+     let wide=0;
+     const visible=tables.every(t=>{
+      const box=t.parentElement;
+      if(t.offsetWidth>box.clientWidth){
+       if(!['auto','scroll'].includes(getComputedStyle(box).overflowX))return false;
+       box.scrollLeft=box.scrollWidth;
+       if(!box.scrollLeft||t.getBoundingClientRect().right>box.getBoundingClientRect().right+1)return false;
+       ++wide;box.scrollLeft=0;
+      }
+      return t.getBoundingClientRect().left>=0;
+     });
+     tables.find(t=>t.offsetWidth>t.parentElement.clientWidth)?.querySelector('th').scrollIntoView({block:'center'});
+     return {ok:tables.length>0&&visible&&main.scrollWidth<=main.clientWidth+1&&document.body.scrollWidth<=innerWidth,wide};
+    });
+    check(result.ok&&(!expectWide||result.wide>0),name+' tables fit or scroll locally to the final column at '+width+' px');
+    await pic(name+'-'+width);
+   }
+   await p.setViewportSize(size);await q('main').evaluate((m,y)=>m.scrollTop=y,top);
+  };
   const count=()=>n;
   const inject=data=>p.evaluate(d=>window.inject(d),data),last=()=>p.evaluate(()=>window.sent.at(-1));
   const next=()=>c('#next'),to=i=>c('nav [data-step="'+i+'"]');
   const stage=async()=>Number(await q('nav [aria-current]').getAttribute('data-step'));
   const guard=async(i,label)=>{
    if(!await q('#next').isDisabled())await next();
-   check(await stage()===i&&await q('#run').count()===0&&
+   check(await stage()===i&&await q('#run,#editScript').count()===0&&
        (await q('#next').isDisabled()||await q('#notice').isVisible()),label);
   };
   const column=k=>c('#pool [data-column="'+k+'"]'),bound=role=>q('[data-role="'+role+'"]').getAttribute('data-bound');
@@ -76,9 +102,15 @@ async function run(test) {
   const found=async(s,re)=>re.test(await read(s));
   const fresh=async(sample=sheet)=>{await inject({type:'reported',message:'Added'});await inject(sample)};
   await p.setContent(html);
+  // Count real outcome calculations. Preparing an editable script must never trigger one.
+  await p.evaluate(()=>{
+   const engine=window.IPW;
+   window.effectCount=0;
+   window.IPW=Object.freeze({...engine,effect(...args){window.effectCount++;return engine.effect(...args)}});
+  });
   check((await last()).type==='load'&&await p.evaluate(()=>window.sent.length===1),'only local worksheet requested at start');
   await inject(sheet);
-  await test({p,q,c,sel,read,pic,check,count,inject,last,next,to,stage,guard,column,bound,use,pick,code,design,fit,review,found,fresh,sheet,rows,columns,baselines});
+  await test({p,q,c,sel,read,pic,narrowTables,check,count,inject,last,next,to,stage,guard,column,bound,use,pick,code,design,fit,review,found,fresh,sheet,rows,columns,baselines});
   check(!errors.length,'no browser exceptions or external requests '+errors.join(' '));
   console.log(n+' checks passed');
  }catch(err){
@@ -88,12 +120,34 @@ async function run(test) {
 }
 module.exports=run;
 
-if(require.main===module)run(async({p,q,c,sel,read,pic,check,inject,last,next,to,stage,guard,column,bound,use,pick,code,design,fit,review,found,fresh,sheet,rows,columns,baselines})=>{
+if(require.main===module)run(async({p,q,c,sel,read,pic,narrowTables,check,inject,last,next,to,stage,guard,column,bound,use,pick,code,design,fit,review,found,fresh,sheet,rows,columns,baselines})=>{
  const blank=async()=>await stage()===0&&await q('[data-role][data-bound=""]').count()===4&&
-      !await q('#reset,#blank,#treated,#scale,#match,#weight,#run,#design').count();
+      !await q('#reset,#blank,#treated,#scale,#match,#weight,#run,#design,#editScript').count();
  check(await blank(),'all roles start empty without a pre-filled example, even in Regression');
  check(await p.title()==='Propensity Scores and Regression'&&await found('#source',/Propensity Scores and Regression/),'exact analysis title');
  check(await q('#pool [data-column]').count()===columns.length,'workbook headings selectable on opening');
+ const original=structuredClone(sheet);original.example=false;
+ original.columns=[
+   {letter:'A',name:'Training',values:columns[1].values},
+   {letter:'B',name:'Outcome',values:columns[9].values},
+   {letter:'C',name:'Score',values:columns[2].values},
+   {letter:'D',name:'Score',values:columns[3].values}
+ ];
+ const shifted=structuredClone(original);
+ shifted.columns[2].letter='D';shifted.columns[3].letter='E';
+ const single=structuredClone(original);single.columns[2].name='Other';
+ await inject(original);await column('A');await column('B');await use(['C','D']);
+ check(await stage()===0&&await found('#notice',/Baseline columns C and D.*same heading/),'duplicate baseline headings flagged immediately at Variables');
+ await pic('duplicate-heading');await guard(0,'duplicate baseline headings prevent entering Coding');
+ await c('[data-remove="C"]');await next();
+ check(await stage()===1,'removing the duplicate allows the intended baseline variable');
+ for(const [before,after,label] of [[original,shifted,'moving a duplicate'],[original,single,'removing a duplicate'],[single,original,'introducing a duplicate']]){
+   await inject(before);await column('A');await column('B');await column('D');
+   check(await bound('baseline')==='D','explicit selection by letter before '+label);
+   await inject({type:'stale'});await c('#reload');await inject(after);
+   check(await blank()&&await found('#notice',/duplicated/),label+' requires explicit reselection on reload');
+ }
+ await inject(sheet);
  check(await q('nav [data-step="4"]').isDisabled()&&await q('nav [data-step="5"]').isDisabled(),'balance and outcome stages inaccessible initially');
  await pic('variables');
  await guard(0,'empty variable set rejected');
@@ -147,25 +201,47 @@ if(require.main===module)run(async({p,q,c,sel,read,pic,check,inject,last,next,to
  await guard(2,'study decisions required');
  await c('#weight');check(!await q('[name=target]:checked').count(),'choosing weighting does not choose a population');
  await guard(2,'target population required');
- await c('[name=target][value=ATT]');await guard(2,'assumptions require confirmation');
+ await q('[name=target][value=ATT]').press('Space');
+ for(const value of ['ATT','ATE','ATO']){
+   if(value!=='ATT')await p.keyboard.press('ArrowDown');
+   check(await p.evaluate(v=>document.activeElement.matches('[name=target]:checked')&&document.activeElement.value===v,value),'target selection retains keyboard focus on '+value);
+ }
+ await pic('target-keyboard');await p.keyboard.press('ArrowDown');await guard(2,'assumptions require confirmation');
  await c('#confirmStudy');await pic('study');await next();
  check(await stage()===3&&!await q('#termCL').inputValue()&&!await q('#termCM').inputValue(),'no default functional forms');
  await guard(3,'continuous terms require explicit specification');
  await c('#allLinear');check(await q('#termCL').inputValue()==='linear','linear age explicitly requested');await pic('model');
  await c('main details summary');check((await read('main')).includes('black')&&(await read('main')).includes('hispan, white'),'reference levels before fitting');await next();await pic('balance');
  check((await read('main')).includes('99.8')&&(await read('main')).includes('0.396'),'ESS and under 25');
- check(await q('#accept').count()===0&&await q('#run').count()===0,'regression gated before review');
+ check(await q('#accept').count()===0&&await q('#run,#editScript').count()===0,'regression and script gated before review');
  await c('#tab2');check((await read('main')).includes('67.4%')&&!(await read('body')).includes('1,214.07'),'proportions and no outcome');
- await next();check((await read('main')).includes('0.80')&&(await read('main')).includes('3.743'),'weight and overlap detail');
- await pic('overlap');check(await q('#next').isDisabled(),'explicit review required');
+ await narrowTables('weighted-means',true);
+ await q('#next').press('Enter');check((await read('main')).includes('0.80')&&(await read('main')).includes('3.743'),'weight and overlap detail');
+ check(await q('#tab1:focus[aria-pressed=true]').count()===1,'Review overlap places focus on the active weighting tab');
+ await pic('overlap');check(await q('#next').isDisabled()&&!await q('#editScript').count(),'explicit review required before editing');
  await c('main details summary');check((await read('main details')).includes('3.7432')&&await q('main details tbody tr').count()===10,'largest weights and aligned row numbers');
+ await narrowTables('weighted-overlap',true);
  await c('#accept');await c('#revise');await sel('#termCL','quadratic');await next();
  check((await read('main')).includes('54.5')&&await q('#accept').count()===0,'age squared and review reset');
  await c('#revise');await sel('#termCL','spline');await next();await c('#tab3');await pic('compare');
  check((await read('main')).includes('47.6')&&await q('[data-recall]').count()===3,'spline comparison');
  await c('[data-recall="0"]');check((await read('main')).includes('99.8'),'restore linear');
  await review();await pic('review');check(!(await read('body')).includes('1,214.07'),'review before outcome');
+ check(await q('#editScript').isVisible()&&await read('#editScript')==='Edit R script…'&&await q('#editScript + #run.primary').isVisible(),'editable script beside primary Run');
+ check(await found('main',/analysis data/i)&&await found('main',/Continue in R/),'local script data and report replay explained');
+ const sentBefore=await p.evaluate(()=>window.sent.length);
+ await q('#editScript').press('Enter');
+ const edit=await last();
+ check(edit.type==='editScript'&&edit.spec.includeEffect&&edit.spec.rows.length===614&&!edit.html&&
+    !JSON.stringify(edit).includes('NSW1')&&!JSON.stringify(edit).includes('9930.046'),'keyboard edit sends design only, no HTML, identifiers or outcome values');
+ check(await q('#editScript').isDisabled()&&await q('#run').isDisabled()&&await q('#back').isDisabled(),'no overlapping request during script preparation');
+ await inject({type:'error',message:'Script unavailable'});
+ check(await stage()===5&&await found('#notice',/Script unavailable/)&&await q('#editScript').isEnabled()&&await q('#run').isEnabled(),'editor refusal retains reviewed design and enables retry');
+ await c('#editScript');await inject({type:'reported',message:'R script opened in a separate tab.'});
+ check(await stage()===5&&await q('#run').isEnabled()&&await q('#editScript').isEnabled()&&
+    await p.evaluate(n=>window.sent.length===n+2&&window.effectCount===0, sentBefore),'return from editing retains the guide, no report or outcome calculated');
  await c('#run');let a=await last();
+ check(JSON.stringify(edit.spec)===JSON.stringify(a.spec)&&await p.evaluate(()=>window.effectCount===1),'Run uses the same design and calculates the outcome once');
  check(a.type==='report'&&a.spec.includeEffect&&a.spec.rows.length===614&&a.html.includes('1,214.07')&&a.html.includes('2,778.43'),'regression to report');
  check(!a.html.includes('NSW1')&&!a.html.includes('<button')&&!a.html.includes('9930.046'),'no observations or commands in report body');
  await inject({type:'error',message:'Try again'});check(await q('#run').isEnabled()&&(await read('#notice')).includes('Try again'),'report refusal preserves result');
@@ -175,11 +251,32 @@ if(require.main===module)run(async({p,q,c,sel,read,pic,check,inject,last,next,to
  await fresh();await pick();await code();await design('weight','ATO');await next();await c('#allLinear');await sel('#left','CL');await guard(3,'half interaction rejected');
  await sel('#right','CM');await next();await review();await c('#run');
  check((await last()).spec.target==='ATO'&&(await last()).spec.interaction.join()==='0,1','overlap weights and interaction');
+ // Adding a common offset to every age must not round away the pre/post differences.
+ const offset=structuredClone(sheet);offset.example=false;offset.columns[2].name='Age';
+ const ageDifferences=async()=>{
+   await fresh(offset);await fit('weight',{vars:['CL','CO']});
+   await sel('#measure',{label:'Age'});
+   return q('main table tbody tr td:nth-child(4)').allInnerTexts();
+ };
+ const ages=await ageDifferences();
+ offset.columns[2].values=offset.columns[2].values.map(v=>2**50+v);
+ const shiftedAges=await ageDifferences();
+ check(ages.length===2&&ages[0]==='-2.21'&&ages.join()===shiftedAges.join(),'balance inspector retains both differences with a large common offset');
+ await sel('#measure',{label:'Married = 1'});
+ check(await found('main table',/-32\.4 pp/),'binary balance differences stay in percentage points');
  const dup=structuredClone(sheet);dup.columns[0].values[10]='NSW1';await fresh(dup);await pick();await code();await design('weight');await guard(2,'repeated IDs stopped');
  check(await found('#notice',/more than once|repeat|duplicate/i)||await found('main',/more than once|repeat|duplicate/i),'duplicate ID explained');
  const x=structuredClone(sheet);x.columns[9].values[0]=null;await inject(x);await pick();await code();await design('weight');await guard(2,'exclusions need separate confirmation');
  check(await found('main',/613/)&&!await q('#exclusions').isChecked(),'exclusions explicit');
- await c('#exclusions');await next();await c('#allLinear');await next();await review();await c('#run');
+ await c('#exclusions');await next();await c('#allLinear');await next();await review();
+ await to(2);await c('#exclusions');
+ check(await q('nav [data-step="4"]').isDisabled()&&await q('nav [data-step="5"]').isDisabled(),'revoking exclusions prevents direct navigation to balance or outcome');
+ await guard(2,'revoked exclusions prevent proceeding');
+ const beforeReapproval=await p.evaluate(()=>window.sent.length);
+ await c('#exclusions');await next();await next();await c('#tab1');
+ check(!await q('#accept').isChecked()&&await q('#next').isDisabled()&&!await q('#editScript,#design:disabled,#run').count()&&
+    await p.evaluate(()=>window.sent.length)===beforeReapproval,'reapproval requires a fresh fit and balance review without posting a result');
+ await c('#accept');await next();await c('#run');
  a=await last();check(a.spec.rows.length===613&&a.spec.rows[0]===3,'same rows used throughout');
  const rare=structuredClone(sheet);rare.columns[4].values[1]='rare';await fresh(rare);await fit('weight');
  check(await found('#notice',/one group/),'no overlap category handled');
@@ -229,4 +326,13 @@ if(require.main===module)run(async({p,q,c,sel,read,pic,check,inject,last,next,to
    'the whole step prints, not only the part in view');
  await p.emulateMedia({media:'screen'});
  check(await q('nav').isVisible()&&await q('footer').isVisible(),'the screen layout returns after printing');
+ await inject({type:'stale',message:'Worksheet changed. Reload before printing.'});
+ await p.emulateMedia({media:'print'});
+ check(!await q('main').isVisible()&&!await q('#source').isVisible()&&await q('#notice').isVisible()&&
+   await found('#notice',/Reload before printing/),'stale print layout omits the invalid analysis and retains its warning');
+ await p.emulateMedia({media:'screen'});
+ await c('#reload');await inject(sheet);
+ await p.emulateMedia({media:'print'});
+ check(await q('main').isVisible()&&await q('#source').isVisible()&&!await q('#notice').isVisible(),
+   'the print layout recovers after a fresh worksheet load');
 }).catch(e=>{console.error(e);process.exitCode=1})

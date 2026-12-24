@@ -2,6 +2,18 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[Unreleased]
+
+### Added
+- Propensity Scores and Regression has an optional Edit R script… button beside Run. It opens the analysis in a separate tab and waits for you to run it.
+
+### Fixed
+- When you change a propensity model in R, each term keeps its own data column and matching uses the new fit. A caliper now requires a measurable spread of scores.
+- The propensity guide asks you to choose columns again if a repeated heading makes a worksheet change ambiguous. Withdrawing approval for excluded rows now requires a fresh review.
+- Small differences in balance and in weighted outcomes are preserved when measurements have a large common offset.
+- The propensity guide keeps keyboard focus as you select the population and review overlap. Wide tables can be scrolled on narrow screens.
+- If the worksheet changes, the propensity guide asks you to reload before printing the current step.
+
 ##[v5.4.18] 2026-12-23
 
 ### Added

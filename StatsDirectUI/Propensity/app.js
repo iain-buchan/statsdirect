@@ -43,6 +43,7 @@ const ref = ()=>levels(s.exposure).find(x=>x!==s.treated)??"";
 const roles = ()=>[s.exposure,s.outcome,s.id].filter(Boolean);
 const selected = ()=>[...roles(),...s.vars.map(v=>v.letter)];
 const binary = ()=>s.scale==="binary";
+const reviewedSample = ()=>!!fit&&(!fit.z.drops.length||exclusionsOK);
 const demo = ()=>exam && s.exposure==="CK" && s.outcome==="CS" && s.treated==="1";
 const note = (message,ok=false)=>{
     const n=$("#notice");n.hidden=!message;n.textContent=message;n.className=ok?"good":"";
@@ -103,8 +104,12 @@ function receive(m){
         note(m.message||"The analysis could not be opened.");return;
     }
     if(m.type!=="sheet")return;
-    const restore=reloading&&data?.sheet===m.sheet&&selected().every(k=>m.columns.some(c=>c.letter===k&&c.name===title(k)));
     const reload=reloading&&!!data;
+    // A new column can move a duplicate heading into the old address. Only
+    // reuse assignments that identify the same unique heading in both sheets.
+    const repeated=(cols,name)=>cols.filter(c=>c.name.toLowerCase()===name.toLowerCase()).length>1;
+    const ambiguous=reload&&selected().some(k=>repeated(data.columns,title(k))||repeated(m.columns,title(k)));
+    const restore=reload&&!ambiguous&&data.sheet===m.sheet&&selected().every(k=>m.columns.some(c=>c.letter===k&&c.name===title(k)));
     $("main").inert=false;$("nav").inert=false;
     stale=false;reloading=false;busy=false;
     data=m;columns.clear();
@@ -122,7 +127,8 @@ function receive(m){
         invalidate();go(0);note("Worksheet reloaded. Check the coding and sample again before fitting.",true);
     }else{
         setup();
-        if(reload)note("The headings or worksheet changed. Choose your columns again.");
+        if(reload)note(ambiguous?"An assigned heading is duplicated. Choose your columns again.":
+            "The headings or worksheet changed. Choose your columns again.");
     }
 }
 function bound(key){
@@ -164,6 +170,15 @@ function removeColumn(k){
     else s[key]="";
     role=key;assignmentChanged(key);draw(true);
 }
+function baselineHeadingProblem(){
+    const seen=new Map();
+    for(const letter of bound("baseline")){
+        const name=title(letter).toLowerCase();
+        if(seen.has(name))return "Baseline columns "+seen.get(name)+" and "+letter+" have the same heading. Remove one or give each a distinct heading in row 1 and reload the worksheet.";
+        seen.set(name,letter);
+    }
+    return "";
+}
 function variableProblem(){
     if(!s.exposure||!s.outcome)return "Choose both the treatment and outcome columns.";
     if(exam&&selected().some(k=>lesson.includes(k))&&selected().some(k=>!lesson.includes(k)))
@@ -173,7 +188,7 @@ function variableProblem(){
     if(levels(s.exposure).length!==2)return title(s.exposure)+" must have exactly two observed treatment values. Check the selected column and missing-value codes.";
     if(!s.vars.length)return "Choose at least one baseline variable measured before treatment.";
     if(new Set(selected()).size!==selected().length)return "Each column must have a single role.";
-    return "";
+    return baselineHeadingProblem();
 }
 function variables(){
     const rolesHTML=Object.entries(names).map(([key,label])=>{
@@ -249,7 +264,7 @@ function study(){
     const z=sample();
     return intro("Who should the comparison describe?","Define eligibility at treatment assignment. Align the start of follow-up for both groups and check that your baseline variables precede treatment.")+
     '<div class="grid"><div class="stack"><section class="panel">'+methodChoices()+
-    (s.method?'<h2>Target population</h2>'+Object.entries(targets).filter(([code])=>!matching()||code==="ATT").map(([code,[name,description]])=>'<label class="choice"><input type="radio" name="target" value="'+code+'"'+(s.target===code?' checked':'')+
+    (s.method?'<h2>Target population</h2>'+Object.entries(targets).filter(([code])=>!matching()||code==="ATT").map(([code,[name,description]])=>'<label class="choice"><input type="radio" name="target" id="target'+code+'" value="'+code+'"'+(s.target===code?' checked':'')+
         '><span>'+name+'<small>'+description+' ('+code+')</small></span></label>').join("")+
         (matching()?'<p class="help">If some treated people have no suitable match, the estimate applies to the matched subset.</p>':""):'<small>Select a method to see the available target populations.</small>')+'</section>'+
     '<div class="note"><b>Which causes should you account for?</b><p>Use your causal diagram and subject knowledge. Consider causes of treatment and outcome. Adjusting for a consequence of treatment can remove part of the effect.</p></div></div>'+
@@ -533,7 +548,7 @@ function distributionPanel(){
     const b=fit.design.balance[focusVar],val=v=>b.binary?pct(v):fmt(v);
     return '<section class="panel stack">'+choose("measure","Inspect a baseline measure",fit.design.balance.map((b,i)=>[String(i),b.label]),String(focusVar))+
         table(["","Treated","Control","Difference","SMD"],[0,1].map(i=>{
-            const x=b["t"+i],y=b["c"+i];return [i?afterLabel():"Original",val(x),val(y),b.binary?fmt(100*(x-y),1)+" pp":fmt(x-y),fmt(b["smd"+i],3)];
+            const diff=b["diff"+i];return [i?afterLabel():"Original",val(b["t"+i]),val(b["c"+i]),b.binary?fmt(100*diff,1)+" pp":fmt(diff),fmt(b["smd"+i],3)];
         }))+key+'<div class="stack tight">'+distributions(b.values,b.binary).join("")+'</div>'+
         (b.binary?'<small>1 indicates the selected category. Differences are in percentage points (pp).</small>':"")+'</section>';
 }
@@ -587,12 +602,24 @@ function regression(){
             '<p>Compare '+esc(s.treated)+' with '+esc(ref())+" using "+(binary()?"the difference in weighted risks of "+esc(s.event)+" (percentage points).":"the difference in weighted means.")+'</p>'+
             flow(fit.z)+'<small>Weighted regression with an intercept and treatment only. The 95% confidence interval accounts for estimation of the propensity scores and assumes independent observations.</small>')+'</section>'+
         '<div class="stack"><div class="caution">'+esc(checksText())+'<p>'+overlapText()+'</p></div>'+warningBlock()+
-        '<div class="panel"><h2>Before you run</h2><p>Credible causal interpretation requires well-defined alternatives, adequate overlap and control of confounding. Measured balance cannot rule out hidden differences.</p><p>Run opens your StatsDirect report. Select its R button to inspect or edit the analysis later.</p></div></div></div>';
+        '<div class="panel"><h2>Before you run</h2><p>Credible causal interpretation requires well-defined alternatives, adequate overlap and control of confounding. Measured balance cannot rule out hidden differences.</p>'+
+        '<p><b>Run</b> adds the result to your report. <b>Continue in R</b> on that result runs the script immediately.</p>'+
+        '<p><b>Edit R script…</b> opens a separate local copy with the analysis data. It waits for you to run it. Edits leave this guide unchanged.</p></div></div></div>';
 }
-function report(includeEffect){
-    if(!fit||busy||stale||includeEffect&&(!accepted||step!==5||!seenOverlap||!seenBalance))return;
+function sendResult(request,message){
+    busy=true;note(message,true);
+    document.querySelectorAll("nav button,main button,main select,main input,footer button").forEach(b=>b.disabled=true);
+    host.postMessage(request);
+}
+function output(action){
+    const includeEffect=action!=="design";
+    if(!reviewedSample()||busy||stale||includeEffect&&(!accepted||step!==5||!seenOverlap||!seenBalance))return;
     const {z,design}=fit,spec=specOf(z,includeEffect);
     if(matching())spec.matching={order:s.order,caliper:s.useCaliper?Number(s.caliper):null,pairs:design.matching.pairs};
+    if(action==="editScript"){
+        sendResult({type:"editScript",spec},"Preparing the editable R script…");
+        return;
+    }
     let result="";
     if(includeEffect){
         const y=z.rows.map(i=>col(s.outcome).values[i]).map(v=>binary()?Number(coded(v)===s.event):v);
@@ -628,30 +655,40 @@ function report(includeEffect){
         (historyList.length>1?'<h2>Model comparisons</h2><p>Selected fit '+(fit.idx+1)+'.</p>'+comparisons(true,true):"")+
         '<h2>Interpretation</h2><p>A causal interpretation requires well-defined alternatives, adequate overlap and no unmeasured confounding. Review the timing of measurements and exclusions. Uncertainty from trying different designs is not included.</p>'+
         (demo()?'<p>Teaching data from the LaLonde job training example in MatchIt. The comparison group is observational.</p>':"");
-    busy=true;note("Preparing the StatsDirect report…",true);
-    document.querySelectorAll("nav button,main button,main select,main input,footer button").forEach(b=>b.disabled=true);
-    host.postMessage({type:"report",html,spec});
+    sendResult({type:"report",html,spec},"Preparing the StatsDirect report…");
 }
 function go(n){
+    if(n>=4&&!reviewedSample())throw Error("Review the study sample before continuing.");
     step=n;draw();$("main").focus({preventScroll:true});
 }
 function draw(keep=false){
     const active=document.activeElement?.id,top=$("main").scrollTop;
-    note("");
+    note(step===0?baselineHeadingProblem():"");
     steps[5]=finalStep();
     $(".local").textContent=s.method?"Propensity score "+methodName():"Step "+(step+1)+" of "+steps.length;
-    $("nav").innerHTML=steps.map((t,i)=>'<button data-step="'+i+'"'+(i===step?' aria-current="step"':"")+(i>step&&!(fit&&i<=4)?" disabled":"")+'><span>'+(i+1)+'</span>'+t+'</button>').join("");
+    $("nav").innerHTML=steps.map((t,i)=>'<button data-step="'+i+'"'+(i===step?' aria-current="step"':"")+(i>step&&!(reviewedSample()&&i<=4)?" disabled":"")+'><span>'+(i+1)+'</span>'+t+'</button>').join("");
     $("main").innerHTML='<div class="wrap">'+[variables,coding,study,model,decisions,regression][step]()+'</div>';
     pool();renderPairs();
+    // Keep wide tables within their panel. Report HTML is generated separately.
+    for(const table of document.querySelectorAll("main :not(.summary) > table")){
+        const box=document.createElement("div");
+        box.className="tableScroll";
+        table.replaceWith(box);box.append(table);
+    }
     const reviewing=step===4 && seenOverlap && seenBalance;
     const singlePair=reviewing&&matching()&&fit.details.pairs.length<2;
     $("#tools").innerHTML=btn("helpBtn","Help","link")+btn("close","Close","link")+
         (step>=4?btn("design","Design report"):"");
     $("#action").innerHTML=(reviewing&&!singlePair?check("accept","I have reviewed balance and overlap",accepted):"")+
         (step?btn("back","Back"):"")+
+        (step===5?btn("editScript","Edit R script…"):"")+
         (singlePair?btn("adjust","Revise matching","primary"):step===5?btn("run","Run","primary"):btn("next",["Next","Next","Next",matching()?"Match participants":"Fit propensity scores",reviewing?finalStep():"Review overlap"][step],"primary",reviewing&&!accepted));
     $("main").scrollTop=keep?top:0;
     if(keep&&active)document.getElementById(active)?.focus({preventScroll:true});
+}
+function reviewTab(index){
+    tab=index;if(tab===1)seenOverlap=true;
+    draw();$("#tab"+tab).focus();
 }
 function next(){
     if(step===0){
@@ -667,7 +704,7 @@ function next(){
         go(3);
     }else if(step===3)estimate();
     else if(step===4){
-        if(!seenOverlap){tab=1;seenOverlap=true;draw();}
+        if(!seenOverlap)reviewTab(1);
         else if(accepted)go(5);
     }
 }
@@ -700,7 +737,11 @@ document.addEventListener("change",e=>attempt(()=>{
     if(name==="limit"){s.useCaliper=id==="useCaliper";invalidate(true);draw(true);return;}
     if(id==="pairOrder"){pairOrder=value;pairPage=0;pairQuery="";draw(true);return;}
     if(id==="accept"){accepted=checked;$("#next").disabled=!accepted;return;}
-    if(id==="exclusions"){exclusionsOK=checked;note("");return;}
+    if(id==="exclusions"){
+        exclusionsOK=checked;
+        if(!checked){invalidate();draw(true);}else note("");
+        return;
+    }
     if(id==="measure"){focusVar=Number(value);draw(true);return;}
     if(id.startsWith("term")||id.startsWith("type")){
         s.vars.find(v=>v.letter===id.slice(4)).kind=value;
@@ -733,7 +774,7 @@ document.addEventListener("click",e=>attempt(()=>{
     }
     if(d.do==="prevPairs"||d.do==="nextPairs"){pairPage+=d.do==="prevPairs"?-1:1;renderPairs();return;}
     if(d.step!==undefined){if(+d.step!==step)go(+d.step);return;}
-    if(d.tab!==undefined){tab=Number(d.tab);if(tab===1)seenOverlap=true;draw();$("#tab"+tab).focus();return;}
+    if(d.tab!==undefined){reviewTab(Number(d.tab));return;}
     if(d.point!==undefined){focusVar=Number(d.point);draw(true);return;}
     if(d.recall!==undefined){
         const h=historyList[+d.recall];if(!h)return;
@@ -763,8 +804,7 @@ document.addEventListener("click",e=>attempt(()=>{
         case "next":next();break;
         case "back":go(step-1);break;
         case "adjust":case "revise":go(3);break;
-        case "design":report(false);break;
-        case "run":report(true);break;
+        case "design":case "editScript":case "run":output(d.do);break;
     }
 }));
 host.addEventListener("message",e=>attempt(()=>receive(e.data)));

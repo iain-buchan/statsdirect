@@ -143,4 +143,21 @@ full.matching.pairs[0][0]=42;
 full.w.fill(0);
 assert.deepEqual(IPW.effect(full,y),original);
 console.log("17 design validation, failure, exclusion and state checks passed.");
-console.log("PASS matching: " + (comparisons + matched + 17) + " checks" + (library ? ", MatchIt run afresh" : ", MatchIt as recorded"));
+// Constant scores must not create a nonzero SD caliper by round-off.
+let controls = 0;
+for (const n of [16,17,18]) for(const order of ["largest","data"])
+for(const kind of ["linear","factor"]) for(const blocked of [true,false]) for(const reverse of [false,true]) {
+    const ids=Array.from({length:3*n},(_,i)=>i);
+    if(!blocked) ids.sort((a,b)=>a%n-b%n);
+    if(reverse) ids.reverse();
+    const x=ids.map(i=>1+i%n), a=ids.map(i=>+(i<n));
+    const design=caliper=>({a,vars:[{name:"index",kind,values:kind==="factor" ? x.map(String) : x}],
+        target:"ATT",matching:{order,caliper}});
+    assert.throws(()=>IPW.fit(design(.2)), /no usable width/);
+    assert.equal(IPW.fit(design(null)).matching.pairs.length,n);
+    x[ids.indexOf(n)]=n;
+    assert.ok(IPW.fit(design(.2)).matching.width>1e-6);
+    controls+=3;
+}
+console.log("PASS "+controls+" constant-score and positive-width controls.");
+console.log("PASS matching: " + (comparisons + matched + 17 + controls) + " checks" + (library ? ", MatchIt run afresh" : ", MatchIt as recorded"));

@@ -1,6 +1,7 @@
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using StatsDirect.Configuration;
+using StatsDirect.R;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -344,10 +345,16 @@ internal sealed class frmPropensity : StatsDirectForm
     internal override void EditCut() => browser.CoreWebView2?.ExecuteScriptAsync("document.execCommand('cut')");
     internal override void EditPaste() => browser.CoreWebView2?.ExecuteScriptAsync("document.execCommand('paste')");
     /// <summary>Prints the step in view. The page's print layout leaves the step bar and the buttons out.</summary>
-    internal override void Print()
+    internal override void Print() => PrintStep(() => browser.CoreWebView2?.ShowPrintUI());
+
+    internal void PrintStep(Action showPrintUI)
     {
-        if (failed || writing || picking || loading.Visible || IsDisposed || Disposing) return;
-        try { browser.CoreWebView2?.ShowPrintUI(); }
+        if (failed || writing || picking || IsDisposed || Disposing || loading.Visible || stale || snapshot == null ||
+            MdiParent?.ActiveMdiChild != this) return;
+        // A workbook edit may still be waiting for the queued activation check.
+        try { CheckSource(); }
+        catch (InvalidDataException error) { MarkStale(error.Message); return; }
+        try { showPrintUI(); }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             Post(new { type = "error", message = "This step could not be printed. Add a Design report or Run, then print the report." });
@@ -367,7 +374,8 @@ internal sealed class frmPropensity : StatsDirectForm
             if (raw.Length > 4 * 1024 * 1024) throw new InvalidDataException("This analysis is too large for the report.");
             using var message = JsonDocument.Parse(raw);
             var request = message.RootElement;
-            switch (request.GetProperty("type").GetString())
+            string type = request.GetProperty("type").GetString();
+            switch (type)
             {
                 case "load":
                     try
@@ -406,14 +414,17 @@ internal sealed class frmPropensity : StatsDirectForm
                     var letters = PropensitySheet.SelectedColumns(grid, source, snapshot);
                     Post(new { type = "selection", letters });
                     break;
+                case "editScript":
                 case "report":
-                    string html = request.GetProperty("html").GetString();
+                    bool editScript = type == "editScript";
+                    string html = editScript ? null : request.GetProperty("html").GetString();
                     var spec = request.GetProperty("spec").Clone();
-                    if (string.IsNullOrWhiteSpace(html) || html.Contains('\0') || html.Length > 2 * 1024 * 1024 ||
-                        spec.ValueKind != JsonValueKind.Object || spec.GetRawText().Length > 1024 * 1024)
+                    if (spec.ValueKind != JsonValueKind.Object || spec.GetRawText().Length > 1024 * 1024 ||
+                        (editScript ? !spec.GetProperty("includeEffect").GetBoolean() :
+                            string.IsNullOrWhiteSpace(html) || html.Contains('\0') || html.Length > 2 * 1024 * 1024))
                         throw new InvalidDataException("Review the analysis settings and try running again.");
                     // Leave the WebView callback before activating another document.
-                    BeginInvoke(new Action(() => OpenReport(html, spec)));
+                    BeginInvoke(new Action(() => OpenResult(html, spec, editScript)));
                     writing = true;
                     break;
                 case "close":
@@ -479,12 +490,13 @@ internal sealed class frmPropensity : StatsDirectForm
         throw new InvalidDataException("The worksheet has changed. Reload the data and review your design again.");
     }
 
-    private async void OpenReport(string html, JsonElement spec)
+    private async void OpenResult(string html, JsonElement spec, bool editScript)
     {
         if (IsDisposed || Disposing) return;
-        loading.Text = "Adding the result to the report…";
+        loading.Text = editScript ? "Preparing the editable R script…" : "Adding the result to the report…";
         loading.Visible = true;
         loading.BringToFront();
+        frmScript editor = null;
         frmReportWebView report = null;
         bool created = false;
         try
@@ -496,17 +508,30 @@ internal sealed class frmPropensity : StatsDirectForm
             using var parsed = JsonDocument.Parse(record);
             if (parsed.RootElement.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("Could not record the analysis settings.");
-            report = main.ExistingReportDestination as frmReportWebView;
-            if (report == null)
+            if (editScript)
             {
-                report = (frmReportWebView)main.CreateReport();
-                created = true;
+                // Build the script locally from the checked design and the guide's original workbook.
+                var script = RScriptWriter.Write(parsed.RootElement, Caption, pointer => PropensityRecord.Read(grid, pointer));
+                if (script.DataUnavailable || !script.HasRecipe || string.IsNullOrWhiteSpace(script.Text))
+                    throw new InvalidDataException("The R script could not be prepared. Reload the worksheet and review the design again.");
+                editor = (frmScript)main.CreateScriptWindow();
+                editor.ShowR(script.Text, Caption, HelpTopic, runImmediately: false);
             }
-            await report.AppendPropensityAsync(html, record, CheckSource);
+            else
+            {
+                report = main.ExistingReportDestination as frmReportWebView;
+                if (report == null)
+                {
+                    report = (frmReportWebView)main.CreateReport();
+                    created = true;
+                }
+                await report.AppendPropensityAsync(html, record, CheckSource);
+            }
         }
         catch (Exception error)
         {
             writing = false;
+            if (editor is { IsDisposed: false, Dirty: false }) editor.Close();
             if (created && report is { IsDisposed: false, Dirty: false } && report.LearningReport.SectionsWithPending == 0)
                 report.Close();
             if (IsDisposed || Disposing) return;
@@ -516,13 +541,19 @@ internal sealed class frmPropensity : StatsDirectForm
             if (MdiParent?.ActiveMdiChild == this) browser.Focus();
             if (stale) { MarkStale(error.Message); return; }
             Post(new { type = "error", message = error is InvalidDataException or WebReports.ReportRefusedException
-                ? error.Message : "Could not confirm that the result reached the report. Check the report before running again." });
+                ? error.Message : editScript ? "Could not open the R script. Check the R editor and try again."
+                : "Could not confirm that the result reached the report. Check the report before running again." });
             return;
         }
         writing = false;
         if (IsDisposed || Disposing) return;
         if (grid.IsDisposed || grid.Disposing) { Close(); return; }
         loading.Visible = false;
+        if (editScript)
+        {
+            Post(new { type = "reported", message = "R script opened in a separate tab." });
+            return;
+        }
         Post(new { type = "reported", message = "Result added to the report." });
         if (report.IsHandleCreated && !report.IsDisposed && !report.Disposing &&
             MdiParent?.ActiveMdiChild == report && !report.LearningReport.Browser.ContainsFocus)
