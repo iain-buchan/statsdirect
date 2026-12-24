@@ -173,15 +173,15 @@ internal static partial class Program
             // A deleted column leaves its link unresolved, in both diagrams: a link never moves to the next column.
             grid.workbookView.WithLock(()=>grid.workbookView.ActiveWorksheet.Cells["D1"].EntireColumn.Delete(DeleteShiftDirection.Left));
             await Click("#refresh");
-            await WaitJs("t('#stats').includes('4 linked') && t('#stats').includes('1 links to review')","deleting Practice leaves four attached links and one unresolved");
+            await WaitJs("t('#stats').includes('4 linked') && t('#stats').endsWith('1 column not found')","deleting Practice leaves four attached links and one unresolved");
             await Click("#savedLinks button:nth-child(3)");
-            await Expect("t('#bound').includes('Missing column')","deleted variable was not assigned to the next column");
+            await Expect("t('#bound').includes('This column was not found')","deleted variable was not assigned to the next column");
             await Click("#showEffect");
             Check(grid.SaveContents(),"save workbook with a broken anchor");
             grid.Close();
             await WaitJs("q('#reader').hidden","workbook with unresolved link closed");
             Check(main.OpenFile(copy,false),"reopened workbook after deletion");
-            await WaitJs("q('#modelPick')?.value==='"+first+"'&&t('#stats').includes('4 linked')&&t('#stats').includes('1 links to review')","broken link still unresolved after reopen");
+            await WaitJs("q('#modelPick')?.value==='"+first+"'&&t('#stats').includes('4 linked')&&t('#stats').endsWith('1 column not found')","broken link still unresolved after reopen");
             await Change("modelPick",second);
             await WaitJs("q('#modelPick').value==='"+second+"'&&t('#map').includes('Motivation')&&t('#stats').includes('4 linked')","second affected diagram also safe from silent retargeting");
             grid=(frmSpreadsheetGear)main.ActiveMdiChild;
@@ -194,7 +194,7 @@ internal static partial class Program
             await WaitJs("!q('#read').disabled&&!q('#refresh').disabled&&t('#stats').includes('4 linked')","identical replacement heading cannot revive a deleted reference");
             await Read(1,"A","E");
             await Click("#showNode");await Change("nodePick",Practice(other["diagram"])["id"].ToString());
-            await Expect("q('#column').value==='3'&&!q('#link').disabled&&t('#bound').includes('Missing column')","matching replacement is proposed for explicit repair only");
+            await Expect("q('#column').value==='3'&&!q('#link').disabled&&t('#bound').includes('This column was not found')","matching replacement is proposed for explicit repair only");
             await Click("#link"); await Click("#yes");
             await WaitJs("t('#stats').includes('5 linked')","explicit repair restored five links");
             await Expect("t('#subtitle').startsWith('Unsaved changes')","the repair is the editor's own unsaved change, to be kept with Save diagram");

@@ -10,6 +10,8 @@ namespace StatsDirect.UI;
 // editor with no requested heading row must work without a single cell value.
 // A heading row is requested by Read headings, or by selecting columns in the
 // worksheet and then choosing the Graphical Model Designer command or Refresh.
+// The columns that a diagram is already linked to are found again by their
+// headings, and the page is told only where they are.
 internal static class GraphicalHeadings
 {
     internal const int MaximumColumns = 256;
@@ -43,10 +45,13 @@ internal static class GraphicalHeadings
             !SelectedAreas.IsCell(lead)) ? lead : sheet.UsedRange;
         int first = suggested?.Column ?? 0;
         int last = first + Math.Clamp(suggested?.ColumnCount ?? 1, 1, MaximumColumns) - 1;
-        var displayName = string.IsNullOrEmpty(grid.Path) ? grid.Text : System.IO.Path.GetFileName(grid.Path);
         return new Context(book, sheets, sheets.Select(s => s.Name).ToArray(), sheet.Name,
-            WorksheetRImport.ColumnName(first), WorksheetRImport.ColumnName(last), grid.LearningVersion, displayName);
+            WorksheetRImport.ColumnName(first), WorksheetRImport.ColumnName(last), grid.LearningVersion, NameOf(grid));
     }
+
+    // The name by which a diagram's links know a workbook: its file name, or the name on its tab before it has a file.
+    internal static string NameOf(frmSpreadsheetGear grid) =>
+        string.IsNullOrEmpty(grid.Path) ? grid.Text : System.IO.Path.GetFileName(grid.Path);
 
     // Text headings keep their exact spelling. Pass finite numbers as JSON
     // numbers for locale-independent rendering in the editor.
@@ -123,31 +128,77 @@ internal static class GraphicalHeadings
             var cell = cells[Math.Max(0, row - 1), col];
             var column = cell.EntireColumn;
             if (column.Hidden || column.ColumnWidth <= 0) continue;
-            object heading = "";
-            if (row > 0)
-            {
-                // A formula, array or merged cell can depend on another row or
-                // column. Leave it alone, even in a manually calculated book.
-                if (cell.HasFormula || cell.HasArray || cell.MergeCells) continue;
-                object value = cell.Value;
-                if (value is ValueError) continue;
-                if (value is double number)
-                {
-                    if (!double.IsFinite(number)) continue;
-                    heading = number;
-                }
-                else
-                {
-                    string text = value is bool flag ? (flag ? "TRUE" : "FALSE") :
-                        Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
-                    if (text.Length > MaximumHeadingLength ||
-                        text.Any(c => c < ' ' && c != '\t' && c != '\n' && c != '\r')) continue;
-                    heading = text;
-                }
-            }
-            headings.Add(new Heading(WorksheetRImport.ColumnName(col), heading));
+            object heading = row > 0 ? HeadingIn(cell) : "";
+            if (heading != null) headings.Add(new Heading(WorksheetRImport.ColumnName(col), heading));
         }
         skipped = asked - headings.Count;
         return headings.ToArray();
+    }
+
+    // What a cell says as a heading: its text, or a finite number. Null when it is no heading.
+    private static object HeadingIn(IRange cell)
+    {
+        // A formula, array or merged cell can depend on another row or
+        // column. Leave it alone, even in a manually calculated book.
+        if (cell.HasFormula || cell.HasArray || cell.MergeCells) return null;
+        object value = cell.Value;
+        if (value is ValueError) return null;
+        if (value is double number) return double.IsFinite(number) ? value : null;
+        string text = value is bool flag ? (flag ? "TRUE" : "FALSE") :
+            Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+        return text.Length > MaximumHeadingLength ||
+            text.Any(c => c < ' ' && c != '\t' && c != '\n' && c != '\r') ? null : text;
+    }
+
+    /// <summary>The column that a variable of a diagram is linked to: the name of its workbook, the worksheet, the heading row (0 for
+    /// letters only), the column's letters and its heading, as the page writes them.</summary>
+    internal sealed record Link(string Workbook, string Sheet, int Row, string Column, string Heading);
+
+    // Files and worksheets have the same name in capitals or not, and in either Unicode form.
+    internal static bool SameName(string a, string b) => string.Equals(a.Normalize(), b.Normalize(), StringComparison.OrdinalIgnoreCase);
+
+    // The page writes a number as text in its own way (1e+21), so a number is compared as a number.
+    private static bool Says(object heading, string linked) => heading is double number
+        ? double.TryParse(linked, NumberStyles.Float, CultureInfo.InvariantCulture, out double given) && given == number
+        : heading is string text && text.Normalize() == linked.Normalize();
+
+    /// <summary>
+    /// Finds the columns of a diagram's links in one workbook. A column is in its own place while its heading is there. Otherwise it is
+    /// the one other column with that heading in the same row: another column was inserted before it, or its worksheet was renamed.
+    /// The answer is null when the heading is gone from the row, or is there more than once. Nothing outside the heading rows is
+    /// read. Read only under the workbook lock, as Read is.
+    /// </summary>
+    internal static Link[] Find(IWorkbook book, IReadOnlyList<Link> links)
+    {
+        var sheets = book.Worksheets.Cast<IWorksheet>().ToArray();
+        var rows = new Dictionary<(IWorksheet, int), (int Column, object Heading)[]>();
+        var found = links.Select(Place).ToArray();
+        // Two links that lead to one column cannot both be right. The one that is in its own place keeps it.
+        return found.Select((place, i) => place == null || place == links[i] ||
+            !found.Where((other, j) => j != i && other != null && other.Sheet == place.Sheet && other.Row == place.Row && other.Column == place.Column).Any()
+                ? place : null).ToArray();
+
+        Link Place(Link link)
+        {
+            var own = sheets.FirstOrDefault(sheet => SameName(sheet.Name, link.Sheet));
+            int column = Column(link.Column);
+            if (own != null && column < own.Cells.ColumnCount && link.Row <= own.Cells.RowCount &&
+                (link.Row == 0 || Says(HeadingIn(own.Cells[link.Row - 1, column]), link.Heading)))
+                return link with { Sheet = own.Name };
+            if (link.Row == 0 || string.IsNullOrWhiteSpace(link.Heading)) return null;
+            var places = (own != null ? new[] { own } : sheets.Where(sheet => sheet.Visible == SheetVisibility.Visible))
+                .SelectMany(sheet => HeadingRow(sheet, link.Row).Where(cell => Says(cell.Heading, link.Heading))
+                    .Select(cell => link with { Sheet = sheet.Name, Column = WorksheetRImport.ColumnName(cell.Column) }))
+                .Take(2).ToArray();
+            return places.Length == 1 ? places[0] : null;
+        }
+
+        (int Column, object Heading)[] HeadingRow(IWorksheet sheet, int row)
+        {
+            if (rows.TryGetValue((sheet, row), out var known)) return known;
+            var used = row <= sheet.Cells.RowCount ? sheet.UsedRange : null;
+            return rows[(sheet, row)] = used == null ? Array.Empty<(int, object)>() :
+                Enumerable.Range(used.Column, used.ColumnCount).Select(column => (column, HeadingIn(sheet.Cells[row - 1, column]))).ToArray();
+        }
     }
 }

@@ -111,7 +111,7 @@ h3+.hint,h3+.sub,.row+.sub,.sub+div:not(:empty),#scope,#detail .sub{margin-top:6
 #assessment{background:#ebf7f4;color:#0a5b50;overflow-wrap:anywhere;border-radius:6px;padding:10px;font-size:13px;margin-top:10px}
 #assessment:empty{display:none}
 #assessment strong{display:block;margin-bottom:3px;font-size:14px}
-#reviewArea{background:#fff7e8}
+#reviewArea.attention{background:#fff7e8}#review button{margin-bottom:6px}
 #bound{white-space:pre-line}
 #binding .fields{margin-top:9px}
 footer{padding:6px var(--pad);border-top:1px solid var(--line);background:var(--paper)}

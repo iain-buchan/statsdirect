@@ -90,7 +90,7 @@ internal static partial class Program
         Check(html.Contains("<p>Adjusted for in this diagram: <strong>Prior score</strong><br>Sufficient under this DAG. All non-causal paths are blocked for this total effect.</p>"),"the user's own adjustment set is stated with its finding");
         Check(html.Contains("<p>Unmeasured variables: Motivation</p>") && html.Contains("<p>Under the arrows and measurement assumptions shown.</p>"),"unmeasured variables and the notes follow");
         Check(html.Contains("<table><tr><th>Variable</th><th>Role</th><th>Worksheet column</th><th>Column heading</th></tr><tr><td>Coaching</td><td>Exposure</td><td>Study!B1</td><td>Coaching</td></tr>") &&
-            html.Contains("<tr><td>Exam score</td><td>Outcome</td><td>Study!D1 (link to review)</td><td>Exam &lt;score&gt;</td></tr>") &&
+            html.Contains("<tr><td>Exam score</td><td>Outcome</td><td>Study!D1 (not found)</td><td>Exam &lt;score&gt;</td></tr>") &&
             html.Contains("<tr><td>Motivation</td><td>Unmeasured</td><td>Not linked</td><td></td></tr>") &&
             html.EndsWith("</table><p>The worksheet columns are in Coaching study.xlsx.</p>"),"the variables are listed with role, worksheet column and heading, and the workbook is named once");
 
@@ -298,7 +298,7 @@ internal static partial class Program
         Check(main.EditDiagram(asked,report.Text),"Edit diagram opens it");
         await Shown("q('#confirm').open","and asks about the work on screen as well");
         await Click("#yes");
-        await WaitJs("t('#activity')==="+JsonSerializer.Serialize("Opened the diagram in "+report.Text+". Add to report adds the changed diagram as a new item. Confirm the column links before relying on them."),"Discard opens the diagram of the report");
+        await WaitJs("t('#activity')==="+JsonSerializer.Serialize("Opened the diagram in "+report.Text+". Add to report adds the changed diagram as a new item."),"Discard opens the diagram of the report");
         await Expect("q('#title').value==="+JsonSerializer.Serialize(title)+" && t('#subtitle')==='Not saved as a file' && t('#stats').includes('5 variables')","as it was put there, without a file of its own");
         Check(report.LearningReport.Revision==revision,"the report is unchanged by all of this");
         // A picture whose copy was damaged outside StatsDirect names the report and the way on.
@@ -306,8 +306,7 @@ internal static partial class Program
         GraphicalModelsView.Refused=said.Add;
         try{Check(!main.EditDiagram("{\"format\":\"StatsDirect-DAG\"}",report.Text) && said.Count==1 && said[0]=="The diagram in "+report.Text+" cannot be edited, because the copy of it in the picture is damaged. Open the diagram's own file if you saved one, or draw it again.","a damaged diagram is refused in plain words");}
         finally{GraphicalModelsView.Refused=refused;}
-        await Read(1,"A","E");
-        await Confirm(5);
+        await Known("same same same same same","its columns are found in the worksheet, with nothing to confirm");
         report.Activate();
     }
 
@@ -327,6 +326,8 @@ internal static partial class Program
         await Wait(()=>Task.FromResult(browser.CoreWebView2!=null),"its page starts");
         await WaitJs("document.querySelector('#activity') && document.querySelector('#activity').textContent.startsWith("+JsonSerializer.Serialize("Opened the diagram in "+report.Text+".")+") && document.querySelector('#title').value==="+JsonSerializer.Serialize(title),"and it opens the diagram of the saved report");
         Check(!again.Window.Text.EndsWith("*"),"which has no unsaved changes");
+        await Task.Delay(1500);
+        await Expect("!t('#map').includes('?') && q('#reviewArea').hidden && t('#stats').endsWith('5 linked')","and it looks as it did when it went into the report");
         Check(!report.Dirty,"the saved report is unchanged");
     }
 }

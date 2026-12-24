@@ -182,7 +182,7 @@ internal static class GraphicalReport
             if (workbooks.Length > 0)
             {
                 string column = row.Column.Length == 0 ? "Not linked"
-                    : (workbooks.Length > 1 ? row.Workbook + " · " : "") + row.Column + (row.Review ? " (link to review)" : "");
+                    : (workbooks.Length > 1 ? row.Workbook + " · " : "") + row.Column + (row.Review ? " (not found)" : "");
                 html.Append("<td>").Append(column).Append("</td><td>").Append(row.Heading).Append("</td>");
             }
             html.Append("</tr>");

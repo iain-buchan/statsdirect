@@ -23,6 +23,11 @@ internal sealed class GraphicalWorkbook
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private JsonObject library;
     internal string Identity { get; } = Guid.NewGuid().ToString("N");
+    // The names that the workbook has had while the Graphical Model Designer worked with it. A diagram that was drawn before the
+    // workbook was first saved, or saved under another name, is linked to the earlier one.
+    private readonly HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+    internal void Named(string name) => names.Add(name.Normalize());
+    internal bool WasNamed(string name) => names.Contains(name.Normalize());
     internal bool HasModels => library != null;
     internal string ActiveId => library?["active"]?.GetValue<string>();
 

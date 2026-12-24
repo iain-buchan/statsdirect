@@ -17,12 +17,26 @@ let headers=['Prior score','Coaching','Practice','Exam score','Survey reply'];
 let savedText='',picture='',dirtyNow=false;
 let receive;
 const reply=msg=>receive({data:msg});
+// Where the workbook in front has the column of a link, as StatsDirect finds it: in its place, or as the one other column with its heading.
+const nfc=s=>s.normalize('NFC');
+const find=l=>{
+ const row=headers.map((v,i)=>({column:String.fromCharCode(65+i),same:nfc(v)===nfc(l.heading)}));
+ if(ctx.sheets.some(s=>nfc(s)===nfc(l.sheet))&&row.some(c=>c.column===l.column&&(c.same||!l.row)))return l.column;
+ const others=l.row&&l.heading.trim()?row.filter(c=>c.same):[];
+ return others.length===1?others[0].column:'';
+};
+const checked=m=>({type:'checked',id:m.id,links:m.links.map(l=>{
+ const open=nfc(l.workbook)===nfc(ctx.workbook),column=find(l);
+ return column?{state:open?'same':'here',workbook:ctx.workbook,sheet:ctx.sheet,column}:{state:open?'changed':'closed'};
+})});
+const asked=[];
 window.chrome.webview={
  addEventListener:(k,f)=>{receive=f},
  postMessage:m=>{
   calls.push(m.type);
   if(m.type==='dirty')dirtyNow=m.value;
   if(m.type==='ready'||m.type==='refresh'&&!window.delayRefresh)reply(ctx);
+  if(m.type==='check'){asked.push(m);if(!window.silent)Promise.resolve().then(()=>reply(checked(m)))}   // the answer comes after the page has finished what it was doing
   if(m.type==='headers')reply({...ctx,...m,headers:headers.map((v,i)=>({column:String.fromCharCode(65+i),heading:v})),skipped:0});
   if(m.type==='save'){savedText=m.data;window.lastSave=m;reply({type:'saved',kind:'save',name:'test.json',file:'f'.repeat(32)})}
   if(m.type==='open')reply({type:'opened',data:savedText,name:'test.json'});
@@ -52,11 +66,14 @@ try{
  const shot=async file=>process.env.STATSDIRECT_GM_SHOTS?page.screenshot({path:join(process.env.STATSDIRECT_GM_SHOTS,file+'.png')}):null;
  const pick=async(a,v)=>q(a).selectOption(v);
  await page.setContent(html);
- // The linked example: opened from a file, its five links confirmed against the headings that the user reads.
+ // The linked example, opened from a file: its five columns are compared with the open workbook at once. There is nothing to confirm.
  await page.evaluate(data=>reply({type:'opened',data,name:'linked-example.json'}),linked);
- await text('#stats',/0 linked.*5 links to review/);
- await click('#read');await text('#review',/5 matching links/);
- await click('#review button');await click('#yes');
+ await text('#stats',/5 linked$/);await text('#activity',/^Opened linked-example\.json\.$/);
+ assert.equal(await q('#reviewArea').isVisible(),false);
+ assert.deepEqual(await page.evaluate(()=>[calls.includes('headers'),asked.length,asked[0].links.length,Object.keys(asked[0].links[0])]),[false,1,5,['workbook','sheet','row','column','heading']]);
+ await text('[data-node=A]',/A · Adjusted/);await text('[data-node=B]',/B · Exposure/);
+ assert.doesNotMatch(await q('#map').textContent(),/\?/,'no mark beside a column that is in its place');
+ await click('#read');
  await shot('start');
  assert.deepEqual(errors,[]);
  await text('#stats',/5 variables.*6 arrows.*5 linked/);
@@ -103,14 +120,18 @@ try{
  assert.equal(await page.evaluate(()=>dirtyNow),false);
  assert.ok(await page.evaluate(()=>picture.includes('<svg')&&picture.includes('Exam score')&&!picture.includes('Coaching study.xlsx')&&!new DOMParser().parseFromString(picture,'image/svg+xml').querySelector('parsererror')));
  await click('#blank');await text('#stats',/0 variables/);
- await click('#open');await text('#stats',/5 links to review/);
- await click('#review button');await click('#yes');await text('#stats',/5 linked/);
+ await click('#open');await text('#stats',/5 linked$/);await click('#read');
  await page.evaluate(()=>{reply({type:'stale'});headers[0]='Earlier score';reply({...ctx,revision:'two'})});
- await click('#read');await text('#stats',/5 links to review/);
- await click('#review button');await click('#yes');await text('#stats',/4 linked.*1 links to review/);
- await click('[data-node=A]');assert.equal(await q('#link').isDisabled(),true);
+ // One heading is another one now: that column alone is named, in words, and the others need nothing.
+ await text('#stats',/4 linked.*1 column not found$/);await text('[data-node=A]',/A not found · Adjusted/);
+ await text('#review',/^The linked column of Prior score \(Study!A1\) was not found\. To link again, choose Read headings and drag the right heading onto the variable\.The adjustment sets do not depend on the links\.$/);
+ await text('#activity',/^1 linked column was not found\. See Workbook links\.$/);
+ assert.doesNotMatch(await q('#map').textContent(),/\?/);assert.equal(await q('#review button').count(),0);
+ await shot('not-found');
+ await click('#read');
+ await click('[data-node=A]');assert.equal(await q('#link').isDisabled(),true);await text('#bound',/This column was not found\. Choose Read headings, then link the variable to the right heading\./);
  await pick('#column','0');await click('#link');await text('#explain',/Prior score.*→.*Earlier score/);
- await click('#yes');await text('#stats',/5 linked/);
+ await click('#yes');await text('#stats',/5 linked$/);assert.equal(await q('#reviewArea').isVisible(),false);
  await q('#label').fill('Prior score (renamed)');await q('#label').press('Tab');
  await click('#save');assert.equal((await state()).nodes[0].link.heading,'Earlier score');
  await click('#blank');await click('#tray button:first-child');await text('#stats',/1 variables/);
@@ -148,61 +169,109 @@ try{
  await click('#addall');await click('#save');
  const original=await state();
  assert.equal(original.nodes[1].label,'L'.repeat(159));assert.equal(original.nodes[1].link.heading,long);
- await click('#open');await text('#stats',/0 linked.*4 links to review/);
+ await click('#open');await text('#stats',/4 linked$/);
+ // The other Unicode form of the names and headings says the same, and the file keeps its spelling.
  await source(book.normalize('NFD'),sheet.normalize('NFD'),[heading.normalize('NFD'),long,'','Other'],'port2');
- await text('#review',/4 matching/);await click('#review button');await click('#yes');
- await text('#stats',/4 linked/);await click('#save');assert.deepEqual(await state(),original);
- await source(book,sheet,['Wrong column',long,'','Other',heading],'port3');
- await text('#review',/3 matching/);await click('#showNode');await pick('#nodePick','v1');
- assert.equal(await q('#column').inputValue(),'4');await click('#link');
+ await text('#stats',/4 linked$/);assert.equal(await page.evaluate(()=>dirtyNow),false);
+ await click('#save');assert.deepEqual(await state(),original);
+ // A heading that is gone: the user links the variable to another column, and is asked first. The question lapses when the worksheet changes.
+ await source(book,sheet,['Wrong column',long,'','Other','Result'],'port3');
+ await text('#stats',/3 linked.*1 column not found$/);await click('#showNode');await pick('#nodePick','v1');
+ assert.equal(await q('#column').inputValue(),'');assert.equal(await q('#link').isDisabled(),true);
+ await pick('#column','4');await click('#link');
  await text('#explain',/A1.*→.*E1/);
  await page.evaluate(()=>{reply({type:'stale'})});await click('#yes');await text('#activity',/Read headings again/);
  await click('#save');assert.deepEqual(await state(),original);
+ // The heading is there twice, and not where it was: StatsDirect does not guess.
  await source(book,sheet,['Wrong column',long,'','Other',heading,heading],'port4');
+ await text('#stats',/3 linked.*1 column not found$/);
  assert.equal(await q('#column').inputValue(),'');assert.equal(await q('#link').isDisabled(),true);
+ // It is there once: the link follows its column by itself, in what Undo and Redo hold too, and the diagram still counts as unchanged.
+ await q('#time').fill('3');await q('#time').press('Tab');await click('#save');
  await source(book,sheet,['Wrong column',long,'','Other',heading],'port5');
- await click('#link');await click('#yes');await click('#save');
+ await text('#stats',/4 linked$/);await text('[data-node=v1]',/E · Measured/);assert.equal(await page.evaluate(()=>dirtyNow),false);
+ await click('#undo');assert.equal(await q('#time').inputValue(),'');await text('#stats',/4 linked$/);await click('#save');
  const moved=structuredClone(original);moved.nodes[0].link.column='E';
- assert.deepEqual(await state(),moved);await click('#open');await text('#review',/4 matching/);
- await click('#review button');await page.evaluate(()=>reply({type:'stale'}));await click('#yes');
- await text('#stats',/0 linked.*4 links to review/);
+ assert.deepEqual(await state(),moved);await click('#redo');assert.equal(await q('#time').inputValue(),'3');await click('#undo');
+ await page.evaluate(()=>{reply({type:'stale'});headers.unshift('New');ctx.last='F';ctx.revision='port5b';reply({...ctx})});
+ await text('#activity',/^1 linked column was not found\. See Workbook links\.$/);await text('[data-node=v1]',/F · Measured/);
+ await text('#review',/^The linked column of Column C \(Étude!C1\) was not found\./);   // a column without a heading cannot be found again
+ await page.evaluate(()=>{reply({type:'stale'});headers.shift();ctx.last='E';ctx.revision='port5c';reply({...ctx})});
+ await text('#stats',/4 linked$/);await click('#save');assert.deepEqual(await state(),moved);await click('#open');await text('#stats',/4 linked$/);
+ // Two linked columns are deleted, one after the other, and each time the next one moves into the place. The diagram stays one that can be saved
+ // and opened, the deleted columns are named as they were, and their links are back with the columns.
+ const columns=['One','Two','Three','Four'],unlinked=[];
+ await click('#blank');await source('Data.xlsx','Sheet1',columns,'del0');await click('#addall');await click('#save');const whole=await state();
+ for(const [n,gone] of [['Two','Two (Sheet1!B1)'],['Three','Two (Sheet1!B1), Three (Sheet1!B1)']]){
+   unlinked.push(n);await source('Data.xlsx','Sheet1',columns.filter(c=>!unlinked.includes(c)),'del'+n);
+   await text('#stats',new RegExp((4-unlinked.length)+' linked.*'+unlinked.length+' column'));
+   assert.ok((await q('#review').textContent()).includes(gone+(unlinked.length>1?'. To link':' was not found.')),await q('#review').textContent());
+   assert.equal(await page.evaluate(()=>dirtyNow),false);
+ }
+ await text('[data-node=v4]',/B · Measured/);await click('#showNode');await pick('#nodePick','v2');
+ await text('#bound',/^Data\.xlsx · Sheet1!B1\nTwo\nThis column was not found\./);
+ await click('#save');const deleted=await state();
+ assert.deepEqual(deleted.nodes.map(n=>[n.link.workbook,n.link.column,n.link.heading]),[['Data.xlsx','A','One'],['Missing column · Data.xlsx','B','Two'],['Missing column · v3 · Data.xlsx','B','Three'],['Data.xlsx','B','Four']]);
+ await click('#open');await text('#stats',/2 linked.*2 columns not found$/);
+ await source('Data.xlsx','Sheet1',columns,'del9');await text('#stats',/4 linked$/);await click('#save');assert.deepEqual(await state(),whole);
+ for(const [to,said] of [[['One','Two','New','Three','Four'],/^2 linked columns have moved in the worksheet\. Their links follow them\.$/],[['One','Two','Three','New','Four'],/^1 linked column has moved in the worksheet\. Its link follows it\.$/]]){
+   await page.evaluate(to=>{reply({type:'stale'});headers=to;ctx.revision+='+';reply({...ctx})},to);
+   await text('#activity',said);await text('#stats',/4 linked$/);assert.equal(await page.evaluate(()=>dirtyNow),false);
+ }
+ await source(book,sheet,['Wrong column',long,'','Other',heading],'port5d');
+ await page.evaluate(copy=>reply({type:'opened',data:JSON.stringify(copy)}),moved);await text('#stats',/4 linked$/);await click('#save');assert.deepEqual(await state(),moved);
  for(const edit of [{column:'XFE'},{row:0},{workbook:'dir/work.xlsx'},{column:'B',heading:'different'},{heading:'\uD801'},{row:1048577}]){
    let bad=structuredClone(moved);Object.assign(bad.nodes[0].link,edit);
    await page.evaluate(copy=>reply({type:'opened',data:JSON.stringify(copy)}),bad);
    await text('#activity',/Invalid or unsupported/);await click('#save');assert.deepEqual(await state(),moved);
  }
  const movedHeadings=['Wrong column',long,'','Other',heading];
+ // A renamed worksheet: the columns with a heading are found again. The one without is not.
  await source(book,'Another sheet',movedHeadings,'port6');
- assert.equal(await q('#review button').count(),0);
+ await text('#stats',/3 linked.*1 column not found$/);await click('#showNode');await pick('#nodePick','v1');await text('#bound',/Another sheet!E1/);
+ await source(book,sheet,movedHeadings,'port6b');await text('#stats',/4 linked$/);await click('#save');assert.deepEqual(await state(),moved);
+ // The linked workbook is not open, and the one in front has the same columns: that is said, and one choice links to it. Undo takes it back.
  await source('Renamed.xlsx',sheet,movedHeadings,'port7');
- assert.equal(await q('#review button').count(),0);
+ await text('#stats',/4 linked$/);await text('[data-node=v1]',/E · Measured/);
+ await text('#review',/^The linked columns are in École\.xlsx, which is not open\. Renamed\.xlsx has the same columns\.Link to Renamed\.xlsxThe adjustment sets do not depend on the links\.$/);
+ assert.equal(await page.evaluate(()=>dirtyNow),false);
+ await click('#showEffect');await shot('not-open');
+ await click('#review button');await text('#activity',/^Linked to Renamed\.xlsx\.$/);assert.equal(await q('#reviewArea').isVisible(),false);
+ await click('#save');const elsewhere=structuredClone(moved);for(const n of elsewhere.nodes)n.link.workbook='Renamed.xlsx';
+ assert.deepEqual(await state(),elsewhere);
+ await click('#undo');await text('#review',/^The linked columns are in École\.xlsx, which is not open\./);
  await click('#showNode');await pick('#nodePick','v1');
  assert.equal(await q('#column').inputValue(),'4');
  await click('#link');await text('#explain',/École.xlsx.*→.*Renamed.xlsx/);await click('#yes');
  await click('#save');const mixed=structuredClone(moved);mixed.nodes[0].link.workbook='Renamed.xlsx';
- assert.deepEqual(await state(),mixed);await click('#open');await text('#review',/1 matching/);
- await click('#review button');await click('#yes');await text('#stats',/1 linked.*3 links to review/);
- await source(book,sheet,movedHeadings,'port8');await text('#stats',/0 linked.*4 links to review/);
- await text('#review',/3 matching/);await click('#save');assert.deepEqual(await state(),mixed);
+ assert.deepEqual(await state(),mixed);await click('#open');await text('#review',/^The linked columns are in École\.xlsx, which is not open\. Renamed\.xlsx has the same columns\./);
+ await source(book,sheet,movedHeadings,'port8');await text('#review',/^The linked columns are in Renamed\.xlsx, which is not open\. École\.xlsx has the same columns\./);
+ await click('#save');assert.deepEqual(await state(),mixed);
+ // Some of its columns only, then none: the diagram works as before, and nothing is offered.
+ await source('Third.xlsx',sheet,['Wrong column',long,'','Changed'],'port8b');
+ await text('#review',/^The linked columns are in Renamed\.xlsx, École\.xlsx, which are not open\. Third\.xlsx has 2 of these 4 columns\.Link to Third\.xlsx/);
+ await source('Third.xlsx','Sheet9',['x','y'],'port8c');
+ await text('#review',/^The linked columns are in Renamed\.xlsx, École\.xlsx, which are not open\.The adjustment sets do not depend on the links\.$/);
+ await text('#stats',/4 linked$/);assert.equal(await q('#review button').count(),0);
  await click('#blank');await source(book,sheet,['',''],'port9');
  await q('#row').fill('0');await q('#row').press('Tab');await click('#read');
  await click('#addall');await click('#save');const letters=await state();
  assert.deepEqual(letters.nodes.map(n=>[n.link.column,n.link.row,n.link.heading,n.time]),[['A',0,'',null],['B',0,'',null]]);
- await click('#open');await text('#review',/2 matching/);await click('#review button');await click('#yes');
- await text('#stats',/2 linked/);await click('#save');assert.deepEqual(await state(),letters);
- await click('#open');await text('#review',/2 matching/);
+ await click('#open');await text('#stats',/2 linked$/);assert.equal(await q('#reviewArea').isVisible(),false);
+ await click('#save');assert.deepEqual(await state(),letters);
+ await click('#open');await text('#stats',/2 linked$/);await click('#read');assert.equal(await q('#tray button').count(),2);
  await page.evaluate(()=>{window.delayRefresh=true;window.beforeRefresh=calls.filter(x=>x==='headers').length;});
  await click('#refresh');
  assert.equal(await q('#read').isDisabled(),true,'read held while the workbook list refreshes');
- assert.equal(await q('#tray button').count(),0);assert.equal(await q('#review button').count(),0);
+ assert.equal(await q('#tray button').count(),0);
  await page.evaluate(()=>{document.getElementById('read').click();reply({...ctx,row:0})});
  assert.equal(await page.evaluate(()=>calls.filter(x=>x==='headers').length===beforeRefresh),true);
- await click('#read');await text('#review',/2 matching/);
+ await click('#read');assert.equal(await q('#tray button').count(),2);
  await q('#row').fill('1');await q('#row').press('Tab');
- assert.equal(await q('#review button').count(),0,'old review action removed when the range changes');
+ assert.equal(await q('#tray button').count(),0,'the list of another row is removed when the range changes');
  await click('#refresh');await page.evaluate(()=>reply({type:'error',message:'Workbook unavailable'}));
  assert.equal(await q('#refresh').isDisabled(),false);await page.evaluate(()=>{window.delayRefresh=false;});
- await click('#refresh');await click('#read');await text('#stats',/0 linked.*2 links to review/);
+ await click('#refresh');await click('#read');await text('#stats',/2 linked$/);
  await page.evaluate(()=>{window.delayRefresh=true});await click('#refresh');
  await click('#showNode');await q('#label').fill('Local draft during refresh');await q('#label').press('Tab');
  await page.evaluate(()=>reply({...ctx,bookId:'different',revision:'port10'}));
@@ -222,6 +291,31 @@ try{
  const draft=await pending.evaluate(()=>JSON.parse(savedText));
  assert.equal(draft.nodes.length,1);assert.equal(draft.nodes[0].label,'Local edit during a heading read');assert.equal(draft.nodes[0].link,null);
  await pending.close();
+ // The answers about the links: none, one for an earlier question, and one for a workbook that could not be read.
+ const link=await b.newPage({viewport:{width:1330,height:820},offline:true});
+ link.on('pageerror',err=>errors.push(err.message));
+ link.setDefaultTimeout(3500);
+ await link.setContent(html);
+ const seen=async()=>link.evaluate(()=>[document.getElementById('stats').textContent.replace(/^.*arrows {2}· {2}/,''),!document.getElementById('reviewArea').hidden,document.getElementById('map').textContent.includes('?')]);
+ await link.evaluate(data=>{window.silent=true;reply({type:'opened',data,name:'the report',report:true})},linked);
+ assert.deepEqual(await seen(),['5 linked',false,false],'nothing is said while nothing is known');
+ assert.match(await link.locator('#activity').textContent(),/^Opened the diagram in the report\. Add to report adds the changed diagram as a new item\.$/);
+ await link.evaluate(()=>{const first=asked[0],gone=first.links.map(()=>({state:'changed'}));reply({type:'stale'});reply({...ctx,revision:'later'});reply({type:'checked',id:first.id,links:gone})});
+ assert.deepEqual(await seen(),['5 linked',false,false],'an answer about an earlier state of the worksheet is ignored');
+ assert.equal(await link.evaluate(()=>asked.length),2);
+ await link.evaluate(()=>reply({type:'checked',id:asked[1].id,links:asked[1].links.map(()=>({state:'unknown'}))}));
+ assert.deepEqual(await seen(),['5 linked',false,false],'a workbook that cannot be read now is not reported as changed');
+ await link.evaluate(()=>{window.silent=false;headers[4]='Another';reply({type:'stale'});reply({...ctx,revision:'last'})});
+ assert.deepEqual(await seen(),['4 linked  ·  1 column not found',true,false],'it is asked again after the next change');
+ // The diagram arrives before anything is known of the workbooks, as it does when a double-click in a report opens the designer.
+ await link.goto('about:blank');await link.setContent(html.replace("if(m.type==='ready'||","if(m.type==='ready'&&!window.early||").replace('const calls=[];','window.early=true;const calls=[];'));
+ await link.evaluate(data=>reply({type:'opened',data,name:'the report',report:true}),linked);
+ assert.equal(await link.evaluate(()=>asked.length),0);
+ await link.evaluate(()=>reply(ctx));
+ assert.deepEqual(await seen(),['5 linked',false,false]);assert.equal(await link.evaluate(()=>asked.length),1);
+ await link.evaluate(()=>reply({type:'context',workbook:'',bookId:'',revision:'',sheets:[],sheet:'',row:1,first:'A',last:'A'}));
+ await link.close();
+ console.log('PASS the links are compared unasked, whichever comes first, the diagram or the workbook; late and unreadable answers say nothing');
  // The columns that are selected in the worksheet, as StatsDirect lists them unasked when the Graphics command is chosen.
  const sel=await b.newPage({viewport:{width:1330,height:820},offline:true});
  sel.on('pageerror',err=>errors.push(err.message));
@@ -299,7 +393,7 @@ try{
  // The links follow their columns, with the user's unsaved edit and the history kept.
  await title('Unsaved edit');
  const moveColumns=revision=>page.evaluate(revision=>{
-    ctx.revision=revision;ctx.workbook='Renamed.xlsx';ctx.sheet='Revised';ctx.sheets=['Revised'];
+    ctx.revision=revision;ctx.workbook='Renamed.xlsx';ctx.sheet='Revised';ctx.sheets=['Revised'];headers.unshift('New '+revision);
     for(const m of ctx.library.models)for(const n of m.diagram.nodes){
       const l=n.link;l.sheet=ctx.sheet;l.workbook=ctx.workbook;l.column=String.fromCharCode(l.column.charCodeAt(0)+1);
     }
@@ -321,18 +415,20 @@ try{
  await text('#stats',/5 linked/);assert.equal(await page.evaluate(()=>dirtyNow),false);
  await text('#subtitle',/^From the workbook · Renamed\.xlsx$/);
  await click('#savedLinks button:nth-child(3)');await text('#bound',/Revised!E1/);await click('#showEffect');
- // A deleted column leaves its link to review: nothing takes its place by itself.
+ // A deleted column is reported as not found: nothing takes its place by itself.
  await page.evaluate(()=>{
    const m=ctx.library.models[1];m.diagram.nodes[2].link.workbook='Missing column · Renamed.xlsx';m.verified=m.verified.filter(id=>id!=='C');
-   ctx.revision='five';reply({type:'stale'});reply({...ctx});
+   headers[headers.indexOf('Practice')]='Another';ctx.revision='five';reply({type:'stale'});reply({...ctx});
  });
- await text('#stats',/4 linked.*1 links to review/);await click('#read');
- assert.equal(await q('#review button').count(),0);
- // A diagram with unsaved changes stays when another workbook comes to the front, and has its links again on the way back.
+ await text('#stats',/4 linked.*1 column not found$/);await text('#review',/^The linked column of Practice – Mac \(Revised!E1\) was not found\./);
+ await click('#read');assert.equal(await q('#review button').count(),0);
+ // A diagram with unsaved changes stays when another workbook comes to the front, and so do its links.
  await title('Draft before workbook change');
- await page.evaluate(()=>reply({...ctx,bookId:'other'}));
+ await page.evaluate(()=>{window.silent=true;reply({...ctx,bookId:'other'})});
  assert.equal(await q('#title').inputValue(),'Draft before workbook change');
- await text('#stats',/0 linked/);await text('#activity',/^Kept the diagram from Renamed\.xlsx\.$/);
+ await text('#activity',/^Kept the diagram from Renamed\.xlsx\.$/);
+ await page.evaluate(()=>{window.silent=false;reply(checked(asked.at(-1)))});
+ await text('#stats',/4 linked.*1 column not found$/);
  assert.equal(await q('#modelPick').inputValue(),'');
  await page.evaluate(()=>{ctx.revision='six';reply({...ctx})});
  await text('#stats',/4 linked/);assert.equal(await q('#title').inputValue(),'Draft before workbook change');
@@ -363,10 +459,10 @@ try{
  assert.equal(await q('#modelList').isVisible(),false);assert.equal(await q('#modelNote').isVisible(),false);
  console.log('PASS a workbook\'s diagrams are shown with their links, chosen from the list and never written; a changed one is saved as a file; links follow moved columns with edits and history kept');
  console.log('PASS in-progress diagram edits preserved across delayed workbook refresh and a late heading response');
- console.log('PASS no stale heading request, tray or review button during a delayed refresh, range change or refresh error');
+ console.log('PASS no stale heading request or list of headings during a delayed refresh, range change or refresh error');
  assert.deepEqual(errors,[]);
- console.log('PASS Unicode names and 512-unit headings, preserved file spelling, ambiguous and moved links, stale confirmations, rejected invalid addresses and unchanged model');
- console.log('PASS changed workbook or sheet needs explicit relinking, mixed-workbook links kept separately, letters-only row zero round trip');
- console.log('PASS editing, linking and review, grouping, time order, adjustment and cycle feedback, undo/redo, SVG, model round trip, 4 viewport sizes');
+ console.log('PASS Unicode names and 512-unit headings, preserved file spelling, headings that are gone or there twice, moved columns followed with nothing to save, a lapsed question, rejected invalid addresses and unchanged model');
+ console.log('PASS a workbook that is not open is named and one choice links to the workbook in front, a renamed worksheet is followed, mixed-workbook links kept separately, letters-only row zero round trip');
+ console.log('PASS editing, linking, grouping, time order, adjustment and cycle feedback, undo/redo, SVG, model round trip, 4 viewport sizes');
 }finally{await b.close()}
 })().catch(e=>{console.error(e.stack?.slice(0,1100));process.exitCode=1});

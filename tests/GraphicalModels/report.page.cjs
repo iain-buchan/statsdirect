@@ -23,6 +23,9 @@ window.chrome.webview={
  postMessage:m=>{
   sent.push(m);
   if(m.type==='ready'||m.type==='refresh')reply(ctx);
+  // Whether the columns of the links are there: as the headings say or, for the checks below, as window.away says of a workbook that is not open.
+  if(m.type==='check')Promise.resolve().then(()=>reply({type:'checked',id:m.id,links:m.links.map(l=>window.away?{state:'closed'}:
+   headers[l.column.charCodeAt(0)-65]===l.heading?{state:'same',workbook:ctx.workbook,sheet:l.sheet,column:l.column}:{state:'changed'})}));
   if(m.type==='headers')reply({...ctx,...m,headers:headers.map((v,i)=>({column:String.fromCharCode(65+i),heading:v})),skipped:0});
  }
 };
@@ -72,15 +75,15 @@ try{
  assert.doesNotMatch(guide,/\bpane\b|Pop out|\bDock\b|Save in workbook|JSON|on Windows and Mac/);
  console.log('PASS Add to report is the main button and waits for a diagram, and the guide describes the selected columns, diagram files, Add to report, the tab and the diagrams of older workbooks');
 
- // The linked example before its links are confirmed: the item says which links are still to review.
+ // The linked example with its columns in place: the item says where they are, and nothing else about them.
  await page.evaluate(data=>reply({type:'opened',data,name:'linked-example.json'}),linked);
- await text('#stats',/0 linked.*5 links to review/);
+ await text('#stats',/5 linked$/);
  assert.equal(await q('#report').isDisabled(),false);
  await click('#report');
  let item=await last();
  assert.equal(item.variables.length,5);
- assert.ok(item.variables.every(v=>v.review===true&&/^Study![A-E]1$/.test(v.column)&&v.workbook==='Coaching study.xlsx'));
- assert.ok(item.notes.includes('Column links to review: Prior score, Coaching, Practice, Exam score, Survey reply.'));
+ assert.ok(item.variables.every(v=>v.review===false&&/^Study![A-E]1$/.test(v.column)&&v.workbook==='Coaching study.xlsx'));
+ assert.ok(!item.notes.some(note=>/column/i.test(note)),item.notes.join(' '));
  // While the item is on its way, the actions that would cross it wait, and a second click sends nothing.
  assert.deepEqual(await disabled(['report','blank','example','open','save']),[true,true,true,true,true]);
  await text('#activity',/^Adding the diagram to a report…$/);
@@ -91,10 +94,20 @@ try{
  assert.deepEqual(await disabled(['report','blank','example','open','save']),[false,false,false,false,false]);
  console.log('PASS one item at a time: the buttons wait while an item is on its way, and the page says where it went');
 
- // The example with its links confirmed: every part of the item.
- await click('#read');await text('#review',/5 matching links/);
- await click('#review button');await click('#yes');
- await text('#stats',/5 variables.*6 arrows.*5 linked/);
+ // A column that the worksheet no longer has, and a workbook that is not open: the item says so in words.
+ const change=(heading,away)=>page.evaluate(([heading,away])=>{headers[2]=heading;window.away=away;reply({type:'stale'});reply({...ctx,revision:heading+away})},[heading,away]);
+ await change('Homework',false);await text('#stats',/4 linked.*1 column not found$/);
+ item=await add();
+ assert.deepEqual(item.variables.map(v=>v.review),[false,false,true,false,false]);
+ assert.ok(item.notes.includes('Linked columns not found in the worksheet: Practice.'));
+ await change('Practice',true);await text('#stats',/5 linked$/);
+ item=await add();
+ assert.ok(item.variables.every(v=>v.review===false));
+ assert.ok(item.notes.includes('The linked columns were not compared with Coaching study.xlsx, which was not open.'));
+ await change('Practice',false);await text('#stats',/5 linked$/);
+
+ // The example, every part of the item.
+ await text('#stats',/5 variables.*6 arrows.*5 linked$/);
  item=await add();
  assert.deepEqual(Object.keys(item).sort(),['diagram','exposure','notes','outcome','own','sets','svg','title','type','unmeasured','variables']);
  assert.equal(item.title,'Coaching and exam scores');
@@ -158,17 +171,16 @@ try{
  await click('#confirm button[value=cancel]');
  assert.equal(await q('#title').inputValue(),'Edited since');
  await offer(item.diagram);await click('#yes');
- await text('#activity',/^Opened the diagram in Report 1\. Add to report adds the changed diagram as a new item\. Confirm the column links before relying on them\.$/);
+ await text('#activity',/^Opened the diagram in Report 1\. Add to report adds the changed diagram as a new item\.$/);
  assert.equal(await q('#title').inputValue(),'Coaching and exam scores');
  assert.equal(await q('#subtitle').textContent(),'Not saved as a file','a diagram from a report has no file of its own');
- await text('#stats',/0 linked.*5 links to review/);
+ await text('#stats',/5 linked$/);assert.equal(await q('#reviewArea').isVisible(),false);assert.doesNotMatch(await q('#map').textContent(),/\?/);
  await click('#save');
  assert.equal(await page.evaluate(()=>sent.findLast(m=>m.type==='save').file),'','so Save asks for a name');
  await page.evaluate(()=>reply({type:'cancelled',kind:'save'}));
  await offer('{"format":"Another"}');
  assert.equal(await page.evaluate(()=>document.querySelector('#activity').dataset.tone),'error','what is not a diagram is refused, and the diagram on screen stays');
  assert.equal(await q('#title').inputValue(),'Coaching and exam scores');
- await click('#review button');await click('#yes');await text('#stats',/5 linked/);
  console.log('PASS the diagram goes into the report with its picture and opens from there again: the same diagram stays as it is, an edited one is asked about, and it has no file of its own');
 
  // No adjustment set of its own; a set that blocks a causal path; an unmeasured variable; no exposure.

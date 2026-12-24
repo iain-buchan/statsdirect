@@ -345,6 +345,9 @@ internal sealed class GraphicalModelsView : UserControl
                 case "headers":
                     SendHeaders(request);
                     break;
+                case "check":
+                    SendChecked(request);
+                    break;
                 case "dirty":
                     dirty = request.GetProperty("value").GetBoolean();
                     discardAgreed = false;
@@ -470,6 +473,7 @@ internal sealed class GraphicalModelsView : UserControl
         if (changed || initial) revision = Guid.NewGuid().ToString("N");
         stale = false;
         context = next;
+        if (next != null) current.GraphicalModels.Named(next.Workbook);
         // The diagrams that StatsDirect 5.4.14 to 5.4.16 saved inside the workbook: they are shown, and never written.
         var library = next == null ? null : current.workbookView.WithLock(() =>
             current.GraphicalModels.Preview(next.Book, next.Workbook));
@@ -536,6 +540,51 @@ internal sealed class GraphicalModelsView : UserControl
             throw new ArgumentException("The worksheet changed. Review the selection and read the headings again.");
         }
         Post(new { type = "headers", workbook = context.Workbook, bookId, revision, sheet, row, first, last, headers, skipped });
+    }
+
+    /// <summary>
+    /// Whether the columns that the diagram is linked to are still there. The page asks when it shows a diagram, and again when a
+    /// worksheet has changed. They are looked for in the open workbook that the links name, whichever workbook is in front. When it is
+    /// not open, the workbook in front is tried, and the page offers to link to it. The answer for each link is where its column is,
+    /// or that it was not found. What a cell holds in its place is never sent.
+    /// </summary>
+    private void SendChecked(JsonElement request)
+    {
+        var links = request.GetProperty("links").EnumerateArray().Select(link => new GraphicalHeadings.Link(
+            link.GetProperty("workbook").GetString(), link.GetProperty("sheet").GetString(), link.GetProperty("row").GetInt32(),
+            link.GetProperty("column").GetString(), link.GetProperty("heading").GetString())).ToArray();
+        var front = Current;
+        var open = main.MdiChildren.OfType<frmSpreadsheetGear>().Where(window => window is { IsDisposed: false, Disposing: false })
+            .OrderByDescending(window => window == front).ToArray();
+        var answers = new object[links.Length];
+        foreach (var group in Enumerable.Range(0, links.Length).GroupBy(i => links[i].Workbook))
+        {
+            int[] asked = group.ToArray();
+            var books = open.Where(window => GraphicalHeadings.SameName(GraphicalHeadings.NameOf(window), group.Key)).ToArray();
+            if (books.Length == 0) books = open.Where(window => window.GraphicalModels.WasNamed(group.Key)).ToArray();
+            string missing = "changed", present = "same";
+            if (books.Length == 0)
+            {
+                (missing, present) = ("closed", "here");
+                if (front != null) books = new[] { front };
+            }
+            foreach (var window in books)
+            {
+                try
+                {
+                    string workbook = GraphicalHeadings.NameOf(window);
+                    var found = window.workbookView.WithLock(() =>
+                        GraphicalHeadings.Find(window.workbookView.ActiveWorkbook, asked.Select(i => links[i]).ToArray()));
+                    for (int k = 0; k < asked.Length; k++)
+                        if (found[k] is { } place) answers[asked[k]] ??= new { state = present, workbook, sheet = place.Sheet, column = place.Column };
+                }
+                // A cell that is being edited holds the workbook. The end of the edit is a change, and the page asks again.
+                catch (Exception) when (present == "same") { missing = "unknown"; }
+                catch (Exception) { }
+            }
+            foreach (int i in asked) answers[i] ??= new { state = missing };
+        }
+        Post(new { type = "checked", id = request.GetProperty("id").GetInt32(), links = answers });
     }
 
     private string Token(string path)

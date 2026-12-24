@@ -116,8 +116,8 @@ internal static partial class Program
             openAnswers.Enqueue(third);
             await Answered(()=>Click("#open"),"opened","Open diagram");
             Check(opens==1,"Open diagram asks for the file");
-            await Expect("t('#activity')==='Opened Opened.json. Confirm the column links before relying on them.' && t('#subtitle')==='Saved · Opened.json' && t('#stats').includes('5 links to review')",
-                "the opened diagram is shown with its file's name, and its column links wait for review");
+            await Expect("t('#activity')==='Opened Opened.json.' && t('#subtitle')==='Saved · Opened.json' && t('#stats').endsWith('5 linked')",
+                "the opened diagram is shown with its file's name and its five linked columns");
             await Change("title","Edited after opening");
             await Answered(()=>Click("#save"),"saved","Save diagram for an opened file");
             Check(asked.Count==5 && Saved(third)["title"]!.ToString()=="Edited after opening","Save writes an opened diagram back to its file without asking");
