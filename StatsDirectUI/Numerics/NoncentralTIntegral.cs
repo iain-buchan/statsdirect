@@ -31,7 +31,7 @@ internal static class NoncentralTIntegral
         return sum.Value;
     }
 
-    internal static double Cdf(double t, int df, double delta)
+    internal static double Cdf(double t, double df, double delta)
     {
         // If S=sqrt(V/df), V~chi-square(df), then P(T<=t)=E[Phi(t*S-delta)].
         // u=sqrt(2*df)*log(S) has a smooth density with mode zero at every df, and width of

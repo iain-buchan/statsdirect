@@ -69,70 +69,95 @@ namespace StatsDirect.Builtins
 
             DataFrame outcomesFrame = parameters["outcomes"].AsDataFrame;
 
-            double totssy = 0; double totny = 0; double totsy = 0; double sx = 0; double ssx = 0; double sxy = 0;
-            double tntot = 0;
+            // Pool all replicates at the same numerical x, including a repeated column.
+            // The number of distinct populated levels determines the lack-of-fit degrees of freedom.
+            var levels = Enumerable.Range(0, nx).GroupBy(j => x[j])
+                .Select(g => (X: g.Key, Y: g.SelectMany(j =>
+                {
+                    var v = (DoubleVariable)outcomesFrame.Variables[j];
+                    return v.Data.Take(v.Length);
+                }).ToArray())).Where(g => g.Y.Length > 0).ToArray();
+            nx = levels.Length;
+            if (nx < 2)
+                throw new TemplateOperationCancelledException("There must be at least two levels of x.", "Linearity with replicates of Y");
+            int n = levels.Sum(g => g.Y.Length);
+            if (n <= nx)
+                throw new TemplateOperationCancelledException("There must be replicates: at least one level of x needs two or more values of y.", "Linearity with replicates of Y");
+
+            // Removing origins before taking means avoids cancellation under a change of units.
+            // Scale x by a power of two so even very small or very large spacings can be squared.
+            int exponent = Math.ILogB(levels.Max(g => Math.Abs(g.X)));
+            double x0 = Math.ScaleB(levels[0].X, -exponent), y0 = levels[0].Y[0];
+            double[] dx = new double[nx], dy = new double[nx];
+            double mx = 0, my = 0, rsdssq = 0;
             for (int j = 0; j < nx; j++)
             {
-                DoubleVariable v = (DoubleVariable)outcomesFrame.Variables[j];
-                double[] data = v.Data;
-                double ysum = 0;
-                double ysum2 = 0;
-                for (int j2 = 0; j2 < v.Length; j2++)
+                double[] ys = levels[j].Y;
+                dx[j] = Math.ScaleB(levels[j].X, -exponent) - x0;
+                double m = ys.Average(y => y - ys[0]);
+                dy[j] = (ys[0] - y0) + m;
+                mx += ys.Length * dx[j];
+                my += ys.Length * dy[j];
+                foreach (double y in ys)
                 {
-                    ysum += data[j2];
-                    ysum2 += data[j2] * data[j2];
+                    double e = (y - ys[0]) - m;
+                    rsdssq += e * e;
                 }
-                totssy += ysum2;
-                totny += v.Length;
-                totsy += ysum;
-                tntot += ysum * ysum / v.Length;
-                sx += v.Length * x[j];
-                ssx += v.Length * x[j] * x[j];
-                sxy += x[j] * ysum;
             }
-            // A line needs two levels of x, and is judged by the spread of the replicates about their means
-            if (x.Take(nx).Distinct().Count() < 2)
-                throw new TemplateOperationCancelledException("There must be at least two levels of x.", "Linearity with replicates of Y");
-            if (totny <= nx)
-                throw new TemplateOperationCancelledException("There must be replicates: at least one level of x needs two or more values of y.", "Linearity with replicates of Y");
-            // The sums of squares of y: in all, about the grand mean; within the levels of x, which is the residual; for the regression on x; and what
-            // is left, for the deviations of the means at each x from the line.  A line always fits two levels, so that nothing is left to test it by
-            bool testable = nx > 2;
-            double totssq = totssy - totsy * totsy / totny;
-            double rsdssq = totssy - tntot;
-            double regssq = (sxy - sx * totsy / totny) * (sxy - sx * totsy / totny) / (ssx - sx * sx / totny);
-            // ssx = ssx - sx * sx / totny; 
-            // sxy = sxy - sx * totsy / totny; 
-            double devssq = testable ? Math.Max(0, totssq - regssq - rsdssq) : 0;
-            double vr = regssq / (rsdssq / (totny - nx));
-            double P = PDF.fvalp(vr, 1.0, totny - nx);
-            string Q2 = P > 0.05 ? "NOT " : string.Empty;
+            mx /= n;
+            my /= n;
+            double xx = 0, xy = 0, totssq = rsdssq;
+            for (int j = 0; j < nx; j++)
+            {
+                int count = levels[j].Y.Length;
+                dx[j] -= mx;
+                dy[j] -= my;
+                xx += count * dx[j] * dx[j];
+                xy += count * dx[j] * dy[j];
+                totssq += count * dy[j] * dy[j];
+            }
+            double slope = xy / xx, regssq = slope * xy, devssq = 0;
+            if (nx > 2)
+                for (int j = 0; j < nx; j++)
+                {
+                    double e = dy[j] - slope * dx[j];
+                    devssq += levels[j].Y.Length * e * e;
+                }
+            double mse = rsdssq / (n - nx);
+            if (!double.IsFinite(totssq) || !double.IsFinite(regssq) || !double.IsFinite(devssq) ||
+                (mse == 0 && levels.Any(g => g.Y.Any(y => y != g.Y[0]))))
+                throw new TemplateOperationCancelledException("Rescale the outcome before calculating sums of squares.", "Linearity with replicates of Y");
+            bool testable = mse > 0;
+            double regF = testable ? regssq / mse : Constant.MISSING;
+            double devF = testable && nx > 2 ? devssq / (nx - 2) / mse : Constant.MISSING;
+            double regP = testable ? PDF.fvalp(regF, 1.0, n - nx) : Constant.MISSING;
+            double devP = testable && nx > 2 ? PDF.fvalp(devF, nx - 2, n - nx) : Constant.MISSING;
             ParameterBag outputParameters = new();
             outputParameters.AddOutput("reg_ssq", regssq);
             outputParameters.AddOutput("reg_df", "1");
             outputParameters.AddOutput("reg_msq", regssq);
-            outputParameters.AddOutput("reg_vr", vr);
-            outputParameters.AddOutput("reg_p", P);
-            vr = testable ? devssq / (nx - 2) / (rsdssq / (totny - nx)) : Constant.MISSING;
-            P = testable ? PDF.fvalp(vr, nx - 2, totny - nx) : Constant.MISSING;
-            string Q = P <= 0.05 ? "NOT " : string.Empty;
+            outputParameters.AddOutput("reg_vr", regF);
+            outputParameters.AddOutput("reg_p", regP);
             outputParameters.AddOutput("dev_ssq", devssq);
             outputParameters.AddOutput("dev_df", nx - 2);
-            outputParameters.AddOutput("dev_msq", testable ? devssq / (nx - 2) : Constant.MISSING);
-            outputParameters.AddOutput("dev_vr", vr);
-            outputParameters.AddOutput("dev_p", P);
+            outputParameters.AddOutput("dev_msq", nx > 2 ? devssq / (nx - 2) : Constant.MISSING);
+            outputParameters.AddOutput("dev_vr", devF);
+            outputParameters.AddOutput("dev_p", devP);
             outputParameters.AddOutput("res_ssq", rsdssq);
-            outputParameters.AddOutput("res_df", totny - nx);
-            outputParameters.AddOutput("res_msq", rsdssq / (totny - nx));
+            outputParameters.AddOutput("res_df", n - nx);
+            outputParameters.AddOutput("res_msq", mse);
             outputParameters.AddOutput("tot_ssq", totssq);
-            outputParameters.AddOutput("tot_df", totny - 1);
-            outputParameters.AddOutput("reg", Q2);
-            outputParameters.AddOutput("lin", Q);
+            outputParameters.AddOutput("tot_df", n - 1);
+            string reg = regP > 0.05 ? "NOT " : string.Empty;
+            string lin = devP <= 0.05 ? "NOT " : string.Empty;
+            outputParameters.AddOutput("reg", reg);
+            outputParameters.AddOutput("lin", lin);
             ParameterBag verdict = new();
-            verdict.AddOutput("reg", Q2);
-            verdict.AddOutput("lin", Q);
-            outputParameters.AddOutput("*tested", testable ? new List<ParameterBag> { verdict } : new List<ParameterBag>());
-            outputParameters.AddOutput("*untested", testable ? new List<ParameterBag>() : new List<ParameterBag> { verdict });
+            verdict.AddOutput("reg", reg);
+            verdict.AddOutput("lin", lin);
+            outputParameters.AddOutput("*tested", testable && nx > 2 ? new List<ParameterBag> { verdict } : new List<ParameterBag>());
+            outputParameters.AddOutput("*untested", testable && nx == 2 ? new List<ParameterBag> { verdict } : new List<ParameterBag>());
+            outputParameters.AddOutput("*noerror", !testable ? new List<ParameterBag> { verdict } : new List<ParameterBag>());
             return new StepOutput(outputParameters);
         }
 
@@ -181,11 +206,11 @@ namespace StatsDirect.Builtins
         /// </remarks>
         public static StepOutput RptGroupedCovariance(ParameterBag parameters)
         {
-            double gtxx = 0; double gtxy = 0; double gtyy = 0; double grandn = 0; double grandx = 0; double grandsqx = 0; double grandsqy = 0;
+            double grandn = 0, grandsqx = 0, grandsqy = 0;
             double tsy = 0; double tsx = 0; double grandcpr = 0;
             double grandbit = 0;
             double residssq = 0; double t;
-            double syy = 0; double sxx = 0; double sxy = 0; double tn = 0;
+            double tn = 0;
 
             GroupedCovarianceData groupedCovarianceData = (GroupedCovarianceData)parameters["gcd"].AsObject;
             double[] a = groupedCovarianceData.a;
@@ -199,10 +224,10 @@ namespace StatsDirect.Builtins
             int[,] ny = groupedCovarianceData.ny;
             double[] rssx = groupedCovarianceData.rssx;
             string xlab = groupedCovarianceData.xlab;
-            double[] xmean = groupedCovarianceData.xmean;
+            double[] xmean = new double[k + 1];
             double[,] xt = groupedCovarianceData.xt;
             double[, ,] y = groupedCovarianceData.y;
-            double[] ymean = groupedCovarianceData.ymean;
+            double[] ymean = new double[k + 1];
 
             double mx0 = parameters["mx0-prompted"].AsDouble;
             double[] tnyg = new double[k + 1];   //  observations in each group: with Y replicates, every replicate counts
@@ -212,51 +237,47 @@ namespace StatsDirect.Builtins
             //  By now:
             //  hasYReplicates is true if y replicates are being used, false otherwise (in which case a single predictor is being used and maxreps = 1)
             //  - y(k, maxr, maxreps) contains the outcome data for each predictor - the p'th predictor is in y(, , p)
-            // main calcs on each xy pair in turn
+            // Compute within-group sums from deviations. Offsets shared by the groups
+            // keep contrasts between their means accurate without changing the chart data.
+            double xOrigin = xt[1, 1], yOrigin = y[1, 1, 1];
+            double baseline = mx0 - xOrigin;
             for (int g = 1; g <= k; g++)
             {
-                double sx = 0.0;
-                double sy = 0.0;
-                double txx = 0.0;
-                double txy = 0.0;
-                double tyy = 0.0;
-                double tny = 0.0;
+                double sx = 0, sy = 0, tny = 0;
                 for (int j = 1; j <= nxi[g]; j++)
                 {
-                    double qsy = 0.0;
-                    for (int j2 = 1; j2 <= ny[g, j]; j2++)
-                    {
-                        qsy += y[g, j, j2];
-                        tyy += y[g, j, j2] * y[g, j, j2];
-                    }
+                    sx += ny[g, j] * (xt[g, j] - xOrigin);
+                    for (int r = 1; r <= ny[g, j]; r++) sy += y[g, j, r] - yOrigin;
                     tny += ny[g, j];
-                    sy += qsy;
-                    sx += ny[g, j] * xt[g, j];
-                    txx += ny[g, j] * xt[g, j] * xt[g, j];
-                    txy += xt[g, j] * qsy;
                 }
-                gtxx += txx;
-                gtxy += txy;
-                gtyy += tyy;
+                if (tny < 2) throw new TemplateOperationCancelledException("Each group needs at least two complete observations.", "Grouped covariance");
                 xmean[g] = sx / tny;
                 ymean[g] = sy / tny;
-                double ssx = txx - sx * sx / tny;
+                groupedCovarianceData.xmean[g] = xOrigin + xmean[g];
+                groupedCovarianceData.ymean[g] = yOrigin + ymean[g];
+                double ssx = 0, ssy = 0, ssxy = 0;
+                for (int j = 1; j <= nxi[g]; j++)
+                {
+                    double dx = (xt[g, j] - xOrigin) - xmean[g];
+                    ssx += ny[g, j] * dx * dx;
+                    for (int r = 1; r <= ny[g, j]; r++)
+                    {
+                        double dy = (y[g, j, r] - yOrigin) - ymean[g];
+                        ssy += dy * dy;
+                        ssxy += dx * dy;
+                    }
+                }
+                if (!(ssx > 0)) throw new TemplateOperationCancelledException("Each group needs at least two different predictor values.", "Grouped covariance");
                 rssx[g] = 1.0 / ssx;
-                double ssy = tyy - sy * sy / tny;
-                double ssxy = txy - sx * sy / tny;
                 b[g] = ssxy / ssx;
-                a[g] = sy / tny - b[g] * (sx / tny);
+                a[g] = yOrigin - b[g] * xOrigin + (ymean[g] - b[g] * xmean[g]);
                 bnam[g] = g.ToString() + " (" + cx[g].Title + ")";
                 grandn += tny;
-                grandx += sx;
                 grandsqx += ssx;
                 grandsqy += ssy;
                 grandcpr += ssxy;
                 grandbit += ssxy * ssxy / ssx;
                 residssq += ssy - ssxy * ssxy / ssx;
-                syy += sy * sy / tny;
-                sxx += sx * sx / tny;
-                sxy += sx * sy / tny;
                 tsx += sx;
                 tsy += sy;
                 tn += tny;
@@ -328,15 +349,16 @@ namespace StatsDirect.Builtins
             // The sums of squares and products between the groups (b), in all (t) and within the groups (w).  The corrected sums of squares are those
             // of y about a line: csst about one line for all the observations, and cssw about parallel lines through the means of the groups.  Their
             // difference, cssb, is the sum of squares between the corrected means.
-            double syyb = syy - tsy * tsy / tn;
-            double sxxb = sxx - tsx * tsx / tn;
-            double sxyb = sxy - tsx * tsy / tn;
-            double syyt = gtyy - tsy * tsy / tn;
-            double sxyt = gtxy - tsx * tsy / tn;
-            double sxxt = gtxx - tsx * tsx / tn;
-            double sxyw = gtxy - sxy;
-            double sxxw = gtxx - sxx;
-            double syyw = gtyy - syy;
+            double syyb = 0, sxxb = 0, sxyb = 0;
+            for (int g = 1; g <= k; g++)
+            {
+                double dx = xmean[g] - tsx / tn, dy = ymean[g] - tsy / tn;
+                syyb += tnyg[g] * dy * dy;
+                sxxb += tnyg[g] * dx * dx;
+                sxyb += tnyg[g] * dx * dy;
+            }
+            double sxyw = grandcpr, sxxw = grandsqx, syyw = grandsqy;
+            double syyt = syyb + syyw, sxyt = sxyb + sxyw, sxxt = sxxb + sxxw;
             double csst = syyt - sxyt * sxyt / sxxt;
             double cssw = syyw - sxyw * sxyw / sxxw;
             double cssb = csst - cssw;
@@ -380,8 +402,8 @@ namespace StatsDirect.Builtins
             {
                 ParameterBag cmyParameters = new();
                 cmyList.Add(cmyParameters);
-                double cmy = ymean[g] + bs * (mx0 - xmean[g]);
-                double secmy = Math.Sqrt(cssw / crWithDf * (1.0 / tnyg[g] + (mx0 - xmean[g]) * (mx0 - xmean[g]) / sxxw));
+                double cmy = yOrigin + (ymean[g] + bs * (baseline - xmean[g]));
+                double secmy = Math.Sqrt(cssw / crWithDf * (1.0 / tnyg[g] + (baseline - xmean[g]) * (baseline - xmean[g]) / sxxw));
                 cmyParameters.AddOutput("y", cmy);
                 cmyParameters.AddOutput("res", secmy);
             }
@@ -529,7 +551,7 @@ namespace StatsDirect.Builtins
 
             clogit(rows, 1, strata, z_dum, rows, isz_dum, 1, ic, isi, out double devx, b, se, sc, cov, NCA, nct, tol, maxit, out int iter, out int ifault);
 
-            bool[] kept = EstimableWithinStrata(z, isi, ic, rows, cols, strata);
+            bool[] kept = EstimableWithinStrata(z, isi, ic, rows, cols, strata, out double[] scales);
             int used = kept.Count(k => k);
             for (int i = 1; i <= cols; i++)
                 isz[i] = kept[i] ? 1 : 0;
@@ -545,8 +567,10 @@ namespace StatsDirect.Builtins
             {
                 if (kept[i])
                     at++;
-                estimates[i] = kept[i] && ifault != 5 ? b[at] : Constant.MISSING;
-                errors[i] = kept[i] && ifault != 5 ? se[at] : Constant.MISSING;
+                estimates[i] = kept[i] && ifault != 5 ? b[at] / scales[i] : Constant.MISSING;
+                errors[i] = kept[i] && ifault != 5 ? se[at] / scales[i] : Constant.MISSING;
+                if (!double.IsFinite(estimates[i]) || !double.IsFinite(errors[i]))
+                    throw new TemplateOperationCancelledException("Rescale the predictors before fitting this model.", capti);
             }
             // The likelihood ratio chi-square of the model: the fall in the deviance from that of no effect
             double lrx2 = Math.Abs(devx - dev);
@@ -665,7 +689,7 @@ namespace StatsDirect.Builtins
         /// has the mean of its stratum taken away and is regressed on the predictors that have been kept so far, which are orthogonal to one another.
         /// It is kept if more than 1e-12 of its sum of squares is left: otherwise it has one value within each stratum, or can be worked out from them.
         /// </remarks>
-        private static bool[] EstimableWithinStrata(double[,] z, int[] isi, int[] ic, int rows, int cols, int strata)
+        private static bool[] EstimableWithinStrata(double[,] z, int[] isi, int[] ic, int rows, int cols, int strata, out double[] scales)
         {
             int[] cases = new int[strata + 1], people = new int[strata + 1];
             for (int r = 1; r <= rows; r++)
@@ -675,24 +699,40 @@ namespace StatsDirect.Builtins
                     cases[isi[r]]++;
             }
             bool Counts(int r) => isi[r] > 0 && cases[isi[r]] > 0 && cases[isi[r]] < people[isi[r]];
+            if (!Enumerable.Range(1, rows).Any(Counts))
+                throw new TemplateOperationCancelledException("At least one complete stratum must contain both a case and a control.", "Conditional logistic regression");
             bool[] kept = new bool[cols + 1];
+            scales = new double[cols + 1];
             List<double[]> basis = new();
             for (int c = 1; c <= cols; c++)
             {
-                double[] sum = new double[strata + 1], v = new double[rows + 1];
-                double squares = 0.0, within = 0.0, left = 0.0;
+                // The conditional likelihood depends only on within-stratum differences. Use a local
+                // origin before calculating a mean, and scale the differences before squaring them.
+                // Keep this transformed column for the fit. Its coefficient and SE are converted back.
+                double[] origin = new double[strata + 1], sum = new double[strata + 1], v = new double[rows + 1];
                 for (int r = 1; r <= rows; r++)
                     if (Counts(r))
-                        sum[isi[r]] += z[r, c];
+                        origin[isi[r]] = z[r, c];
+                for (int r = 1; r <= rows; r++)
+                {
+                    z[r, c] = Counts(r) ? z[r, c] - origin[isi[r]] : 0;
+                    scales[c] = Math.Max(scales[c], Math.Abs(z[r, c]));
+                }
+                if (scales[c] == 0) continue;
+                if (!double.IsFinite(scales[c]))
+                    throw new TemplateOperationCancelledException("Rescale the predictors before fitting this model.", "Conditional logistic regression");
+                for (int r = 1; r <= rows; r++)
+                {
+                    z[r, c] /= scales[c];
+                    sum[isi[r]] += z[r, c];
+                }
+                double within = 0, left = 0;
                 for (int r = 1; r <= rows; r++)
                     if (Counts(r))
                     {
                         v[r] = z[r, c] - sum[isi[r]] / people[isi[r]];
-                        squares += z[r, c] * z[r, c];
                         within += v[r] * v[r];
                     }
-                if (!(within > 1E-24 * squares))
-                    continue;   // no more than the rounding of the means
                 for (int pass = 1; pass <= 2; pass++)   // twice, since the first pass leaves a rounding error
                     foreach (double[] q in basis)
                     {

@@ -1,5 +1,6 @@
 using StatsDirect.Data;
 using StatsDirect.Numerics;
+using StatsDirect.R;
 using StatsDirect.Templates;
 
 internal static partial class Program
@@ -10,6 +11,7 @@ internal static partial class Program
     /// </summary>
     private static void CheckLeverageOfOne(Func<string, Dictionary<string, object>> defaults, Func<double?[][], DataFrame> rows)
     {
+        RRecipes.Folder = Metadata("Recipes");
         double?[] outcome = { 4.1, 5.3, 6.2, 6.9, 8.4, 8.8, 10.1, 11.5, 11.9, 13.2, 14.6, 21.7 }, lone = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }, counts = { 2, 3, 6, 7, 8, 9, 10, 12, 15, 14, 19, 4 },
             trials = { 20, 22, 25, 24, 21, 26, 23, 27, 25, 24, 28, 20 };
         double[] shape = { 1, 4, 2, 6, 3, 9, 7, 5, 12, 8, 11, 10 };
@@ -41,7 +43,11 @@ internal static partial class Program
                 f <- std(glm(counts ~ x + lone, poisson, control = control)); show("sres", ifelse(f$h == 1, NaN, f$p / sqrt(1 - f$h)))
                 f <- std(glm(cbind(counts, trials - counts) ~ x + lone, binomial, control = control)); o <- function(v) ifelse(f$h == 1, NaN, v); bar <- f$p^2 * f$h / (1 - f$h)
                 show("spres", o(f$p / sqrt(1 - f$h))); show("deltac", o(bar)); show("deltabar", o(bar / (1 - f$h))); show("deltadev", o(f$d^2 + bar)); show("deltachi", o(bar / f$h))
-                """, Path.Combine(TemporaryRoot, "leverage-" + scale.Replace(' ', '-')));
+                fit <- glm(cbind(counts, trials - counts) ~ x + lone, binomial)
+
+                """ + RRecipes.Recipe("logistic-regression-diagnostic-plots.R") + "\nd <- cbind(delta_beta, delta_beta_std, delta_deviance, delta_chi_square)\ncat('ALONE', all(is.na(d[12, ])), all(is.finite(d[-12, ])), '\\n')\n",
+                Path.Combine(TemporaryRoot, "leverage-" + scale.Replace(' ', '-')));
+            Check(output.Contains("ALONE TRUE TRUE", StringComparison.Ordinal), $"a record that alone has a category, {scale}: the R code of the diagnostic plots leaves out that record alone");
             double[] FromR(string name) => output.Split('\n').Single(l => l.StartsWith(name + ": ", StringComparison.Ordinal))[(name.Length + 2)..].Trim().Split(' ').Select(v => v == "none" ? Constant.MISSING : double.Parse(v, inv)).ToArray();
             string[] names = { "stu", "cook", "jack", "dfit", "sres", "spres", "deltac", "deltabar", "deltadev", "deltachi" };
             double[][] mine = linear.Append(poisson[0]).Concat(logistic.Take(5)).ToArray();

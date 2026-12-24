@@ -111,6 +111,14 @@ internal static class CovarianceColumnsChecks
             var (data, end) = Select(whole);
             Check(end == null && Pairs(data) == pairs, "blanks on different rows of X and Y do not shift the pairs: " + (end?.Message ?? Pairs(data)));
             MatchesR(data, "separate columns");
+            foreach (var (dx, dy) in new[] { (1e10, 0d), (0d, 1e10), (1e12, -1e12) })
+            {
+                var shifted = sheet.Select((col, k) => col.Select(v =>
+                    v is double number ? (object)(number + (k % 2 == 0 ? dx : dy)) : v).ToArray()).ToArray();
+                var (again, issue) = Select(Grid(shifted, false, Columns(0, 7, 0, 2), Columns(0, 7, 1), Columns(0, 7, 3)));
+                Check(issue == null, "grouped covariance with shifted origins still reads the paired columns");
+                MatchesR(again, $"origins shifted by {dx}, {dy}");
+            }
             Selected("columns selected with their headings", Grid(sheet, false, Columns(0, 7, 0, 2), Columns(0, 7, 1), Columns(0, 7, 3)), pairs);
             Selected("columns selected without their headings", Grid(sheet, false, Columns(1, 6, 0, 2), Columns(1, 6, 1), Columns(1, 6, 3)), pairs);
             Selected("X with its heading and Y without", Grid(sheet, false, Columns(0, 7, 0, 2), Columns(1, 6, 1), Columns(1, 6, 3)), pairs);

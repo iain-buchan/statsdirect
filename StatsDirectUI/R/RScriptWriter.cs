@@ -420,6 +420,14 @@ namespace StatsDirect.R
             // the analysis
             if (binding != null)
             {
+                if (recipe.File == "universal-agreement.R")
+                {
+                    // The mark is indexed by the original locale's alphabetical order.
+                    // Preserve the actual reference name when the R session sorts differently.
+                    string label = record.TryGetProperty("values", out var results) ? Text(results, "ref") : null;
+                    s.Append("reference_name <- ").Append(label?.StartsWith("Observer ", StringComparison.Ordinal) == true
+                        ? Quote(label["Observer ".Length..]) : "NULL").Append('\n');
+                }
                 if (binding.Settings.Any(setting => setting.parameter == "chartSettings"))
                     s.Append(RRecipes.Recipe("chart-common.R").TrimEnd('\n')).Append('\n');
                 if (binding.Settings.Any(setting => setting.parameter == "doseResponseModel"))

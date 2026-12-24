@@ -57,6 +57,9 @@ namespace StatsDirect.Builtins
             public double[] Se { get; set; }
             public double SSREG { get; set; }
             public double SSY { get; set; }
+            // Keep the residual directly. Adding it to the regression sum of squares
+            // and subtracting again loses all of it when the signal is large.
+            public double ResidualSS { get; set; }
             public double[] SV { get; set; }
             /// <summary>
             /// Trials
@@ -996,6 +999,12 @@ namespace StatsDirect.Builtins
                 for (int i = 1; i <= context.N; i++)
                     sig[i] = Math.Sqrt(1.0 / context.S[i]);
                 (context.SSREG, context.SSY, context.FV, ifault) = x_glin_svd(context.Y, sig, context.X, context.Se, context.B, context.H, context.R, context.DoC, context.N, P);
+                context.ResidualSS = 0;
+                for (int i = 1; i <= context.N; i++)
+                {
+                    double residual = context.Y[i] - context.FV[i];
+                    context.ResidualSS += context.S[i] * residual * residual;
+                }
                 return (P, ifault);
             }
             double[,] covb = new double[P + 1, P + 1];
@@ -1056,7 +1065,8 @@ namespace StatsDirect.Builtins
                         s += r[j, j + k] * context.B[j + k];
                 context.SSREG += s * s;
             }
-            context.SSY = context.SSREG + rss;
+            context.ResidualSS = saturated ? 0 : rss;
+            context.SSY = context.SSREG + context.ResidualSS;
             return (P, ifault);
         }
 
@@ -1238,7 +1248,7 @@ namespace StatsDirect.Builtins
             // Without regression degrees of freedom there is no regression mean square or F (R gives no F); without residual degrees of
             // freedom (as many rows as parameters, an exact fit) no residual mean square, root MSE, F or adjusted R squared (R gives NaN).
             double bms = bdf > 0 ? context.SSREG / bdf : Constant.MISSING;
-            double rss = context.SSY - context.SSREG;
+            double rss = context.ResidualSS;
             double rms = rdf > 0 ? rss / rdf : Constant.MISSING;
             double vr = bdf > 0 && rdf > 0 ? bms / rms : Constant.MISSING;
             int tdf = context.DoC ? context.N - 1 : context.N;
@@ -1246,7 +1256,7 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("reg_sum", context.SSREG);
             outputParameters.AddOutput("reg_df", Math.Floor(bdf));
             outputParameters.AddOutput("reg_mean", bms);
-            outputParameters.AddOutput("res_sum", context.SSY - context.SSREG);
+            outputParameters.AddOutput("res_sum", rss);
             outputParameters.AddOutput("res_df", Math.Floor(rdf));
             outputParameters.AddOutput("res_mean", rms);
             outputParameters.AddOutput("tot_sum", context.SSY);
@@ -1354,7 +1364,7 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("y", missingPredictor ? Constant.MISSING : newy);
             outputParameters.AddOutput("msg", msg);
             double rdf = Convert.ToDouble(context.N - 1 - (context.P - 1));
-            double rss = context.SSY - context.SSREG;
+            double rss = context.ResidualSS;
             double rms = rss / rdf;
             Regress1.x_ciyp(newx, context.H, context.P, rms, cit, out double cl, out double pl);
             outputParameters.AddOutput("ci_pc", 100 * (1.0 - p0));
@@ -1550,7 +1560,7 @@ namespace StatsDirect.Builtins
             MultipleLinearRegressionContext context = GetMultipleLinearRegressionContext(parameters);
 
             double rdf = Convert.ToDouble(context.N - context.P);
-            double rss = context.SSY - context.SSREG;
+            double rss = context.ResidualSS;
             double rms = rss / rdf;
 
             DataFrame frame = new();
@@ -1619,7 +1629,7 @@ namespace StatsDirect.Builtins
             double[] dff = new double[context.N + 1];
             double rdf = Convert.ToDouble(context.N - context.P);
             //  root mean square is estimate of population variance
-            double rms = (context.SSY - context.SSREG) / rdf;
+            double rms = context.ResidualSS / rdf;
             // double Con = ( rdf - 1.0 ) / rdf; - unused
             for (int i = 1; i <= context.N; i++)
             {
@@ -1773,10 +1783,10 @@ namespace StatsDirect.Builtins
             int errcode = 0;
 
             int forced = 0; int kept = 0; int[] keep = null;
-            double maxf = 0; double maxr2 = 0;
+            double maxf = double.NegativeInfinity; double maxr2 = 0;
 
-            double rmsorig = (context.SSY - context.SSREG) / Convert.ToDouble(context.N - 1 - (context.P - 1));
-            double mincp = (context.SSY - context.SSREG) / rmsorig - Convert.ToDouble(context.N - 2 * context.P);
+            double rmsorig = context.ResidualSS / (context.N - context.P);
+            double mincp = double.PositiveInfinity;
             int iq = 0;
             if (context.DoC)
                 iq = 1;
@@ -1841,13 +1851,13 @@ namespace StatsDirect.Builtins
                             double rdf = context.N - 1 - (j - 1);
                             double bdf = j - iq;   // the constant, if there is one, has no part in the regression sum of squares
                             double bms = context.SSREG / bdf;
-                            double rms = (context.SSY - context.SSREG) / rdf;
+                            double rms = context.ResidualSS / rdf;
                             double f = bms / rms;
                             double r2 = context.SSREG / context.SSY;
                             // Mallows' Cp: the residual sum of squares over the residual mean square of the full model, less n - 2 j for the j
                             // parameters of the subset, the constant among them, so that the full model has a Cp of its number of parameters
-                            double cp = (context.SSY - context.SSREG) / rmsorig - (context.N - 2 * j);
-                            bool isBetter = shouldUseMaximumF ? f > maxf : cp <= mincp;
+                            double cp = rmsorig > 0 && double.IsFinite(rmsorig) ? context.ResidualSS / rmsorig - (context.N - 2 * j) : Constant.MISSING;
+                            bool isBetter = shouldUseMaximumF ? f > maxf : cp != Constant.MISSING && cp <= mincp;
                             if (isBetter)
                             {
                                 maxf = f;
@@ -6807,15 +6817,14 @@ namespace StatsDirect.Builtins
             else
                 yval = ProbitResponse(ProbitModel.Logit, yval);
             outputParameters.AddOutput("resp", yval);
+            List<ParameterBag> mortality = new();
             if (c2 > 0)
             {
-                yval = c2 + yval * (1.0 - c2);
-                outputParameters.AddOutput("mort", "Incorporating natural mortality, proportional response = " + yval);
+                ParameterBag withMortality = new();
+                withMortality.AddOutput("mort", c2 + yval * (1.0 - c2));
+                mortality.Add(withMortality);
             }
-            else
-            {
-                outputParameters.AddOutput("mort", string.Empty);
-            }
+            outputParameters.AddOutput("*mortality", mortality);
             return new StepOutput(outputParameters);
         }
 

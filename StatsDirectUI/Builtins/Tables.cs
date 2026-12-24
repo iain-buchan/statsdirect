@@ -3791,15 +3791,39 @@ namespace StatsDirect.Builtins
             const int indrow = 3;
             nclval[indrow] = irows;
             nclval[2] = istrata;
-            // The tests are of the scores up to their unit and their zero: from 0 to 1, whatever the user gave, a small variance is one
-            // of the counts and not of the unit
-            static double[] FromNoughtToOne(double[] scores, int number)
+            // A common unit is needed across informative strata. A score confined to a
+            // constant margin must not make e.g. the contrast 1 vs 2 underflow on squaring.
+            // Track score values, not indices, so tied scores always stay tied.
+            if (itype is 2 or 3)
             {
-                double least = scores.Skip(1).Take(number).Min(), range = scores.Skip(1).Take(number).Max() - least;
-                return range > 0.0 ? scores.Select(score => (score - least) / range).ToArray() : scores;
+                var columns = new HashSet<double>();
+                var rows = new HashSet<double>();
+                var hereC = new HashSet<double>();
+                var hereR = new HashSet<double>();
+                for (int k = 0; k < istrata; k++)
+                {
+                    hereC.Clear();
+                    hereR.Clear();
+                    for (int j = 1; j <= icols; j++)
+                        for (int i = 1; i <= irows; i++)
+                            if (table[((j - 1) * istrata + k) * irows + i] > 0)
+                            {
+                                hereC.Add(rowscr[j]);
+                                hereR.Add(itype == 2 ? i : colscr[i]);
+                            }
+                    if (hereC.Count < 2 || hereR.Count < 2) continue;
+                    columns.UnionWith(hereC);
+                    rows.UnionWith(hereR);
+                }
+                static double[] InCommonUnits(double[] scores, HashSet<double> active)
+                {
+                    if (active.Count == 0) return scores;
+                    int exponent = Math.ILogB(active.Max(x => Math.Abs(x)));
+                    return scores.Select(x => active.Contains(x) ? Math.ScaleB(x, -exponent) : 0).ToArray();
+                }
+                rowscr = InCommonUnits(rowscr, columns);
+                if (itype == 3) colscr = InCommonUnits(colscr, rows);
             }
-            rowscr = FromNoughtToOne(rowscr, icols);
-            colscr = FromNoughtToOne(colscr, irows);
             Cmhexec(3, nclval, table, indrow, indcol, itype, 0, 0, rowscr, colscr, stat, istrata + 1, out ierr);
             x2 = stat[istrata + 1, 1];
             df = stat[istrata + 1, 2];
@@ -4356,6 +4380,9 @@ namespace StatsDirect.Builtins
                         lentbl = ir * ic;
                         Cmhrcs(irowsc, ic, lentbl, colsum, f, rowscr);
                     }
+                    // With fixed margins the origin can be chosen within each stratum.
+                    // Thus a single occupied score contributes exactly zero, however it is coded.
+                    double origin = rowscr[Array.FindIndex(colsum, 1, ic, x => x > 0)];
                     double tmp;
                     for (int i = 1; i <= ir; i++)
                     {
@@ -4369,7 +4396,7 @@ namespace StatsDirect.Builtins
                             tmp = 0.0;
                             for (int j = 1; j <= ic; j++)
                             {
-                                tmp += rowscr[j] * f[ij];
+                                tmp += (rowscr[j] - origin) * f[ij];
                                 ij += ir;
                             }
                             fh[i] = tmp / rowsum[i];
@@ -4377,18 +4404,18 @@ namespace StatsDirect.Builtins
                     }
                     double abar = 0.0;
                     for (int j = 1; j <= ic; j++)
-                        abar += rowscr[j] * colsum[j] / rnh;
+                        abar += (rowscr[j] - origin) * colsum[j] / rnh;
 
                     // total(variance)
                     double dela = 0.0;
                     for (int j = 1; j <= ic; j++)
-                        dela += Math.Pow(rowscr[j] - abar, 2.0) * colsum[j] / rnh;
+                        dela += Math.Pow((rowscr[j] - origin) - abar, 2.0) * colsum[j] / rnh;
 
                     //       between populations variance
                     double delf = 0.0;
                     for (int i = 1; i <= ir; i++)
                         delf += Math.Pow(fh[i] - abar, 2.0) * rowsum[i] / rnh;
-                    if (dela > tol)
+                    if (dela > 0)
                     {
                         res[m, 1] = (rnh - 1.0) * delf / dela;
                         res[m, 2] = nzr - 1;
@@ -4405,7 +4432,7 @@ namespace StatsDirect.Builtins
                         res[m, 3] = Constant.MISSING;
                     }
                     //       row col score covariance
-                    if (rnh != 1.0)
+                    if (rnh > 1 && nzr > 1 && dela > 0)
                     {
                         tmp = dela * rnh * rnh / (rnh - 1.0);
                         for (int i = 1; i <= ir; i++)
@@ -4428,25 +4455,11 @@ namespace StatsDirect.Builtins
                     }
                 }
             }
-            //      covariance matrix of different estimates
-            ij = 1;
-            int irir = ir * ir;
-            int irj = ir;
-            int iir = (ir - 1) * ir;
-            for (int j = 1; j < ir; j++)
-            {
-                difvec[j] = difsum[j] - difsum[ir];
-                for (int i = 1; i < ir; i++)
-                {
-                    cov[ij] = covsum[ij] - covsum[irj] - covsum[iir + i] + covsum[irir];
-                    ij += 1;
-                }
-                ij += 1;
-                irj += ir;
-            }
+            // Solve on the row totals directly. The pivoted calculation omits dependent
+            // rows and tests rank on correlations, without an absolute score-variance cut-off.
             if (nzt > 0)
             {
-                double statistic = Matrix.QuadraticForm(ir - 1, cov, ir, difvec, 1e-12, out int rank);
+                double statistic = Matrix.QuadraticForm(ir, covsum, ir, difsum, 0, out int rank);
                 res[iq + 1, 1] = rank > 0 ? statistic : Constant.MISSING;
                 res[iq + 1, 2] = rank > 0 ? rank : Constant.MISSING;
                 res[iq + 1, 3] = rank > 0 ? PDF.chivalp(statistic, rank) : Constant.MISSING;
@@ -4538,27 +4551,29 @@ namespace StatsDirect.Builtins
                         lentbl = ir * ic;
                         Cmhrcs(irowsc, ic, lentbl, colsum, f, rowscr);
                     }
+                    double originA = rowscr[Array.FindIndex(colsum, 1, ic, x => x > 0)];
+                    double originB = colscr[Array.FindIndex(rowsum, 1, ir, x => x > 0)];
                     double abar = 0.0;
                     for (j = 1; j <= ic; j++)
                     {
-                        abar += rowscr[j] * colsum[j] / rnh;
+                        abar += (rowscr[j] - originA) * colsum[j] / rnh;
                     }
                     double bbar = 0.0;
                     for (int i = 1; i <= ir; i++)
                     {
-                        bbar += colscr[i] * rowsum[i] / rnh;
+                        bbar += (colscr[i] - originB) * rowsum[i] / rnh;
                     }
                     //       row score variance
                     double dela = 0.0;
                     for (j = 1; j <= ic; j++)
                     {
-                        dela += Math.Pow(rowscr[j] - abar, 2.0) * colsum[j] / rnh;
+                        dela += Math.Pow((rowscr[j] - originA) - abar, 2.0) * colsum[j] / rnh;
                     }
                     //       col score variance
                     double delb = 0.0;
                     for (int i = 1; i <= ir; i++)
                     {
-                        delb += Math.Pow(colscr[i] - bbar, 2.0) * rowsum[i] / rnh;
+                        delb += Math.Pow((colscr[i] - originB) - bbar, 2.0) * rowsum[i] / rnh;
                     }
                     //       row and col score covariance
                     double delab = 0.0;
@@ -4567,11 +4582,11 @@ namespace StatsDirect.Builtins
                         int ij = i;
                         for (j = 1; j <= ic; j++)
                         {
-                            delab += (rowscr[j] - abar) * (colscr[i] - bbar) * f[ij] / rnh;
+                            delab += ((rowscr[j] - originA) - abar) * ((colscr[i] - originB) - bbar) * f[ij] / rnh;
                             ij += ir;
                         }
                     }
-                    if (dela > tol & delb > tol)
+                    if (dela > 0 && delb > 0)
                     {
                         res[m, 1] = (rnh - 1.0) * delab * delab / (dela * delb);
                         res[m, 2] = 1.0;
@@ -4591,7 +4606,7 @@ namespace StatsDirect.Builtins
                     }
                 }
             }
-            if (covsum > tol)
+            if (covsum > 0)
             {
                 res[iq + 1, 1] = difsum * difsum / covsum;
                 res[iq + 1, 2] = 1.0;

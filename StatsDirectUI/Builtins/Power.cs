@@ -116,8 +116,20 @@ namespace StatsDirect.Builtins
         /// <returns></returns>
         private static double nctpower( double alpha, double delta, double df ) 
         {
-            if ( !( df >= 1.0 ) || df > int.MaxValue - 1.0 || double.IsNaN( delta ) || double.IsInfinity( delta ) )
-                return Constant.MISSING; 
+            if ( !( df >= 1.0 ) || !double.IsFinite(df) || !double.IsFinite(delta) )
+                return Constant.MISSING;
+            // Use the defining integral beyond the range of the finite recurrence.
+            // Reconstructing the df from an allocation ratio can introduce a tiny
+            // fractional part. At large df the fractional Simpson rule can miss
+            // the narrow peak altogether. Combined df can also exceed Int32.
+            if (df > 1000.0)
+            {
+                double critical = PDF.tfromp2(alpha, df);
+                if (!double.IsFinite(critical)) return Constant.MISSING;
+                double area = NoncentralTIntegral.Cdf(-critical, df, delta)
+                            + NoncentralTIntegral.Cdf(-critical, df, -delta);
+                return double.IsFinite(area) ? Math.Min(1.0, area) : Constant.MISSING;
+            }
             int idf = (int)Math.Floor( df ); 
             double frac = df - idf; 
             if ( frac < 0.00000001 || frac > 1.0 - 0.00000001 )

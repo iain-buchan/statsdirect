@@ -2583,6 +2583,27 @@ namespace StatsDirect.Builtins
             if (ifault)
                 throw new TemplateOperationCancelledException();
 
+            if (groups > 2)
+            {
+                // The trend contrast is unchanged by a common shift or rescaling. Remove the
+                // offset before forming c'Vc, which otherwise can even be negative by cancellation.
+                // Petoprep copied the scores, so the workbook and recorded scores are unchanged.
+                double factor = 1;
+                for (int k = 1; k <= groups; k++)
+                    if (Math.Abs(score[k]) > double.MaxValue / 2)
+                        factor = 0.5;
+                double origin = score[1] * factor;
+                double spread = 0;
+                for (int k = 1; k <= groups; k++)
+                {
+                    score[k] = score[k] * factor - origin;
+                    spread = Math.Max(spread, Math.Abs(score[k]));
+                }
+                if (spread > 0)
+                    for (int k = 1; k <= groups; k++)
+                        score[k] /= spread;
+            }
+
             int wtMethod = Parsing.Cint_Txt(parameters["wt_method"].AsString);
 
             ParameterBag outputParameters = new();
@@ -2816,7 +2837,7 @@ namespace StatsDirect.Builtins
                                 vtemp[j2, 1] = vtemp[j2, 1] + v[j2, k] * score[k];
                         for (int k = 1; k <= groups; k++)
                             x2Den += vtemp[k, 1] * score[k];
-                        x2T = x2Num / x2Den;
+                        x2T = x2Den > 0 ? x2Num / x2Den : Constant.MISSING;
                     }
                     double p2M = 0; double p1M = 0; double p2F = 0; double p1F = 0; double llm = 0; double ulm = 0;
                     double llf = 0; double ulf = 0; double hr = 0;
@@ -2919,7 +2940,7 @@ namespace StatsDirect.Builtins
                         ParameterBag trendsParameters = new();
                         trendsList.Add(trendsParameters);
                         trendsParameters.AddOutput("trend", x2T);
-                        trendsParameters.AddOutput("p_trend", PDF.chivalp(x2T, 1.0));
+                        trendsParameters.AddOutput("p_trend", x2T == Constant.MISSING ? Constant.MISSING : PDF.chivalp(x2T, 1.0));
                     }
                     else
                     {
@@ -3033,13 +3054,13 @@ namespace StatsDirect.Builtins
                             }
                             for (int k = 1; k <= groups; k++)
                                 x2Den += vtemp[k, 1] * score[k];
-                            x2T = x2Num / x2Den;
+                            x2T = x2Den > 0 ? x2Num / x2Den : Constant.MISSING;
                             IList<ParameterBag> strataTrendList = new List<ParameterBag>();
                             strataParameters.AddOutput("*strata_trend", strataTrendList);
                             ParameterBag strataTrendParameters = new();
                             strataTrendList.Add(strataTrendParameters);
                             strataTrendParameters.AddOutput("strata_trend", x2T);
-                            strataTrendParameters.AddOutput("p_strata_trend", PDF.chivalp(x2T, 1.0));
+                            strataTrendParameters.AddOutput("p_strata_trend", x2T == Constant.MISSING ? Constant.MISSING : PDF.chivalp(x2T, 1.0));
                         }
                         else
                         {

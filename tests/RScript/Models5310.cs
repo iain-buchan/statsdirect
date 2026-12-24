@@ -121,10 +121,12 @@ internal static partial class Program
     {
         string[] analysis = { "reg_sum", "res_sum", "tot_sum", "res_df", "res_mean", "mse", "f", "p", "r2", "ra2", "dw" };
         ParameterBag ordinary = Models5310Polynomial(Models539Sheet(("Y", Models539Y), ("X", Models539X1)), 2).model, ordinaryAnova = Models539Anova(ordinary);
-        Models5310Same("a quadratic through ten points",
-            Models539Block(Models539Block(ordinary, "row")[0], "col").SelectMany(c => new[] { Models539Number(c, "val_b"), Models539Number(c, "t"), Models539Number(c, "p") }).Concat(analysis.Select(key => Models539Number(ordinaryAnova, key))),
-            4.286028029048921, 1.0583864588869962, 0.32502912274495005, 1.2582356509199937, 0.7768380197956684, 0.46269269314272027, -0.044955312953218876, -0.3084262417564866, 0.766734068361262,
-            31.58498150329033, 39.773258496709694, 71.35824000000002, 7, 5.681894070958528, 2.383672391701202, 2.779441248713916, 0.1292750308423055, 44.2625567885227, 28.337573013814897, 3.026239601659038);
+        // The sums of squares, and what is worked out from them, are those of exact arithmetic with fractions; Durbin-Watson is in the order of x.
+        double[] quadratic = { 4.286028029048921, 1.0583864588869962, 0.32502912274495005, 1.2582356509199937, 0.7768380197956684, 0.46269269314272027, -0.044955312953218876, -0.3084262417564866, 0.766734068361262,
+            31.584981503290297, 39.7732584967097, 71.35824, 7, 5.681894070958529, 2.383672391701202, 2.7794412487139124, 0.1292750308423055, 44.262556788522666, 28.337573013814858, 3.0262396016590385 };
+        double[] shown = Models539Block(Models539Block(ordinary, "row")[0], "col").SelectMany(c => new[] { Models539Number(c, "val_b"), Models539Number(c, "t"), Models539Number(c, "p") }).Concat(analysis.Select(key => Models539Number(ordinaryAnova, key))).ToArray();
+        Check(shown.Length == quadratic.Length && shown.Zip(quadratic).All(p => Math.Abs(p.First - p.Second) <= 1e-12 * Math.Abs(p.Second)),
+            "a quadratic through ten points: every figure is right to 12 digits (" + string.Join(", ", shown.Skip(9).Take(3).Select(v => v.ToString("R", inv))) + ")");
 
         double[] y = { 3, 1, 7, 4 }, x = { 1, 2, 4, 5 };
         double[] gappyY = { 3, Constant.MISSING, 1, 7, Constant.MISSING }, gappyX = { 1, 3, 2, 4, 5 };

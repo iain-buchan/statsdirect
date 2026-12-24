@@ -178,6 +178,27 @@ internal static partial class Program
         UniversalCase("the example of the help, the first observer the standard", example, three, 0, false);
         UniversalCase("the example of the help, the third observer the standard", example, three, 2, false);
 
+        // R, P and skewness do not depend on the units. Use the help example with
+        // and without a reference and check against the exhaustive permutation moments.
+        foreach (int standard in new[] { -1, 0 })
+        {
+            var ordinary = Agreement.RptUniversalAgreement(UniversalInputs(example, three, standard)).ParameterBag;
+            foreach (double unit in new[] { 1e-120, 1e-70, 1e65, 1e120 })
+            {
+                var scaled = (double[,,])example.Clone();
+                for (int i = 0; i < 5; i++) for (int j = 0; j < 3; j++) for (int m = 0; m < 3; m++) scaled[i,j,m] *= unit;
+                var output = Agreement.RptUniversalAgreement(UniversalInputs(scaled, three, standard)).ParameterBag;
+                foreach (string field in new[] { "R", "p", "skewdel", "delta", "edel", "vardel" })
+                {
+                    double div = field == "vardel" ? unit * unit : field is "delta" or "edel" ? unit : 1;
+                    double error = Math.Abs(output[field].AsDouble / div - ordinary[field].AsDouble);
+                    Say(double.IsFinite(error) && error < 1e-8, $"universal {field}, scale {unit}, reference {standard}, error {error}");
+                }
+            }
+            var equal = Agreement.RptUniversalAgreement(UniversalInputs(new double[4,3,1], three, standard)).ParameterBag;
+            Say(equal["R"].AsDouble == double.MinValue && equal["skewdel"].AsDouble == double.MinValue &&
+                equal["p"].AsDouble == 1 && equal["vardel"].AsDouble == 0, "identical observations have no defined R or skewness");
+        }
         System.Random random = new(53);
         string[] names = { "Dr C", "Dr A", "Dr D", "Dr B" };
         (int n, int b, int c)[] shapes = { (3, 2, 1), (4, 2, 1), (5, 2, 2), (6, 2, 1), (7, 2, 3), (3, 3, 1), (4, 3, 2), (5, 3, 1), (6, 3, 1), (3, 4, 2), (4, 4, 1), (5, 4, 1) };
