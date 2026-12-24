@@ -23,6 +23,15 @@ internal static partial class UndoChecks
             c => c is 0 or 3 ? null : c < 4 ? c : c + 1);
         Placement(main, app, results, "in place of A1:D12 with column B hidden, two results", "A1:D12", RelativePosition.ReplaceSelection, new[] { 0, 2 }, c => c is 0 or 2 ? null : c,
             sheet => sheet.Cells["B1"].EntireColumn.Hidden = true);
+        // Neighbouring columns selected on different rows are separate areas. A result beyond them must leave C intact.
+        Placement(main, app, results, "in place of A1:A10 and B12:B21, three results", "A1:A10,B12:B21", RelativePosition.ReplaceSelection, new[] { 0, 1, 2 },
+            c => c is 0 or 1 ? null : c + 1, sheet => sheet.Cells["C4"].Value = "Keep me");
+        Placement(main, app, results, "in place of A1:A10 and hidden D3:D12, two results", "A1:A10,D3:D12", RelativePosition.ReplaceSelection, new[] { 0, 4 },
+            c => c == 0 ? null : c < 4 ? c : c + 1, sheet => sheet.Cells["D1"].EntireColumn.Hidden = true);
+        Placement(main, app, results, "in place of A1:A10 and C3:D12 with trailing D hidden", "A1:A10,C3:D12", RelativePosition.ReplaceSelection, new[] { 0, 2, 4 },
+            c => c is 0 or 2 ? null : c < 4 ? c : c + 1, sheet => sheet.Cells["D1"].EntireColumn.Hidden = true);
+        RefusePartialWrite(main, results);
+        RestoreAfterFailure(main, results);
         // One block, as it always was
         Placement(main, app, results, "in place of the one block A1:B10, three results", "A1:B10", RelativePosition.ReplaceSelection, new[] { 0, 1, 2 }, c => c < 3 ? null : c);
         Placement(main, app, results, "after the one block A1:B10, two results", "A1:B10", RelativePosition.AfterSelection, new[] { 2, 3 }, c => c < 2 ? c : c + 2);
@@ -32,6 +41,68 @@ internal static partial class UndoChecks
 
         MergedCursor(main, results);
         SortCases(main, app, results);
+    }
+
+    static void RefusePartialWrite(frmMain main, List<(bool, string)> results)
+    {
+        foreach (bool merged in new[] { true, false })
+        foreach (int count in new[] { 2, 3 })
+        {
+            (Form child, WorkbookView view) = Grid(main);
+            Snapshot before = Locked(view, sheet =>
+            {
+                Fill(sheet);
+                if (merged)
+                {
+                    sheet.Cells["C1:D1"].Merge();
+                    sheet.Cells["C1"].Value = "Merged heading";
+                }
+                else sheet.Cells["C1:D1"].FormulaArray = "=A4:B4";
+                Select(view, sheet, "A1:A10,D3:D12");
+                return Take(sheet);
+            });
+            IGrid grid = (IGrid)child;
+            grid.EnsureActive(); Application.DoEvents();
+            string label = $"{count} results at A and D, with C1:D1 {(merged ? "merged" : "an array formula")}";
+            Exception? refusal = null;
+            using var watch = new BoxWatcher(main);
+            try { grid.WriteDataFrame(Results(count), false, "*", RelativePosition.ReplaceSelection); }
+            catch (Exception ex) { refusal = ex; }
+            results.Add((refusal?.GetType().Name == "TemplateOperationCancelledException"
+                && refusal.Message.Contains(merged ? "merged" : "array formula"), label + " is refused before changing anything"));
+            results.Add(Same(label + " preserves A, the conflicting cells and all neighbouring columns", before, Locked(view, Take)));
+            results.Add((!Can(child, "CanUndo") && Locked(view, sheet => merged ? sheet.Cells["C1"].MergeArea.ColumnCount == 2 :
+                sheet.Cells["C1"].CurrentArray.ColumnCount == 2), label + " leaves the original range intact without adding a command"));
+        }
+    }
+
+    // A write that fails part way through for any other reason leaves the sheet as it was. Here the cells of A may be written and those of D are locked.
+    static void RestoreAfterFailure(frmMain main, List<(bool, string)> results)
+    {
+        foreach (int count in new[] { 2, 3 })
+        {
+            (Form child, WorkbookView view) = Grid(main);
+            Snapshot before = Locked(view, sheet =>
+            {
+                Fill(sheet);
+                sheet.Cells.Locked = false;
+                sheet.Cells["D1"].EntireColumn.Locked = true;
+                Select(view, sheet, "A1:A10,D3:D12");
+                sheet.ProtectContents = true;
+                return Take(sheet);
+            });
+            IGrid grid = (IGrid)child;
+            grid.EnsureActive(); Application.DoEvents();
+            string label = $"{count} results at A and D, with D locked";
+            Exception? refusal = null;
+            using var watch = new BoxWatcher(main);
+            try { grid.WriteDataFrame(Results(count), false, "*", RelativePosition.ReplaceSelection); }
+            catch (Exception ex) { refusal = ex; }
+            results.Add((refusal != null || watch.Said.Length > 0, $"{label} is refused: {refusal?.Message ?? watch.Said}"));
+            AnsweredBoxes.RemoveAll(box => box == "SpreadsheetGear: " + watch.Said);   // the box that this case expects
+            results.Add(Same(label + " leaves every column as it was", before, Locked(view, Take)));
+            results.Add((!Can(child, "CanUndo") && Locked(view, sheet => sheet.ProtectContents), label + " adds no command, and the sheet stays locked"));
+        }
     }
 
     static DataFrame Results(int count)

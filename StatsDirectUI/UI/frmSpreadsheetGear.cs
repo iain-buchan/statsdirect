@@ -511,7 +511,10 @@ namespace StatsDirect.UI
                         // Of columns that were selected apart, each result takes the place of one, in the order in which an analysis takes them.
                         // What lies between them was not selected, nor was a hidden column, and stays; results beyond them follow the last.
                         int[] shown = selected.Where(c => !worksheet.Cells[0, c].EntireColumn.Hidden).ToArray();
-                        if (shown.Length > 0 && !shown.SequenceEqual(Enumerable.Range(selected[0], shown.Length)))
+                        if (shown.Length == 0)
+                            throw new TemplateOperationCancelledException("The selected columns are hidden. Choose a visible column for the results.", "Worksheet results");
+                        if (shown.Length != selected.Length || !shown.SequenceEqual(Enumerable.Range(selected[0], shown.Length))
+                            || (frame.VariableCount > shown.Length && SelectedAreas.Block(workbookView.RangeSelection) == null))
                             replaced = shown.Take(frame.VariableCount).ToArray();
                         break;
                     case RelativePosition.AfterSelection:
@@ -528,10 +531,12 @@ namespace StatsDirect.UI
                 }
 
                 int[] columns = replaced == null ? Enumerable.Range(firstColumnOfData, frame.VariableCount).ToArray()
-                    : replaced.Concat(Enumerable.Range(replaced.Max() + 1, frame.VariableCount - replaced.Length)).ToArray();
+                    : replaced.Concat(Enumerable.Range(selected.Max() + 1, frame.VariableCount - replaced.Length)).ToArray();
                 int lastRow = usedRange.Row + usedRange.RowCount + offsetForTitles - 1;
                 IRange range = worksheet.Range[0, columns.Min(), lastRow, columns.Max()];
-                IRange moved = shouldMove ? range : replaced == null || replaced.Length == columns.Length ? null : worksheet.Range[0, replaced.Max() + 1, lastRow, columns.Max()];
+                IRange moved = shouldMove ? range : replaced == null || replaced.Length == columns.Length ? null : worksheet.Range[0, selected.Max() + 1, lastRow, columns.Max()];
+                if (writePosition == RelativePosition.ReplaceSelection)
+                    CheckReplacement(worksheet, lastRow, replaced ?? columns);
                 workbookView.ActiveCommandManager.Execute(new WriteDataFrameCommand(this, frame, isFormulae, missingIndicator, range, columns, moved, offsetForTitles));
                 workbookView.Focus();
             });
@@ -643,28 +648,61 @@ namespace StatsDirect.UI
             }
         }
 
+        // Check every run before moving or clearing anything. The command manager cannot undo a command
+        // that failed part way through because a later run cut across a merged cell or an array formula.
+        private static void CheckReplacement(IWorksheet sheet, int lastRow, int[] columns)
+        {
+            foreach (var (first, last) in ColumnRuns(columns))
+            {
+                IRange area = sheet.Range[0, first, lastRow, last];
+                if (area.EntireMergeArea.ColumnCount != area.ColumnCount)
+                    throw new TemplateOperationCancelledException("The results would replace part of a merged cell. Choose another location or unmerge the cells first.", "Worksheet results");
+                // Only arrays crossing a boundary of this run can be split. The range covers every used row.
+                CheckArrays(first);
+                if (last != first) CheckArrays(last);
+                void CheckArrays(int column)
+                {
+                    IRange edge = sheet.Range[0, column, lastRow, column];
+                    if (edge.HasArrayDefined && !edge.HasArray) return;
+                    for (int row = 0; row <= lastRow; row++)
+                    {
+                        IRange cell = sheet.Cells[row, column];
+                        if (!cell.HasArray) continue;
+                        IRange array = cell.CurrentArray;
+                        if (array.Column < first || array.Column + array.ColumnCount - 1 > last)
+                            throw new TemplateOperationCancelledException("The results would replace part of an array formula. Choose another location.", "Worksheet results");
+                        row = array.Row + array.RowCount - 1;
+                    }
+                }
+            }
+        }
+
+        private static IEnumerable<(int first, int last)> ColumnRuns(int[] columns)
+        {
+            for (int v = 0, first = 0; v < columns.Length; v++)
+                if (v == columns.Length - 1 || columns[v + 1] != columns[v] + 1)
+                {
+                    yield return (columns[first], columns[v]);
+                    first = v + 1;
+                }
+        }
+
         /// <param name="range">The rows and columns from the first column written to the last</param>
         /// <param name="columns">The column of each variable</param>
-        /// <param name="moved">The cells to move out of the way first, or null</param>
-        private void WriteDataFrameInternal(DataFrame frame, bool isFormulae, string missingIndicator, IRange range, int[] columns, IRange moved, int offsetForTitles)
+        private void WriteDataFrameInternal(DataFrame frame, bool isFormulae, string missingIndicator, IRange range, int[] columns, int offsetForTitles)
         {
             workbookView.WithLock(() =>
             {
                 // The sheet of the range, which is the active sheet at the first write and may not be at a redo
                 IWorksheet worksheet = range.Worksheet;
                 IValues values = (IValues)worksheet;
-                // Move the existing contents out of the way if we're inserting in existing data
-                moved?.Insert(InsertShiftDirection.Right);
                 // Each run of neighbouring columns, as an address
                 List<string> runs = new();
-                for (int v = 0, first = 0; v < columns.Length; v++)
-                    if (v == columns.Length - 1 || columns[v + 1] != columns[v] + 1)
-                    {
-                        // We might be in clear space at the end of the sheet, or we might be replacing an existing selection.  Either way, blank the contents of the columns.
-                        worksheet.Range[0, columns[first], range.RowCount - 1, columns[v]].ClearContents();
-                        runs.Add(worksheet.Range[0, columns[first], frame.MaxRows + offsetForTitles - 1, columns[v]].Address);
-                        first = v + 1;
-                    }
+                foreach (var (first, last) in ColumnRuns(columns))
+                {
+                    worksheet.Range[0, first, range.RowCount - 1, last].ClearContents();
+                    runs.Add(worksheet.Range[0, first, frame.MaxRows + offsetForTitles - 1, last].Address);
+                }
 
                 // Now do the inserts.  Frames may contain any types of variables.
                 for (int v = 0; v < frame.VariableCount; v++)
@@ -2162,8 +2200,22 @@ namespace StatsDirect.UI
             {
                 if (null == frame)
                     return false;
-                form.WriteDataFrameInternal(frame, isFormulae, missingIndicator, range, columns, inserted, offsetForTitles);
-                moved = inserted != null;
+                form.workbookView.WithLock(() =>
+                {
+                    // Move the existing contents out of the way if we're inserting in existing data
+                    inserted?.Insert(InsertShiftDirection.Right);
+                    moved = inserted != null;
+                    try
+                    {
+                        form.WriteDataFrameInternal(frame, isFormulae, missingIndicator, range, columns, offsetForTitles);
+                    }
+                    catch
+                    {
+                        // A command that fails does not reach the undo history, so whatever it has changed by now is put back here.
+                        Undo();
+                        throw;
+                    }
+                });
                 return true;
             }
 

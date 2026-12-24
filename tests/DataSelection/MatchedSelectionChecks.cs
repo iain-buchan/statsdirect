@@ -89,14 +89,14 @@ internal static class MatchedSelectionChecks
         Near((double)context.GetType().GetProperty("R").GetValue(context), gold[name]["pearson"], name + " Pearson r");
     }
 
-    internal static DataFrame Acquire(MatchedCells cells, (int column, int first, int count)[] ranges, DataAcquisitionMode mode = aligned)
+    internal static DataFrame Acquire(MatchedCells cells, (int column, int first, int count)[] ranges, DataAcquisitionMode mode = aligned, int required = 0)
     {
         IGrid grid = DispatchProxy.Create<IGrid, MatchedGridProxy>();
         var proxy = (MatchedGridProxy)(object)grid;
         proxy.Cells = cells; proxy.Selection = cells.Selection(ranges);
         object instance = Activator.CreateInstance(selectionProcessor, new object[] { grid });
         var parameters = getEqual.GetParameters();
-        object[] arguments = { 0, mode, Enum.Parse(parameters[2].ParameterType, "GroupIdentifier"), 1, ranges.Length,
+        object[] arguments = { required, mode, Enum.Parse(parameters[2].ParameterType, "GroupIdentifier"), 1, ranges.Length,
             "matched fixture", null, false, Enum.Parse(parameters[8].ParameterType, "Wide"), false, false, false, 7, null, null, 0 };
         using var guard = new UnexpectedDialogGuard();
         DataFrame result = (DataFrame)getEqual.Invoke(instance, arguments);
@@ -186,6 +186,18 @@ internal static class MatchedSelectionChecks
         {
             OperationBoundaries();
             var gold = Gold();
+            // Two numeric predictors for a four-row outcome. The second area may include blank cells below
+            // the observations even if the first one ends exactly at the fourth row, and vice versa.
+            var separate = new MatchedCells(new[] { new object[] { 1d, 2d, 3d, 4d, null, null },
+                new object[] { 11d, 12d, 13d, 14d, null, null } });
+            foreach (var (left, right) in new[] { (4, 4), (6, 6), (4, 6), (6, 4) })
+            {
+                DataFrame trimmed = Acquire(separate, new[] { (0, 0, left), (1, 0, right) }, required: 4);
+                Check(((DoubleVariable)trimmed.Variables[0]).Data.SequenceEqual(new[] { 1d, 2d, 3d, 4d })
+                    && ((DoubleVariable)trimmed.Variables[1]).Data.SequenceEqual(new[] { 11d, 12d, 13d, 14d })
+                    && trimmed.Variables.All(v => ((WorksheetOrigin)v.Origin).Rows == 4),
+                    $"the {left} and {right} selected rows retain all four observations and their original positions");
+            }
             object[] x = Enumerable.Range(1, 100).Select(i => (object)(double)i).ToArray();
             object[] y = Enumerable.Range(1, 100).Select(i => (object)(double)(2 * i + i % 3)).ToArray();
             Case("complete", x, y, gold);
