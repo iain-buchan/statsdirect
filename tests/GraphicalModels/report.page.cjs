@@ -52,7 +52,7 @@ try{
    await click('#report');
    const item=await last();
    await page.evaluate(()=>reply({type:'reported',name:'Report 1'}));
-   await text('#activity',/^Added to Report 1\.$/);
+   await text('#activity',/^Added to Report 1\. Double-click the diagram there to edit it\.$/);
    return item;
  };
  await page.setContent(html);
@@ -67,7 +67,7 @@ try{
  assert.match(guide,/Diagrams in a workbook\. StatsDirect 5\.4\.14 to 5\.4\.16 could save diagrams inside an Excel workbook\. Such a workbook still opens its diagram and lists its diagrams under Workbook\. Changes to one are not written to the workbook: choose Save diagram to keep it as a file\./);
  assert.match(guide,/Save diagram\. Click the title to name your diagram\. Save diagram \(Ctrl\+S\) keeps the editable diagram, with its heading details, as a file of its own: it asks for a name the first time and then saves to the same file\./);
  assert.match(guide,/Add to report\. Add to report puts the picture, the minimal adjustment sets, your Adjust for check and the variables with their worksheet columns into the report that receives results\./);
- assert.match(guide,/The report comes to the front to show what was added: click the Graphical Model Designer tab to return to the diagram\. The report holds a picture: use Save diagram to keep the diagram itself for later editing\./);
+ assert.match(guide,/The report comes to the front to show what was added: click the Graphical Model Designer tab to return to the diagram\. To change it later, double-click the diagram in the report, or right-click it and choose Edit diagram: it opens here again, and Add to report adds the changed diagram as a new item\. Use Save diagram to keep the diagram as a file of its own too\./);
  assert.match(guide,/The tab\. The Graphical Model Designer opens as a tab beside your workbooks and reports, with the full width of the window\. File → Save and Save As do what Save diagram does, and File → Open opens a diagram file\. Closing the tab ends the editor: you are asked first if the diagram has changes that are not saved\./);
  assert.doesNotMatch(guide,/\bpane\b|Pop out|\bDock\b|Save in workbook|JSON|on Windows and Mac/);
  console.log('PASS Add to report is the main button and waits for a diagram, and the guide describes the selected columns, diagram files, Add to report, the tab and the diagrams of older workbooks');
@@ -86,7 +86,7 @@ try{
  await text('#activity',/^Adding the diagram to a report…$/);
  assert.equal(await page.evaluate(()=>{document.querySelector('#report').click();return sent.filter(m=>m.type==='report').length}),1);
  await page.evaluate(()=>reply({type:'reported',name:'Report 1'}));
- await text('#activity',/^Added to Report 1\.$/);
+ await text('#activity',/^Added to Report 1\. Double-click the diagram there to edit it\.$/);
  assert.equal(await page.evaluate(()=>document.querySelector('#activity').dataset.tone),'');
  assert.deepEqual(await disabled(['report','blank','example','open','save']),[false,false,false,false,false]);
  console.log('PASS one item at a time: the buttons wait while an item is on its way, and the page says where it went');
@@ -96,7 +96,7 @@ try{
  await click('#review button');await click('#yes');
  await text('#stats',/5 variables.*6 arrows.*5 linked/);
  item=await add();
- assert.deepEqual(Object.keys(item).sort(),['exposure','notes','outcome','own','sets','svg','title','type','unmeasured','variables']);
+ assert.deepEqual(Object.keys(item).sort(),['diagram','exposure','notes','outcome','own','sets','svg','title','type','unmeasured','variables']);
  assert.equal(item.title,'Coaching and exam scores');
  assert.equal(item.exposure,'Coaching');assert.equal(item.outcome,'Exam score');
  assert.deepEqual(item.sets,[['Prior score']]);
@@ -139,6 +139,37 @@ try{
  assert.ok(!item.svg.includes('Coaching study.xlsx')&&!item.svg.includes('Study!')&&!/\sstyle=/.test(item.svg));
  assert.equal(pic.left_over,0,'the picture measured in the page is taken out again');
  console.log('PASS the item carries the diagram, the sets and the finding that the Total effect tab shows, the variables with their columns, and a picture of the drawing alone');
+
+ // The diagram goes with its picture, as a diagram file holds it, so that the report can give it back.
+ await click('#save');
+ const saved=await page.evaluate(()=>sent.findLast(m=>m.type==='save').data);
+ assert.deepEqual(JSON.parse(item.diagram),JSON.parse(saved));
+ assert.ok(!item.diagram.includes('\n')&&item.diagram.includes('Coaching study.xlsx'));
+ await page.evaluate(()=>reply({type:'saved',kind:'save',name:'Coaching.json',file:'t1'}));
+ // A double-click on it in the report. The diagram on screen is the same one: it stays, with its file and its checked links.
+ const offer=data=>page.evaluate(data=>reply({type:'opened',data,name:'Report 1',file:'',offered:true,report:true}),data);
+ await offer(item.diagram);
+ await text('#activity',/^This is the diagram in Report 1\.$/);
+ await text('#subtitle',/^Saved · Coaching\.json$/);await text('#stats',/5 linked/);
+ // An edited diagram on screen is not lost to the one in the report without a question.
+ await q('#title').fill('Edited since');await q('#title').press('Tab');
+ await offer(item.diagram);
+ await text('#ask',/^Discard unsaved changes\?$/);
+ await click('#confirm button[value=cancel]');
+ assert.equal(await q('#title').inputValue(),'Edited since');
+ await offer(item.diagram);await click('#yes');
+ await text('#activity',/^Opened the diagram in Report 1\. Add to report adds the changed diagram as a new item\. Confirm the column links before relying on them\.$/);
+ assert.equal(await q('#title').inputValue(),'Coaching and exam scores');
+ assert.equal(await q('#subtitle').textContent(),'Not saved as a file','a diagram from a report has no file of its own');
+ await text('#stats',/0 linked.*5 links to review/);
+ await click('#save');
+ assert.equal(await page.evaluate(()=>sent.findLast(m=>m.type==='save').file),'','so Save asks for a name');
+ await page.evaluate(()=>reply({type:'cancelled',kind:'save'}));
+ await offer('{"format":"Another"}');
+ assert.equal(await page.evaluate(()=>document.querySelector('#activity').dataset.tone),'error','what is not a diagram is refused, and the diagram on screen stays');
+ assert.equal(await q('#title').inputValue(),'Coaching and exam scores');
+ await click('#review button');await click('#yes');await text('#stats',/5 linked/);
+ console.log('PASS the diagram goes into the report with its picture and opens from there again: the same diagram stays as it is, an edited one is asked about, and it has no file of its own');
 
  // No adjustment set of its own; a set that blocks a causal path; an unmeasured variable; no exposure.
  await click('#choices input[value=A]');

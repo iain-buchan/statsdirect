@@ -35,6 +35,8 @@ internal sealed class ReportView : UserControl
     internal event Action<string> AIRequested;
     /// <summary>The chart under the pointer is to be saved as a file of the given format, "svg" or "png".</summary>
     internal event Action<string> ChartSaveRequested;
+    /// <summary>The diagram that a picture carries is to be opened in the Graphical Model Designer: a double-click on it, or Edit diagram.</summary>
+    internal event Action<string> DiagramRequested;
     internal int HelpContext { get; private set; }
     internal Task Ready => ready.Task;
     private Exception browserFailure;
@@ -150,6 +152,11 @@ internal sealed class ReportView : UserControl
                 case "context": HelpContext = m.GetProperty("context").GetInt32(); break;
                 case "help": TopicRequested?.Invoke(m.GetProperty("context").GetInt32()); break;
                 case "transferNotice": Notice?.Invoke(m.GetProperty("text").GetString()); break;
+                case "editDiagram":
+                    // The designer opens after this message: a window made, or a question asked, inside the browser's own event would block it.
+                    string diagram = m.GetProperty("diagram").GetString();
+                    BeginInvoke(new Action(() => DiagramRequested?.Invoke(diagram)));
+                    break;
                 case "clipboard": _ = ClipboardCommandAsync(m.GetProperty("command").GetString()); break;
                 case "command":
                     string command = m.GetProperty("command").GetString();
@@ -473,6 +480,7 @@ internal sealed class ReportView : UserControl
             bool hasRecord = target.ValueKind == JsonValueKind.Object && target.TryGetProperty("hasRecord", out var hr) && hr.ValueKind == JsonValueKind.True;
             bool chart = target.ValueKind == JsonValueKind.Object && target.TryGetProperty("chart", out var ch) && ch.ValueKind == JsonValueKind.True;
             bool vector = chart && target.TryGetProperty("chartKind", out var ck) && ck.ValueKind == JsonValueKind.String && ck.GetString() == "svg";
+            bool diagram = chart && target.TryGetProperty("diagram", out var dg) && dg.ValueKind == JsonValueKind.True;
             string continueInR = await ContinueInRTextAsync(resultId, hasRecord);
             if (Stale()) return;
             // the menu lives until the next right-click: an item's click is handled after the menu has closed
@@ -495,6 +503,8 @@ internal sealed class ReportView : UserControl
             {
                 // the chart under the pointer as a file: its own markup, or a picture drawn from it
                 menu.Items.Add(new ToolStripSeparator());
+                // a picture from the Graphical Model Designer carries its diagram, which opens there again; a double-click does the same
+                if (diagram) menu.Items.Add(new ToolStripMenuItem("Edit &diagram", null, (_, _) => Run(async () => DiagramRequested?.Invoke((await CallAsync("contextDiagram")).GetString()))));
                 menu.Items.Add(new ToolStripMenuItem("Save chart as &SVG…", null, (_, _) => Try(() => ChartSaveRequested?.Invoke("svg"))) { Enabled = vector });
                 menu.Items.Add(new ToolStripMenuItem("Save chart as &PNG…", null, (_, _) => Try(() => ChartSaveRequested?.Invoke("png"))));
             }

@@ -808,6 +808,8 @@ function parseModel(text){
     check(d.adjust.every(id=>measured.includes(id)&&id!==d.exposure&&id!==d.outcome)&&new Set(d.adjust).size===d.adjust.length);
     return {format:d.format,version:1,title:d.title,nodes,edges:d.edges,exposure:d.exposure,outcome:d.outcome,adjust:d.adjust,groups:d.groups};
 }
+// The diagram on screen as a file of it would hold it. One that cannot be read back is refused here.
+const asFile=()=>JSON.stringify(parseModel(JSON.stringify(doc)));
 $('example').onclick=$('try').onclick=()=>replace(()=>{load(demo());status('Example only. Try Add arrow to see why the last link would create a loop.')});
 $('blank').onclick=()=>replace(()=>load(empty()));
 $('open').onclick=()=>replace(()=>post('open'));
@@ -837,11 +839,11 @@ function picture(){
     root.setAttribute('viewBox','0 0 '+w+' '+h);root.setAttribute('width',w);root.setAttribute('height',h);
     return new XMLSerializer().serializeToString(root);
 }
-// One report item: the picture, what the Total effect tab states, and the variables with their worksheet columns.
+// One report item: the picture with the diagram it carries, what the Total effect tab states, and the variables with their worksheet columns.
 function reportItem(){
     const caption=n=>({x:'Exposure',y:'Outcome',u:'Unmeasured',other:doc.adjust.includes(n.id)?'Adjusted':'Measured'})[role(n)];
     const pair=doc.exposure&&doc.outcome&&doc.exposure!==doc.outcome;
-    const item={title:doc.title.trim()||'Untitled diagram',svg:picture(),exposure:pair?name(doc.exposure):'',outcome:pair?name(doc.outcome):'',sets:[],own:null,notes:[],
+    const item={title:doc.title.trim()||'Untitled diagram',svg:picture(),diagram:asFile(),exposure:pair?name(doc.exposure):'',outcome:pair?name(doc.outcome):'',sets:[],own:null,notes:[],
         unmeasured:doc.nodes.filter(n=>n.hidden).map(n=>name(n.id)),
         variables:doc.nodes.map(n=>({name:name(n.id),role:caption(n),column:n.link?address(n.link):'',heading:n.link?n.link.heading:'',workbook:n.link?n.link.workbook:'',review:!!needsReview(n)}))};
     const found=analysed();
@@ -903,18 +905,24 @@ bridge.addEventListener('message',event=>{
             renderStorage();render();status('The worksheet changed. Read the headings again to review links.','warning');break;
         case 'opened':{
             const d=parseModel(msg.data);
+            // A diagram from a report has no file: Save asks for a name. The report keeps its picture.
+            const what=msg.report?'the diagram in '+msg.name:msg.name;
             const take=()=>{
-                verified.clear();load(d,null,{token:msg.file||'',name:msg.name});
-                status('Opened '+msg.name+'.'+(d.nodes.some(n=>n.link)?' Confirm the column links before relying on them.':''));
+                verified.clear();load(d,null,msg.report?null:{token:msg.file||'',name:msg.name});
+                status('Opened '+what+'.'+(msg.report?' Add to report adds the changed diagram as a new item.':'')+
+                    (d.nodes.some(n=>n.link)?' Confirm the column links before relying on them.':''));
             };
+            const same=()=>{try{return asFile()===JSON.stringify(d)}catch{return false}};
             // A file opened from the main window's File menu waits for the answer about unsaved changes, as Open diagram does.
             if(!msg.offered)take();
-            else if($('confirm').open||$('help').open)status('Finish what is on screen, then open '+msg.name+' again.','warning');
+            else if($('confirm').open||$('help').open)status('Finish what is on screen, then open '+what+' again.','warning');
+            // The diagram on screen is the one in the report: it stays, with its undo, its file and its checked links.
+            else if(msg.report&&same())status('This is the diagram in '+msg.name+'.');
             else replace(take);
             break;
         }
         case 'reported':
-            reporting=false;renderStorage();status('Added to '+msg.name+'.');break;
+            reporting=false;renderStorage();status('Added to '+msg.name+'. Double-click the diagram there to edit it.');break;
         case 'reportFailed':
             reporting=false;renderStorage();status(msg.message,'error');break;
         case 'command':command(msg.name);break;

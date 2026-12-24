@@ -33,7 +33,7 @@ internal static partial class Program
         {
             if (args.Contains("--office-svg-only")) { await CheckOfficeSvgClipboard(); }
             else if (args.Contains("--notebook-only")) { await CheckNotebook(); await CheckNotebookImport(); }
-            else if (args.Contains("--context-menu-only")) { await CheckRealContextMenu(); await CheckMenuLifetime(form); }
+            else if (args.Contains("--context-menu-only")) { await CheckRealContextMenu(); await CheckDiagramPictures(); await CheckMenuLifetime(form); }
             else if (args.Contains("--conversation-only")) { await CheckConversation(); }
             else if (args.Contains("--large-report-only")) { await CheckLargeReport(); }
             else
@@ -192,6 +192,7 @@ internal static partial class Program
         await CheckRecordRoundTrip();
         await CheckContinueInRLabel();
         await CheckRealContextMenu();
+        await CheckDiagramPictures();
         await CheckChartFiles();
         await CheckFindReplace();
     }

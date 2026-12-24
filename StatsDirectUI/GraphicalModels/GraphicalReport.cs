@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -20,6 +21,8 @@ namespace StatsDirect.UI;
 internal static class GraphicalReport
 {
     internal const string Title = "Graphical model";
+    /// <summary>The attribute in which a picture carries its diagram. The report editor and the Mac version use the same name (diagram.mjs).</summary>
+    internal const string DiagramAttribute = "data-statsdirect-diagram";
     internal const int HelpContext = 1407;   // graphics/graphical_models.htm
     private const int PictureLimit = 4 * 1024 * 1024;
     private const string NotAPicture = "The diagram did not produce a picture that a report can take.";
@@ -37,8 +40,28 @@ internal static class GraphicalReport
     private static readonly Regex Marker = new(@"^url\(#[A-Za-z][\w-]{0,40}\)$", RegexOptions.CultureInvariant);
     private static readonly Regex Box = new(@"^0 0 (\d{1,6}(?:\.\d{1,6})?) (\d{1,6}(?:\.\d{1,6})?)$", RegexOptions.CultureInvariant);
 
-    /// <summary>The picture as the report takes it: only the editor's own drawing elements, sized, with its corner at 0 0.</summary>
-    internal static string Picture(string svg)
+    /// <summary>
+    /// A diagram as a picture carries it, so that it can be opened again from the report: what a diagram file holds, checked, on
+    /// one line of plain ASCII. The characters that the report's sanitizers act on are written as JSON escapes, so that no name in
+    /// a diagram can cost the picture its diagram.
+    /// </summary>
+    internal static string Carried(string diagram)
+    {
+        try
+        {
+            var model = JsonNode.Parse(diagram) as JsonObject ?? throw new InvalidDataException(Malformed);
+            GraphicalValidation.Diagram(model);
+            return model.ToJsonString().Replace("(", "\\u0028", StringComparison.Ordinal);
+        }
+        // Not JSON, a property given twice, or not a diagram
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidDataException) { throw new InvalidDataException(Malformed); }
+    }
+
+    /// <summary>
+    /// The picture as the report takes it: only the editor's own drawing elements, sized, with its corner at 0 0, and the diagram
+    /// that it carries (<see cref="Carried"/>).
+    /// </summary>
+    internal static string Picture(string svg, string carried = null)
     {
         if (string.IsNullOrWhiteSpace(svg) || Encoding.UTF8.GetByteCount(svg) > PictureLimit) throw new InvalidDataException(NotAPicture);
         XElement image;
@@ -73,6 +96,7 @@ internal static class GraphicalReport
         if (!box.Success || (string)image.Attribute("width") != box.Groups[1].Value || (string)image.Attribute("height") != box.Groups[2].Value ||
             double.Parse(box.Groups[1].Value, CultureInfo.InvariantCulture) < 1 || double.Parse(box.Groups[2].Value, CultureInfo.InvariantCulture) < 1)
             throw new InvalidDataException(NotAPicture);
+        if (carried != null) image.SetAttributeValue(DiagramAttribute, carried);
         return image.ToString(SaveOptions.DisableFormatting);
     }
 
@@ -106,7 +130,7 @@ internal static class GraphicalReport
         // The editor's own words for a diagram that was given no name are not a name: such a diagram goes in under the heading alone.
         string name = Words(item.GetProperty("title"), 100);
         if (name != "Untitled diagram") html.Append("<p><strong>").Append(name).Append("</strong></p>");
-        html.Append(Picture(item.GetProperty("svg").GetString()));
+        html.Append(Picture(item.GetProperty("svg").GetString(), Carried(item.GetProperty("diagram").GetString())));
 
         string exposure = Words(item.GetProperty("exposure")), outcome = Words(item.GetProperty("outcome"));
         if (exposure.Length > 0 && outcome.Length > 0)

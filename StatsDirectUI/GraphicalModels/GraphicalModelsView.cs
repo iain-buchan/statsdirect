@@ -96,6 +96,25 @@ public partial class frmMain
         SdApplication.SoleInstance.NoteRecentFile(path, true);
         return true;
     }
+
+    /// <summary>
+    /// Opens the diagram that a picture in a report carries (<see cref="GraphicalReport.Carried"/>): a double-click on the picture, or
+    /// Edit diagram in its menu. The report keeps its picture, and Add to report adds the changed diagram as a new item.
+    /// </summary>
+    internal bool EditDiagram(string diagram, string report)
+    {
+        try { diagram = GraphicalReport.Carried(diagram); }
+        catch (InvalidDataException)
+        {
+            GraphicalModelsView.Refused("The diagram in " + report + " cannot be edited, because the copy of it in the picture is damaged. " +
+                "Open the diagram's own file if you saved one, or draw it again.");
+            return false;
+        }
+        var editor = ShowGraphicalModels();
+        if (editor == null) return false;
+        editor.Offer(report, diagram, inReport: true);
+        return true;
+    }
 }
 
 /// <summary>The diagram editor's page and its work with the worksheet. It fills the Graphical Model Designer tab.</summary>
@@ -113,7 +132,7 @@ internal sealed class GraphicalModelsView : UserControl
     private bool ready, dirty, stale, dialogOpen, reporting, gridClosed, discardAgreed, ending, selectionDue;
     // The diagram files of this session, by the token that the page holds for each: the page never learns where a file is.
     private readonly Dictionary<string, string> diagramFiles = new();
-    private (string path, string data)? offered;
+    private (string from, string data, bool inReport)? offered;
 
     /// <summary>The page could not run. Such an editor is ended, and the next use starts a new one.</summary>
     internal bool CouldNotRun { get; private set; }
@@ -586,13 +605,14 @@ internal sealed class GraphicalModelsView : UserControl
     }
 
     /// <summary>
-    /// A diagram file opened from the main window: the page takes it as it takes one from Open diagram, and asks first when
-    /// the diagram on screen has unsaved changes. A page that is still loading takes it when it is ready.
+    /// A diagram file opened from the main window, or the diagram of a picture in a report (<paramref name="inReport"/>, with the
+    /// report's name for its path): the page takes it as it takes one from Open diagram, and asks first when the diagram on screen
+    /// has unsaved changes. A page that is still loading takes it when it is ready.
     /// </summary>
-    internal void Offer(string path, string data)
+    internal void Offer(string from, string data, bool inReport = false)
     {
         if (IsDisposed || Disposing || CouldNotRun) return;
-        offered = (path, data);
+        offered = (from, data, inReport);
         if (ready) SendOffered();
     }
 
@@ -600,7 +620,11 @@ internal sealed class GraphicalModelsView : UserControl
     {
         if (offered is not { } given) return;
         offered = null;
-        Post(new { type = "opened", data = given.data, name = Path.GetFileName(given.path), file = Token(given.path), offered = true });
+        Post(new
+        {
+            type = "opened", data = given.data, offered = true, report = given.inReport,
+            name = given.inReport ? given.from : Path.GetFileName(given.from), file = given.inReport ? "" : Token(given.from)
+        });
     }
 
     /// <summary>The text of a diagram file, when the file is one: a StatsDirect causal diagram.</summary>

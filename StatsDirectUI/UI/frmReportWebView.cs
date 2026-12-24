@@ -40,6 +40,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
         view.RRequested += id => _ = Guard(() => ContinueInRAsync(id));
         view.AIRequested += id => (MdiParent as frmMain)?.Learning.ShowReportAI(this, id);
         view.ChartSaveRequested += format => _ = Guard(() => SaveChartAsync(format));
+        view.DiagramRequested += diagram => (MdiParent as frmMain)?.EditDiagram(diagram, Text);
         view.CommandRequested += command => _ = Guard(async () =>
         {
             if (command == "open") await OpenDialogAsync();
