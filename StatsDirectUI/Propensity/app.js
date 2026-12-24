@@ -27,10 +27,10 @@ const targets = {
 };
 const kinds = {linear:"Linear",quadratic:"Linear + squared",spline:"Natural spline (3 df)",factor:"Categorical"};
 const steps = ["Variables","Coding","Study design","Score model","Balance","Outcome"];
-const lesson = ["CJ","CK","CL","CM","CN","CO","CP","CQ","CR","CS"];
+// The job training example on the Example workbook's Regression sheet. Its columns are found by heading, wherever they stand.
 const exampleNames = ["Training ID","Training","Age (training)","Education","Race (training)","Married","No diploma","Earnings 1974","Earnings 1975","Earnings 1978"];
 const columns = new Map();
-let data,s,step,fit,tab,historyList,exam,seenBalance,seenOverlap,accepted,focusVar,busy=false,exclusionsOK=false;
+let lesson=[],data,s,step,fit,tab,historyList,exam,seenBalance,seenOverlap,accepted,focusVar,busy=false,exclusionsOK=false;
 let stale=false,reloading=false,pairPage=0,pairOrder="gap",pairQuery="";
 const matching=()=>s.method==="match";
 const methodName=()=>matching()?"matching":"weighting";
@@ -44,7 +44,7 @@ const roles = ()=>[s.exposure,s.outcome,s.id].filter(Boolean);
 const selected = ()=>[...roles(),...s.vars.map(v=>v.letter)];
 const binary = ()=>s.scale==="binary";
 const reviewedSample = ()=>!!fit&&(!fit.z.drops.length||exclusionsOK);
-const demo = ()=>exam && s.exposure==="CK" && s.outcome==="CS" && s.treated==="1";
+const demo = ()=>exam && title(s.exposure)==="Training" && title(s.outcome)==="Earnings 1978" && s.treated==="1";
 const note = (message,ok=false)=>{
     const n=$("#notice");n.hidden=!message;n.textContent=message;n.className=ok?"good":"";
 };
@@ -118,7 +118,8 @@ function receive(m){
         c.isNumeric=c.values.every(v=>!coded(v)||numeric(v));
         columns.set(c.letter,c);
     }
-    exam=m.example && lesson.every((k,i)=>title(k)===exampleNames[i]);
+    lesson=m.example?exampleNames.map(name=>data.columns.find(c=>c.name===name)?.letter):[];
+    exam=lesson.length>0 && lesson.every(Boolean);
     $("#source").innerHTML="<b>Propensity Scores and Regression</b>"+esc(m.book)+" &nbsp; / &nbsp; "+esc(m.sheet);
     if(restore){
         s.treated="";s.scale="";s.event="";s.confirmStudy=false;
@@ -183,7 +184,7 @@ function variableProblem(){
     if(!s.exposure||!s.outcome)return "Choose both the treatment and outcome columns.";
     if(exam&&selected().some(k=>lesson.includes(k))&&selected().some(k=>!lesson.includes(k)))
         return "The training study and the other Regression examples describe different people. Choose columns from one study.";
-    if(exam&&s.vars.some(v=>["CJ","CS"].includes(v.letter)))
+    if(exam&&s.vars.some(v=>["Training ID","Earnings 1978"].includes(title(v.letter))))
         return "Training ID and follow-up earnings are not baseline characteristics. Remove them from the propensity model.";
     if(levels(s.exposure).length!==2)return title(s.exposure)+" must have exactly two observed treatment values. Check the selected column and missing-value codes.";
     if(!s.vars.length)return "Choose at least one baseline variable measured before treatment.";

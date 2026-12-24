@@ -33,7 +33,7 @@ function runR(args) {
 }
 
 // The LaLonde teaching data as MatchIt distributes them (614 people, 185 of them in the training programme): the same rows,
-// in the same order, as columns CJ to CS of the Regression sheet of the Example workbook.
+// in the same order, as columns CI to CR of the Regression sheet of the Example workbook.
 const records = fs.readFileSync(csv, "utf8").trim().split(/\r?\n/).slice(1).map(row => row.split(","));
 if (records.length !== 614) throw new Error("fixtures/lalonde.csv should hold 614 people");
 

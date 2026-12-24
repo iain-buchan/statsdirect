@@ -6,7 +6,7 @@ calculation is the page's own engine (`StatsDirectUI/Propensity/engine.js`); R i
 Continue in R.
 
 The teaching data are the public LaLonde sample that the MatchIt package distributes (614 people, 185 of them trained):
-`fixtures/lalonde.csv`, the same rows in the same order as columns CJ to CS of the Regression worksheet of the Example
+`fixtures/lalonde.csv`, the same rows in the same order as columns CI to CR of the Regression worksheet of the Example
 workbook. All other data in these tests are made up.
 
 ## Engine
@@ -48,11 +48,11 @@ dotnet run --project tests/Propensity -c Release -- guide
 
 | Mode | What it covers |
 |---|---|
-| `example` | The teaching data in the bundled Example workbook, read with a reader that is not the program's own: every value of CJ1 to CS615 against `fixtures/lalonde.csv`, and the earlier data's extent. No window. |
+| `example` | The teaching data in the bundled Example workbook, read with a reader that is not the program's own: every value of CI1 to CR615 against `fixtures/lalonde.csv`, and the earlier data's extent. No window. |
 | `help` | The chapter in the packaged Help: its topic number, its figure, and that the assistants' Help search finds it and reads the menu location. No window. |
 | `writer` | The script behind Continue in R for weighting, written from a report's record and run in R: awkward values stay data, rows outside the analysis stay out, a changed column is refused. Needs R. No window. |
 | `pairs` | The same for matched pairs, with MatchIt's pairs: the script matches afresh in R and arrives at them, and records that cannot be right are refused. Needs R. No window. |
-| `guide` (the default) | The worked example of the Help chapter in the real main window: variables by list, by the selection bar and from the worksheet selection, coding, design, weighting, matching without and with a caliper, the design report, the results in an ordinary report, Help with its references, a second workbook, a changed worksheet and a hidden column. |
+| `guide` (the default) | The worked example of the Help chapter in the real main window: variables by list, by the selection bar and from the worksheet selection, coding, design, weighting, matching without and with a caliper, the design report, the results in an ordinary report, Help with its references, a second workbook, a changed worksheet and a hidden column. It also prints the guide and a report to PDF as the print dialog does, and checks that no internal address is on the paper. |
 | `guide-r` | The same walk, including opening an unexecuted R draft beside the guide and using Continue in R on the three results. Needs R. |
 | `tab` | The guide's tab among the other documents: a new, empty workbook, Reload worksheet, the File menu, F1, a selection made with Ctrl held, closing order, one tab for each worksheet, what the worksheet reader refuses, and closing the workbook. |
 
