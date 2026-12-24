@@ -292,7 +292,7 @@ internal static partial class Program
         var points=svg.Descendants().Where(e=>e.Name.LocalName=="rect" && e.Attribute("style")?.Value.Contains("#FF0000")==true)
             .Select(e=>(x:(Number(e,"x")+Number(e,"width")/2-left)/width,y:(bottom-Number(e,"y")-Number(e,"height")/2)/height))
             .Where(p=>p.x>=-1e-8&&p.x<=1+1e-8&&p.y>=-1e-8&&p.y<=1+1e-8).ToArray();
-        double[] present={1,2,2,4,5},absent={2,3,3,6,7};double[] cuts=present.Concat(absent).Order().ToArray();
+        double[] present={1,2,2,4,5},absent={2,3,3,6,7};double[] cuts=present.Concat(absent).Distinct().Order().ToArray();   // one marker for each cut-off, however many readings are equal to it
         bool Positive(double v,double c)=>comparison switch{Comparison.GreaterEqual=>v>=c,Comparison.GreaterThan=>v>c,Comparison.LessEqual=>v<=c,_=>v<c};
         Check(points.Length==cuts.Length && points.Zip(cuts).All(pair=>Math.Abs(pair.First.x-absent.Count(v=>Positive(v,pair.Second))/5.0)<1e-8 && Math.Abs(pair.First.y-present.Count(v=>Positive(v,pair.Second))/5.0)<1e-8),
             "native ROC SVG threshold coordinates follow "+comparison+" including ties");

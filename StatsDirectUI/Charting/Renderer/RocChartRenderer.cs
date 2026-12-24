@@ -112,12 +112,13 @@ namespace StatsDirect.Charting.Renderer
                 double[] rx = new double[stps];
                 double[] ry = new double[stps];
 
+                Func<double, int> present = Counter(seriesRecord.pdata, seriesRecord.comparison), absent = Counter(seriesRecord.adata, seriesRecord.comparison);
                 for (int r = 0; r < stps; r++)
                 {
                     cutoff = seriesRecord.tdata[r];
-                    a = seriesRecord.pdata.Count(value => seriesRecord.comparisonFunction(value, cutoff));
+                    a = present(cutoff);
                     c = seriesRecord.pdata.Length - a;
-                    b = seriesRecord.adata.Count(value => seriesRecord.comparisonFunction(value, cutoff));
+                    b = absent(cutoff);
                     d = seriesRecord.adata.Length - b;
                     sens = a / (double)(a + c);
                     ry[r] = sens;
@@ -173,7 +174,7 @@ namespace StatsDirect.Charting.Renderer
                     double theta;
                     double ll;
                     double ul;
-                    double sew = 0;
+                    double sew = Constant.MISSING;
                     if (fault)
                     {
                         theta = Constant.MISSING;
@@ -182,7 +183,7 @@ namespace StatsDirect.Charting.Renderer
                     }
                     else
                     {
-                        theta = u / (seriesRecord.pdata.Length * seriesRecord.adata.Length);
+                        theta = u / ((double)seriesRecord.pdata.Length * seriesRecord.adata.Length);
                         // DeLong's placements are written for higher-positive values. Their
                         // variance is unchanged when both placements and the mean are complemented.
                         sew = DeLongSE(seriesRecord.pdata, seriesRecord.adata, theta);
@@ -204,7 +205,7 @@ namespace StatsDirect.Charting.Renderer
                     thisResults.AddOutput("theta", theta);
                     thisResults.AddOutput("se", sew);
                     thisResults.AddOutput("pc", 100.0 * (1.0 - p0));
-                    if (ll < 0.0)
+                    if (ll != Constant.MISSING && ll < 0.0)
                         ll = 0.0;
                     thisResults.AddOutput("ll", ll);
                     if (ul > 1.0)
@@ -252,7 +253,10 @@ namespace StatsDirect.Charting.Renderer
                     }
                     thisResults.AddOutput("likely", ptld);
                     // Clopper-Pearson CI
-                    MathDbl.binci(seriesRecord.a, seriesRecord.a + seriesRecord.b, out double pil, out double piu, gamma, out warn);
+                    double pil = Constant.MISSING, piu = Constant.MISSING;
+                    warn = string.Empty;
+                    if (seriesRecord.a + seriesRecord.b > 0)
+                        MathDbl.binci(seriesRecord.a, seriesRecord.a + seriesRecord.b, out pil, out piu, gamma, out warn);
                     thisResults.AddOutput("likely_from", pil);
                     thisResults.AddOutput("likely_to", piu);
                     thisResults.AddOutput("likely_warn", warn);
@@ -279,7 +283,10 @@ namespace StatsDirect.Charting.Renderer
                     }
                     thisResults.AddOutput("likely_negative", ptlng);
                     // Clopper-Pearson CI
-                    MathDbl.binci(seriesRecord.d, seriesRecord.d + seriesRecord.c, out pil, out piu, gamma, out warn);
+                    pil = piu = Constant.MISSING;
+                    warn = string.Empty;
+                    if (seriesRecord.d + seriesRecord.c > 0)
+                        MathDbl.binci(seriesRecord.d, seriesRecord.d + seriesRecord.c, out pil, out piu, gamma, out warn);
                     thisResults.AddOutput("likely_negative_from", pil);
                     thisResults.AddOutput("likely_negative_to", piu);
                     thisResults.AddOutput("likely_negative_warn", warn);
@@ -305,21 +312,16 @@ namespace StatsDirect.Charting.Renderer
                         temp2 = Constant.MISSING;
                     }
                     thisResults.AddOutput("likely_despite", ptlnd);
-                    // Clopper-Pearson CI
-                    MathDbl.binci(seriesRecord.d, seriesRecord.d + seriesRecord.c, out pil, out piu, gamma, out warn);
-                    thisResults.AddOutput("likely_despite_from", Math.Min(1.0 - pil, 1.0 - piu));
-                    thisResults.AddOutput("likely_despite_to", Math.Max(1.0 - pil, 1.0 - piu));
+                    // The complementary interval reverses the limits of the negative predictive value.
+                    // If there were no negative tests then neither interval exists.
+                    double from = piu == Constant.MISSING ? Constant.MISSING : 1.0 - piu;
+                    double to = pil == Constant.MISSING ? Constant.MISSING : 1.0 - pil;
+                    thisResults.AddOutput("likely_despite_from", from);
+                    thisResults.AddOutput("likely_despite_to", to);
                     thisResults.AddOutput("likely_despite_warn", warn);
-                    // as percentage
                     thisResults.AddOutput("likely_despite_pc", temp1);
-                    pil = pil != Constant.MISSING
-                        ? 100.0 * (1.0 - pil)
-                        : Constant.MISSING;
-                    piu = piu != Constant.MISSING
-                        ? 100.0 * (1.0 - piu)
-                        : Constant.MISSING;
-                    thisResults.AddOutput("likely_despite_from_pc", Math.Min(pil, piu));
-                    thisResults.AddOutput("likely_despite_to_pc", Math.Max(pil, piu));
+                    thisResults.AddOutput("likely_despite_from_pc", from == Constant.MISSING ? Constant.MISSING : 100.0 * from);
+                    thisResults.AddOutput("likely_despite_to_pc", to == Constant.MISSING ? Constant.MISSING : 100.0 * to);
                     // change
                     thisResults.AddOutput("likely_despite_change", temp2);
                 }
@@ -412,8 +414,8 @@ namespace StatsDirect.Charting.Renderer
                     amn = ys.Sum / ys.Points,
                     min = Math.Min(xs.Min, ys.Min),
                     max = Math.Max(xs.Max, ys.Max),
-                    // get a sorted list of all data in order to calculate cut points
-                    tdata = tdata
+                    // a sorted list of the different values, each of which is a cut point
+                    tdata = tdata.Distinct().ToArray()
                 };
             }
 
@@ -429,12 +431,13 @@ namespace StatsDirect.Charting.Renderer
                 {
                     // work out cutoff for max(weight*sens+spec)
                     double maxss = 0.0;
+                    Func<double, int> present = Counter(seriesRecord.pdata, seriesRecord.comparison), absent = Counter(seriesRecord.adata, seriesRecord.comparison);
                     for (int r = 0; r < seriesRecord.tdata.Length; r++)
                     {
                         double cutoff = seriesRecord.tdata[r];
-                        int a = seriesRecord.pdata.Count(value => comparisonFunction(value, cutoff));
+                        int a = present(cutoff);
                         int c = seriesRecord.pdata.Length - a;
-                        int b = seriesRecord.adata.Count(value => comparisonFunction(value, cutoff));
+                        int b = absent(cutoff);
                         int d = seriesRecord.adata.Length - b;
                         double sens = a / (double)(a + c);
                         double spec = d / (double)(b + d);
@@ -455,6 +458,20 @@ namespace StatsDirect.Charting.Renderer
             return seriesRecords;
         }
 
+        // How many of these values are positive at a cutoff. They are sorted once and searched for each cutoff, however many of both there are.
+        private static Func<double, int> Counter(double[] values, Comparison comparison)
+        {
+            double[] sorted = (double[])values.Clone();
+            Array.Sort(sorted);
+            return comparison switch
+            {
+                Comparison.LessThan => cutoff => CountBelow(sorted, cutoff, false),
+                Comparison.LessEqual => cutoff => CountBelow(sorted, cutoff, true),
+                Comparison.GreaterThan => cutoff => sorted.Length - CountBelow(sorted, cutoff, true),
+                _ => cutoff => sorted.Length - CountBelow(sorted, cutoff, false)
+            };
+        }
+
         private static Func<double, double, bool> ToComparisonFunction(Comparison comparisonValue)
         {
             // TODO: Is there a way of using Double's native operator< etc. to prevent the intermediate functions?
@@ -473,20 +490,9 @@ namespace StatsDirect.Charting.Renderer
 
         private static double DeLongSE(double[] x, double[] y, double auc)
         {
-            double[] v10 = new double[x.Length];
-            double[] v01 = new double[y.Length];
-            for (int i = 0; i < x.Length; i++)
-            {
-                for (int j = 0; j < y.Length; j++)
-                    v10[i] += DeLongPsi(x[i], y[j]);
-                v10[i] /= y.Length;
-            }
-            for (int j = 0; j < y.Length; j++)
-            {
-                for (int i = 0; i < x.Length; i++)
-                    v01[j] += DeLongPsi(x[i], y[j]);
-                v01[j] /= x.Length;
-            }
+            if (x.Length < 2 || y.Length < 2) return Constant.MISSING;
+            double[] v10 = Placements(x, y, true);
+            double[] v01 = Placements(y, x, false);
             double s10 = 0.0;
             double s01 = 0.0;
             for (int i = 0; i < x.Length; i++)
@@ -501,13 +507,36 @@ namespace StatsDirect.Charting.Renderer
                 : Math.Sqrt(var);
         }
 
-        private static double DeLongPsi(double x, double y)
+        /// <summary>
+        /// DeLong's placements: for each value, the share of the other group that it is above (or below), where an equal value counts as a half. The other
+        /// group is sorted once and searched, since comparing every pair of values takes more than a minute with 50,000 in each group.
+        /// </summary>
+        private static double[] Placements(double[] values, double[] others, bool above)
         {
-            if (y == x)
-                return 0.5;
-            return y < x 
-                ? 1.0 
-                : 0.0;
+            double[] sorted = (double[])others.Clone();
+            Array.Sort(sorted);
+            double[] placements = new double[values.Length];
+            for (int i = 0; i < values.Length; i++)
+            {
+                int smaller = CountBelow(sorted, values[i], false), upTo = CountBelow(sorted, values[i], true);
+                placements[i] = ((above ? smaller : sorted.Length - upTo) + 0.5 * (upTo - smaller)) / sorted.Length;
+            }
+            return placements;
+        }
+
+        // How many of the sorted values are smaller than this one, or equal to it as well.
+        private static int CountBelow(double[] sorted, double value, bool orEqual)
+        {
+            int from = 0, to = sorted.Length;
+            while (from < to)
+            {
+                int middle = from + (to - from) / 2;
+                if (sorted[middle] < value || (orEqual && sorted[middle] == value))
+                    from = middle + 1;
+                else
+                    to = middle;
+            }
+            return from;
         }
 
         ///  <summary>
