@@ -190,6 +190,7 @@ static class Program
         failures += CategoryTitleChecks.Run();
         failures += DateTitleChecks.Run();
         failures += CursorCellChecks.Run();
+        failures += CovarianceColumnsChecks.Run();
         Console.WriteLine(failures == 0 ? "ALL CHECKS PASS" : $"{failures} CHECKS FAILED");
         return failures == 0 ? 0 : 1;
     }

@@ -28,7 +28,7 @@ namespace StatsDirect.UI
         /// </summary>
         private CellSelection mostRecentCellSelectionDuringBatch;
         private RDataFiles.Metadata rDataMetadata = new();
-        /// <summary>The diagrams that StatsDirect 5.4.14 to 5.4.16 saved inside this workbook: read, shown by Graphical Models,
+        /// <summary>The diagrams that StatsDirect 5.4.14 to 5.4.16 saved inside this workbook: read, shown by the Graphical Model Designer,
         /// and kept when the workbook is saved. Diagrams are now files of their own.</summary>
         internal GraphicalWorkbook GraphicalModels { get; private set; } = new();
 
@@ -911,7 +911,17 @@ namespace StatsDirect.UI
 
             try
             {
-                return CellArrayProcessor.ProcessCellArrayWithReference(cellSelection, mode, rowLengthHint, false, false, originGroup, ((WindowInformation)Tag).FriendlyName, rowReference, codingRows);
+                DataFrame frame = CellArrayProcessor.ProcessCellArrayWithReference(cellSelection, mode, rowLengthHint, false, false, originGroup, ((WindowInformation)Tag).FriendlyName, rowReference, codingRows);
+                // Columns with no data are left out: those that remain must still be enough
+                int withData = cellSelection.TotalColumns - (frame?.ColumnsLeftOut ?? 0);
+                if (frame?.ColumnsLeftOut > 0 && withData < minimumColumns)
+                {
+                    SdApplication.SoleInstance.MsgboxX(Formatting.ERRCOLON + "you must select " + minimumColumns + " columns" + (minimumColumns == maximumColumns ? "" : " or more") + " that have data, but "
+                        + (withData == 1 ? "only one" : "only " + withData) + " of the " + cellSelection.TotalColumns + " that you selected has data.",
+                        MessageBoxButtons.OK, MessageBoxIcon.Exclamation, "Worksheet Data Selection", true);
+                    return null;
+                }
+                return frame;
             }
             catch (WorksheetNumberFormatException ex)
             {

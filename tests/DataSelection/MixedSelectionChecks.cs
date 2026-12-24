@@ -50,7 +50,7 @@ internal static class MixedSelectionChecks
         var proxy = (MixedGridProxy)(object)grid; proxy.Cells = cells; proxy.Selection = cells.Selection(ranges); proxy.Host = host;
         var argsInfo = getEqual.GetParameters();
         object[] args = { outcome.MaxRows, parameter.SelectionMode, Enum.Parse(argsInfo[2].ParameterType, "GroupIdentifier"), 1, ranges.Length,
-            "mixed predictor fixture", null, false, Enum.Parse(argsInfo[8].ParameterType, "Wide"), false, false, false, 21, outcome.Variables[0].Origin, null };
+            "mixed predictor fixture", null, false, Enum.Parse(argsInfo[8].ParameterType, "Wide"), false, false, false, 21, outcome.Variables[0].Origin, null, 0 };
         using var guard = new MatchedSelectionChecks.UnexpectedDialogGuard();
         var result = (DataFrame)getEqual.Invoke(Activator.CreateInstance(selector, new object[] { grid }), args);
         if (guard.Blocked || proxy.ReadCount != 1 || (bool)args[10] || (bool)args[11])

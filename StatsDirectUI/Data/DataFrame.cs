@@ -58,6 +58,9 @@ namespace StatsDirect.Data
 
         public int VariableCount => Variables.Count;
 
+        /// <summary>How many of the columns selected had no data and were left out when the cells were read.</summary>
+        internal int ColumnsLeftOut { get; set; }
+
         public void EnsureVariables(int MinimumSize)
         {
             while (Variables.Count < MinimumSize)

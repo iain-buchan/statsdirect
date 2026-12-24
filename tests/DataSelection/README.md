@@ -46,3 +46,7 @@ The paired-column regression was also reproduced in the original 5.3.4 assembly:
 `PairwiseDifferencesChecks` covers the Cartesian sample buffers, combination order and worksheet row limits against base-R `outer`, including unequal observed/raw lengths and missing values removed independently. Nearby mean/slope capacities use overflow-safe bounds; undefined tied-X slopes leave no invented zeros, and a median slope cannot be reported from an empty eligible set.
 
 `RepeatedAcquisitionBoundaryChecks` calls the production wide-repeat helper, preserving the same subjects across repeat matrices, including selected/excluded/empty/hidden headers. It also invokes the actual long reader to check pivot, explicit cancellation and null returns at each of its three selection stages. The interactive number-of-repeats prompt and subsequent retry interaction are not automated by these console checks.
+
+## Grouped covariance (24 December 2026)
+
+`CovarianceColumnsChecks` takes the grouped covariance through its whole selection with a stand-in grid. With groups in columns, X and Y are paired by worksheet row and a row in which either is blank is left out, whatever the number of blanks in each; before 5.4.19 blanks on different rows paired X with the Y of another row. The checks also cover Cancel and a change between columns and identifiers at each selection, replicates of Y, and selections that cannot be paired.
