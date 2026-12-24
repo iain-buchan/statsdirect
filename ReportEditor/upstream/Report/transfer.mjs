@@ -91,6 +91,7 @@ export function prepareClipboard(cut=false) {
   return source?{token:source.token,html:source.html,text:source.text}:null;
 }
 export function preparePaste() {
+  if(host.isEditing())host.lineBesidePicture?.();
   const pieces=segments(currentRange(),{caret:true});
   if(!pieces.length)return null;
   if(!host.isEditing())return {handled:true};
@@ -131,7 +132,7 @@ function transaction(list,work) {
     }
     const encoder=new TextEncoder();
     if(edits.reduce((bytes,edit)=>bytes+encoder.encode(edit.html).length+encoder.encode(before.get(unique.find(entry=>entry.dataset.resultId===edit.id))).length,0)>60_000_000)throw new Error('This move is too large to keep in Undo. Select content in fewer report sections.');
-    if(edits.length)host.post({action:'editBodies',edits});
+    if(edits.length){host.heard?.(unique,[]);host.post({action:'editBodies',edits});}
     host.remember();return true;
   } catch(error) {
     source=null;destination=null;drag=null;

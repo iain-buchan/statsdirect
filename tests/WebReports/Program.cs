@@ -36,6 +36,8 @@ internal static partial class Program
             else if (args.Contains("--context-menu-only")) { await CheckRealContextMenu(); await CheckDiagramPictures(); await CheckMenuLifetime(form); }
             else if (args.Contains("--conversation-only")) { await CheckConversation(); }
             else if (args.Contains("--large-report-only")) { await CheckLargeReport(); }
+            else if (args.Contains("--typing-metadata")) { await CheckMetadataAfterTyping(); }
+            else if (args.Contains("--typing-boundaries")) { await CheckTypingBoundaries(); }
             else if (args.Contains("--typing-only")) { await CheckTypingAfterDeletion(); }
             else
             {
@@ -182,6 +184,8 @@ internal static partial class Program
         await CheckTemplateStyles(real);
         await CheckDeletion();
         await CheckTypingAfterDeletion();
+        await CheckMetadataAfterTyping();
+        await CheckTypingBoundaries();
         await CheckImageParagraphs();
         await CheckRetirement();
         await CheckScrolling();

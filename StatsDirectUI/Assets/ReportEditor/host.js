@@ -42,8 +42,21 @@ function append(e,focusResult=false){
   }
   reveal(e.id);
 }
-// More of a result into its block (a chart after its analysis): the block's current markup, then the more; the window stays at the result's start
-function extend(id,html,record){const e=entryOf(id);if(!e)throw Error('No such result.');const block=document.getElementById('result-'+id);if(block)e.html=StatsDirectReportEditor.serialize(block);e.html+=html;if(isRecord(record))e.record=record;if(!StatsDirectReportEditor.extend(id,html))replace(e);history();reveal(id);}
+// More of a result into its block (a chart after its analysis): the block's current markup, then the more; the window stays at the result's start.
+// It belongs to every version of the section, so Undo and Redo of the user's edits leave it there, and the next typing is a step of its own.
+// If the section has just been deleted, the more waits in the history for an Undo.
+function extend(id,html,record){
+  const e=entryOf(id),steps=[...undo,...redo],held=steps.flatMap(step=>step.deletions).map(d=>d.entry).filter(entry=>entry.id===id);
+  if(!e&&!held.length)throw Error('No such result.');
+  if(e){
+    const block=document.getElementById('result-'+id);if(block)e.html=StatsDirectReportEditor.serialize(block);
+    e.html+=html;if(!StatsDirectReportEditor.extend(id,html))replace(e);
+  }
+  for(const entry of held)entry.html+=html;
+  if(isRecord(record))for(const entry of e?[e,...held]:held)entry.record=record;
+  for(const step of steps)for(const c of step.changes)if(c.id===id){c.suffix=(c.suffix??'')+html;step.typing=false;}
+  history();if(e)reveal(id);
+}
 function discardEntry(id){const i=entries.findIndex(e=>e.id===id);if(i>=0)entries.splice(i,1);StatsDirectReportEditor.replaceEntries([],order());}
 function edits(values,typing=false,removeIDs=[]){
   if(!Array.isArray(values)||values.length>entries.length||new Set(values.map(v=>v.id)).size!==values.length)return;
@@ -54,7 +67,8 @@ function edits(values,typing=false,removeIDs=[]){
   if(!changes.length&&!deletions.length)return;
   const last=undo.at(-1),now=Date.now();
   if(typing&&!deletions.length&&last?.typing&&!last.deletions.length&&changes.length===1&&last.changes.length===1&&last.changes[0].id===changes[0].id&&now-last.time<1000&&!redo.length){last.changes[0].after=changes[0].after;last.time=now;}
-  else undo.push({changes,deletions,typing,time:now});
+  else undo.push({changes,deletions,typing,time:now,created:pendingText&&changes.some(c=>c.id===pendingText.id)?pendingText:null});
+  pendingText=null;
   while(undo.length>50||(undo.length>1&&undo.reduce((n,t)=>n+t.changes.reduce((m,c)=>m+c.before.length+c.after.length,0)+t.deletions.reduce((m,d)=>m+d.entry.html.length,0),0)>30_000_000))undo.shift();
   redo.length=0;for(const c of changes)entryOf(c.id).html=c.after;
   for(const d of deletions)discardEntry(d.entry.id);
@@ -74,14 +88,19 @@ window.statsDirectReportHost={post(m){
     case 'addText':if(entries.length>=MAXIMUM_ENTRIES){post({action:'transferNotice',text:FULL});break;}append({id:crypto.randomUUID(),title:'Text',operation:'',helpContextId:0,html:'<p>Enter your text here.</p>'});StatsDirectReportEditor.setEditing(true);changed();break;
     case 'undoText':case 'redoText':{
       // Refused before anything changes: an Undo whose deleted sections no longer fit leaves the report, its history, revision and
-      // unsaved state as they were, and says why. Redo never adds a section.
+      // unsaved state as they were, and says why. Redo can also recreate the first note.
       const back=m.action==='undoText',t=(back?undo:redo).at(-1);if(!t)break;
       if(back&&entries.length+t.deletions.length>MAXIMUM_ENTRIES){post({action:'transferNotice',text:undoRefused(t.deletions.length)});break;}
+      if(!back&&t.created&&entries.length>=MAXIMUM_ENTRIES){post({action:'transferNotice',text:FULL});break;}
       (back?undo:redo).pop();(back?redo:undo).push(t);
       const restored=[];
+      if(t.created){
+        if(back)discardEntry(t.created.id);
+        else entries.unshift({...t.created});
+      }
       if(back)for(const d of t.deletions){const at=Math.min(d.index,entries.length),e=structuredClone(d.entry);entries.splice(at,0,e);restored.push({id:e.id,html:entryHTML(e)});}
       else for(const d of t.deletions)discardEntry(d.entry.id);
-      for(const c of t.changes){const e=entryOf(c.id);if(e){e.html=back?c.before:c.after;restored.push({id:e.id,html:entryHTML(e)});}}
+      for(const c of t.changes){const e=entryOf(c.id);if(e){e.html=(back?c.before:c.after)+(c.suffix??'');restored.push({id:e.id,html:entryHTML(e)});}}
       StatsDirectReportEditor.replaceEntries(restored,order());
       changed();history();break;
     }
@@ -90,7 +109,7 @@ window.statsDirectReportHost={post(m){
     case 'clipboard':case 'transferNotice':post(m);break;
   }
 }};
-function render(){document.getElementById('results').replaceChildren();StatsDirectReportEditor.replaceEntries(entries.map(e=>({id:e.id,html:entryHTML(e)})),order());history();post({action:'sections',count:entries.length});}
+function render(){pendingText=emptyPaste=null;document.getElementById('results').replaceChildren();StatsDirectReportEditor.replaceEntries(entries.map(e=>({id:e.id,html:entryHTML(e)})),order());history();post({action:'sections',count:entries.length});}
 function snapshot(){for(const e of entries){const block=document.getElementById('result-'+e.id);if(block)e.html=StatsDirectReportEditor.serialize(block);}return {version:1,entries:structuredClone(entries),revision};}
 // The result the selection or focus is in, for F1 and the ribbon's Help: told to C# as it changes
 const resultAt=node=>{const el=node?.nodeType===1?node:node?.parentElement;return el?.closest?.('.report-entry')?.dataset.resultId??null;};
@@ -99,13 +118,34 @@ let toldContext=null;
 function tellContext(){const context=currentHelpContext();if(context===toldContext)return;toldContext=context;post({action:'context',context});}
 document.addEventListener('selectionchange',tellContext);
 document.addEventListener('focusin',tellContext);
-// An empty report has no result to type in, and what was typed there was lost: the first key starts a section of text, as Add text does.
+// A key can start a composition without committing anything. Give the report
+// focus first, then add a text section only when the browser actually inserts.
+let pendingText=null,emptyPaste=null;
+function startText(){
+  if(entries.length||!editing)return;
+  pendingText={id:crypto.randomUUID(),title:'Text',operation:'',helpContextId:0,html:'<p><br></p>'};
+  append({...pendingText});
+  const root=document.getElementById('results');
+  root.focus({preventScroll:true});getSelection().collapse(root.querySelector('p'),0);
+}
+function abandonEmptyText(){
+  if(!pendingText)return;
+  const id=pendingText.id;pendingText=null;
+  discardEntry(id);history();
+}
 document.addEventListener('keydown',event=>{
-  if(entries.length||!editing||event.defaultPrevented||event.isComposing||!(event.key.length===1||['Enter','Dead','Process'].includes(event.key)))return;
-  if((event.ctrlKey||event.altKey)&&!event.getModifierState('AltGraph')||event.metaKey)return;
-  const root=document.getElementById('results'),at=document.activeElement;if(at!==root&&at!==document.body)return;
-  append({id:crypto.randomUUID(),title:'Text',operation:'',helpContextId:0,html:'<p><br></p>'});
-  root.focus({preventScroll:true});getSelection().collapse(root.querySelector('p'),0);changed();
+  if(entries.length||!editing||event.defaultPrevented||event.isComposing||document.activeElement!==document.body)return;
+  if(event.key.length===1||['Enter','Dead','Process'].includes(event.key))document.getElementById('results').focus({preventScroll:true});
+});
+document.addEventListener('beforeinput',event=>{
+  if(!event.defaultPrevented&&event.target.id==='results'&&event.inputType.startsWith('insert'))startText();
+});
+document.addEventListener('compositionstart',event=>{if(event.target.id==='results')startText();});
+document.addEventListener('compositionend',event=>{if(!event.data&&event.target.id==='results')abandonEmptyText();});
+document.addEventListener('paste',event=>{
+  if(!entries.length&&editing&&event.target.id==='results'){
+    event.preventDefault();post({action:'clipboard',command:'paste'});
+  }
 });
 window.WindowsReport={async run(request){
   try {let value;
@@ -198,8 +238,20 @@ window.WindowsReport={async run(request){
       case 'prepareClipboard':value=StatsDirectReportEditor.prepareClipboard(!!request.args.cut);break;
       case 'officeClipboard':value=await StatsDirectReportExport.clipboard({fragment:request.args.html,nativeImage:true});break;
       case 'cut':value=StatsDirectReportEditor.cutPrepared(request.args.token);break;
-      case 'preparePaste':value=StatsDirectReportEditor.preparePaste();break;
-      case 'paste':value=StatsDirectReportEditor.pastePrepared(request.args.token,request.args.payload);break;
+      case 'preparePaste':
+        emptyPaste=!entries.length&&editing?crypto.randomUUID():null;
+        value=emptyPaste?{token:emptyPaste}:StatsDirectReportEditor.preparePaste();break;
+      case 'paste':{
+        let {token,payload}=request.args;
+        if(emptyPaste&&token===emptyPaste){
+          emptyPaste=null;
+          if(entries.length||!editing){value=false;break;}
+          startText();token=StatsDirectReportEditor.preparePaste()?.token;
+        }
+        value=StatsDirectReportEditor.pastePrepared(token,payload);
+        if(!value)abandonEmptyText();
+        break;
+      }
       default:throw Error('Unknown report command.');
     }
     window.WindowsReportToolbar?.refresh();

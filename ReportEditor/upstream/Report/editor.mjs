@@ -144,17 +144,25 @@ function paragraphAfterPicture() {
   }
   return insertTextAfterPicture(media);
 }
-// A picture that ends or begins a result has no place for a letter on its outer side, where the caret is after the result next to
-// it was taken out: WebKit drops what is typed there, or puts it into another result. A paragraph is opened for it first.
-// Chromium does not leave the caret there: it moves it to the nearest text, which may be at the other end of the result. So the place
-// where a deletion put it is kept in `meant` until the user moves the caret.
-let meant=null;
+// A chart at the edge of a result has no editable place on its outer side.
+// Establish the caret before the text service asks for the range. A dead key,
+// a cancelled composition or a click alone must not add a line to the file.
+// `replacing`: a composition takes the place of selected text at once, so that text is gone even if the composition is then cancelled.
+let edgeLine=null,composing=false,replacing=false;
+function finishEdgeLine(commit=false) {
+  if(!edgeLine||composing)return;
+  if(!edgeLine.isConnected){edgeLine=null;return;}
+  if(commit||edgeLine.textContent||edgeLine.querySelector('img,svg,table,hr')||edgeLine.querySelectorAll('br').length>1)
+    edgeLine.removeAttribute('data-report-caret');
+  else if(!edgeLine.contains(window.getSelection()?.anchorNode))edgeLine.remove();
+  else return;
+  edgeLine=null;
+}
+function placeBeside(entry,end) {
+  const media=edgePicture(end?entry.lastChild:entry.firstChild,end);
+  if(media)insertTextAfterPicture(media,end?'end':'start');
+}
 function lineBesidePicture() {
-  const place=meant;meant=null;
-  if(place?.entry.isConnected&&window.getSelection()?.isCollapsed) {
-    const media=edgePicture(place.end?place.entry.lastChild:place.entry.firstChild,place.end);
-    if(media&&insertTextAfterPicture(media,place.end?'end':'start'))return;
-  }
   const selection=window.getSelection(),range=selection?.rangeCount?selection.getRangeAt(0):null,node=range?.startContainer;
   const entry=node&&inRegion(node)?entryOf(node):null;
   if(!entry||!range.collapsed||node.nodeType!==Node.ELEMENT_NODE||node.closest('.report-media'))return;
@@ -162,7 +170,6 @@ function lineBesidePicture() {
   if(before&&before===edgePicture(entry.lastChild,true))insertTextAfterPicture(before,'end');
   else if(after&&after===edgePicture(entry.firstChild,false))insertTextAfterPicture(after,'start');
 }
-// `edge` is given by a key about to type its letter, which records the change itself.
 export function insertTextAfterPicture(media,edge='') {
   const entry=entryOf(media);
   if(!editing||!media?.matches('.report-media')||media.hidden||!entry||!inRegion(entry))return false;
@@ -176,7 +183,7 @@ export function insertTextAfterPicture(media,edge='') {
   const paragraph=document.createElement('p');paragraph.append(document.createElement('br'));
   if(edge==='start')after.before(paragraph);else after.after(paragraph);
   const caret=document.createRange();caret.selectNodeContents(paragraph);caret.collapse(true);selectRange(caret);
-  if(edge)return true;
+  if(edge){finishEdgeLine();edgeLine=paragraph;paragraph.dataset.reportCaret='';return true;}
   pendingSize=null;remember();changed('insertParagraph');updateControls();return true;
 }
 function updateControls() {
@@ -331,6 +338,7 @@ function settleCaret() {
   selection.collapse(node,before?node.childNodes.length:0);
 }
 function protect() {
+  finishEdgeLine();
   const root=region();if(!root)return;
   absorbStrays(root);
   for(const entry of entries()) {
@@ -353,6 +361,8 @@ function protect() {
 export function serialize(entry) {
   const clone=entry.cloneNode(true);
   clone.querySelectorAll('.report-controls').forEach(el=>el.remove());
+  // Serialization runs for every entry on a keystroke. Only one can hold the temporary caret.
+  if(edgeLine&&entry.contains(edgeLine))clone.querySelector('[data-report-caret]')?.remove();
   clone.querySelectorAll('.report-media,.report-chart').forEach(el=>el.replaceWith(...el.childNodes));
   clone.querySelectorAll('[contenteditable],[tabindex],[draggable]').forEach(el=>{el.removeAttribute('contenteditable');el.removeAttribute('tabindex');el.removeAttribute('draggable');});
   clone.querySelectorAll('.report-media-selected').forEach(el=>el.classList.remove('report-media-selected'));
@@ -578,23 +588,33 @@ export function start({editing:initial=false,undo=false,redo=false,post:bridge=n
   toolbar();
   for(const entry of entries())remeasure(entry);
   setEditing(initial,false);history(undo,redo);
-  const hooks={isEditing:()=>editing,serialize,protect,detach:()=>{},post:m=>post(m),remember,
+  const hooks={isEditing:()=>editing,serialize,protect,lineBesidePicture,detach:()=>{},post:m=>post(m),remember,
     // The host has heard of these results as they are now, and of those taken out.
     heard:(kept,gone)=>{kept.forEach(remeasure);for(const entry of gone)snapshots.delete(entry.dataset.resultId);},
-    meant:(entry,end)=>{meant={entry,end};}};
+    meant:placeBeside};
   installTransfer(hooks);
   installDeletion(hooks);
   installPictureSizing({isEditing:()=>editing,changed:()=>{changed();updateControls();},select:media=>{const range=document.createRange();range.selectNode(media);selectRange(range);updateControls();}});
   document.getElementById('report-toolbar').addEventListener('mousedown',event=>{remember();if(event.target.closest('button'))event.preventDefault();});
-  document.addEventListener('selectionchange',()=>{settleCaret();remember();updateControls();});
-  document.addEventListener('pointerdown',event=>{meant=null;if(inRegion(event.target))pendingSize=null;});
+  document.addEventListener('selectionchange',()=>{settleCaret();finishEdgeLine();remember();updateControls();});
+  document.addEventListener('pointerdown',event=>{if(inRegion(event.target))pendingSize=null;});
   // Below a report that ends with a chart, the nearest text to a click is above the chart, or there is none: a line opens where the click is.
   document.addEventListener('click',event=>{
     const last=entries().at(-1);
     if(!editing||!last||event.button||event.target!==region()||event.clientY<last.getBoundingClientRect().bottom||!window.getSelection().isCollapsed)return;
-    const media=edgePicture(last.lastChild,true);if(media)insertTextAfterPicture(media,'end');
+    placeBeside(last,true);
   });
-  document.addEventListener('input',event=>{if(editing&&inRegion(event.target)&&!performing&&!transferring()&&!field(event.target)){changed(event.inputType);updateControls();}});
+  document.addEventListener('compositionstart',event=>{
+    if(!editing||!inRegion(event.target)||field(event.target))return;
+    composing=true;replacing=!window.getSelection().isCollapsed;lineBesidePicture();
+  });
+  document.addEventListener('compositionend',event=>{
+    if(!composing)return;
+    composing=false;
+    if(event.data||replacing){changed('insertCompositionText');updateControls();}
+    else finishEdgeLine();
+  });
+  document.addEventListener('input',event=>{if(editing&&!composing&&inRegion(event.target)&&!performing&&!transferring()&&!field(event.target)){changed(event.inputType);updateControls();}});
   document.addEventListener('contextmenu',event=>{context=describe(event.target);post({action:'context',...context});});
   // A double-click on a diagram opens it in the Graphical Model Designer. On any other picture it does what it always did.
   // The pointer capture of a picture's drag retargets the event to the region, so the picture is found by its place.
@@ -604,17 +624,22 @@ export function start({editing:initial=false,undo=false,redo=false,post:bridge=n
   });
   document.addEventListener('beforeinput',event=>{
     if(event.defaultPrevented||event.isComposing||!editing||field(event.target)||!inRegion(event.target))return;
+    // A composition has no end event if its text was taken out under it (an Undo from the toolbar): here and at a key it is over.
+    if(!event.inputType.includes('Composition'))composing=false;
+    if(event.inputType==='insertText'||event.inputType==='insertLineBreak')lineBesidePicture();
+    if(event.inputType==='insertParagraph'||event.inputType==='insertLineBreak')finishEdgeLine(true);
     if(event.inputType==='insertParagraph'&&paragraphAfterPicture()||
        (event.inputType==='insertParagraph'||event.inputType==='insertLineBreak')&&lineForResults())event.preventDefault();
   });
   document.addEventListener('keydown',event=>{
     if(event.defaultPrevented||event.isComposing||!editing||field(event.target)||!event.target.closest('#report-results,#results,#report-toolbar'))return;
+    composing=false;
     if(event.key==='Enter'&&!event.shiftKey&&!event.metaKey&&!event.ctrlKey&&!event.altKey&&inRegion(event.target)&&paragraphAfterPicture()){
       event.preventDefault();return;
     }
     if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key))pendingSize=null;
-    if(!event.metaKey&&!event.ctrlKey&&(event.key.length===1||event.key==='Dead'||event.key==='Process'))lineBesidePicture();
-    else if(!['Shift','Control','Alt','AltGraph','Meta','CapsLock'].includes(event.key))meant=null;
+    if(!event.metaKey&&(!event.ctrlKey||event.altKey)&&event.key.length===1)lineBesidePicture();
+    if(event.ctrlKey&&event.altKey)return;
     if(!event.metaKey&&!event.ctrlKey)return;
     if(event.key.toLowerCase()==='z'){event.preventDefault();command(event.shiftKey?'redo':'undo');}
     if(event.key.toLowerCase()==='y'&&!event.shiftKey){event.preventDefault();command('redo');}
