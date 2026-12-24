@@ -119,6 +119,6 @@ internal static partial class Program
         RScript textual = RScriptWriter.Write(JsonDocument.Parse(RecordOf(JsonDocument.Parse(crosstabs.ToJsonString()).RootElement)).RootElement, null, null);
         string textFigures = Figures(RunR(textual.Text, Path.Combine(folder, "Crosstabs-text")));
         string helpFiguresOf = Figures(RunR(File.ReadAllText(Path.Combine(examples, "Crosstabs.R")).Replace("\r", ""), Path.Combine(folder, "Crosstabs-help")));
-        Check(textual.Text.Contains("sex <- c(\"") && textFigures == helpFiguresOf, "the crosstabs recipe on classifiers recorded as text gives the help's figures");
+        Check(textual.Text.Contains("rows <- c(\"") && textFigures == helpFiguresOf, "the crosstabs recipe on classifiers recorded as text gives the help's figures");
     }
 }

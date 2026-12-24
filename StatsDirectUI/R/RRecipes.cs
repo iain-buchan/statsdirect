@@ -67,6 +67,20 @@ namespace StatsDirect.R
             // Kappa with more than two raters is another analysis (Fleiss-Cuzick, or Landis-Koch with the Fleiss-Nee-Landis test): its own recipe.
             if (recipe != null && operation == "Kappa" && InputColumns(record, "responses") > 2)
                 return new RRecipe { File = "kappa-raters.R", Detail = "Kappa agreement of more than two raters from their responses." };
+            // Crosstabs with a third classifier: the tables of its strata, and after them the analysis that the report makes of such tables.
+            if (recipe != null && operation == "Crosstabs" && record.TryGetProperty("parameters", out JsonElement tables) &&
+                tables.TryGetProperty("strat", out JsonElement strata) && strata.ValueKind == JsonValueKind.True)
+            {
+                bool twoByTwo = Whole(tables, "xcats") == 2 && Whole(tables, "ycats") == 2;
+                (string after, string detail) = !twoByTwo ? ("crosstabs-cmh.R", ", then the generalised Cochran-Mantel-Haenszel tests")
+                    : RScriptWriter.Text(tables, "study_type") switch
+                    {
+                        "casecontrol" => ("mantel.R", ", then their odds ratios pooled (Mantel-Haenszel)"),
+                        "cohort" => ("relative-risk-meta.R", ", then their relative risks pooled"),
+                        _ => ((string)null, "")
+                    };
+                return new RRecipe { File = "crosstabs-strata.R", After = after, Detail = "Crosstabs of two classifiers in the strata of a third" + detail + "." };
+            }
             if (recipe?.ParentFiles == null || recipe.ParentFiles.Count == 0) return recipe;
             string parent = RScriptWriter.Text(record, "rootOperation");
             if (string.IsNullOrEmpty(parent) && record.TryGetProperty("parameters", out JsonElement parameters))
@@ -93,6 +107,9 @@ namespace StatsDirect.R
                 if (RScriptWriter.Text(input, "name") == name) return true;
             return false;
         }
+
+        private static int Whole(JsonElement parameters, string name) =>
+            parameters.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int number) ? number : 0;
 
         private static int InputColumns(JsonElement record, string name)
         {

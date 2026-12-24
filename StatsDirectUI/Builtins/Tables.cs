@@ -2326,6 +2326,8 @@ namespace StatsDirect.Builtins
             ParameterBag outputParameters = new();
             List<ParameterBag> columnsList = new();
             outputParameters.AddOutput("*columns", columnsList);
+            // the scores that the user gave for the table of each column variable, for the record of the run and its R script
+            ParameterBag[] scores = new ParameterBag[c2Frame.VariableCount];
             for (int c = 0; c < c2Frame.VariableCount; c++)
             {
                 // each column variable starts from the categories that the row variable has
@@ -2453,6 +2455,10 @@ namespace StatsDirect.Builtins
                     }
                     if (xCategoryCount == 2 && yCategoryCount == 2)
                     {
+                        // The preferences that the pooling of the tables uses, for the record of the run and its R script
+                        outputParameters.AddInput("metaExact", host.Preferences.MetaExact);
+                        outputParameters.AddInput("metaCC", host.Preferences.MetaCC);
+                        outputParameters.AddInput("delayContinuityCorrection", host.Preferences.DelayContinuityCorrection);
                         string studyType = parameters["study_type"].AsString;
                         if ("casecontrol".Equals(studyType))
                         {
@@ -2559,9 +2565,13 @@ namespace StatsDirect.Builtins
                         // w() was passed to a FORTRAN routine so must redim to (1 to c, 1 to r)
                         ParameterBag chirxcParameters = SChi(host, ref cco, w, yCategoryCount, xCategoryCount, doExact, doMonteCarlo, pc, xp, cs, xs, specifyScores, mcci, iterations, seed);
                         chirxcList.Add(chirxcParameters);
+                        if (chirxcParameters.ContainsKey("scores"))
+                            scores[c] = chirxcParameters["scores"].AsObject as ParameterBag;
                     }
                 } // two factor <-----
             }
+            if (scores.Any(given => given != null))
+                outputParameters.AddInput("scores", scores.Select(given => given ?? new ParameterBag()).ToList());
             return new StepOutput(outputParameters);
         }
 
@@ -3090,6 +3100,14 @@ namespace StatsDirect.Builtins
             double setaubi = 2.0 * Math.Sqrt(vgi / (drx * dcx));
 
             ParameterBag outputParameters = new();
+            if (specifyScores)
+            {
+                // The scores that the user gave, for the record of the run and its R script
+                ParameterBag scores = new();
+                scores.AddInput("rows", rowScore[1..]);
+                scores.AddInput("columns", colScore[1..]);
+                outputParameters.AddInput("scores", scores);
+            }
             List<ParameterBag> rowsList = new();
             outputParameters.AddOutput("*rows", rowsList);
             for (int r = 1; r <= rows; r++)

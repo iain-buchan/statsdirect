@@ -78,6 +78,10 @@ internal static partial class Program
             }
             if (recipe.File == "poisson-regression.R")
                 parameters.Add("cov"); // optional sub-population chosen by PoissonRegressionIRR
+            if (recipe.File is "crosstabs.R" or "r-by-c.R")
+                parameters.Add("scores"); // the scores that the user gave, recorded by the report's own step
+            if (recipe.File == "crosstabs.R")
+                parameters.UnionWith(new[] { "proceed", "symmetrical" }); // the answers about each table: go on with a large one, make it symmetrical
             Match settings = Regex.Match(text, "^# settings:\\s*(.*)$", RegexOptions.Multiline);
             if (settings.Success)
                 foreach (string item in settings.Groups[1].Value.Split(',').Select(x => x.Trim()).Where(x => x.Contains('=')))

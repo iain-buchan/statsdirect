@@ -312,11 +312,21 @@ internal sealed class Host : ITemplateHost, IProgressBar
     public IDictionary<string, ParameterBag> SessionParametersPerOperation { get; } = new Dictionary<string, ParameterBag>();
     public ParameterBag SessionParametersAcrossOperations => new();
     public SDPreferences Preferences { get; } = System.Reflection.DispatchProxy.Create<SDPreferences, PreferencesProxy>();
-    public ParameterBag Amend(IFillable options, ParameterBag context) { amend?.Invoke(options); return context; }
+    public ParameterBag Amend(IFillable options, ParameterBag context)
+    {
+        amend?.Invoke(options);
+        // the scores of a table, which the program's dialog gives back under these two names
+        return options is StatsDirect.Builtins.ScoresOptions scores && answers.TryGetValue("scores", out object give) ? ((Func<StatsDirect.Builtins.ScoresOptions, ParameterBag>)give)(scores) : context;
+    }
     public bool CanCombine(Parameter parameter) => false;
     public void Error(string message, string caption) => throw new Exception("the operation refused: " + message);
     public void Warning(string message, string caption) { }
-    public bool GetBoolean(string prompt, string title, bool initialValue, out bool cancelled) { cancelled = false; return initialValue; }
+    /// <summary>A Yes/No question is answered by its title, one answer after another where it is asked again, and otherwise as the program offers it.</summary>
+    public bool GetBoolean(string prompt, string title, bool initialValue, out bool cancelled)
+    {
+        cancelled = false;
+        return !answers.TryGetValue(title, out object answer) ? initialValue : answer is Queue<bool> several ? several.Dequeue() : (bool)answer;
+    }
     public ParameterBag FillAndValidateCombinedParameters(ITemplateProcessor processor, ParameterBag context) => throw new NotImplementedException();
     public ParameterBag FillParameter(ITemplateProcessor processor, Parameter parameter, ParameterBag context, bool shouldCombine)
     {
@@ -341,6 +351,13 @@ internal sealed class Host : ITemplateHost, IProgressBar
             foreach (OptionsOption option in unnamed.Options)
                 ticks.AddInput(option.Name, unnamedChoices != null && unnamedChoices.TryGetValue(option.Name, out bool enabled) ? enabled : option.Selected);
             return ticks;
+        }
+        if (parameter is SpecialParameter { SpecialType: "scores" })
+        {
+            // the grid of the scores of a table's categories, which gives its two columns back under these names
+            ParameterBag grid = new();
+            foreach (string name in new[] { "values1", "values2" }) grid.AddInput(name, (double[])answers[name]);
+            return grid;
         }
         if (!answers.TryGetValue(parameter.Name, out object value)) throw new Exception($"the operation asked for {parameter.Name}, which these checks do not answer");
         if (value is Queue<object> passes) value = passes.Count > 0 ? passes.Dequeue() : throw new Exception($"the operation asked for {parameter.Name} more times than these checks answer");   // a prompt asked in each pass of a loop

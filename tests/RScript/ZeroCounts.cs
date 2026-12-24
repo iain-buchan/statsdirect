@@ -3,6 +3,7 @@ using StatsDirect.Data;
 using StatsDirect.Numerics;
 using StatsDirect.R;
 using StatsDirect.Templates;
+using StatsDirect.Utilities;
 
 internal static partial class Program
 {
@@ -268,6 +269,89 @@ internal static partial class Program
         Add("log-rank, 2 groups", "log-rank, 2 groups, one gone before the first death in the other", "LogRank", apart);
         foreach (string[] g in new[] { arm, arms })
             Add($"log-rank, {g.Distinct().Count()} groups", $"log-rank, {g.Distinct().Count()} groups, all times equal", "LogRank", cases.First(c => c.set == $"log-rank, {g.Distinct().Count()} groups").answers.ToDictionary(p => p.Key, p => p.Key == "times" ? Columns(("Time", time.Select(_ => 9d).ToArray())) : p.Value));
+
+        // Crosstabs: categories that are numbers with gaps (1, 2, 10), text or both, blanks, several column variables, tables made
+        // symmetrical, tables that the user leaves out, given scores, and the tables of strata with each of their analyses
+        string[] Pick(int people, int seed, params string[] from) { Random random = new(seed); return Enumerable.Range(0, people).Select(_ => from[random.Next(from.Length)]).ToArray(); }
+        string[] Blank(string[] values, params int[] at) => values.Select((v, i) => at.Contains(i) ? null : v).ToArray();
+        DataFrame Classes(params (string title, string[] values)[] columns)
+        {
+            DataFrame frame = new();
+            foreach ((string title, string[] values) in columns) frame.Variables.Add(FunnelUnits(title, values).Variables[0]);
+            return frame;
+        }
+        ParameterBag Scores(double[] rows, double[] columns) { ParameterBag bag = new(); bag.AddInput("values1", rows); bag.AddInput("values2", columns); return bag; }
+        Dictionary<string, object> Cross(string[] rows, DataFrame columns, params (string name, object value)[] more)
+        {
+            Dictionary<string, object> answers = new()
+            {
+                ["c1"] = Classes(("Dose", rows)), ["c2"] = columns, ["c3"] = null, ["cco"] = .95, ["doExact"] = true, ["show_pc"] = true, ["xp"] = true, ["cs"] = true, ["xs"] = false,
+                ["specify_scores"] = false, ["doMonteCarlo"] = false, ["study_type"] = "casecontrol"
+            };
+            foreach ((string name, object value) in more) answers[name] = value;
+            return answers;
+        }
+        string[] amount = Pick(60, 1, "1", "2", "10"), reply = Pick(60, 2, "none", "some", "full"), again = Pick(60, 3, "1", "2", "10", "20"), sexes = Pick(60, 4, "F", "M"), region = Pick(60, 5, "North", "South", "West"),
+            letters = Pick(60, 6, "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"), either = Pick(60, 7, "0", "1"), mixed = Pick(60, 8, "2", "10", "low", "High", "1.5");
+        foreach ((string name, Dictionary<string, object> answers) in new (string, Dictionary<string, object>)[]
+        {
+            ("numbers by text", Cross(amount, Classes(("Reply", reply)))), ("numbers by numbers", Cross(amount, Classes(("Second", again)))),
+            ("numbers and text together", Cross(mixed, Classes(("Reply", reply)))), ("two by two", Cross(sexes, Classes(("Either", either)))),
+            ("blanks", Cross(Blank(amount, 3, 20), Classes(("Reply", Blank(reply, 5, 20, 41))))), ("no exact test", Cross(amount, Classes(("Reply", reply)), ("doExact", false))),
+            ("made symmetrical", Cross(amount, Classes(("Second", again)), ("Crosstabs: symmetry", true))),
+            ("one row", Cross(amount.Select(_ => "1").ToArray(), Classes(("Reply", reply)))),
+            ("scores", Cross(amount, Classes(("Reply", reply)), ("specify_scores", true), ("scores", (Func<StatsDirect.Builtins.ScoresOptions, ParameterBag>)(_ => Scores(new[] { 1d, 2, 10 }, new[] { 5d, 0, 1.5 }))))),
+            ("a large table", Cross(amount, Classes(("Letter", letters)), ("Crosstabs: Large table warning", true), ("doExact", false)))
+        }) Add("crosstabs", "crosstabs, " + name, "Crosstabs", answers);
+        foreach ((string name, Dictionary<string, object> answers) in new (string, Dictionary<string, object>)[]
+        {
+            ("three", Cross(amount, Classes(("Reply", reply), ("Second", again), ("Either", either)))),
+            ("blanks", Cross(Blank(amount, 3), Classes(("Reply", Blank(reply, 5, 41)), ("Second", Blank(again, 0, 3)), ("Either", either)))),
+            ("the second made symmetrical", Cross(amount, Classes(("Reply", reply), ("Second", again), ("Either", either)), ("Crosstabs: symmetry", new Queue<bool>(new[] { true, false })))),
+            ("the second left out", Cross(amount, Classes(("Reply", reply), ("Letter", letters), ("Either", either)))),
+            ("scores", Cross(amount, Classes(("Reply", reply), ("Second", again)), ("specify_scores", true), ("scores", (Func<StatsDirect.Builtins.ScoresOptions, ParameterBag>)(o => Scores(new[] { 1d, 2, 10 }, o.Values2.Select(v => v * v).ToArray())))))
+        }) Add("crosstabs, several column variables", "crosstabs, several column variables, " + name, "Crosstabs", answers);
+        // two by two tables in strata: exposure and outcome related, a stratum where nobody has the outcome and one where nobody is exposed
+        string[] exposed = Pick(150, 11, "0", "1"), stratum = Pick(150, 12, "Site 1", "Site 2", "Site 3", "Site 10");
+        double[] chance = Pick(150, 13, Enumerable.Range(0, 100).Select(i => i.ToString(inv)).ToArray()).Select(v => double.Parse(v, inv)).ToArray();
+        string[] ill = chance.Select((c, i) => c < (exposed[i] == "1" ? 55 : 30) ? "yes" : "no").ToArray();
+        string[] nobodyIll = ill.Select((v, i) => stratum[i] == "Site 2" ? "no" : v).ToArray(), nobodyExposed = exposed.Select((v, i) => stratum[i] == "Site 3" ? "0" : v).ToArray();
+        foreach (string study in new[] { "casecontrol", "cohort", "neither" })
+            foreach ((string name, string[] rows, string[] columns, string[] strata) in new[]
+            {
+                ("four strata", exposed, ill, stratum), ("a stratum where nobody is ill", exposed, nobodyIll, stratum), ("a stratum where nobody is exposed", nobodyExposed, ill, stratum),
+                ("blanks", Blank(exposed, 2, 9), Blank(ill, 9, 30), Blank(stratum, 40, 41, 90))
+            })
+                foreach ((bool exact, double correction, bool late) in study == "neither" ? new[] { (true, -9d, false) } : new[] { (true, -9d, false), (false, -9d, false), (false, .5, true) })
+                    Add("crosstabs in strata, " + study + (exact ? "" : ", not exact"), $"crosstabs in strata, {study}, {name}{(exact ? "" : ", not exact")}{(late ? ", a late correction of 0.5" : "")}", "Crosstabs",
+                        Cross(rows, Classes(("Ill", columns)), ("c3", Classes(("Site", strata))), ("study_type", study), ("metaExact", exact), ("metaCC", correction), ("delayContinuityCorrection", late)));
+        // larger tables in strata, of which one has a single person and one has nobody in a row
+        string[] alone = region.Select((v, i) => i == 7 ? "Alone" : v).ToArray(), emptied = amount.Select((v, i) => region[i] == "West" && v == "10" ? "1" : v).ToArray();
+        foreach ((string name, Dictionary<string, object> answers) in new (string, Dictionary<string, object>)[]
+        {
+            ("numbers by text", Cross(amount, Classes(("Reply", reply)))), ("two rows", Cross(sexes, Classes(("Reply", reply)))), ("two columns", Cross(amount, Classes(("Either", either)))),
+            ("numbers by numbers", Cross(amount, Classes(("Second", again)))), ("nobody in a row of a stratum", Cross(emptied, Classes(("Reply", reply)))),
+            ("made symmetrical", Cross(amount, Classes(("Second", again)), ("Crosstabs: symmetry", true))), ("blanks", Cross(Blank(amount, 3, 20), Classes(("Reply", Blank(reply, 5, 20, 41)))))
+        })
+            foreach (string[] strata in new[] { region, alone })
+                foreach (bool scored in new[] { false, true })
+                {
+                    int rows = answers.ContainsKey("Crosstabs: symmetry") ? 4 : ((ClassifierVariable)((DataFrame)answers["c1"]).Variables[0]).Groups.Count(g => g.Label != Formatting.MISSINGLABEL);
+                    int columns = ((ClassifierVariable)((DataFrame)answers["c2"]).Variables[0]).Groups.Count(g => g.Label != Formatting.MISSINGLABEL);
+                    Dictionary<string, object> stratified = new(answers) { ["c3"] = Classes(("Place", strata)) };
+                    if (scored) stratified["scores"] = (Func<StatsDirect.Builtins.ScoresOptions, ParameterBag>)(_ => Scores(Enumerable.Range(1, rows).Select(i => i * i * 1d).ToArray(), Enumerable.Range(1, columns).Select(i => 7 - 1.5 * i).ToArray()));
+                    stratified["values1"] = Enumerable.Range(1, rows).Select(i => scored ? i * i * 1d : i).ToArray();
+                    stratified["values2"] = Enumerable.Range(1, columns).Select(i => scored ? 7 - 1.5 * i : i).ToArray();
+                    Add("crosstabs in strata, larger tables", $"crosstabs in strata, {name}{(strata == alone ? ", a stratum of one person" : "")}{(scored ? ", scores" : "")}", "Crosstabs", stratified);
+                }
+        // the scores that the user gives for a table that is typed or selected as counts
+        double[][] support = { new double[] { 17, 9, 8 }, new double[] { 6, 5, 1 }, new double[] { 3, 5, 4 }, new double[] { 1, 2, 5 } };
+        foreach (bool scored in new[] { false, true })
+            Add("r by c", "r by c" + (scored ? ", scores" : ""), "ExactChiRbyC", new()
+            {
+                ["data"] = Columns(Enumerable.Range(0, 3).Select(c => ("Support " + (c + 1), support.Select(r => r[c]).ToArray())).ToArray()), ["cco"] = .95, ["doExact"] = true, ["show_pc"] = true, ["xp"] = true,
+                ["cs"] = true, ["xs"] = false, ["specify_scores"] = scored, ["doMonteCarlo"] = false, ["scores"] = (Func<StatsDirect.Builtins.ScoresOptions, ParameterBag>)(_ => Scores(new[] { 1d, 2, 4, 9 }, new[] { 0d, 1, 5 }))
+            });
 
         string only = Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_CASES");
         if (only != null) cases.RemoveAll(c => !Regex.IsMatch(c.set, only));

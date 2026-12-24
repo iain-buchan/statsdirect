@@ -259,7 +259,7 @@ cat("Chi2 (test odds ratio differs from 1) =", six(x2), " ", pv(pchisq(x2, 1, lo
 # relative 1e-7 as the report and fisher.test have it, so that a total exactly as
 # probable is counted whatever its rounding); an observed total at an end of its
 # support gives an estimate of 0 or infinity
-if (isTRUE(exact_meta)) {
+if (isTRUE(exact_meta) || exists("pooled_exact", inherits = FALSE)) {
   all <- conditional(a, b, c, d)
   s <- sum(a)
   cml <- if (s == max(all$support)) Inf else if (s == min(all$support)) 0 else cond_solve(all, 0, s)
