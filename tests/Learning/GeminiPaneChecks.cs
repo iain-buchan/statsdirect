@@ -499,7 +499,7 @@ internal static partial class Program
                 const string mayAnswer = "\n\nThis StatsDirect Help page may answer your question: [";
                 Check(Page("How do I run a propensity score analysis in StatsDirect?")
                         == mayAnswer + "Propensity Scores and Regression](https://www.statsdirect.com/help/regression_and_correlation/propensity_scores.htm)"
-                    && Page("How do I draw a causal diagram?").StartsWith(mayAnswer + "Graphical Models (Causal Diagrams)](", StringComparison.Ordinal)
+                    && Page("How do I draw a causal diagram?").StartsWith(mayAnswer + "Graphical Model Designer (Causal Diagrams)](", StringComparison.Ordinal)
                     && Page("How do I do a paired t test?").StartsWith(mayAnswer + "Paired Student t Test](", StringComparison.Ordinal),
                     "a blocked how-to question names the closest Help page, with its link");
                 Check(new[] { "How do I do inverse probability weighting?", "How do I fit inverse-probability weighted regression?",
