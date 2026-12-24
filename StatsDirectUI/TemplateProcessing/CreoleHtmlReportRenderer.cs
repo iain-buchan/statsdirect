@@ -125,6 +125,10 @@ namespace StatsDirect.TemplateProcessing
                     return stringValue;
                 if (value is int intValue)
                     return intValue.ToString(CultureInfo.CurrentUICulture);
+                // Recognise a missing statistic before a raw substitution or a tail
+                // probability calculation can turn it into an apparent result.
+                if (value is double absent && (absent == Numerics.Constant.MISSING || double.IsNaN(absent)))
+                    return format is "pval" or "pval_half" or "zvalp1" or "zvalp2" ? "P = *" : "*";
                 if (value is double doubleValue)
                     switch (format)
                     {
@@ -149,10 +153,11 @@ namespace StatsDirect.TemplateProcessing
                         case "zvalp2":
                             return host.pval(zvalp2(doubleValue));
                         case "default":
-                            return doubleValue.ToString();
                         default:
-                            // TODO: Warn.
-                            return value.ToString();
+                            // TODO: Warn of a format that is not known.
+                            // A number as the worksheet has it: 15 digits at the most, as in a cell. More of them would show the rounding of
+                            // the computer's arithmetic, as in 0.30000000000000004 for a cell that adds 0.1 and 0.2.
+                            return doubleValue.ToString("G15");
                     }
                 // Nothing we know how to render specially, so just call ToString() on it and hope.
                 return value.ToString();

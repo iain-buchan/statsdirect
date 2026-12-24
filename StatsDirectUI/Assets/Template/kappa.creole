@@ -12,7 +12,7 @@ Kappa = @{kappa:roundu} (se_0 = @{se:roundu}, se = @{seci:roundu})<br />
 <p><u>Cohen's kappa (weighted by @methodName)</u><br />
 ratings weighted by:</p>
 <table>
-<block name="weights"><tr><block name="tot"><td>@tot</td></block></tr></block>
+<block name="weights"><tr><block name="tot"><td>@{tot:roundu}</td></block></tr></block>
 </table>
 <block name="kappaGradeOrder"><p>Weighted kappa uses the grade order shown in the crosstab. Code grades as numbers to set their order.</p></block>
 <p>Observed agreement = @{pow:round2}%<br />
@@ -38,5 +38,5 @@ AC1 = @{gama:roundu} (se = @{segama:roundu})<br />
 
 <p>Marginal homogeneity (Maxwell) chi-square = @{x2:roundu}  df = @{df:roundu}  <pval>@{pmaxwell:pval}</pval></p>
 
-<p>Symmetry (generalised McNemar) chi-square = @{x2m:roundu}  df = @dfmcnemar  <pval>@{pmcnemar:pval}</pval></p>
+<p>Symmetry (generalised McNemar) chi-square = @{x2m:roundu}  df = @{dfmcnemar:roundu}  <pval>@{pmcnemar:pval}</pval></p>
 </report>

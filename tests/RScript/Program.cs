@@ -53,6 +53,8 @@ internal static partial class Program
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "lease-owner") { HoldWorkspace(); return 0; }
             CheckTemporaryCleanupIsolation();
             _ = typeof(StatsDirect.R.RScriptWriter).Assembly.GetType("StatsDirect.UI.SdApplication").GetProperty("SoleInstance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);   // the application object, whose making registers the engine's functions, as the program does at its start
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "large-designs") { CheckLargeDesigns(); Console.WriteLine($"PASS {checks} large-design checks"); return 0; }
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "recipe-units") { CheckRecipeUnits(); Console.WriteLine($"PASS {checks} checks of the R code in other units"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "r-isolation")
             {
                 CheckRIsolation();
@@ -230,6 +232,8 @@ internal static partial class Program
             CheckOtherSizes();
             CheckUnusualData();
             CheckZeroCounts();
+            CheckLargeDesigns();
+            CheckRecipeUnits();
             CheckBlankRowsBelow();
             CheckColumnLocator();
             CheckBoxWhisker();
@@ -403,9 +407,12 @@ internal sealed class Host : ITemplateHost, IProgressBar
     public object OutputReport(IRenderable renderable, Operation operation, object preferredOutputLocation, object run) { LastRun = run as OperationRun; LastReport = renderable; return null; }
     // a missing figure is shown as the program shows it, and any other with all of its digits
     private static string Shown(double figure) => Math.Abs(figure) == double.MaxValue || double.IsNaN(figure) ? "*" : figure.ToString("R", CultureInfo.InvariantCulture);
-    public string pval(double p) => Shown(p);
-    public string pval_half(double p) => Shown(p);
-    public string RoundU(double amount) => Shown(amount);
+    /// <summary>The figures that this host was asked to format. It shows all of their digits, where the program rounds them.</summary>
+    public HashSet<string> Formatted { get; } = new();
+    private string Format(double figure) { string shown = Shown(figure); Formatted.Add(shown); return shown; }
+    public string pval(double p) => Format(p);
+    public string pval_half(double p) => Format(p);
+    public string RoundU(double amount) => Format(amount);
     public IProgressBar StartProgress(string operationDescription, bool provideProgress, bool display = true) => this;
     public void Finish() { }
     public Func<bool> CancelProgress { get; init; }
