@@ -7,20 +7,38 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ### Added
 - Propensity Scores and Regression has an optional Edit R script… button beside Run. It opens the analysis in a separate tab and waits for you to run it.
 - AI Assist with Google Gemini: when nothing is shared, questions about IPW or IPTW, calipers, covariate balance and DAGs also link to their Help pages.
+- Continue in R after the log-rank test gives the test for trend and every pair of groups, as the report does.
 
 ### Changed
-- Graphical Models has a capital M in the menu, on its tab and in the Help.
+- Graphics, Graphical models is now called Graphical Model Designer in the menu, on its tab and in the Help.
 - Example workbook: the training data of the Regression worksheet follow the other data without an empty column between them. To use Continue in R on a report made from these data in 5.4.18, run the analysis again.
 - The Help chapter and the lesson on propensity scores name the variables, not worksheet columns.
+- An analysis asks for the selection again when too few of its columns hold data. A blank column was left out without a word.
+- Labels that reach the last number, with or without their heading, fit numbers that were selected past their last row, for example the study names of a meta-analysis.
+- Kaplan-Meier refuses a time below zero.
+- Woolf chi-square: with one table, the report says why it has no combined figures.
 
 ### Fixed
 - An R script from the propensity guide gives the right result after you edit it. In 5.4.18, removing a term from the model could give another term the wrong data, and a matched script whose data were changed kept the earlier pairs. Unedited scripts and the results in reports were not affected. Open a new script from the report or the guide in place of any that you saved from 5.4.18.
 - The propensity guide refuses a caliper when the scores have no measurable spread.
 - The propensity guide asks you to choose columns again if a repeated heading makes a worksheet change ambiguous. Withdrawing approval for excluded rows now requires a fresh review.
 - Small differences in balance and in weighted outcomes are preserved when measurements have a large common offset.
-- The propensity guide keeps keyboard focus as you select the population and review overlap. Wide tables can be scrolled on narrow screens.
+- The propensity guide keeps keyboard focus as you select the population and review overlap. Wide tables can be scrolled on narrow screens, by keyboard as well.
 - If the worksheet changes, the propensity guide asks you to reload before printing the current step.
 - Printed reports, Help, lessons, diagrams and propensity steps have page numbers at the foot in place of an internal address.
+- The propensity guide and its R script make the same pairs when scores are tied. Rounding could decide the pairs in the script.
+- Grouped Covariance: x and y in separate columns are paired by worksheet row, and a row in which either is blank is left out. Blanks could pair x with the y of another row: repeat such an analysis. Cancel at a selection now ends the analysis.
+- Conditional logistic regression: a predictor that does not vary within the strata, or that can be worked out from the others, is left out of the model and marked in the report. It made the results of the other predictors wrong.
+- Best subset regression: Mallows' Cp was 2 too high, which did not change the subset chosen. Without an intercept, F used one degree of freedom too few, which could change it.
+- Simple linear regression: the standard error of the slope is shown as * when all the values of x or of y are the same. It was a meaningless number, beside a statement about the correlation that could not be tested.
+- Linearity with replicates: with two levels of x the report says that linearity cannot be tested, where it said that linearity was supported. Data with one level of x, or without replicates, are refused.
+- Universal agreement: data with one observer or one object are refused; the analysis did not end. P is 1 when the measure of agreement cannot vary; it was shown as P < 0.0001.
+- ROC curve: the change in probability is shown to two decimal places, and as * when it cannot be given.
+- Help opens the page of the analysis from the second of its further analyses as well as from the first.
+- Chart axis titles are in regular type in the first session after installation, as in later sessions.
+- AI Assist with Google Gemini: a question such as "check my data" no longer links to the Help page Check Scale.
+- Continue in R gives the figures of the report in these cases, where a script gave others: grouped covariance and grouped linearity with other than three groups or doses (P values); survival analyses with more than one death in a row; the 2 by 2 chi-square with the count above its expectation (one-sided Fisher P); prospective risk with an exposure entered (limits of the attributable risk); number needed to treat with the expected risk as a percentage; standardized rates with the binomial model; sample sizes for the unpaired t test and for survival without accrual; text histograms; polynomials of degree 8 and 9; best subset regression. Continue in R from the report again if you used such a script.
+- Continue in R no longer stops, or shows NA, with blanks, counts of zero, constant data, equal predictors, few rows or large tables. It follows the rules of the report.
 
 ##[v5.4.18] 2026-12-23
 
