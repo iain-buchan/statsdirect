@@ -304,12 +304,35 @@ Check(await True("qa.shape(qa.all()).includes('one two')"),"words after a click 
                 else await Shows(name,way is "delete" or "backspace"?left:(way=="paste"?pasted:letters).Replace("W",word),start,way is "ime" or "paste"?2:1);
             }
         // A report without any text has no place for a caret, and the browser lets go of the selected chart at a key.
-        foreach(string key in new[]{"c","x"})
+        // Exercise the real shortcuts and inspect their fragments below. Letting the native
+        // handler publish them as well would overwrite the desktop clipboard and race the cut token.
+        Check(await True("""
+            (()=>{
+              const bridge=window.statsDirectReportHost,post=bridge.post,prevent=e=>e.preventDefault();
+              qa.clipCommands=[];
+              bridge.post=function(m){
+                if(m.action==='clipboard'){qa.clipCommands.push(m.command);return;}
+                return post.call(this,m);
+              };
+              for(const name of ['copy','cut'])window.addEventListener(name,prevent,true);
+              qa.restoreClipboard=()=>{
+                bridge.post=post;
+                for(const name of ['copy','cut'])window.removeEventListener(name,prevent,true);
+              };
+              return bridge.post!==post;
+            })()
+            """),"chart shortcut checks isolate the desktop clipboard");
+        try
         {
-            await Load(chart,chart);await Click("qa.at('svg',0,'','')");await Task.Delay(30);await Key("Control","ControlLeft",17,null,2);await Key(key,"Key"+key.ToUpper(),char.ToUpper(key[0]),null,2);
-            var copied=await view.CallAsync("prepareClipboard",new{cut=key=="x"});
-            Check(copied.ValueKind==JsonValueKind.Object&&copied.GetProperty("html").GetString().Split("<svg").Length==2,"Ctrl+"+key.ToUpper()+" takes the selected chart in a report without any text");
+            foreach(string key in new[]{"c","x"})
+            {
+                await Load(chart,chart);await Click("qa.at('svg',0,'','')");await Task.Delay(30);await Key("Control","ControlLeft",17,null,2);await Key(key,"Key"+key.ToUpper(),char.ToUpper(key[0]),null,2);
+                var copied=await view.CallAsync("prepareClipboard",new{cut=key=="x"});
+                Check(copied.ValueKind==JsonValueKind.Object&&copied.GetProperty("html").GetString().Split("<svg").Length==2,"Ctrl+"+key.ToUpper()+" takes the selected chart in a report without any text");
+            }
+            Check(await True("qa.clipCommands.join(',')==='copy,cut'"),"the editor requested Copy and Cut once each");
         }
+        finally { await Js("qa.restoreClipboard()"); }
         await Load(title+chart+finding,title+chart+finding);await Js("qa.place('p',3,3,1)");await Letter();await Undo();
         Check(await True("qa.shape(qa.all())==='Kept/[chart]/Finding | Kept/[chart]/Finding'&&document.querySelector('[data-command=undo]').disabled"),"a letter changes its own section alone, and one Undo takes it away");
         await Js("delete window.qa");

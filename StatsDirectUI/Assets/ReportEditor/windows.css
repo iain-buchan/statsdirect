@@ -110,6 +110,8 @@ body.engine-report .report-body svg:not(:where(.report-import *)), body.engine-r
 .report-more-tools { max-height: min(70vh, 500px); overflow-y: auto; }
 .report-toolbar :focus-visible { outline: 2px solid #23695f; outline-offset: 2px; }
 @media print {
+  /* WebView2 can print the insertion bar over a letter or beside a table value. */
+  #results, #results * { caret-color: transparent !important; }
   .report-body, .report-media { outline: none !important; }
   #report-toolbar, .report-controls { display: none !important; }
   body.engine-report { padding: 0; max-width: none; }
