@@ -158,9 +158,9 @@ internal static partial class Program
             "the editor says which report took the diagram, and the button is ready again");
         Check(main.ActiveMdiChild==report && report.Dirty,"the report comes to the front, marked as changed");
         Check(Tabs(main).SelectedTab==TabOf(main,report) && Tabs(main).SelectedTab.Text==report.Text,"the report's tab is the one selected: the user sees the report with the diagram added to it");
-        // Back on the Graphical models tab the diagram is as it was, still with the workbook that was last in front.
+        // Back on the Graphical Models tab the diagram is as it was, still with the workbook that was last in front.
         view.Window.Activate();
-        Check(main.ActiveMdiChild==view.Window && Tabs(main).SelectedTab==TabOf(main,view.Window),"the Graphical models tab comes back to the front");
+        Check(main.ActiveMdiChild==view.Window && Tabs(main).SelectedTab==TabOf(main,view.Window),"the Graphical Models tab comes back to the front");
         await Expect("t('#stats').includes('5 variables') && t('#stats').includes('5 linked') && t('#book')==='Coaching study.xlsx' && !q('#report').disabled && errorsForTest.length===0",
             "there the diagram is as it was, with its links to the workbook that was last in front");
         report.Activate();
@@ -230,17 +230,17 @@ internal static partial class Program
             foreach(var name in new[]{"diagram.docx","diagram.html","diagram.pdf"})File.Copy(Path.Combine(output,name),Path.Combine(Directory.CreateDirectory(keep).FullName,name),true);
 
         // Iain's report of 23 December 2026: closing the report without saving it went to the first tab, the workbook. A window
-        // that closes returns to the window that was in front before it: here the Graphical models tab, where Add to report was chosen.
+        // that closes returns to the window that was in front before it: here the Graphical Models tab, where Add to report was chosen.
         view.Window.Activate();
         await Js("eventsForTest.length=0;");
         await Click("#report");
         await Answered("the host answered Add to report before the report closes");
         await Wait(()=>Task.FromResult(main.ActiveMdiChild==report && Tabs(main).SelectedTab==TabOf(main,report)),"the report is in front after Add to report");
-        Check(Tabs(main).TabPages.IndexOf(TabOf(main,view.Window))>0,"the Graphical models tab is not the first tab");
+        Check(Tabs(main).TabPages.IndexOf(TabOf(main,view.Window))>0,"the Graphical Models tab is not the first tab");
         typeof(StatsDirectForm).GetProperty("Dirty",Members)!.SetValue(report,false);
         report.Close();
         await Task.Delay(500);   // the row of tabs activates a window a moment after its own change
         Check(main.ActiveMdiChild==view.Window && Tabs(main).SelectedTab==TabOf(main,view.Window),
-            "closing the report returns to the Graphical models tab, which was in front before it, not to the first tab");
+            "closing the report returns to the Graphical Models tab, which was in front before it, not to the first tab");
     }
 }

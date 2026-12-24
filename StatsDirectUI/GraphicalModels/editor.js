@@ -319,7 +319,7 @@ function onContext(msg){
 }
 function onHeaders(msg){
     if(msg.preloaded){
-        // The columns that were selected in the worksheet when Graphical models was chosen, or at Refresh: the host has read
+        // The columns that were selected in the worksheet when Graphical Models was chosen, or at Refresh: the host has read
         // their headings unasked. The row is the one it read, and the list holds the columns.
         if(context?.bookId!==msg.bookId||context?.revision!==msg.revision)return;
         $('sheet').value=msg.sheet;$('row').value=msg.row;

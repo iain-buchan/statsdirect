@@ -66,8 +66,8 @@ internal static partial class Program
         var view=await Editor(main,null);
         var tab=view.Window;
         Check(main.MdiChildren.OfType<frmGraphicalModels>().Single()==tab && main.ActiveMdiChild==tab && tab.WindowState==FormWindowState.Maximized,
-            "Graphical models is a document window of the main window, in front and maximised");
-        Check(tabs.TabPages.Count==1 && tabs.SelectedTab==TabOf(main,tab) && tabs.SelectedTab.Text=="Graphical models" && tab.Text=="Graphical models","its tab is captioned Graphical models");
+            "Graphical Models is a document window of the main window, in front and maximised");
+        Check(tabs.TabPages.Count==1 && tabs.SelectedTab==TabOf(main,tab) && tabs.SelectedTab.Text=="Graphical Models" && tab.Text=="Graphical Models","its tab is captioned Graphical Models");
         Console.WriteLine($"SIZES window {main.ClientSize.Width}, workspace {mdi.Width}x{mdi.Height}, tab {tab.ClientSize.Width}x{tab.ClientSize.Height}, editor {view.Width}x{view.Height}, page {browser.Width}x{browser.Height}, scale {scale}");
         Check(mdi.Width==fullWidth && view.Width>=mdi.ClientSize.Width-Px(4) && view.Height>=mdi.ClientSize.Height-Px(4) && browser.Bounds==view.ClientRectangle && !view.Controls.OfType<ToolStrip>().Any(),
             "the editor has the whole workspace: nothing is docked beside it, and no heading row stands above its page");
@@ -81,8 +81,8 @@ internal static partial class Program
         Check(new[]{"graphicalModelsSave","graphicalModelsSaveAs","graphicalModelsClose","graphicalModelsPrint"}.All(n=>Merged(n) is {Enabled:true,Available:true}),
             "the File menu has Save, Save As, Close and Print for the tab in front");
         string guide=await Js("return t('#help');");
-        Check(guide.Contains("The tab. Graphical models opens as a tab beside your workbooks and reports, with the full width of the window.") && guide.Contains("Closing the tab ends the editor: you are asked first if the diagram has changes that are not saved.")
-            && guide.Contains("The report comes to the front to show what was added: click the Graphical models tab to return to the diagram.") && !guide.Contains("pane") && !guide.Contains("Pop out") && !guide.Contains("Dock"),
+        Check(guide.Contains("The tab. Graphical Models opens as a tab beside your workbooks and reports, with the full width of the window.") && guide.Contains("Closing the tab ends the editor: you are asked first if the diagram has changes that are not saved.")
+            && guide.Contains("The report comes to the front to show what was added: click the Graphical Models tab to return to the diagram.") && !guide.Contains("pane") && !guide.Contains("Pop out") && !guide.Contains("Dock"),
             "How to describes the tab, and no longer a pane");
 
         // Help: the button in the page's toolbar and the main window's Help both open the Help page, in the Help pane beside the tab.
@@ -94,7 +94,7 @@ internal static partial class Program
         await WaitJs("t('#stats').includes('5 variables')","the example diagram is drawn");
         await Picture(main,"tab-example");
         await Click("#helpPage");
-        await Wait(()=>Task.FromResult(OnHelpPage()),"Help in the page's toolbar opens the Graphical models page in the Help pane");
+        await Wait(()=>Task.FromResult(OnHelpPage()),"Help in the page's toolbar opens the Graphical Models page in the Help pane");
         Check(main.ActiveMdiChild==tab && mdi.Width<fullWidth && view.Width>=mdi.ClientSize.Width-Px(4),"the tab stays in front and has the width that Help leaves");
         await WaitJs("Math.abs(innerWidth-"+(browser.Width/scale).ToString(System.Globalization.CultureInfo.InvariantCulture)+")<=2","the page follows the narrower tab");
         await Picture(main,"tab-with-help");
@@ -107,7 +107,7 @@ internal static partial class Program
         // An unsaved change is marked on the tab. Undo and Redo from the main window go to the diagram.
         string exampleTitle=await Js("return q('#title').value;");
         await Change("title","Edited title");
-        await Wait(()=>Task.FromResult(tab.Text=="Graphical models *" && TabOf(main,tab).Text=="Graphical models *"),"an unsaved change is marked on the tab");
+        await Wait(()=>Task.FromResult(tab.Text=="Graphical Models *" && TabOf(main,tab).Text=="Graphical Models *"),"an unsaved change is marked on the tab");
         tab.EditUndo();
         await WaitJs("q('#title').value==="+exampleTitle,"Undo from the main window undoes the change in the diagram");
         tab.EditRedo();
@@ -176,7 +176,7 @@ internal static partial class Program
             Check(asked.Count==2 && seen.SequenceEqual(new[]{false}) && !main.IsDisposed && !tab.IsDisposed,"closing StatsDirect with no unsaved diagram changes asks nothing");
             await Click("#example");
             await Change("title","Edited title");
-            await Wait(()=>Task.FromResult(tab.Text=="Graphical models *"),"an unsaved change in the new editor is marked on its tab");
+            await Wait(()=>Task.FromResult(tab.Text=="Graphical Models *"),"an unsaved change in the new editor is marked on its tab");
             notes.Activate();
             answer=false;
             main.Close();
@@ -195,7 +195,7 @@ internal static partial class Program
             main.FormClosing-=keep;
             main.FormClosing-=closing;
 
-            // A workbook that holds a diagram, saved there by StatsDirect 5.4.14 to 5.4.16, opens with the Graphical models tab
+            // A workbook that holds a diagram, saved there by StatsDirect 5.4.14 to 5.4.16, opens with the Graphical Models tab
             // behind it: the workbook stays in front. First, where this desktop gives a newly opened workbook the keys at all.
             notes.Close();
             (field.GetValue(main) as IDisposable)?.Dispose();
@@ -205,12 +205,12 @@ internal static partial class Program
             bool keysReachWorkbooks=grid.ContainsFocus;
             Console.WriteLine("FOCUS after a workbook with no diagram opens: "+Keys());
             grid.Close();
-            Check(field.GetValue(main)==null && tabs.TabPages.Count==0,"a workbook with no diagram opens no Graphical models tab");
+            Check(field.GetValue(main)==null && tabs.TabPages.Count==0,"a workbook with no diagram opens no Graphical Models tab");
             string held=CloneBook(Book("windows-origin"),"tab-"+Guid.NewGuid().ToString("N"));
             string heldTitle=Active(FromBook(held))["title"]!.ToString();
             Check(main.OpenFile(held,false) && main.ActiveMdiChild is frmSpreadsheetGear,"the workbook with its diagram opens");
             grid=(frmSpreadsheetGear)main.ActiveMdiChild;
-            await Wait(()=>Task.FromResult(field.GetValue(main)!=null),"a workbook that holds a diagram opens the Graphical models tab");
+            await Wait(()=>Task.FromResult(field.GetValue(main)!=null),"a workbook that holds a diagram opens the Graphical Models tab");
             view=(GraphicalModelsView)field.GetValue(main)!;
             tab=view.Window;
             Check(main.ActiveMdiChild==grid && tabs.TabPages.Count==2 && tabs.TabPages[0]==TabOf(main,grid) && tabs.TabPages[1]==TabOf(main,tab) && tabs.SelectedTab==TabOf(main,grid),
@@ -230,12 +230,12 @@ internal static partial class Program
             // take the change, so the editor asks about it when StatsDirect closes. File, Save keeps it as a file of its own.
             await Js("window.eventsForTest=[];window.chrome.webview.addEventListener('message', e=>eventsForTest.push(e.data));window.errorsForTest=[];window.addEventListener('error',e=>errorsForTest.push(e.message));");
             await Change("title","Second title");
-            await Wait(()=>Task.FromResult(tab.Text=="Graphical models *"),"a change to the workbook's diagram is marked on the tab");
+            await Wait(()=>Task.FromResult(tab.Text=="Graphical Models *"),"a change to the workbook's diagram is marked on the tab");
             Check(!grid.Dirty,"and the workbook is not marked as changed");
             int count=asked.Count;
             answer=false;
             Check(!main.DiagramEditsMayGo() && asked.Count==count+1 && asked.Last()==sentence,"when StatsDirect closes, the editor asks about the change: the workbook's own question does not cover it");
-            Check(grid.SaveContents() && Active(FromBook(held))["title"]!.ToString()==heldTitle && tab.Text=="Graphical models *","the workbook's own save keeps its diagram as it was, and the change stays unsaved in the editor");
+            Check(grid.SaveContents() && Active(FromBook(held))["title"]!.ToString()==heldTitle && tab.Text=="Graphical Models *","the workbook's own save keeps its diagram as it was, and the change stays unsaved in the editor");
             string kept=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(held)!,"Kept.json");
             var choose=GraphicalModelsView.ChooseSaveName;
             GraphicalModelsView.ChooseSaveName=(_,_,_)=>kept;
@@ -246,16 +246,16 @@ internal static partial class Program
             }
             finally{GraphicalModelsView.ChooseSaveName=choose;}
             await Expect("eventsForTest.some(m=>m.type==='saved'&&m.name==='Kept.json') && t('#activity')==='Saved Kept.json.' && t('#subtitle')==='Saved · Kept.json'","File, Save keeps the changed diagram as a file of its own, and says so");
-            await Wait(()=>Task.FromResult(tab.Text=="Graphical models" && !grid.Dirty),"the tab is no longer marked, and the workbook is unchanged");
+            await Wait(()=>Task.FromResult(tab.Text=="Graphical Models" && !grid.Dirty),"the tab is no longer marked, and the workbook is unchanged");
             Check(File.Exists(kept) && File.ReadAllText(kept).Contains("\"Second title\"") && main.DiagramEditsMayGo() && asked.Count==count+1,"the file holds the change, and nothing is asked when StatsDirect closes");
 
             // A page that could not run says what to do, is closed without a question and is replaced at the next use.
             var failed=typeof(GraphicalModelsView).GetMethod("Failed",Members)!;
             await Change("title","Fourth title");
-            await Wait(()=>Task.FromResult(tab.Text=="Graphical models *"),"a change is marked before the page fails");
+            await Wait(()=>Task.FromResult(tab.Text=="Graphical Models *"),"a change is marked before the page fails");
             failed.Invoke(view,null);
             var notice=view.Controls.OfType<Label>().Single();
-            Check(view.CouldNotRun && notice.Visible && notice.Text.Contains("Close this tab and choose Graphics, Graphical models again."),"an editor whose page could not run says what to do");
+            Check(view.CouldNotRun && notice.Visible && notice.Text.Contains("Close this tab and choose Graphics, Graphical Models again."),"an editor whose page could not run says what to do");
             count=asked.Count;
             var second=main.ShowGraphicalModels();
             Check(second!=view && view.IsDisposed && tab.IsDisposed && asked.Count==count && field.GetValue(main)==second && main.MdiChildren.OfType<frmGraphicalModels>().Single()==second.Window && main.ActiveMdiChild==second.Window,

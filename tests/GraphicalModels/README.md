@@ -1,6 +1,6 @@
-# Graphical models checks
+# Graphical Models checks
 
-The causal diagram editor (Graphics > Graphical models), its diagram files, which are exchanged with StatsDirect for Mac,
+The causal diagram editor (Graphics > Graphical Models), its diagram files, which are exchanged with StatsDirect for Mac,
 and the diagrams that StatsDirect 5.4.14 to 5.4.16 saved inside workbooks: they are read, shown and kept, and never written
 from the editor.
 

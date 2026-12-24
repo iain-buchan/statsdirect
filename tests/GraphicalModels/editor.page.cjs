@@ -1,8 +1,8 @@
-// The Graphical models editor page in a real browser, with a mock host in place of StatsDirect.
+// The Graphical Models editor page in a real browser, with a mock host in place of StatsDirect.
 // Needs a Playwright package and the installed Microsoft Edge:
 //   STATSDIRECT_PLAYWRIGHT_PATH=<folder of playwright-core> node editor.page.cjs
 // Without the variable the checks are skipped, as in Learning/authored-build.test.mjs.
-if(!process.env.STATSDIRECT_PLAYWRIGHT_PATH){console.log('SKIP Graphical models page checks (editor): STATSDIRECT_PLAYWRIGHT_PATH names no Playwright package');process.exit(0)}
+if(!process.env.STATSDIRECT_PLAYWRIGHT_PATH){console.log('SKIP Graphical Models page checks (editor): STATSDIRECT_PLAYWRIGHT_PATH names no Playwright package');process.exit(0)}
 const {chromium}=require(process.env.STATSDIRECT_PLAYWRIGHT_PATH);
 const {readFileSync,writeFileSync}=require("node:fs");
 const {join}=require("node:path");

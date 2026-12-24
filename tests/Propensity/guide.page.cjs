@@ -3,7 +3,7 @@
 // path and the rules of the six steps; matching.page.cjs runs the matching path through the same helper.
 // Needs a Playwright package and the installed Microsoft Edge:
 //   STATSDIRECT_PLAYWRIGHT_PATH=<folder of playwright-core> node guide.page.cjs
-// Without the variable the checks are skipped, as the Graphical models page checks are.
+// Without the variable the checks are skipped, as the Graphical Models page checks are.
 // STATSDIRECT_PROPENSITY_PICTURES=<folder> keeps a picture of each step there.
 if(!process.env.STATSDIRECT_PLAYWRIGHT_PATH){console.log('SKIP Propensity page checks: STATSDIRECT_PLAYWRIGHT_PATH names no Playwright package');process.exit(0)}
 const {chromium}=require(process.env.STATSDIRECT_PLAYWRIGHT_PATH), assert=require('node:assert/strict');

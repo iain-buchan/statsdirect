@@ -137,7 +137,7 @@ internal sealed class frmReportWebView : StatsDirectForm, IReport, IFindTarget
 
     internal Task<string> AppendROutputAsync(string html) => AppendPicturedAsync(html, "R output", 0);
 
-    /// <summary>A diagram from Graphical models with its notes. It is not an analysis: the item has no operation and no run record.</summary>
+    /// <summary>A diagram from Graphical Models with its notes. It is not an analysis: the item has no operation and no run record.</summary>
     internal Task<string> AppendDiagramAsync(string html) => AppendPicturedAsync(html, GraphicalReport.Title, GraphicalReport.HelpContext);
 
     private Task<string> AppendPicturedAsync(string html, string title, int helpContext)

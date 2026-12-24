@@ -4,7 +4,7 @@ using System.Windows.Forms;
 namespace StatsDirect.UI;
 
 /// <summary>
-/// The Graphical models tab: the diagram editor as a document window of the main window, beside the workbooks, reports and scripts
+/// The Graphical Models tab: the diagram editor as a document window of the main window, beside the workbooks, reports and scripts
 /// and with the full width of the workspace. There is one, and the editor ends with it: no editor is kept behind a closed tab.
 /// </summary>
 internal sealed class frmGraphicalModels : StatsDirectForm

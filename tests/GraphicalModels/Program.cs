@@ -69,7 +69,7 @@ internal static partial class Program
         if(mode=="package") return PackageChecks.Run(fixtures);
         if(mode=="report-rules")
         {
-            try{ReportRules();Console.WriteLine("PASS "+checks+" Graphical models checks (report-rules)");return 0;}
+            try{ReportRules();Console.WriteLine("PASS "+checks+" Graphical Models checks (report-rules)");return 0;}
             catch(Exception ex){Console.WriteLine("FAIL "+ex);return 1;}
         }
         ApplicationConfiguration.Initialize();
@@ -82,7 +82,7 @@ internal static partial class Program
         Factory.SetSignedLicense((string)license.GetType().GetProperty("LicenseString")!.GetValue(license)!);
         if(mode=="embedding"){
             CheckEmbeddedModel();
-            Console.WriteLine("PASS Graphical models checks (embedding)");
+            Console.WriteLine("PASS Graphical Models checks (embedding)");
             return 0;
         }
         var appType=assembly.GetType("StatsDirect.UI.SdApplication")!;
@@ -107,7 +107,7 @@ internal static partial class Program
                 else if(mode=="report") await Report(main);
                 else throw new ArgumentException(mode);
                 Check(unexpected==0,"no unhandled exceptions on the UI thread");
-                Console.WriteLine("PASS "+checks+" Graphical models checks ("+mode+")");
+                Console.WriteLine("PASS "+checks+" Graphical Models checks ("+mode+")");
                 result=0;
             }
             catch(Exception ex){Console.WriteLine("FAIL "+ex);}
@@ -197,7 +197,7 @@ internal static partial class Program
         var menu=main.MainMenuStrip.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text.Replace("&","")=="Graphics");
         var item=(ToolStripMenuItem)menu.DropDownItems.Find("graphicalModelsMenuItem",false).Single();
         int index=menu.DropDownItems.IndexOf(item);
-        Check(item.Text=="&Graphical models"&&menu.DropDownItems[index-1].Text=="&Forest (Meta-analysis)"&&menu.DropDownItems[index+1].Text=="&Histogram"&&menu.DropDownItems[index+2].Text=="H&istogram (Text)","menu order and label");
+        Check(item.Text=="&Graphical Models"&&menu.DropDownItems[index-1].Text=="&Forest (Meta-analysis)"&&menu.DropDownItems[index+1].Text=="&Histogram"&&menu.DropDownItems[index+2].Text=="H&istogram (Text)","menu order and label");
         Check(main.ActiveMdiChild==null&&menu.Enabled&&item.Enabled&&item.Available,"command available without workbook");
         var commands=main.WorksheetCommands();
         Check(commands.Length>100&&!commands.Any(c=>c.Item==item)&&commands.Any(c=>c.Operation=="HistogramPlot"),"graphical editor excluded from automatic worksheet methods");

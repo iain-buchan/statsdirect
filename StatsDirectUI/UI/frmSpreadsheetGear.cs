@@ -28,7 +28,7 @@ namespace StatsDirect.UI
         /// </summary>
         private CellSelection mostRecentCellSelectionDuringBatch;
         private RDataFiles.Metadata rDataMetadata = new();
-        /// <summary>The diagrams that StatsDirect 5.4.14 to 5.4.16 saved inside this workbook: read, shown by Graphical models,
+        /// <summary>The diagrams that StatsDirect 5.4.14 to 5.4.16 saved inside this workbook: read, shown by Graphical Models,
         /// and kept when the workbook is saved. Diagrams are now files of their own.</summary>
         internal GraphicalWorkbook GraphicalModels { get; private set; } = new();
 

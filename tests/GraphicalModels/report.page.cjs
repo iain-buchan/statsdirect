@@ -4,7 +4,7 @@
 // a tab can have, from a wide window down to a narrow one.
 // Needs a Playwright package and the installed Microsoft Edge:
 //   STATSDIRECT_PLAYWRIGHT_PATH=<folder of playwright-core> node report.page.cjs
-if(!process.env.STATSDIRECT_PLAYWRIGHT_PATH){console.log('SKIP Graphical models page checks (report): STATSDIRECT_PLAYWRIGHT_PATH names no Playwright package');process.exit(0)}
+if(!process.env.STATSDIRECT_PLAYWRIGHT_PATH){console.log('SKIP Graphical Models page checks (report): STATSDIRECT_PLAYWRIGHT_PATH names no Playwright package');process.exit(0)}
 const {chromium}=require(process.env.STATSDIRECT_PLAYWRIGHT_PATH);
 const {readFileSync}=require("node:fs");
 const {join}=require("node:path");
@@ -63,12 +63,12 @@ try{
  assert.equal(await q('#report').isDisabled(),true,'an empty diagram has nothing to add');
  assert.equal(await page.evaluate(()=>[...document.querySelectorAll('header .tools button')].map(b=>b.textContent).join(' | ')),'How to | Help | New | Example | Open diagram | Save diagram | Export SVG | Add to report');
  const guide=(await q('#help').textContent()).replace(/\s+/g,' ');
- assert.match(guide,/Start your own\. Choose New\. Select the columns you want in the worksheet, then choose Graphics → Graphical models, or Refresh here: the headings in row 1 of those columns are listed under Column headings\. A selection within one row lists those cells\./);
+ assert.match(guide,/Start your own\. Choose New\. Select the columns you want in the worksheet, then choose Graphics → Graphical Models, or Refresh here: the headings in row 1 of those columns are listed under Column headings\. A selection within one row lists those cells\./);
  assert.match(guide,/Diagrams in a workbook\. StatsDirect 5\.4\.14 to 5\.4\.16 could save diagrams inside an Excel workbook\. Such a workbook still opens its diagram and lists its diagrams under Workbook\. Changes to one are not written to the workbook: choose Save diagram to keep it as a file\./);
  assert.match(guide,/Save diagram\. Click the title to name your diagram\. Save diagram \(Ctrl\+S\) keeps the editable diagram, with its heading details, as a file of its own: it asks for a name the first time and then saves to the same file\./);
  assert.match(guide,/Add to report\. Add to report puts the picture, the minimal adjustment sets, your Adjust for check and the variables with their worksheet columns into the report that receives results\./);
- assert.match(guide,/The report comes to the front to show what was added: click the Graphical models tab to return to the diagram\. The report holds a picture: use Save diagram to keep the diagram itself for later editing\./);
- assert.match(guide,/The tab\. Graphical models opens as a tab beside your workbooks and reports, with the full width of the window\. File → Save and Save As do what Save diagram does, and File → Open opens a diagram file\. Closing the tab ends the editor: you are asked first if the diagram has changes that are not saved\./);
+ assert.match(guide,/The report comes to the front to show what was added: click the Graphical Models tab to return to the diagram\. The report holds a picture: use Save diagram to keep the diagram itself for later editing\./);
+ assert.match(guide,/The tab\. Graphical Models opens as a tab beside your workbooks and reports, with the full width of the window\. File → Save and Save As do what Save diagram does, and File → Open opens a diagram file\. Closing the tab ends the editor: you are asked first if the diagram has changes that are not saved\./);
  assert.doesNotMatch(guide,/\bpane\b|Pop out|\bDock\b|Save in workbook|JSON|on Windows and Mac/);
  console.log('PASS Add to report is the main button and waits for a diagram, and the guide describes the selected columns, diagram files, Add to report, the tab and the diagrams of older workbooks');
 
