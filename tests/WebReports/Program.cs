@@ -23,6 +23,7 @@ internal static partial class Program
         Directory.CreateDirectory(output);
         ApplicationConfiguration.Initialize();
         using var form = new Form { Width = 1180, Height = 850, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-16000, -16000), Text = "StatsDirect report integration tests" };
+        if (args.Contains("--click-mouse")) form.ClientSize = new Size(2040, 1560);   // room beside and below the report at every zoom
         view = new ReportView(System.IO.Path.Combine(AppContext.BaseDirectory, "ReportEditor"), System.IO.Path.Combine(output, "browser-profile")) { Dock = DockStyle.Fill };
         form.Controls.Add(view);
         view.Notice += message => Console.WriteLine("NOTICE " + message);
@@ -36,6 +37,13 @@ internal static partial class Program
             else if (args.Contains("--context-menu-only")) { await CheckRealContextMenu(); await CheckDiagramPictures(); await CheckMenuLifetime(form); }
             else if (args.Contains("--conversation-only")) { await CheckConversation(); }
             else if (args.Contains("--large-report-only")) { await CheckLargeReport(); }
+            else if (args.Contains("--click-exports")) { await CheckClickExports(); }
+            else if (args.Contains("--click-mouse")) { await CheckReportMouse(); }
+            else if (args.Contains("--click-history")) { await CheckClickHistory(); }
+            else if (args.Any(a => a.StartsWith("--click-rare"))) { await CheckClickRare(); }
+            else if (args.Contains("--typing-metadata")) { await CheckMetadataAfterTyping(); }
+            else if (args.Contains("--typing-boundaries")) { await CheckTypingBoundaries(); }
+            else if (args.Contains("--typing-only")) { await CheckTypingAfterDeletion(); }
             else
             {
                 if (!args.Contains("--svg-import-only")) { await CheckLegacyReports(); await Run(); await InteroperabilityChecks(); await CheckToolbar(); await CheckChartAlignment(); await CheckNotebook(); await CheckNotebookImport(); }
@@ -180,6 +188,12 @@ internal static partial class Program
         await CheckStandardPresentation(real);
         await CheckTemplateStyles(real);
         await CheckDeletion();
+        await CheckTypingAfterDeletion();
+        await CheckMetadataAfterTyping();
+        await CheckTypingBoundaries();
+        await CheckClickRare();
+        await CheckClickHistory();
+        await CheckClickExports();
         await CheckImageParagraphs();
         await CheckRetirement();
         await CheckScrolling();

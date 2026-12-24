@@ -3,5 +3,5 @@
 
 <p>Value for X (@x_lab) = @{x:roundu}<br />
 Proportional response = @{resp:roundu}<br />
-@mort</p>
+<block name="mortality">Incorporating natural mortality, proportional response = @{mort:roundu}</block></p>
 </report>

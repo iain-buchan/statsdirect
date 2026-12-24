@@ -33,7 +33,7 @@ using StatsDirect.TemplateProcessing;
 
 namespace StatsDirect.UI
 {
-    public partial class frmMain : Form, IToolStripHost
+    public partial class frmMain : Form, IToolStripHost, ToolWindows.IDocumentHost
     {
         private static readonly char[] BAR = { '|' };
         private static readonly char[] EQUALS = { '=' };
@@ -162,6 +162,7 @@ namespace StatsDirect.UI
             tabWindows.DrawMode = TabDrawMode.OwnerDrawFixed;
             tabWindows.DrawItem += DrawWindowTab;
             tabWindows.SelectedIndexChanged += (_, _) => tabWindows.Invalidate();
+            tabWindows.GotFocus += (_, _) => BeginInvoke(KeyboardFromTabs);
             InitializeLearningCommands();
             // A menu temporarily owns keyboard focus. Remember its edit target
             // until Click has run, instead of editing the underlying worksheet.
@@ -1036,6 +1037,27 @@ namespace StatsDirect.UI
             mostRecentlySelectedWindow = window;
             postTabTimer.Enabled = true;
             activatingViaTab = false;
+        }
+
+        /// <summary>
+        /// The row of tabs takes the keyboard whenever a tab is selected in it, also when the window was chosen in the Window menu or by the
+        /// program, and when the tab in front is clicked. The document in front has it back.
+        /// </summary>
+        private void KeyboardFromTabs()
+        {
+            // A window chosen by its tab is still to come to the front, and takes the keyboard then.
+            if (!postTabTimer.Enabled && tabWindows.Focused) KeyboardToDocument();
+        }
+
+        /// <summary>The document in front has the keyboard: typing goes on where its caret or its cell is.</summary>
+        public void KeyboardToDocument()
+        {
+            switch (ActiveMdiChild)
+            {
+                case IFindTarget { FindUnavailable: false } text: text.FocusContent(); break;
+                case frmGraphicalModels designer: designer.View.TakeKeyboard(); break;
+                case IGrid: FindGridOrNull(ActiveMdiChild)?.Focus(); break;
+            }
         }
 
         internal void RemoveWindow(StatsDirectForm window)
@@ -3901,6 +3923,7 @@ namespace StatsDirect.UI
                     ActivateMdiChild(mostRecentlySelectedWindow);
                     mostRecentlySelectedWindow = null;
                 }
+                BeginInvoke(KeyboardFromTabs);
             }
             catch (Exception ex)
             {

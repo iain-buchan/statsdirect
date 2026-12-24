@@ -54,6 +54,46 @@ internal static partial class Program
         grid.Activate();
         await WaitJs("t('#book')==='Coaching study.xlsx'","the linked workbook is in front again");
 
+        // Swapping the two columns must change both letters together, across an ordinary report round trip.
+        static void Swap(IWorksheet sheet)
+        {
+            for (int row = 0; row < 13; row++)
+            {
+                var first = sheet.Cells[row,2].Value;
+                sheet.Cells[row,2].Value = sheet.Cells[row,3].Value;
+                sheet.Cells[row,3].Value = first;
+            }
+        }
+        await Change("title","Change before column swap");
+        await Edit(grid, Swap);
+        await Same("the links survive a swap of two complete columns");
+        await Expect("t('[data-node=C]').includes('D · ') && t('[data-node=D]').includes('C · ')", "the links exchanged letters");
+        foreach (var action in new[]{"undo","redo","undo"})
+        {
+            await Click("#"+action);
+            await WaitJs("q('#title').value"+(action=="redo"?"===":"!==")+"'Change before column swap'",action+" changes the title");
+            await WaitJs("t('[data-node=C]').includes('D · ') && t('[data-node=D]').includes('C · ') && t('#stats').endsWith('5 linked')",
+                action+" keeps the two moved links in their new places");
+        }
+        await Edit(grid, Swap);
+        await Same("the swapped columns were restored");
+
+        // A column with the same heading was put in the place of the linked one. The heading cannot tell which of the two is meant: the link
+        // stays in its place, and the variable's details say that there is another.
+        await Edit(grid, s => {
+            s.Cells["C1"].EntireColumn.Insert(InsertShiftDirection.Right);
+            s.Cells["C1"].Value="Practice";
+            s.Cells["C2"].Value="OTHER-SERIES";
+        });
+        await WaitJs("t('[data-node=D]').includes('E · Outcome')", "inserting a repeated heading moves the other columns");
+        await Expect("!JSON.stringify(eventsForTest).includes('OTHER-SERIES')", "no observation was sent to the designer");
+        await Click("#showNode");await Change("nodePick","C");
+        await WaitJs("t('#bound').includes('Another column in this row has the same heading. Check that column C is the one you want.')",
+            "a second column with the heading of a linked one is pointed out in the variable's details");
+        await Edit(grid,s=>s.Cells["C1"].EntireColumn.Delete(DeleteShiftDirection.Left));
+        await Same("the column is taken out again");
+        await WaitJs("t('#bound').includes('Practice') && !t('#bound').includes('Another column')","with one such column there is nothing to point out");
+
         // Columns that move, a worksheet with another name, and a hidden one.
         await Edit(grid,s=>s.Cells["B1"].EntireColumn.Insert(InsertShiftDirection.Right));
         await WaitJs("t('[data-node=D]').includes('E · Outcome')","a column is inserted: the links follow the columns after it");

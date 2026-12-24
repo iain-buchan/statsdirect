@@ -16,4 +16,7 @@ Assumption of linearity <b>@lin</b>supported</p>
 <p>Regression slope is <b>@reg</b>significant<br />
 Linearity cannot be tested, because a straight line always fits two levels of x</p>
 </block>
+<block name="noerror">
+<p>Neither the regression slope nor linearity can be tested because the replicates do not vary at any level of x.</p>
+</block>
 </report>

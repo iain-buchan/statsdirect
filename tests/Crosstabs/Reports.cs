@@ -12,6 +12,20 @@ internal static partial class Program
     {
         Console.WriteLine();
         Console.WriteLine("The report");
+        // Only the first stratum can vary. The 2 by 2 table has O-E=4 and V=25/19.
+        double[] separated = { 0, 9,1,0,0, 1,9,0,0, 0,0,3,4 };
+        foreach (double[] scores in new[] {
+            new[] { 0d,1,2,3 }, new[] { 0d,1,2,1e5 }, new[] { 0d,1,2,1e9 }, new[] { 0d,1,2,1e308 },
+            new[] { 0d,-1e308,1e308,1e308 }, new[] { 0d,1e-120,2e-120,3e-120 },
+            new[] { 0d,1e10+1,1e10+2,1e10+3 }, new[] { 0d,1,1,2 } })
+        for (int kind = 1; kind <= 3; kind++)
+        {
+            Tables.Gencmh(2, 2, 3, separated, scores, new[] { 0d, 1, 2 }, kind, out double chi, out double df, out double p, out int err);
+            bool flat = kind != 1 && scores[1] == scores[2];
+            Say(err == 0 && (flat ? chi == M && df == M && p == M :
+                Math.Abs(chi - 12.16) < 1e-10 && df == 1 && Math.Abs(p - 0.000488253771170466) < 1e-13),
+                $"CMH {kind}, a score of {scores[3]} in a constant stratum, result {chi}, df {df}");
+        }
         int before = failures;
 
         // The dialog that asks for the scores gives them back in the bag, as "values1" and "values2", and leaves the options as they

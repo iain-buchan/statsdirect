@@ -4290,21 +4290,33 @@ namespace StatsDirect.Builtins
                 }
 
                 // Handle the weights by replicating each value the appropriate number of times.  This pre-calculates the required array length, then copies.
-                double vtot = 0;
-                int totalWeights = 0;
+                double frequency = 0, largest = 0;
                 for (int i = 0; i < rawR.Length; i++)
                 {
-                    vtot += rawR[i] * Math.Floor(w[i]);
-                    totalWeights += (int)Math.Floor(w[i]);
+                    frequency += Math.Floor(w[i]);
+                    if (w[i] >= 1) largest = Math.Max(largest, rawR[i]);
                 }
-                double[] r = new double[totalWeights + 1];
-                int nx = 0;
-                for (int i = 0; i < rawR.Length; i++)
-                    for (int repeats = 0; repeats < (int)Math.Floor(w[i]); repeats++)
-                        r[++nx] = rawR[i];
+                if (frequency < 2)
+                    throw new TemplateOperationCancelledException("The Gini analysis needs at least two positive observations after applying the frequencies.", "Gini coefficient");
+                if (!(frequency < Array.MaxLength))
+                    throw new TemplateOperationCancelledException("The total frequency is too large to expand for the bootstrap.", "Gini coefficient");
 
-                // By now, r contains the values, repeated the correct number of times.
-                int rx = r.Length - 1;
+                // All reported quantities are scale free. Use a common power of two to keep
+                // the squared deviations and rank products in the floating point range.
+                int exponent = Math.ILogB(largest);
+                if (exponent is >= -400 and <= 400) exponent = 0;
+                int rx = (int)frequency;
+                double[] r = new double[rx + 1];
+                int nx = 0;
+                double vtot = 0;
+                for (int i = 0; i < rawR.Length; i++)
+                {
+                    int times = (int)Math.Floor(w[i]);
+                    if (times == 0) continue;
+                    double value = Math.ScaleB(rawR[i], -exponent);
+                    vtot += value * times;
+                    for (int repeats = 0; repeats < times; repeats++) r[++nx] = value;
+                }
                 double vmean = vtot / rx;
                 Array.Sort(r, 1, rx);
 

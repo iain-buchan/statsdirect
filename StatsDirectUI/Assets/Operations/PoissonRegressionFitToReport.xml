@@ -25,7 +25,7 @@
 
 <table>
 <tr><th>Index</th><th>Pearson Chi&#xb2;</th><th>Leverage</th><th>Std Pearson Residual</th></tr>
-<block name="pearson"><tr><td>@idx</td><td>@{res:roundu}</td><td>@{lev:roundu}</td><td>@{sres}</td></tr></block>
+<block name="pearson"><tr><td>@idx</td><td>@{res:roundu}</td><td>@{lev:roundu}</td><td>@{sres:roundu}</td></tr></block>
 </table>
 
 <table>

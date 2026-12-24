@@ -698,7 +698,8 @@ namespace StatsDirect.UI
                     if (requiredRows == 0)
                         NormalizePeerSelectedHeaders(frame, grid as IGetCells);
                 }
-                if (requiredRows > 0 && frame.MinRows > requiredRows)
+                // One selected range may end at the last observation while another extends into blank rows.
+                if (requiredRows > 0 && frame.MinRows >= requiredRows && frame.MaxRows > requiredRows)
                     EndAfter(frame, requiredRows, grid as IGetCells);
                 // Find the index of the first non-matching column - if everything matches, c will equal frame.Variables
                 int maxRows = frame.MaxRows;

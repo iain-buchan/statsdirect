@@ -37,10 +37,7 @@ namespace StatsDirect.Builtins
             double r;
             double p;
 
-            if (standard)
-                AgreeStandard(n, b, c, data, out delta, out edel, out var, out gam, out r, out p);
-            else
-                Agree(n, b, c, data, out delta, out edel, out var, out gam, out r, out p);
+            AgreementInCommonUnits(n, b, c, data, standard, out delta, out edel, out var, out gam, out r, out p);
 
             ParameterBag outputParameters = new();
 
@@ -303,6 +300,50 @@ namespace StatsDirect.Builtins
         ///  <param name="r">delta-based agreement coefficient</param>
         ///  <param name="p">probability of agreement coefficient</param>
         public static void Agree(int n, int b, int c, double[,,] data, out double delta, out double edel, out double var, out double gam, out double r, out double p)
+        {
+            AgreementInCommonUnits(n, b, c, data, false, out delta, out edel, out var, out gam, out r, out p);
+        }
+
+        // Delta is a distance, and its variance has squared units. Standardise before
+        // forming third moments so neither the skewness nor P depends on the chosen unit.
+        private static void AgreementInCommonUnits(int n, int b, int c, double[,,] data, bool standard,
+            out double delta, out double edel, out double var, out double gam, out double r, out double p)
+        {
+            double largest = 0;
+            for (int k = 1; k <= c; k++)
+                for (int i = 1; i <= n; i++)
+                    for (int j = 1; j <= b; j++)
+                        largest = Math.Max(largest, Math.Abs(data[i,j,k] - data[1,1,k]));
+            int exponent = largest == 0 ? 0 : double.IsInfinity(largest) ? 1023 : Math.ILogB(largest);
+            if (exponent < -90 || exponent > 90)
+            {
+                var scaled = new double[n+1,b+1,c+1];
+                for (int k = 1; k <= c; k++)
+                    for (int i = 1; i <= n; i++)
+                        for (int j = 1; j <= b; j++)
+                            scaled[i,j,k] = double.IsInfinity(largest)
+                                ? Math.ScaleB(data[i,j,k], -exponent) - Math.ScaleB(data[1,1,k], -exponent)
+                                : Math.ScaleB(data[i,j,k] - data[1,1,k], -exponent);
+                data = scaled;
+            }
+            else exponent = 0;
+            if (standard)
+                AgreeStandard(n, b, c, data, out delta, out edel, out var, out gam, out r, out p);
+            else
+                AgreeAll(n, b, c, data, out delta, out edel, out var, out gam, out r, out p);
+            if (edel == 0) r = Constant.MISSING;
+            if (var <= 0 || !double.IsFinite(gam)) gam = Constant.MISSING;
+            static double Restore(double v, int shift)
+            {
+                double x = Math.ScaleB(v, shift);
+                return double.IsFinite(x) && (x != 0 || v == 0) ? x : Constant.MISSING;
+            }
+            delta = Restore(delta, exponent);
+            edel = Restore(edel, exponent);
+            var = Restore(var, 2 * exponent);
+        }
+
+        private static void AgreeAll(int n, int b, int c, double[,,] data, out double delta, out double edel, out double var, out double gam, out double r, out double p)
         {
             int i, j, k;
             int ix, ir, irr;

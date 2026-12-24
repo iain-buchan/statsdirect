@@ -647,6 +647,8 @@ internal static partial class UndoChecks
         readonly HashSet<IntPtr> seen = new();
         bool refused;
         public bool Refused => refused;
+        /// <summary>The words of the last box that was shown</summary>
+        public string Said { get; private set; } = "";
 
         public BoxWatcher(frmMain main)
         {
@@ -660,6 +662,7 @@ internal static partial class UndoChecks
                     GetWindowText(window, caption, caption.Capacity);
                     IntPtr item = GetDlgItem(window, 0xFFFF);
                     if (item != IntPtr.Zero) GetWindowText(item, text, text.Capacity);
+                    Said = text.ToString();
                     // A box with only OK gives that button the id of Cancel (2), so that Esc closes it: the button is pressed by its own id.
                     int ok = 0;
                     EnumChildWindows(window, (child, _) =>

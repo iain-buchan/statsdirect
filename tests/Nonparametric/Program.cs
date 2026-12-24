@@ -606,12 +606,36 @@ internal static class Program
         Console.WriteLine($"{(failures == before ? "ok  " : "FAIL")}  the bootstraps: {cases} cases, {compared} figures compared; the furthest is {furthest:F2} standard deviations from its benchmark; the case that takes longest takes {longest:F2} seconds");
     }
 
+    private static void GiniScale()
+    {
+        foreach (int exponent in new[] { 0, 160, -180, 306 })
+        {
+            string values = string.Join(",", new[] {1, 2, 3, 4, 5}.Select(v => $"{v}E{exponent}"));
+            var got = Report("RptGini", "gamma=0.95;data=" + values + ",*,*,*;boots=60;seed=12");
+            foreach (var (field, expected) in new[]{ ("n",5d), ("gini",4d/15), ("cv",Math.Sqrt(2.5)/3), ("gini-unbiased",1d/3)})
+            {
+                string measured = got.GetValueOrDefault("*data[1]."+field,got.GetValueOrDefault("refused","absent"));
+                Say(Number(measured,out double actual) && Math.Abs(actual-expected)<1e-10, $"Gini 10^{exponent} {field} = {measured}");
+            }
+        }
+        var weighted = Report("RptGini","gamma=0.95;data=1,0,*,4,5,*,*;weights=1,1,3,2,*,*,*;boots=60;seed=12");
+        Say(weighted.GetValueOrDefault("*data[1].n")=="3" && weighted.GetValueOrDefault("*data[1].msg","").Contains("3 other"),
+            "joint omissions and zeros counted once and trailing empty rows ignored");
+        foreach (string input in new[] { "0,0,0", "1,0,0", "*,*,0" })
+        {
+            var got = Report("RptGini", "gamma=0.95;data="+input+";boots=60;seed=12");
+            Say(got.GetValueOrDefault("refused","").Contains("at least two", StringComparison.OrdinalIgnoreCase),
+                $"too few positive observations after omissions ({input})");
+        }
+    }
+
     private static int Main(string[] args)
     {
         string folder = Path.Combine(AppContext.BaseDirectory, "benchmarks");
         HashSet<string> parts = new(args);
         if (parts.Count == 0 || parts.Contains("benchmarks")) Benchmarks(folder);
         if (parts.Count == 0 || parts.Contains("bootstrap")) Bootstrap(folder);
+        if (parts.Count == 0 || parts.Contains("gini-scale")) GiniScale();
         if (parts.Count == 0 || parts.Contains("shuffles")) Shuffles();
         if (parts.Count == 0 || parts.Contains("simulated")) Simulated();
         if (parts.Count == 0 || parts.Contains("series")) Series();

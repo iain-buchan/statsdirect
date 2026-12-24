@@ -20,9 +20,10 @@ public class Host : DispatchProxy
             case "pval":
             case "pval_half":
                 double p = (double)arguments[0];
-                return p < 0.0001 ? "P < 0.0001" : "P = " + p.ToString("0.####", CultureInfo.InvariantCulture);
+                return method.Name == "pval" ? StatsDirect.Utilities.Formatting.pval(p, 4, false)
+                    : StatsDirect.Utilities.Formatting.pval_half(p, 4, false);
             case "RoundU":
-                return ((double)arguments[0]).ToString("R", CultureInfo.InvariantCulture);
+                return StatsDirect.Utilities.Formatting.XRound((double)arguments[0], 6);
         }
         Type type = method.ReturnType;
         return type == typeof(void) ? null : type.IsValueType ? Activator.CreateInstance(type) : null;
@@ -58,8 +59,74 @@ static class Program
         Say(ok, what + ": " + html.Trim() + (ok ? "" : $"  (expected \"{expectedPart}\"" + (forbiddenPart == null ? ")" : $" and not \"{forbiddenPart}\")")));
     }
 
+    // Populate each possible report branch with a synthetic row. This exercises the final
+    // HTML of the shipped templates independently of the inputs an operation accepts.
+    private static void MissingFigures()
+    {
+        string templates = typeof(Program).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(a => a.Key == "Templates").Value;
+        string operations = Path.Combine(templates, "..", "Operations");
+        var reports = new List<(string name, string text)>();
+        foreach (string file in Directory.GetFiles(templates, "*.creole"))
+            reports.Add((Path.GetFileName(file), File.ReadAllText(file)));
+        foreach (string file in Directory.GetFiles(operations, "*.xml"))
+        {
+            var xml = System.Xml.Linq.XDocument.Load(file);
+            foreach (var item in xml.Descendants().Where(e => e.Name.LocalName == "report" && e.Value.Contains("<report>")))
+                reports.Add((Path.GetFileName(file), item.Value));
+        }
+        int rendered = 0, missing = 0, bad = 0;
+        string[] paths = { "LogisticRegressionFitToReport.xml", "PoissonRegressionFitToReport.xml" };
+        foreach (var (name,text) in reports)
+        {
+            // Includes are also exercised as individual templates. Resolve the local files
+            // here because this test has no installed program or configured template path.
+            string source = Regex.Replace(text, @"<include\s+src=""([^""]+)""\s*/>", m =>
+                File.ReadAllText(Path.Combine(templates, m.Groups[1].Value)));
+            string[] Keys(string pattern) => Regex.Matches(source, pattern).Select(m => m.Groups[1].Value).Distinct().ToArray();
+            var fields = Keys(@"@\{?([A-Za-z0-9_.-]+)");
+            var blocks = Keys(@"<block\s+name=""([^""]+)""");
+            foreach (double numeric in new[] { double.MinValue, double.NaN, 1.25, -1e200, 1e-200 })
+            {
+                var bag = new ParameterBag();
+                foreach (string field in fields) bag.AddOutput(field, numeric);
+                var level = bag;
+                for (int i = 0; i < blocks.Length; i++)
+                {
+                    var child = new ParameterBag();
+                    foreach (string block in blocks) level.AddOutput("*"+block, new List<ParameterBag>{child});
+                    level = child;
+                }
+                string html = new CreoleHtmlReportRenderer().Render(host, source, bag);
+                rendered++;
+                bool absent = double.IsNaN(numeric) || numeric == double.MinValue;
+                if (absent) missing++;
+                bool leaked = Regex.IsMatch(html, @"1[.,]79769\d*E\+?308|\bNaN\b");
+                if (leaked || (absent && Regex.IsMatch(html, @"P\s*(?:&lt;|<)\s*0\.0001|P = err")))
+                {
+                    if (bad++ < 12) Console.WriteLine("     unexpected figure in " + name + " for " + numeric);
+                }
+                if (absent && name == "sign.creole")
+                    Say(html.Contains("Two sided P = *") && html.Contains("One sided P = *") &&
+                        !html.Contains("P &lt;"), "an unavailable z cannot give a significant P");
+                if (absent && paths.Contains(name))
+                    Say(!leaked && Regex.Matches(html, @"<td>\*</td>").Count >= (name.StartsWith("Logistic") ? 9 : 1),
+                        name + " contains missing figures for " + numeric);
+            }
+        }
+        Say(reports.Count > 150 && paths.All(path => reports.Any(item => item.name == path)) && bad == 0,
+            $"{reports.Count} templates, {rendered} renderings, {missing} with unavailable inputs, {bad} invalid outputs");
+        Check("unformatted unavailable number", Rendered("result @v", ("v",double.MinValue)), "result *", "E+308");
+        Check("a label is still literal text", Rendered("label @v", ("v","-1.7976931348623157E+308")), "E+308", null);
+        Check("unrounded number stays unrounded", Rendered("plain @v", ("v",1.123456789)), 1.123456789.ToString(), null);
+        Check("a number of the worksheet has the digits of its cell", Rendered("plain @v", ("v", 0.1 + 0.2)), "plain " + 0.3.ToString(), "0000004");
+        Check("zero z still testable", Rendered("@{v:zvalp1}", ("v",0d)), "P = 0.5", null);
+        foreach (string mode in new[] { "pval", "pval_half", "zvalp1", "zvalp2" })
+            Check(mode+" unavailable", Rendered("@{v:"+mode+"}", ("v",double.MinValue)), "P = *", "&lt;");
+    }
+
     private static int Main()
     {
+        MissingFigures();
         Console.WriteLine("Reports rendered as HTML: the text of a value encoded, as the text of the template is");
         Check("a P value below the display threshold", Rendered("<pval>@{p:pval}</pval>", ("p", 0.00001)), "P &lt; 0.0001", "P < 0.0001");
         Check("a P value above it, as before", Rendered("<pval>@{p:pval}</pval>", ("p", 0.0432)), "P = 0.0432", null);

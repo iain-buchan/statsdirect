@@ -15347,9 +15347,9 @@ RptSizeUnPaired|c3326|*subjects[1].con_tot	46
 RptSizeUnPaired|c3327|size	46
 RptSizeUnPaired|c3327|*subjects[1].con_tot	46000
 RptSizeUnPaired|c3328|size	3924432
-RptSizePaired|c3329|size	784887976
+RptSizePaired|c3329|size	784886053
 RptSizePaired|c3329|*sample_size_warn.rows	1
-RptSizePaired|c3330|size	784887976
+RptSizePaired|c3330|size	784886053
 RptSizePaired|c3330|*sample_size_warn.rows	1
 RptSizePopSurvey|c3331|size	5
 RptSizePopSurvey|c3332|size	5.9820317441664338e+18

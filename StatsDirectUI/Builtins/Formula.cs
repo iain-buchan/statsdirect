@@ -1109,7 +1109,7 @@ namespace StatsDirect.Builtins
         /// The number is the smallest at which the power of the two sided test, from the non-central t distribution and with
         /// both tails, reaches what is asked (x_ncsize); the search starts from the solution of the approximate equation in
         /// Student's t (x_tsample, x_start). A difference below a ten thousandth of the standard deviation is taken as a ten
-        /// thousandth of it: the number is then that of the approximate equation, and the report has a warning.
+        /// thousandth of it. The same two-sided threshold is used at this bound and the report has a warning.
         /// </remarks>
         /// <param name="parameters">"p": the power; "a": the two sided significance level; "d": the mean difference; "sd": the
         /// standard deviation of the differences.</param>
@@ -1139,13 +1139,8 @@ namespace StatsDirect.Builtins
             double M = 1.0;
             x_tsample(a, b, k, M, 1, ref xn, out int flt);
             xn = x_start(xn, false, a, b, k, M);
-            if (xn < Convert.ToDouble(int.MaxValue))
-            {
-                N = Math.Floor(xn) + 1.0;
-                if (ok)
-                    N = x_ncsize(false, a, P, D, sd, M, N);
-            }
-            else
+            N = x_ncsize(false, a, P, k, M, Math.Floor(xn) + 1.0);
+            if (N > int.MaxValue)
             {
                 N = int.MaxValue;
                 ok = false;
@@ -1251,13 +1246,8 @@ namespace StatsDirect.Builtins
             double b = 1.0 - P;
             x_tsample(a, b, k, M, 2, ref xn, out int fault);
             xn = x_start(xn, true, a, b, k, M);
-            if (xn < Convert.ToDouble(int.MaxValue))
-            {
-                N = Math.Floor(xn) + 1L;
-                if (ok)
-                    N = x_ncsize(true, a, P, D, sd, M, N);
-            }
-            else
+            N = x_ncsize(true, a, P, k, M, Math.Floor(xn) + 1.0);
+            if (N > int.MaxValue)
             {
                 N = int.MaxValue;
                 ok = false;
@@ -1314,34 +1304,49 @@ namespace StatsDirect.Builtins
         /// the number of controls for n experimental subjects at m controls per subject: a whole number, and at least one. The product is
         /// rounded before the ceiling is taken: 1.1 x 50 is 55.000000000000007 in floating point, and a whole-number design must not gain a control
         /// </summary>
-        private static double x_controls(double m, double n) => Math.Ceiling(Math.Round(m * n, 9));
+        private static double x_controls(double m, double n) => Math.Max(1.0, Math.Ceiling(Math.Round(m * n, 9)));
 
         /// <summary>
         /// smallest integer sample size (per experimental group if unpaired) whose two sided non-central t power reaches the target, searched from the approximation n0
         /// </summary>
-        private static double x_ncsize(bool unpaired, double alpha, double power, double delta, double sd, double m, double n0)
+        private static double x_ncsize(bool unpaired, double alpha, double power, double k, double m, double n0)
         {
-            double n = Math.Max(n0, 2.0);
-            double pw = x_tpower(unpaired, alpha, delta, sd, m, n);
-            if (pw != Constant.MISSING && pw >= power)
+            if (power <= alpha) return 2;
+            bool Enough(double n)
             {
-                while (n > 2.0)
+                double pw = x_tpower(unpaired, alpha, k, 1.0, m, n);
+                if (pw == Constant.MISSING || !double.IsFinite(pw))
+                    throw new TemplateOperationCancelledException("The power could not be calculated. Check the effect and sample sizes.", "Sample size for a t test");
+                return pw >= power;
+            }
+            // The approximate starting point can be thousands of people from
+            // the strict two-sided threshold. Bracket it, then bisect. A one
+            // step correction is still cheap for ordinary designs.
+            double start = double.IsFinite(n0) ? Math.Clamp(n0, 2.0, int.MaxValue) : 2.0;
+            double low = 1, high = start;
+            if (Enough(start))
+            {
+                if (start == 2 || !Enough(start - 1)) return start;
+                high = start - 1;
+            }
+            else
+            {
+                low = start;
+                for (double step = 1; ; step *= 2)
                 {
-                    pw = x_tpower(unpaired, alpha, delta, sd, m, n - 1.0);
-                    if (pw == Constant.MISSING || pw < power)
-                        break;
-                    n -= 1.0;
+                    if (low == int.MaxValue) return int.MaxValue + 1.0;
+                    high = Math.Min(low + step, int.MaxValue);
+                    if (Enough(high)) break;
+                    low = high;
                 }
-                return n;
             }
-            for (int i = 0; i < 1000; i++)
+            while (high - low > 1)
             {
-                n += 1.0;
-                pw = x_tpower(unpaired, alpha, delta, sd, m, n);
-                if (pw != Constant.MISSING && pw >= power)
-                    return n;
+                double mid = Math.Floor((low + high) / 2);
+                if (Enough(mid)) high = mid;
+                else low = mid;
             }
-            return n0;
+            return high;
         }
 
         // What the report of a t test is given: "alpha", "power", "delta", "sd": what was entered; "mean": the words for the
