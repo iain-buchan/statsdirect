@@ -742,7 +742,7 @@ namespace StatsDirect.Builtins
             int iq;
             // Arr2(0,n)=y data
             // Arr2(1,n)=weight data
-            context.N = outcomeVariable.Length;
+            context.N = parameters.RowsWithData("outcome", "weights", "predictors");
             int ip = predictorsFrame.VariableCount;
             context.P = ip;
             context.Y = new double[context.N + 1];
@@ -2435,7 +2435,7 @@ namespace StatsDirect.Builtins
             DataFrame fX = parameters["x"].AsDataFrame;
             DoubleVariable vX = (DoubleVariable)fX.Variables[0];
             //  Records in which x or y is missing are left out
-            int records = Math.Min(vX.Length, vY.Length);
+            int records = Math.Min(parameters.RowsWithData("x", "y"), Math.Min(vX.Length, vY.Length));
             int complete = 0;
             for (int i = 0; i < records; i++)
                 if (vX.Data[i] != Constant.MISSING && vY.Data[i] != Constant.MISSING)
@@ -2832,16 +2832,26 @@ namespace StatsDirect.Builtins
             warnings.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, Formatting.WRNCOLON + message)));
         }
 
+        /// <summary>
+        /// Whether a logistic regression was given prior weights.  The WEIGHT of its context does not say so: it is also set when the fit
+        /// drops a record at the boundary, which it does by giving it no weight.
+        /// </summary>
+        private static bool HasPriorWeights(ParameterBag parameters) =>
+            parameters["weights"].AsBoolean && parameters.ContainsKey("weight") && parameters["weight"] != null;
+
+        /// <summary>The number of rows of the data of a logistic regression, without the blank rows below the last of them.</summary>
+        private static int LogisticRows(ParameterBag parameters) => parameters.RowsWithData("total", "response", "weight", "predictors");
+
         public static StepOutput RptLogisticRegression(IFormatting host, ParameterBag parameters)
         {
-            int rows;
+            int rows = LogisticRows(parameters);
             double[] tt; double[] tr; double[] tw;
 
             double accuracy = GlmPrecision(parameters, 10);
             bool grouped = "grouped".Equals(parameters["grouping"].AsString);
             bool shouldCalculateIntercept = parameters["intercept"].AsBoolean;
             //  The weight frame's prompt offers "skip for none", so the option ticked and the selection skipped means no weights
-            bool hasWeights = parameters["weights"].AsBoolean && parameters.ContainsKey("weight") && parameters["weight"] != null;
+            bool hasWeights = HasPriorWeights(parameters);
 
             DoubleVariable responseVariable;
             if (grouped)
@@ -2849,7 +2859,6 @@ namespace StatsDirect.Builtins
                 DataFrame totalFrame = parameters["total"].AsDataFrame;
                 DoubleVariable totalVariable = (DoubleVariable)totalFrame.Variables[0];
                 // Store the total Data
-                rows = totalVariable.Length;
                 tt = new double[rows + 1];
                 tr = new double[rows + 1];
                 tw = new double[rows + 1];
@@ -2865,7 +2874,6 @@ namespace StatsDirect.Builtins
             {
                 DataFrame responseFrame = parameters["response"].AsDataFrame;
                 responseVariable = (DoubleVariable)responseFrame.Variables[0];
-                rows = responseVariable.Length;
                 tt = new double[rows + 1];
                 tr = new double[rows + 1];
                 tw = new double[rows + 1];
@@ -3321,7 +3329,8 @@ namespace StatsDirect.Builtins
         ///     standardised delta beta          r^2 h / (1 - h)^2        (c), which is rs^2 h / (1 - h)
         ///     delta deviance                   the deviance residual squared, plus delta beta
         ///     delta chi-square                 delta beta / h, which is r^2 / (1 - h)
-        /// For individual data each record is given the figures of the pattern that it belongs to.  The figures are also kept in a frame, for saving
+        /// For individual data each record is given the figures of the pattern that it belongs to, or missing values if it was left out of the
+        /// regression.  The figures are also kept in a frame, for saving
         /// to the worksheet (GridLogisticRegressionFit).
         /// </remarks>
         public static StepOutput RptLogisticRegressionFit(ParameterBag parameters)
@@ -3396,7 +3405,7 @@ namespace StatsDirect.Builtins
 
             // Make up all variables for a possible future output of a frame containing all or part of these.
             // DO NOT change this order without looking at MakeLogisticRegressionFitRow and GridLogisticRegressionFit, which assume these indices.
-            int variableLength = isGrouped ? nx : parameters["predictors"].AsDataFrame.MaxRows;
+            int variableLength = isGrouped ? nx : LogisticRows(parameters);
             DataFrame outputFrame = new();
             outputFrame.Variables.Add(new DoubleVariable(variableLength, "Trials"));
             outputFrame.Variables.Add(new DoubleVariable(variableLength, "Events"));
@@ -3445,58 +3454,40 @@ namespace StatsDirect.Builtins
                 individualParameters.AddOutput("*predictorValues", predictorValuesList);
 
                 double[] responses = ((DoubleVariable)parameters["response"].AsDataFrame.Variables[0]).Data;
+                double[] weights = HasPriorWeights(parameters) ? ((DoubleVariable)parameters["weight"].AsDataFrame.Variables[0]).Data : null;
                 DataFrame predictorsFrame = parameters["predictors"].AsDataFrame;
-                // Process each (known individual) predictor
                 int vars = predictorsFrame.VariableCount;
-                int rows = predictorsFrame.MaxRows;
+                int rows = variableLength;
+                // The first group of the fit with each pattern of predictors and, as records are grouped only with those of the same
+                // prior weight, with each pattern and weight
+                static string Pattern(IEnumerable<double> values) => string.Join(" ", values.Select(value => BitConverter.DoubleToInt64Bits(value + 0.0)));
+                Dictionary<string, int> groupOf = new();
+                for (int i = nx; i >= 1; i--)
+                {
+                    double[] values = Enumerable.Range(1, vars).Select(k => x[i, k]).ToArray();
+                    groupOf[Pattern(values)] = i;
+                    if (weights != null)
+                        groupOf[Pattern(values.Append(wt[i]))] = i;
+                }
+                // Process each (known individual) predictor
                 for (int predictorRow = 0; predictorRow < rows; predictorRow++)
                 {
                     // Gather the predictor values for this row
                     double[] thisRow = new double[vars];
-                    bool atLeastOneMissing = false;
                     for (int v = 0; v < vars; v++)
-                    {
-                        double value = ((DoubleVariable)predictorsFrame.Variables[v]).Data[predictorRow];
-                        if (value == Constant.MISSING)
-                        {
-                            atLeastOneMissing = true;
-                            break;
-                        }
-                        thisRow[v] = value;
-                    }
-                    // If we have missing data, this row will never have a group so there's no point looking
-                    ParameterBag bag = null;
-                    if (atLeastOneMissing)
+                        thisRow[v] = ((DoubleVariable)predictorsFrame.Variables[v]).Data[predictorRow];
+                    ParameterBag bag;
+                    // A record with a missing predictor, response or weight was left out of the regression, so it has no group and no fit
+                    if (Array.IndexOf(thisRow, Constant.MISSING) >= 0 || responses[predictorRow] == Constant.MISSING || weights?[predictorRow] == Constant.MISSING)
                     {
                         bag = MakeLogisticRegressionFitRow(null, null, null, null, null, null, null, null, null, null, null, null, null, null, 0, false, outputFrame, predictorRow);
                     }
                     else
                     {
-                        // Find that predictor pattern in our grouped data; once found, emit the matching values
-                        bool snapped = false;
-                        for (int i = 1; i <= nx; i++)
-                        {
-                            for (int xindex = 0; xindex <= nx; xindex++)
-                            {
-                                bool snap = true;
-                                for (int predIndex = 0; predIndex < vars; predIndex++)
-                                {
-                                    if (x[i, predIndex + 1] != thisRow[predIndex])
-                                    {
-                                        snap = false;
-                                        break;
-                                    }
-                                }
-                                if (snap)
-                                {
-                                    bag = MakeLogisticRegressionFitRow(t, y, dr, hi, labels, x, ry, fit, pxi, xis, cbar, c, d, dc, i, false, outputFrame, predictorRow);
-                                    snapped = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if (!snapped)
+                        // Find that predictor pattern in our grouped data and emit the matching values
+                        if (!(weights != null && groupOf.TryGetValue(Pattern(thisRow.Append(weights[predictorRow])), out int i)) && !groupOf.TryGetValue(Pattern(thisRow), out i))
                             throw new Exception("Should never happen: Couldn't find an individual predictor pattern in the processed groups.");
+                        bag = MakeLogisticRegressionFitRow(t, y, dr, hi, labels, x, ry, fit, pxi, xis, cbar, c, d, dc, i, false, outputFrame, predictorRow);
                     }
                     bag.AddOutput("resbool", responses[predictorRow]);
                     bag.AddOutput("resnum", predictorRow + 1);
@@ -3524,7 +3515,7 @@ namespace StatsDirect.Builtins
 
         /// <summary>
         /// One row of the table of fits and measures of influence, which is also put in row outputRow of the frame that is kept for the worksheet.
-        /// Given nulls for the arrays, as it is for a record with a missing predictor, the row holds missing values.
+        /// Given nulls for the arrays, as it is for a record that was left out of the regression, the row holds missing values.
         /// </summary>
         private static ParameterBag MakeLogisticRegressionFitRow(double[] t, double[] y, double[] dr, double[] hi, string[] label, double[,] x, double[] ry, double[] fit, double[] pxi, double[] xis, double[] cbar, double[] c, double[] d, double[] dc, int arrayOffset, bool includePredictors, DataFrame outputFrame, int outputRow)
         {
@@ -5252,7 +5243,7 @@ namespace StatsDirect.Builtins
 
             DataFrame responseFrame = parameters["response"].AsDataFrame;
             DoubleVariable responseVariable = (DoubleVariable)responseFrame.Variables[0];
-            int rows = responseVariable.Length;
+            int rows = parameters.RowsWithData("response", "exposure", "weight", "predictors");
             double[] y = new double[rows + 1];
             double[] t = new double[rows + 1];
             double[] weight = new double[rows + 1];

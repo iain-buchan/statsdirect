@@ -183,6 +183,7 @@ internal static partial class Program
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "records") { CheckRecord(); CheckThreshold(); CheckHash(); CheckScript(); CheckTable(); CheckFollowOn(); CheckRealRuns(); CheckRegressionFollowOn(); CheckTwoLevel(); CheckColumnLocator(); Console.WriteLine($"PASS {checks} saved record checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "other-sizes") { CheckTwoLevel(); CheckOtherSizes(); Console.WriteLine($"PASS {checks} checks of scripts for other numbers of groups and doses"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "unusual-data") { CheckUnusualData(); Console.WriteLine($"PASS {checks} checks of scripts for unusual data"); return 0; }
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "blank-below") { CheckBlankRowsBelow(); Console.WriteLine($"PASS {checks} checks of blank rows below the data"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "zero-counts") { CheckZeroCounts(); Console.WriteLine($"PASS {checks} checks of scripts for zero counts"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "funnel-plot") { CheckFunnelPlot(); Console.WriteLine($"PASS {checks} funnel plot checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "follow-on-plots") { CheckFollowOnPlots(); Console.WriteLine($"PASS {checks} follow-on plot checks"); return 0; }
@@ -229,6 +230,7 @@ internal static partial class Program
             CheckOtherSizes();
             CheckUnusualData();
             CheckZeroCounts();
+            CheckBlankRowsBelow();
             CheckColumnLocator();
             CheckBoxWhisker();
             CheckTukeyHinges();

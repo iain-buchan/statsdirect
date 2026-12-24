@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Xml.Serialization;
 using System.IO;
+using System.Linq;
 using StatsDirect.Data;
+using StatsDirect.Numerics;
 using System.Collections;
 
 namespace StatsDirect.Templates
@@ -73,6 +75,33 @@ namespace StatsDirect.Templates
         public bool TryGetValue(string key, out FilledParameter value)
         {
             return filledParameters.TryGetValue(key, out value);
+        }
+
+        /// <summary>
+        /// How many rows the named selections have down to the last one in which any of them holds a value, or all their rows if none does.
+        /// Whole columns selected on a sheet whose other columns are longer bring in the blank rows below the data. No observation is in
+        /// those rows, so an analysis neither counts them as observations with missing data nor saves anything beside them.
+        /// </summary>
+        public int RowsWithData(params string[] names) => RowsWithData(names
+            .Select(name => TryGetValue(name, out FilledParameter parameter) && parameter != null && parameter.IsDataFrame ? parameter.AsDataFrame : null)
+            .Where(frame => frame != null).SelectMany(frame => frame.Variables).ToArray());
+
+        /// <summary>The same for some of the selected columns.</summary>
+        public static int RowsWithData(params IVariable[] variables)
+        {
+            int rows = 0, all = 0;
+            foreach (IVariable variable in variables)
+            {
+                int row = variable.Length;
+                all = Math.Max(all, row);
+                while (row > rows && IsBlank(variable, row - 1))
+                    row--;
+                rows = Math.Max(rows, row);
+            }
+            return rows > 0 ? rows : all;
+
+            static bool IsBlank(IVariable variable, int row) => variable is GenericVariable<double> numbers
+                ? numbers.Data[row] == Constant.MISSING : string.IsNullOrEmpty(variable.DataAsObject(row)?.ToString());
         }
 
         [XmlIgnore]

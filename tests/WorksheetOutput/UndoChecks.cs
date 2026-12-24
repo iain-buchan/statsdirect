@@ -38,6 +38,9 @@ internal static partial class UndoChecks
         ApplyFunctionCase(main, app, results, "separate ranges A1:A10 then B12:B21, X1 - X2", "A1:A10,B12:B21", "X1 - X2", 2, First.Zip(Second, (a, b) => a - b).ToArray());
         ApplyFunctionCase(main, app, results, "separate ranges B12:B21 then A1:A10, X1 - X2", "B12:B21,A1:A10", "X1 - X2", 2, Second.Zip(First, (b, a) => b - a).ToArray());
 
+        WholeColumnCase(main, app, results, "the whole column A", "A:A", "X1 * 2", 1, new[] { "2", "4", "*", "8", "10", "", "", "", "", "", "" });
+        WholeColumnCase(main, app, results, "the whole columns A and B", "A:B", "X1 + X2", 2, new[] { "11", "22", "*", "44", "*", "", "", "", "", "", "" });
+
         // The worksheet's own commands: the menu item's handler, the selection, the dialog's choice if it has a dialog, and where the
         // cells of the sheet go (row and column from zero; null where a cell is left blank)
         CommandCase(main, results, "Insert > Row at row 5", "rowToolStripMenuItem_Click", "B5", null, (r, c) => r < 4 ? (r, c) : r == 4 ? null : (r - 1, c));
@@ -107,6 +110,30 @@ internal static partial class UndoChecks
             (unmoved.Count == 0 ? "" : $": {unmoved.Count} wrong: " + string.Join("; ", unmoved.Take(6)))));
 
         UndoRedoUndo(child, view, results, label, before, written);
+    }
+
+    // Iain's report of 24 December 2026. A whole column reaches down to the last used row of its sheet, which a longer column sets: the
+    // results end with the data of the selected columns. They were filled with "*" down to that row.
+    static void WholeColumnCase(frmMain main, object app, List<(bool, string)> results, string label, string selection, string expression, int column, string[] expected)
+    {
+        (Form child, WorkbookView view) = Grid(main);
+        string taken = Locked(view, sheet =>
+        {
+            double?[][] data = { new double?[] { 1, 2, null, 4, 5 }, new double?[] { 10, 20, 30, 40 }, Enumerable.Range(1, 11).Select(i => (double?)i).ToArray() };
+            for (int c = 0; c < data.Length; c++)
+            {
+                sheet.Cells[0, c].Value = "abc".Substring(c, 1);
+                for (int i = 0; i < data[c].Length; i++) if (data[c][i] is double value) sheet.Cells[i + 1, c].Value = value;
+            }
+            return Select(view, sheet, selection);
+        });
+        results.Add((taken == selection, $"{label}: the worksheet's selection is {selection}: {taken}"));
+        ((IGrid)child).EnsureActive(); Application.DoEvents();
+        bool completed = ApplyFunction(main, app, (IGrid)child, expression).Item1;
+        Application.DoEvents();
+        string[] written = Locked(view, sheet => Enumerable.Range(1, expected.Length).Select(row => sheet.Cells[row, column].Text).ToArray());
+        results.Add((completed && written.SequenceEqual(expected), $"{label}, {expression}: the results stand beside the data, with * for a missing value among them and nothing below them, down to the sheet's last used row: "
+            + string.Join(" ", written.Select(text => text.Length == 0 ? "-" : text))));
     }
 
     // One Edit > Undo back to the sheet as it was before the command, Edit > Redo to the sheet as the command left it, and Undo again

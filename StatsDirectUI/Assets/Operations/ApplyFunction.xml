@@ -59,8 +59,18 @@ Return outputParameters
         Dim data As DataFrame = parameters("data").AsDataFrame
         Dim cols as Integer = data.VariableCount
         Dim Q as String = parameters("expression").AsString
-        Dim rows as Integer = data.MaxRows
         Dim t as String = parameters("new_column_name").AsString
+
+        'Whole columns reach down to the last used row of the sheet: the result ends at the last row in which a column has a value
+        Dim rows as Integer = data.MaxRows
+        Dim blank as Boolean = True
+        While blank AndAlso rows > 0
+            For j as Integer = 0 To cols - 1
+                If CType(data.Variables(j), DoubleVariable).Data(rows - 1) <> Constant.MISSING Then blank = False
+            Next
+            If blank Then rows -= 1
+        End While
+        If rows = 0 Then rows = data.MaxRows
 
         Dim outputFrame As New DataFrame
         Dim outputVariable As New DoubleVariable(rows, t)

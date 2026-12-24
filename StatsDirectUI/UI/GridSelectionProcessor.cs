@@ -75,6 +75,34 @@ namespace StatsDirect.UI
                     && CellArrayProcessor.WorksheetDataRows(reference, requiredRows, cells, origin) is int[] required
                     && CellArrayProcessor.WorksheetDataRows(origin, variable.Length, cells, origin) is int[] rows && rows[0] != required[0]));
 
+        /// <summary>A whole column reaches down to the last used row of its sheet, which another column may have set. Where a selection keeps
+        /// its blank cells, those below the data were refused, as missing values or as more rows than the selection it is matched to.
+        /// This ends the frame after so many rows if the worksheet cells below them are empty, and otherwise leaves it as it is.</summary>
+        internal static void EndAfter(DataFrame frame, int rows, IGetCells cells)
+        {
+            var longer = new List<(IVariable variable, WorksheetOrigin origin, int[] places)>();
+            foreach (IVariable variable in frame.Variables)
+            {
+                if (variable.Length <= rows)
+                    continue;
+                if (rows < 1 || cells == null || variable.Origin is not WorksheetOrigin origin
+                    || CellArrayProcessor.WorksheetDataRows(origin, variable.Length, cells, origin) is not int[] places)
+                    return;
+                (object[,] below, int count) = cells.GetCellObjects(origin.Column, places[rows], places[^1]);
+                for (int row = 0; row < count; row++)
+                    if (below[row, 0] != null)
+                        return;
+                longer.Add((variable, origin, places));
+            }
+            foreach (var (variable, origin, places) in longer)
+            {
+                variable.TruncateDataToLength(rows);
+                origin.Rows = places[rows - 1] - origin.TopRow + 1;
+                if (origin.DataRowIndices != null)
+                    origin.DataRowIndices = places[..rows];
+            }
+        }
+
         internal ParameterBag FillFrameParameter(Parameter parameter, ITemplateProcessor processor, ParameterBag parameters)
         {
             FrameParameter frameParameter = (FrameParameter)parameter;
@@ -167,6 +195,9 @@ namespace StatsDirect.UI
                         if (!wasPivoted)
                             break;
                     }
+                    // Where a blank cell is refused, the empty cells below the last value are not part of the data.
+                    if (null != frame && frameParameter.PreserveRowAlignment && frameParameter.Validators?.Any(validator => validator.ValidatorName == "NoMissingData") == true)
+                        EndAfter(frame, ParameterBag.RowsWithData(frame.Variables.ToArray()), grid as IGetCells);
                 }
                 if (null != frame)
                 {
@@ -667,6 +698,8 @@ namespace StatsDirect.UI
                     if (requiredRows == 0)
                         NormalizePeerSelectedHeaders(frame, grid as IGetCells);
                 }
+                if (requiredRows > 0 && frame.MinRows > requiredRows)
+                    EndAfter(frame, requiredRows, grid as IGetCells);
                 // Find the index of the first non-matching column - if everything matches, c will equal frame.Variables
                 int maxRows = frame.MaxRows;
                 int c;
