@@ -194,6 +194,26 @@ internal static partial class Program
                 UniversalCase(title + ", a standard", x, observers, set % b, false);
             }
 
+        // with one observer, or one object, the calculation would never end: it is refused, with the numbers of both
+        foreach ((string what, double[,,] few, string[] observers, string counts) in new[]
+        {
+            ("one observer", Measurements(new System.Random(3), 5, 1, 2, 1, false), new[] { "1" }, "have 1 and 5"),
+            ("one object", Measurements(new System.Random(3), 1, 3, 2, 1, false), three, "have 3 and 1")
+        })
+        {
+            string refusal = "no refusal";
+            try { Agreement.RptUniversalAgreement(UniversalInputs(few, observers, -1)); }
+            catch (Exception ex) { refusal = Message(ex); }
+            Check(what + " is refused (" + refusal + ")", refusal.Contains("There must be at least two observers and two objects, and these data " + counts) ? 0 : 1, 0, true);
+        }
+        // one measurement differs from all the others: delta is the same however they are dealt, so chance alone gives this agreement
+        {
+            double[,,] x = new double[4, 3, 1];
+            for (int i = 0; i < 4; i++) for (int r = 0; r < 3; r++) x[i, r, 0] = i == 1 && r == 2 ? 7 : 5;
+            ParameterBag o = Agreement.RptUniversalAgreement(UniversalInputs(x, three, -1)).ParameterBag;
+            Check("one measurement that differs from all the others: R is 0 and P is 1", Math.Max(Math.Abs(o["R"].AsDouble), Math.Abs(o["p"].AsDouble - 1)), 1e-12, true);
+        }
+
         // perfect agreement: delta is nothing, and the only dealings as good are those that leave every object where it was
         {
             double[,,] x = new double[4, 2, 1];

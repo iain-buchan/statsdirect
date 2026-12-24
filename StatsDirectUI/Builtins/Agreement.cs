@@ -92,6 +92,10 @@ namespace StatsDirect.Builtins
 
             n = objectsVariable.GroupCount;
             b = ratersVariable.GroupCount;
+            // Agreement is between observers, and that expected by chance comes from rearranging the measurements of the objects.  With one observer the
+            // calculation would never end
+            if (b < 2 || n < 2)
+                throw new TemplateOperationCancelledException($"There must be at least two observers and two objects, and these data have {b} and {n}.", "Universal agreement R");
             c = 1;
             if (hasCategories)
                 c = categoriesVariable.GroupCount;
@@ -495,11 +499,18 @@ namespace StatsDirect.Builtins
                 }
             }
             delta /= fac;
-            double t = (delta - edel) / Math.Sqrt(var);
-            p = Pgamt(t, gam);
+            p = AgreementP(delta, edel, var, gam);
             r = 1.0 - delta / edel;
         }
 
+
+        /// <summary>
+        /// The P value of an agreement: the probability of a delta as small as the one observed, or smaller. When every arrangement
+        /// of the measurements gives the same delta, as it does when all of them are equal but one, delta has no variance and the P
+        /// value is 1.
+        /// </summary>
+        private static double AgreementP(double delta, double edel, double var, double gam) =>
+            var > 1E-12 * edel * edel ? Pgamt((delta - edel) / Math.Sqrt(var), gam) : 1.0;
 
         ///  <summary>
         ///  Calculates the probability of a value of t being less than or equal to the observed value of t.
@@ -587,10 +598,9 @@ namespace StatsDirect.Builtins
             edel = c11;
             var = c22;
             gam = c33 / Math.Sqrt(Math.Pow(var, 3.0));
-            double t = (delta - edel) / Math.Sqrt(var);
             rho = 1.0 - delta / edel;
 
-            prob = Pgamt(t, gam);
+            prob = AgreementP(delta, edel, var, gam);
         }
 
         /// <summary>

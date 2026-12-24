@@ -219,12 +219,14 @@ namespace StatsDirect.Builtins
                 outputParameters.AddOutput("*se", seList);
                 ParameterBag seParameters = new();
                 seList.Add(seParameters);
-                // The standard error of the slope, s / sqrt(SSX): SDX sqrt(n - 1) is the square root of the sum of squares of x about its mean
-                double seb = context.SeEst / (context.SDX * Math.Sqrt(context.NX - 1));
+                // The standard error of the slope, s / sqrt(SSX): SDX sqrt(n - 1) is the square root of the sum of squares of x about its mean.
+                // There is none when either variable has one value throughout: the report then shows * for it and for its limits
+                bool hasError = context.SeEst != Constant.MISSING && context.SDX > 0.0;
+                double seb = hasError ? context.SeEst / (context.SDX * Math.Sqrt(context.NX - 1)) : Constant.MISSING;
                 seParameters.AddOutput("slope_err", seb);
                 seParameters.AddOutput("se_pc", 100 * (1.0 - context.P0));
-                seParameters.AddOutput("se_from", context.Slope - context.CIT * seb);
-                seParameters.AddOutput("se_to", context.Slope + context.CIT * seb);
+                seParameters.AddOutput("se_from", hasError ? context.Slope - context.CIT * seb : Constant.MISSING);
+                seParameters.AddOutput("se_to", hasError ? context.Slope + context.CIT * seb : Constant.MISSING);
                 seParameters.AddOutput("se_r", context.R);
                 seParameters.AddOutput("se_r2", context.R * context.R);
                 if (context.NX > 3)
@@ -266,7 +268,8 @@ namespace StatsDirect.Builtins
                     string x = "Correlation coefficient is ";
                     if (P > 0.05)
                         x += "not ";
-                    ciParameters.AddOutput("sig", x + "significantly different from zero");
+                    // a variable with the same value throughout has no correlation, so there is no test of it to speak of
+                    ciParameters.AddOutput("sig", double.IsNaN(P) || P == Constant.MISSING ? "Correlation coefficient cannot be tested with these data" : x + "significantly different from zero");
                 }
                 else
                 {
@@ -1769,7 +1772,7 @@ namespace StatsDirect.Builtins
             double maxf = 0; double maxr2 = 0;
 
             double rmsorig = (context.SSY - context.SSREG) / Convert.ToDouble(context.N - 1 - (context.P - 1));
-            double mincp = (context.SSY - context.SSREG) / rmsorig - Convert.ToDouble(context.N - 2 * (context.P + 1));
+            double mincp = (context.SSY - context.SSREG) / rmsorig - Convert.ToDouble(context.N - 2 * context.P);
             int iq = 0;
             if (context.DoC)
                 iq = 1;
@@ -1832,13 +1835,14 @@ namespace StatsDirect.Builtins
                         if (errcode == 0)
                         {
                             double rdf = context.N - 1 - (j - 1);
-                            double bdf = j > 1 ? j - 1 : j;
+                            double bdf = j - iq;   // the constant, if there is one, has no part in the regression sum of squares
                             double bms = context.SSREG / bdf;
                             double rms = (context.SSY - context.SSREG) / rdf;
                             double f = bms / rms;
                             double r2 = context.SSREG / context.SSY;
-                            // Mallows' Cp as it is used here: the residual sum of squares over the residual mean square of the full model, less n - 2 (j + 1)
-                            double cp = (context.SSY - context.SSREG) / rmsorig - (context.N - 2 * (j + 1));
+                            // Mallows' Cp: the residual sum of squares over the residual mean square of the full model, less n - 2 j for the j
+                            // parameters of the subset, the constant among them, so that the full model has a Cp of its number of parameters
+                            double cp = (context.SSY - context.SSREG) / rmsorig - (context.N - 2 * j);
                             bool isBetter = shouldUseMaximumF ? f > maxf : cp <= mincp;
                             if (isBetter)
                             {

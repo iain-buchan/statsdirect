@@ -119,7 +119,7 @@ namespace StatsDirect.Charting
         {
             //  Default fonts, in case there are no preferences
             DefaultAxisLabelFont = new FontDescriptor("Arial", 0, 15);
-            DefaultAxisTitleFont = new FontDescriptor("Arial", 1, 15);
+            DefaultAxisTitleFont = new FontDescriptor("Arial", 0, 15);
             DefaultLabelFont = new FontDescriptor("Arial", 0, 15);
             DefaultLegendFont = new FontDescriptor("Arial", 0, 15);
             DefaultTitleFont = new FontDescriptor("Arial", 1, 22);

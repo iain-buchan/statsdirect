@@ -275,6 +275,12 @@ internal static partial class Program
         KaplanCase("every subject at the same time", Enumerable.Range(1, 6).Select(i => new Life(3, i % 2, "a")).ToList(), 0.95, false);
         KaplanCase("the last subject censored after the last death", new List<Life> { new(1, 1, "a"), new(2, 1, "a"), new(3, 0, "a"), new(5, 1, "a"), new(9, 0, "a") }, 0.95, false);
         KaplanCase("a time of nothing", new List<Life> { new(0, 1, "a"), new(0, 0, "a"), new(2, 1, "a"), new(3, 1, "a") }, 0.95, false);
+        {
+            string refusal = "no refusal";
+            try { Survival.RptKaplan(new Plain(), KaplanInputs(new List<Life> { new(3, 1, "a"), new(-2, 0, "a"), new(4, 1, "a") }, 0.95, false, false)); }
+            catch (Exception ex) { refusal = Message(ex); }
+            Say(refusal.Contains("A time cannot be below zero: see row 2 of the times."), "a time below zero is refused, with its row (" + refusal + ")", true);
+        }
 
         // S exactly a half from one time to the next time of death: the median is the middle of the two
         Console.WriteLine();

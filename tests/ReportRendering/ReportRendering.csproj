@@ -12,5 +12,10 @@
     <Reference Include="StatsDirect">
       <HintPath>$(StatsDirectBin)/StatsDirect.dll</HintPath>
     </Reference>
+    <!-- the program's own report templates, read from the repository at run time -->
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>Templates</_Parameter1>
+      <_Parameter2>$([System.IO.Path]::GetFullPath('../../StatsDirectUI/Assets/Template', '$(MSBuildProjectDirectory)'))</_Parameter2>
+    </AssemblyAttribute>
   </ItemGroup>
 </Project>

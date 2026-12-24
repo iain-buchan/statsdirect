@@ -51,4 +51,7 @@ Variance of mean log odds ratio = @{varx:roundu}  standard error = @{sex:roundu}
 Chi&#xb2; for expected log odds ratio = 0 is @{chi_2x:roundu} Chi = @{chix:roundu} <pval>@{chi_px:pval}</pval><br />
 Chi&#xb2; for heterogeneity = @{het_chi_2x:roundu} DF = @dfx <pval>@{het_chi_px:pval}</pval></p>
 </block>
+<block name="one_table">
+<p><warn>There are no combined figures, because they need two or more tables. Choose Show intermediates to see the figures of a single table.</warn></p>
+</block>
 </report>

@@ -8,6 +8,12 @@
 <tr><td>Total</td><td>@{tot_ssq:roundu}</td><td>@tot_df</td><td></td><td></td><td></td></tr>
 </table>
 
+<block name="tested">
 <p>Regression slope is <b>@reg</b>significant<br />
 Assumption of linearity <b>@lin</b>supported</p>
+</block>
+<block name="untested">
+<p>Regression slope is <b>@reg</b>significant<br />
+Linearity cannot be tested, because a straight line always fits two levels of x</p>
+</block>
 </report>

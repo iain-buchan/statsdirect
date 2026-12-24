@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-
+using System.Linq;
 using StatsDirect.Charting;
 using StatsDirect.Data;
 using StatsDirect.Numerics;
@@ -90,14 +90,20 @@ namespace StatsDirect.Builtins
                 ssx += v.Length * x[j] * x[j];
                 sxy += x[j] * ysum;
             }
+            // A line needs two levels of x, and is judged by the spread of the replicates about their means
+            if (x.Take(nx).Distinct().Count() < 2)
+                throw new TemplateOperationCancelledException("There must be at least two levels of x.", "Linearity with replicates of Y");
+            if (totny <= nx)
+                throw new TemplateOperationCancelledException("There must be replicates: at least one level of x needs two or more values of y.", "Linearity with replicates of Y");
             // The sums of squares of y: in all, about the grand mean; within the levels of x, which is the residual; for the regression on x; and what
-            // is left, for the deviations of the means at each x from the line
+            // is left, for the deviations of the means at each x from the line.  A line always fits two levels, so that nothing is left to test it by
+            bool testable = nx > 2;
             double totssq = totssy - totsy * totsy / totny;
             double rsdssq = totssy - tntot;
             double regssq = (sxy - sx * totsy / totny) * (sxy - sx * totsy / totny) / (ssx - sx * sx / totny);
             // ssx = ssx - sx * sx / totny; 
             // sxy = sxy - sx * totsy / totny; 
-            double devssq = totssq - regssq - rsdssq;
+            double devssq = testable ? Math.Max(0, totssq - regssq - rsdssq) : 0;
             double vr = regssq / (rsdssq / (totny - nx));
             double P = PDF.fvalp(vr, 1.0, totny - nx);
             string Q2 = P > 0.05 ? "NOT " : string.Empty;
@@ -107,12 +113,12 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("reg_msq", regssq);
             outputParameters.AddOutput("reg_vr", vr);
             outputParameters.AddOutput("reg_p", P);
-            vr = devssq / (nx - 2) / (rsdssq / (totny - nx));
-            P = PDF.fvalp(vr, nx - 2, totny - nx);
+            vr = testable ? devssq / (nx - 2) / (rsdssq / (totny - nx)) : Constant.MISSING;
+            P = testable ? PDF.fvalp(vr, nx - 2, totny - nx) : Constant.MISSING;
             string Q = P <= 0.05 ? "NOT " : string.Empty;
             outputParameters.AddOutput("dev_ssq", devssq);
             outputParameters.AddOutput("dev_df", nx - 2);
-            outputParameters.AddOutput("dev_msq", devssq / (nx - 2));
+            outputParameters.AddOutput("dev_msq", testable ? devssq / (nx - 2) : Constant.MISSING);
             outputParameters.AddOutput("dev_vr", vr);
             outputParameters.AddOutput("dev_p", P);
             outputParameters.AddOutput("res_ssq", rsdssq);
@@ -122,6 +128,11 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("tot_df", totny - 1);
             outputParameters.AddOutput("reg", Q2);
             outputParameters.AddOutput("lin", Q);
+            ParameterBag verdict = new();
+            verdict.AddOutput("reg", Q2);
+            verdict.AddOutput("lin", Q);
+            outputParameters.AddOutput("*tested", testable ? new List<ParameterBag> { verdict } : new List<ParameterBag>());
+            outputParameters.AddOutput("*untested", testable ? new List<ParameterBag>() : new List<ParameterBag> { verdict });
             return new StepOutput(outputParameters);
         }
 
@@ -426,6 +437,8 @@ namespace StatsDirect.Builtins
         /// estimated for the strata themselves.  The fit is made by clogit.  It is made twice: the first fit, with a single predictor that is 1 for
         /// everybody, gives the deviance of no effect at all, from which the likelihood ratio chi-square of the model is taken.
         /// A record is left out if its stratum, its case-control indicator or any of its predictors is missing.
+        /// A predictor that has one value within each stratum, or that can be worked out from the predictors before it, has no coefficient of its own: it
+        /// is left out of the fit, and the report says to drop it, as those of the other regressions do.
         /// </remarks>
         public static StepOutput RptConditionalLogisticRegression(ParameterBag parameters)
         {
@@ -516,11 +529,25 @@ namespace StatsDirect.Builtins
 
             clogit(rows, 1, strata, z_dum, rows, isz_dum, 1, ic, isi, out double devx, b, se, sc, cov, NCA, nct, tol, maxit, out int iter, out int ifault);
 
+            bool[] kept = EstimableWithinStrata(z, isi, ic, rows, cols, strata);
+            int used = kept.Count(k => k);
             for (int i = 1; i <= cols; i++)
-                isz[i] = i;
-
-            clogit(rows, cols, strata, z, rows, isz, cols, ic, isi, out double dev, b, se, sc, cov, NCA, nct, tol, maxit, out iter, out ifault);
-
+                isz[i] = kept[i] ? 1 : 0;
+            double dev = devx;
+            Array.Clear(b);
+            if (used > 0)
+                clogit(rows, cols, strata, z, rows, isz, used, ic, isi, out dev, b, se, sc, cov, NCA, nct, tol, maxit, out iter, out ifault);
+            else if (ifault == 5)
+                ifault = 0;     // there is nothing to fit, and the fit of no effect stops with this fault
+            // The estimates are in the order of the predictors that were used: those of the others, and all of them if the fit stopped, are missing
+            double[] estimates = new double[cols + 1], errors = new double[cols + 1];
+            for (int i = 1, at = 0; i <= cols; i++)
+            {
+                if (kept[i])
+                    at++;
+                estimates[i] = kept[i] && ifault != 5 ? b[at] : Constant.MISSING;
+                errors[i] = kept[i] && ifault != 5 ? se[at] : Constant.MISSING;
+            }
             // The likelihood ratio chi-square of the model: the fall in the deviance from that of no effect
             double lrx2 = Math.Abs(devx - dev);
 
@@ -541,7 +568,8 @@ namespace StatsDirect.Builtins
                     warn = Formatting.WRNCOLON + "Regression failed to converge.  Try reducing accuracy.";
                     break;
             }
-
+            if (used < cols)
+                warn += (warn.Length > 0 ? "  " : "") + Formatting.WRNCOLON + "a variable marked below was left out of the model, because it does not vary within the strata or can be worked out from the others.";
             ParameterBag outputParameters = new();
             if (show_counts)
             {
@@ -568,9 +596,8 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("dv", dev);
             outputParameters.AddOutput("warn", warn);
             outputParameters.AddOutput("x2", lrx2);
-            outputParameters.AddOutput("p_dev", PDF.chivalp(lrx2, cols));
+            outputParameters.AddOutput("p_dev", used > 0 ? PDF.chivalp(lrx2, used) : Constant.MISSING);
             outputParameters.AddOutput("r2", lrx2 / devx);
-
             IList<ParameterBag> estList = new List<ParameterBag>();
             outputParameters.AddOutput("*est", estList);
             for (int i = 1; i <= cols; i++)
@@ -578,18 +605,23 @@ namespace StatsDirect.Builtins
                 ParameterBag estParameters = new();
                 estList.Add(estParameters);
                 estParameters.AddOutput("lab", cd[i].Title);
-                estParameters.AddOutput("b", b[i]);
-                estParameters.AddOutput("se", se[i]);
+                estParameters.AddOutput("b", estimates[i]);
+                estParameters.AddOutput("se", errors[i]);
                 double zz;
-                if (se[i] == 0.0)
+                if (!kept[i] || errors[i] == 0.0)
                 {
                     zz = Constant.MISSING;
                     estParameters.AddOutput("z", zz);
                     estParameters.AddOutput("p", "* error: drop this variable *");
                 }
+                else if (errors[i] == Constant.MISSING)
+                {
+                    estParameters.AddOutput("z", Constant.MISSING);
+                    estParameters.AddOutput("p", Constant.MISSING);
+                }
                 else
                 {
-                    zz = b[i] / se[i];
+                    zz = estimates[i] / errors[i];
                     double p = 1.0 - PDF.alnorm(zz);
                     if (p > 1.0 - p)
                         p = 1.0 - p;
@@ -608,15 +640,78 @@ namespace StatsDirect.Builtins
                 orList.Add(orParameters);
                 orParameters.AddOutput("lab", cd[i].Title);
                 // The odds ratio for a rise of one in the predictor, and its confidence interval, from the coefficient and its standard error
-                orParameters.AddOutput("or", Formatting.SafeExp(b[i]));
-                double lci = Formatting.SafeExp(b[i] - se[i] * cit);
-                double uci = Formatting.SafeExp(b[i] + se[i] * cit);
+                if (estimates[i] == Constant.MISSING)
+                {
+                    foreach (string figure in new[] { "or", "from", "to" })
+                        orParameters.AddOutput(figure, Constant.MISSING);
+                    continue;
+                }
+                orParameters.AddOutput("or", Formatting.SafeExp(estimates[i]));
+                double lci = Formatting.SafeExp(estimates[i] - errors[i] * cit);
+                double uci = Formatting.SafeExp(estimates[i] + errors[i] * cit);
                 if (lci > uci)
                     Utilities.Utilities.Swap(ref lci, ref uci);
                 orParameters.AddOutput("from", lci);
                 orParameters.AddOutput("to", uci);
             }
             return new StepOutput(outputParameters);
+        }
+
+        /// <summary>
+        /// Which of the predictors have a coefficient of their own in a conditional fit, by their numbers from 1.
+        /// </summary>
+        /// <remarks>
+        /// Only the differences between the people of a stratum count, and only in the strata that have both a case and a control.  Each predictor in turn
+        /// has the mean of its stratum taken away and is regressed on the predictors that have been kept so far, which are orthogonal to one another.
+        /// It is kept if more than 1e-12 of its sum of squares is left: otherwise it has one value within each stratum, or can be worked out from them.
+        /// </remarks>
+        private static bool[] EstimableWithinStrata(double[,] z, int[] isi, int[] ic, int rows, int cols, int strata)
+        {
+            int[] cases = new int[strata + 1], people = new int[strata + 1];
+            for (int r = 1; r <= rows; r++)
+            {
+                people[isi[r]]++;
+                if (ic[r] == 0)
+                    cases[isi[r]]++;
+            }
+            bool Counts(int r) => isi[r] > 0 && cases[isi[r]] > 0 && cases[isi[r]] < people[isi[r]];
+            bool[] kept = new bool[cols + 1];
+            List<double[]> basis = new();
+            for (int c = 1; c <= cols; c++)
+            {
+                double[] sum = new double[strata + 1], v = new double[rows + 1];
+                double squares = 0.0, within = 0.0, left = 0.0;
+                for (int r = 1; r <= rows; r++)
+                    if (Counts(r))
+                        sum[isi[r]] += z[r, c];
+                for (int r = 1; r <= rows; r++)
+                    if (Counts(r))
+                    {
+                        v[r] = z[r, c] - sum[isi[r]] / people[isi[r]];
+                        squares += z[r, c] * z[r, c];
+                        within += v[r] * v[r];
+                    }
+                if (!(within > 1E-24 * squares))
+                    continue;   // no more than the rounding of the means
+                for (int pass = 1; pass <= 2; pass++)   // twice, since the first pass leaves a rounding error
+                    foreach (double[] q in basis)
+                    {
+                        double product = 0.0;
+                        for (int r = 1; r <= rows; r++)
+                            product += q[r] * v[r];
+                        for (int r = 1; r <= rows; r++)
+                            v[r] -= product * q[r];
+                    }
+                for (int r = 1; r <= rows; r++)
+                    left += v[r] * v[r];
+                if (!(left > 1E-12 * within))
+                    continue;
+                for (int r = 1; r <= rows; r++)
+                    v[r] /= Math.Sqrt(left);
+                basis.Add(v);
+                kept[c] = true;
+            }
+            return kept;
         }
 
         ///  <summary>

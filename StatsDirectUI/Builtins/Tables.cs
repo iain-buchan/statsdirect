@@ -7332,6 +7332,11 @@ namespace StatsDirect.Builtins
                 combinedWithHaldaneParameters.AddOutput("dfx", n2);
                 combinedWithHaldaneParameters.AddOutput("het_chi_px", PDF.chivalp(x2, n2));
             }
+            // With one table there is nothing to combine: a report that does not show the table's own figures either says so
+            List<ParameterBag> oneTableList = new();
+            outputParameters.AddOutput("*one_table", oneTableList);
+            if (combinedWithHaldaneList.Count == 0 && !showIntermediates)
+                oneTableList.Add(new ParameterBag());
             return outputParameters;
         }
 
