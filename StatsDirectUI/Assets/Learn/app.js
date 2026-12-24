@@ -20125,7 +20125,7 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     questions: () => questions,
     tracks: () => tracks
   });
-  var bankVersion = "2026-11-15-biostatistics-r2-caea7836e15d";
+  var bankVersion = "2026-11-15-biostatistics-r3-73201fd3c563";
   var tracks = {
     "foundation": {
       "title": "Medical undergraduate",
@@ -30330,13 +30330,13 @@ if (FALSE) {
       objective: "Choose the variables, then judge whether the controls can stand in for the people who were trained.",
       summary: "Did job training change earnings in 1978? The controls came from a separate survey and differ from the trainees in many ways. A propensity score is the estimated probability of training, given what was known beforehand. Weight or match the controls by that score, then check how alike the two groups are at baseline before you look at earnings.",
       challenge: "You have 185 trainees and 429 controls from a separate survey, and you want to know what the trainees would have earned in 1978 without training. Which controls should count for most: those least likely to train, those who resembled the trainees before training, or those whose 1978 earnings are closest to those of the trainees? Explain your choice, then try it with the Example workbook.",
-      steps: "Choose Help \u2192 Example workbook and click the Regression worksheet. Then choose Analysis \u2192 Regression and Correlation \u2192 Propensity Scores and Regression. The guide opens in its own tab with no variables chosen. The training data are in columns CJ to CS (rows 1 to 615). Follow the six steps in the lesson guide. This function is in StatsDirect for Windows from version 5.4.18.",
+      steps: "Choose Help \u2192 Example workbook and click the Regression worksheet. Then choose Analysis \u2192 Regression and Correlation \u2192 Propensity Scores and Regression. The guide opens in its own tab with no variables chosen. Follow the six steps in the lesson guide. This function is in StatsDirect for Windows from version 5.4.18 and in StatsDirect for Mac from version 1.2.11.",
       operation: "",
       help: "regression_and_correlation/propensity_scores.htm",
       columns: [],
       r: `# Balance under three models for age: summaries from the Example workbook's
-# Regression worksheet, columns CJ to CS. For the full fit, choose Continue in R
-# on the result in the StatsDirect report.
+# Regression worksheet. To inspect the full analysis before running it, choose
+# Edit R script in the guide.
 age <- c("Linear", "Linear + squared", "Natural spline (3 df)")
 # Proportion under 25: trainees, then weighted controls under each model
 p <- 88/185
@@ -30351,7 +30351,7 @@ stopifnot(all(round(ess, 1) == c(99.8, 54.5, 47.6)))
 # Double every control weight: does the effective sample size change?
 print((2 * sw)^2 / (4 * sw2))
 `,
-      contentVersion: "2026-12-23",
+      contentVersion: "2026-12-24",
       knowledgeSchemaVersion: 1,
       difficulty: "advanced",
       learnerGoals: [
@@ -30373,7 +30373,7 @@ print((2 * sw)^2 / (4 * sw2))
       keyConcepts: [
         {
           term: "1. Variables",
-          explanation: "Click CK Training for the treatment and CS Earnings 1978 for the outcome, then CL to CR for the seven baseline variables. Click Identifier and choose CJ Training ID. Why must the ID and the 1978 earnings stay out of the score model?"
+          explanation: "Click Training for the treatment and Earnings 1978 for the outcome, then the seven baseline variables from Age (training) to Earnings 1975. Click Identifier and choose Training ID. Why must the ID and the 1978 earnings stay out of the score model?"
         },
         {
           term: "2. Coding",
@@ -30428,7 +30428,7 @@ print((2 * sw)^2 / (4 * sw2))
       ],
       rProgression: {
         menus: "Use Explore in R for a short exercise on the summary values.",
-        bridge: "In the report, choose Continue in R on the result to see the scores, weights or matched pairs.",
+        bridge: "Choose Edit R script\u2026 beside Run to inspect a copy before running it. On a report, Continue in R runs the script straight away. Can you find the scores and the weights or matched pairs?",
         coding: "Compare the diagnostics across the three age terms. Explain why doubling every control weight leaves the ESS unchanged."
       },
       sources: [
@@ -30547,10 +30547,10 @@ print((2 * sw)^2 / (4 * sw2))
       ],
       review: {
         status: "Reviewed by course author",
-        date: "2026-12-23",
+        date: "2026-12-24",
+        notes: "Variables named without worksheet columns, the button Edit R script\u2026 added and the versions for Windows and Mac given, 24 December 2026. Step names checked against StatsDirect for Windows 5.4.19; figures as reviewed on 23 December 2026 from the program's report and in R 4.6.2 with MatchIt 4.8.2; R exercise run; references checked. Release approval is Iain Buchan's, at the pull request.",
         reviewer: "Claude (StatsDirect Windows session)",
-        notes: "Adapted from Codex's prototype of 23 December 2026. Step names checked against StatsDirect for Windows 5.4.18; figures reproduced from the program's report and in R 4.6.2 with MatchIt 4.8.2; R exercise run; references checked. Release approval is Iain Buchan's, at the pull request.",
-        contentSha256: "f25a2eff920f73aa0b73040520fc8b78ff3ed1e41bd8b32f74fe8db2d0ff9ded"
+        contentSha256: "029276896fe87e668777eff9e152d467d9086fe54abe10b271af39e571a41f90"
       }
     },
     {
