@@ -197,6 +197,54 @@ internal static partial class Program
                 Tables.Gencmh(2, 2, 3, counts, rowScores, columnScores, type, out double x2, out double df, out double p, out int fault);
                 Say(fault == wanted, $"{what}: fault {wanted} ({fault})");
             }
+            // the tests in strata do not depend on what says nothing: a row or a column with nobody, the order of the rows and of the
+            // columns, a stratum of one person or of none, and the unit and the zero of the scores
+            System.Random draw = new(24);
+            int[] differ = new int[4], tests = new int[4], absent = new int[4];
+            string first = null;
+            for (int repeat = 0; repeat < 500; repeat++)
+            {
+                int strata = draw.Next(1, 5), rows = draw.Next(2, 6), columns = draw.Next(2, 6), people = draw.Next(1, 4) * rows * columns * strata;
+                double[,,] counts = new double[rows, columns, strata];
+                for (int i = 0; i < people; i++) counts[draw.Next(rows), draw.Next(columns), draw.Next(strata)]++;
+                double[] rowScore = Enumerable.Range(1, rows).Select(i => i * (draw.Next(2) == 0 ? 1.0 : 1.7)).ToArray(), columnScore = Enumerable.Range(1, columns).Select(i => (double)i * i).ToArray();
+                // the same people in a table whose rows, columns and strata are those that are named: -1 for one with nobody, or with one person
+                double[] Tested(int type, int[] r, int[] c, int[] s, double unit, double zero)
+                {
+                    double[] table = new double[r.Length * c.Length * s.Length + 1], ofRows = new double[r.Length + 1], ofColumns = new double[c.Length + 1];
+                    for (int j = 0; j < c.Length; j++)
+                        for (int k = 0; k < s.Length; k++)
+                            for (int i = 0; i < r.Length; i++)
+                                table[1 + i + r.Length * (k + s.Length * j)] = s[k] == -2 ? (r[i] == 0 && c[j] == 0 ? 1 : 0) : r[i] < 0 || c[j] < 0 || s[k] < 0 ? 0 : counts[r[i], c[j], s[k]];
+                    for (int i = 0; i < r.Length; i++) ofRows[i + 1] = zero + unit * (r[i] < 0 ? 2.5 : rowScore[r[i]]);
+                    for (int j = 0; j < c.Length; j++) ofColumns[j + 1] = zero + unit * (c[j] < 0 ? 0.5 : columnScore[c[j]]);
+                    Tables.Gencmh(s.Length, r.Length, c.Length, table, ofColumns, ofRows, type, out double x2, out double df, out double p, out int fault);
+                    return fault != 0 ? new[] { double.MinValue, double.MinValue, double.MinValue } : new[] { x2, df, p };
+                }
+                int[] R = Enumerable.Range(0, rows).ToArray(), C = Enumerable.Range(0, columns).ToArray(), S = Enumerable.Range(0, strata).ToArray();
+                int[] With(int[] all, int at, int what) => all.Take(at).Append(what).Concat(all.Skip(at)).ToArray();
+                for (int type = 1; type <= 3; type++)
+                {
+                    double[] plain = Tested(type, R, C, S, 1, 0);
+                    foreach ((string what, double[] again) in new[]
+                    {
+                        ("a last row with nobody", Tested(type, With(R, rows, -1), C, S, 1, 0)), ("a first row with nobody", Tested(type, With(R, 0, -1), C, S, 1, 0)),
+                        ("two rows with nobody", Tested(type, With(With(R, 1, -1), rows + 1, -1), C, S, 1, 0)), ("a last column with nobody", Tested(type, R, With(C, columns, -1), S, 1, 0)),
+                        ("a second column with nobody", Tested(type, R, With(C, 1, -1), S, 1, 0)), ("both", Tested(type, With(R, rows, -1), With(C, columns, -1), S, 1, 0)),
+                        ("the rows the other way round", Tested(type, R.Reverse().ToArray(), C, S, 1, 0)), ("the columns the other way round", Tested(type, R, C.Reverse().ToArray(), S, 1, 0)),
+                        ("a stratum of one person", Tested(type, R, C, With(S, 0, -2), 1, 0)), ("a stratum of nobody", Tested(type, R, C, With(S, strata, -1), 1, 0)),
+                        ("scores in another unit", Tested(type, R, C, S, 1e-6, 0)), ("scores from another zero", Tested(type, R, C, S, 1, 1000))
+                    })
+                    {
+                        tests[type]++;
+                        if (again.Zip(plain).Take(2).All(two => two.First == two.Second || Math.Abs(two.First - two.Second) <= 1e-9 * Math.Max(1, Math.Abs(two.Second)))) continue;
+                        differ[type]++;
+                        if (again[0] == double.MinValue) absent[type]++;
+                        first ??= $"a table of {rows} by {columns} in {strata} strata, kind {type}, {what}: {again[0]:G9} on {again[1]:G3} DF, not {plain[0]:G9} on {plain[1]:G3}";
+                    }
+                }
+            }
+            Say(differ.Sum() == 0, $"the tests in strata are the same whatever is added that says nothing ({string.Join(", ", Enumerable.Range(1, 3).Select(t => $"kind {t}: {differ[t]} of {tests[t]} differ, {absent[t]} of them without a figure"))}{(first == null ? "" : "; " + first)})");
         }
         if (failures == before) Console.WriteLine("ok    the scores of the user, the questions, the categories, the tables in strata, the random tables, the scores from the counts");
     }

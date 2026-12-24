@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 using StatsDirect.Numerics;
 
@@ -841,242 +842,55 @@ namespace StatsDirect.Builtins
 
         }
 
-        ///  <summary>
-        ///  upper triangular factorization of a real symmetric matrix
-        ///  </summary>
-        ///  <param name="n"></param>
-        ///  <param name="a"></param>
-        ///  <param name="lda"></param>
-        ///  <param name="tol"></param>
-        ///  <param name="irank"></param>
-        ///  <param name="r"></param>
-        ///  <param name="ldr"></param>
-        ///  <param name="ifault"></param>
-        ///  <remarks></remarks>
-        public static void mxfac(int n, double[] a, int lda, double tol, ref int irank, double[] r, int ldr, ref int ifault)
+        /// <summary>
+        /// The quadratic form of sums in the inverse of their covariance matrix, which is a chi-square on as many degrees of freedom as
+        /// the matrix has rank. The matrix may be singular: a sum that the others determine, as each row of a table does when another
+        /// has nobody, adds nothing to the statistic or to the rank.
+        /// </summary>
+        /// <param name="n">The number of sums.</param>
+        /// <param name="covariance">The covariance matrix from element 1, the element of row i and column j at i + lda (j - 1).</param>
+        /// <param name="lda">The number of elements from one column to the next.</param>
+        /// <param name="sum">The sums, from element 1.</param>
+        /// <param name="nothing">A variance that is no greater is 0: it is the rounding of the numbers that it was made of.</param>
+        /// <param name="rank">On return, the rank of the matrix.</param>
+        /// <remarks>
+        /// Cholesky's method on the correlations, taking the greatest variance that is left each time. What is left of the variance of a
+        /// sum that the others determine is then rounding, of some units in the sixteenth place, and it is taken as nothing below 1e-12.
+        /// </remarks>
+        public static double QuadraticForm(int n, double[] covariance, int lda, double[] sum, double nothing, out int rank)
         {
-            if (tol < 0.0 || tol > 1.0)
+            double[,] left = new double[n, n];
+            double[] x = new double[n];
+            bool[] used = new bool[n];
+            double[] scale = Enumerable.Range(1, n).Select(i => covariance[i + lda * (i - 1)]).Select(v => v > nothing ? 1.0 / Math.Sqrt(v) : 0.0).ToArray();
+            for (int j = 0; j < n; j++)
             {
-                ifault = 1;
+                x[j] = sum[j + 1] * scale[j];
+                for (int i = 0; i <= j; i++)
+                    left[i, j] = left[j, i] = covariance[i + 1 + lda * j] * scale[i] * scale[j];
             }
-            if (ifault != 0)
+            rank = 0;
+            double statistic = 0.0;
+            while (true)
             {
-                return;
-            }
-            int info = 0;
-            for (int j = 1; j <= n; j++)
-            {
-                for (int ii = 1 + lda * (j - 1); ii <= lda * (j - 1) + j; ii++)
+                int next = -1;
+                for (int i = 0; i < n; i++)
+                    if (!used[i] && left[i, i] > 1e-12 && (next < 0 || left[i, i] > left[next, next]))
+                        next = i;
+                if (next < 0)
+                    return statistic;
+                used[next] = true;
+                rank++;
+                statistic += x[next] * x[next] / left[next, next];
+                for (int i = 0; i < n; i++)
                 {
-                    r[ii] = a[ii];
-                }
-            }
-            irank = 0;
-            for (int j = 1; j <= n; j++)
-            {
-                double s = 0.0;
-                double x = tol * Math.Sqrt(Math.Abs(r[j + ldr * (j - 1)]));
-                for (int k = 1; k < j; k++)
-                {
-                    double vvdot = 0.0;
-                    for (int ii = 1; ii < k; ii++)
-                    {
-                        vvdot += r[ii + ldr * (k - 1)] * r[ii + ldr * (j - 1)];
-                    }
-                    double t = r[k + ldr * (j - 1)] - vvdot;
-                    if (r[k + ldr * (k - 1)] != 0.0)
-                    {
-                        t /= r[k + ldr * (k - 1)];
-                        r[k + ldr * (j - 1)] = t;
-                        s += t * t;
-                    }
-                    else
-                    {
-                        if (info == 0)
-                        {
-                            if (Math.Abs(t) > x * snrm2(k - 1, r, 1 + ldr * (k - 1)))
-                            {
-                                info = j;
-                            }
-                        }
-                        r[k + ldr * (j - 1)] = 0.0;
-                    }
-                }
-                s = r[j + ldr * (j - 1)] - s;
-                if (Math.Abs(s) <= tol * Math.Abs(r[j + ldr * (j - 1)]))
-                {
-                    s = 0.0;
-                }
-                else if (s < 0.0)
-                {
-                    s = 0.0;
-                    if (info == 0)
-                    {
-                        info = j;
-                    }
-                }
-                else
-                {
-                    irank++;
-                }
-                r[j + ldr * (j - 1)] = Math.Sqrt(s);
-            }
-            if (info != 0)
-            {
-                ifault = 2;
-            }
-            for (int i = 1; i < n; i++)
-            {
-                for (int ii = i + 1 + ldr * (i - 1); ii <= n + ldr * (i - 1); ii++)
-                {
-                    r[ii] = 0.0;
-                }
-            }
-        }
-
-
-        ///  <summary>
-        ///  snrm2 returns the euclidean norm of a vector via the function name, so that
-        ///  snrm2 := sqrt( x'*x )
-        ///  </summary>
-        ///  <param name="n"></param>
-        ///  <param name="x"></param>
-        ///  <param name="ixi"></param>
-        ///  <returns></returns>
-        ///  <remarks>Iain Buchan's F90 translation of BLAS routine</remarks>
-        public static double snrm2(int n, double[] x, int ixi)
-        {
-            double xnorm;
-
-            if (n < 1)
-            {
-                xnorm = 0.0;
-            }
-            else if (n == 1)
-            {
-                xnorm = Math.Abs(x[ixi]);
-            }
-            else
-            {
-                double scale = 0.0;
-                double ssq = 1.0;
-                for (int ix = ixi; ix < ixi + n; ix++)
-                {
-                    if (x[ix] != 0.0)
-                    {
-                        double absxi = Math.Abs(x[ix]);
-                        if (scale < absxi)
-                        {
-                            ssq = 1.0 + ssq * Math.Pow(scale / absxi, 2.0);
-                            scale = absxi;
-                        }
-                        else
-                        {
-                            ssq += Math.Pow(absxi / scale, 2.0);
-                        }
-                    }
-                }
-                xnorm = scale * Math.Sqrt(ssq);
-            }
-            return xnorm;
-        }
-
-
-        ///  <summary>
-        ///  Solve trans(R)*X = B in an upper triangular matrix
-        ///  </summary>
-        ///  <param name="n"></param>
-        ///  <param name="r"></param>
-        ///  <param name="ldr"></param>
-        ///  <param name="b"></param>
-        ///  <param name="ldb"></param>
-        ///  <param name="irank"></param>
-        ///  <param name="x"></param>
-        ///  <param name="ldx"></param>
-        ///  <param name="rinv"></param>
-        ///  <param name="ldrinv"></param>
-        ///  <param name="ifault"></param>
-        ///  <remarks></remarks>
-        public static void transrxb(int n, double[] r, int ldr, double[] b, int ldb, ref int irank, double[] x, int ldx, double[] rinv, int ldrinv, ref int ifault)
-        {
-            if (ifault != 0)
-            {
-                return;
-            }
-            for (int i = 1; i <= n; i++)
-            {
-                if (r[i + ldr * (i - 1)] == 0.0)
-                {
-                    for (int j = i + 1; j <= n; j++)
-                    {
-                        if (r[i + ldr * (j - 1)] != 0.0)
-                        {
-                            ifault = 5;
-                            return;
-                        }
-                    }
-                }
-            }
-            if (ifault != 0)
-            {
-                return;
-            }
-            irank = 0;
-            for (int i = 1; i <= n; i++)
-            {
-                if (r[i + ldr * (i - 1)] != 0.0)
-                {
-                    irank += 1;
-                }
-            }
-            for (int j = 1; j <= n; j++)
-                x[j] = b[j];
-
-            if (irank < n)
-            {
-                for (int j = 1; j <= n; j++)
-                {
-                    double dd = 0.0;
-                    for (int i = 1; i < j; i++)
-                        dd += x[i] * r[i + ldr * (j - 1)];
-                    double temp1 = x[j] - dd;
-                    if (r[j + ldr * (j - 1)] == 0.0)
-                    {
-                        double ap = 0.0;
-                        for (int i = 1; i < j; i++)
-                            ap += Math.Abs(x[i]) * Math.Abs(r[i + ldr * (j - 1)]);
-                        double temp2 = Math.Abs(x[j] + ap);
-                        temp2 = temp2 * 200.0 * Constant.EPSILON;
-                        if (Math.Abs(temp1) > temp2)
-                        {
-                            ifault = 2;
-                        }
-                        x[j] = 0.0;
-                    }
-                    else
-                    {
-                        x[j] = temp1 / r[j + ldr * (j - 1)];
-                    }
-                }
-
-            }
-            else
-            {
-                int ix = 1;
-                for (int i = 1; i <= n; i++)
-                {
-                    double dd = 0.0;
-                    int iix = 1;
-                    int iiy = 1 + ldr * (i - 1);
-                    for (int ii = 1; ii < i; ii++)
-                    {
-                        dd += r[iiy] * x[iix];
-                        iiy += 1;
-                        iix += 1;
-                    }
-                    x[ix] = x[ix] - dd;
-                    x[ix] = x[ix] / r[i + ldr * (i - 1)];
-                    ix += 1;
+                    if (used[i])
+                        continue;
+                    double share = left[i, next] / left[next, next];
+                    x[i] -= share * x[next];
+                    for (int j = 0; j < n; j++)
+                        if (!used[j])
+                            left[i, j] -= share * left[next, j];
                 }
             }
         }
