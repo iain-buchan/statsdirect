@@ -105,6 +105,34 @@ internal static partial class Program
             foreach (bool exact in new[] { true, false })
                 Add("Mantel-Haenszel" + (exact ? ", exact" : "") + (late ? ", late correction" : ""), "Mantel-Haenszel" + (exact ? ", exact" : "") + (late ? ", late correction" : "") + ", " + name, "Mantel", new() { ["gamma"] = 0.95, ["strata"] = null, ["sn"] = Columns(("sn", sn)), ["sr"] = Columns(("sr", sr)), ["xn"] = Columns(("xn", xn)), ["xr"] = Columns(("xr", xr)), ["metaExact"] = exact, ["metaCC"] = late ? 0.5 : -9d, ["delayContinuityCorrection"] = late });
         }
+        // Large effects, whose exact limits depend on terms smaller than the smallest number that R can hold: ten trials at 90% against
+        // 50%, one study of 3,000 in a group, and odds ratios of thousands and of thousandths
+        double[] Ten(params double[] values) => values;
+        foreach ((string name, double[] sn, double[] sr, double[] xn, double[] xr) in new[]
+        {
+            ("ten trials, 90% against 50%", Ten(300, 300, 300, 300, 300, 300, 300, 300, 300, 300), Ten(270, 268, 275, 262, 271, 269, 273, 266, 270, 277), Ten(300, 300, 300, 300, 300, 300, 300, 300, 300, 300), Ten(150, 158, 143, 155, 149, 161, 147, 152, 139, 150)),
+            ("a study of 3,000 in a group beside two small ones", Ten(3000, 20, 35), Ten(2700, 14, 30), Ten(3000, 25, 30), Ten(1500, 11, 16)),
+            ("odds ratios of thousands", Ten(600, 500, 700), Ten(594, 492, 695), Ten(600, 500, 700), Ten(5, 9, 6)),
+            ("odds ratios of thousandths", Ten(600, 500, 700), Ten(5, 9, 6), Ten(600, 500, 700), Ten(594, 492, 695))
+        })
+            Add("Mantel-Haenszel, exact", "Mantel-Haenszel, exact, " + name, "Mantel", new() { ["gamma"] = 0.95, ["strata"] = null, ["sn"] = Columns(("sn", sn)), ["sr"] = Columns(("sr", sr)), ["xn"] = Columns(("xn", xn)), ["xr"] = Columns(("xr", xr)), ["metaExact"] = true, ["metaCC"] = -9d, ["delayContinuityCorrection"] = false });
+        // the Wei-Lachin tests with a time at which nobody failed, or at which the groups are alike
+        double[] failed = died, alike = time.Select((_, i) => 5d + i / 4 * 3).ToArray();
+        double[][] later = { time, time.Select((t, i) => t + i % 5).ToArray(), time.Select((t, i) => 40 - i * 2 + t / 10).ToArray() };
+        foreach ((string name, double[][] at, double[][] deaths) in new[]
+        {
+            ("failures at every time", later, new[] { failed, everybody, failed }), ("nobody fails at the second time", later, new[] { failed, nobody, everybody }), ("nobody fails at the first time", later, new[] { nobody, failed, everybody }),
+            ("nobody fails at any time", later, new[] { nobody, nobody, nobody }), ("a time given twice", new[] { time, time, later[2] }, new[] { failed, failed, everybody }), ("one time", new[] { time }, new[] { failed })
+        })
+            Add("Wei-Lachin", "Wei-Lachin, " + name, "WeiLachin", new() { ["nr"] = at.Length, ["gid"] = Groups(arm), ["scrapTimes"] = new Queue<object>(at.Select((v, i) => (object)Columns(("Time " + (i + 1), v)))), ["scrapCensor"] = new Queue<object>(deaths.Select((v, i) => (object)Columns(("Censor " + (i + 1), v)))) });
+        // the plots that follow a Cox regression, where a code above 1 has that number of records; and the line of a simple regression
+        // in which every x is the same
+        foreach (string set in new[] { "Cox regression", "Cox regression, strata" })
+            foreach (var fit in cases.Where(c => c.set == set).ToArray())
+                Add(set + ", plots", fit.name + ", plots", "CoxHazardPlots", new() { ["use-tics"] = true, ["use-markers"] = true, ["group"] = set == "Cox regression" ? new[] { true, false } : new[] { true } }, "CoxRegression", fit.answers);
+        double[] measured = { 4, 9, 6, 12, 7, 15, 11, 3, 8, 14 }, given = { 1, 4, 2, 6, 3, 7, 5, 1, 4, 6 };
+        foreach ((string name, double[] x) in new[] { ("x varies", given), ("every x is the same", given.Select(_ => 7d).ToArray()) })
+            Add("simple regression, plot", "simple regression, plot, " + name, "PlotSimpleLinearRegression", new(), "SimpleLinearRegression", new() { ["y"] = Columns(("Response", measured)), ["x"] = Columns(("Dose", x)), ["gamma"] = .95 });
         // indirect and direct standardization: strata without events
         foreach ((string name, double[] a, double[] b) in new[]
         {
@@ -113,6 +141,12 @@ internal static partial class Program
         })
             foreach (string model in new[] { "poisson", "binomial" })
                 Add("standardized rates, " + model, $"standardized rates, {model}, {name}", "Stdrr", new() { ["cco"] = .95, ["a"] = Columns(("a", a)), ["pt1"] = Columns(("n1", new double[] { 900, 1100, 1300, 700, 800 })), ["b"] = Columns(("b", b)), ["pt2"] = Columns(("n2", new double[] { 1000, 900, 1200, 850, 700 })), ["ref"] = Columns(("ref", new double[] { 5000, 7000, 6500, 4200, 3100 })), ["strata"] = null, ["nunit"] = "1000", ["model"] = model });
+        foreach (string model in new[] { "poisson", "binomial" })
+        {
+            Dictionary<string, object> standard = cases.First(c => c.set == "standardized rates, " + model).answers.ToDictionary(p => p.Key, p => p.Value);
+            standard["pt1"] = Columns(("n1", new double[] { 900.5, 1100.25, 1300, 700, 800.4 })); standard["pt2"] = Columns(("n2", new double[] { 1000, 900.125, 1200, 850, 700.3 }));
+            Add("standardized rates, " + model, $"standardized rates, {model}, a total of person-time that is not a whole number", "Stdrr", standard);
+        }
         // logistic regression in which nobody or everybody responds
         double[] total = { 60, 17, 8, 2, 187, 85, 51, 23 }, some = { 5, 2, 1, 0, 35, 13, 15, 8 };
         foreach ((string name, double[] response) in new[] { ("some respond", some), ("nobody responds", total.Select(_ => 0d).ToArray()), ("everybody responds", total) })
@@ -271,8 +305,13 @@ internal static partial class Program
             if (v > 0 && v < 0.0001 && printed.Contains("P < 0.0001", StringComparison.Ordinal)) return true;
             return numbers.Any(n => Math.Abs(n.value - v) <= 0.501e-6 + 1e-7 * Math.Abs(v) || (n.kind == 'P' && v >= 0 && v <= 1 && Math.Abs(n.value - v) <= 0.501e-4) || (n.kind == '%' && Math.Abs(n.value - v) <= 0.501e-2));
         }
+        // the exact methods and the continuity correction of a meta-analysis are preferences of the program, not answers to its questions
+        (bool exact, double correction, bool late) preferred = (MetaExact, MetaCC, DelayContinuityCorrection);
         (string set, string name, List<(string name, object value)> figures, string script, string refused)[] runs = cases.Select(c =>
         {
+            MetaExact = c.answers.TryGetValue("metaExact", out object exact) ? (bool)exact : preferred.exact;
+            MetaCC = c.answers.TryGetValue("metaCC", out object correction) ? (double)correction : preferred.correction;
+            DelayContinuityCorrection = c.answers.TryGetValue("delayContinuityCorrection", out object late) ? (bool)late : preferred.late;
             List<(string, object)> figures = new();
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_DETAIL") == "2") Console.WriteLine($"{DateTime.Now:HH:mm:ss} {c.name}");
             try
@@ -286,6 +325,7 @@ internal static partial class Program
             }
             catch (Exception ex) { return (c.set, c.name, figures, (string)null, ex.Message.Split('\n')[0].Trim()); }
         }).ToArray();
+        (MetaExact, MetaCC, DelayContinuityCorrection) = preferred;
         string[] printed = new string[runs.Length], stopped = new string[runs.Length];
         Parallel.For(0, runs.Length, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
         {
@@ -315,6 +355,7 @@ internal static partial class Program
             }
             figures = figures.Where(f => !left[runs[i].set].Contains(Place(f.name))).ToArray();
             compared += figures.Length;
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_DETAIL") == "3") Console.WriteLine($"      {runs[i].name}: {string.Join(" ", figures.Select(x => x.name + "=" + (x.value is double d ? d.ToString("R", inv) : x.value)))}");
             string[] wrong = figures.Where(f => !Has(printed[i], numbers, f.value)).Select(f => f.name + " " + (f.value is double d ? d.ToString("0.######", inv) : f.value)).ToArray();
             if (wrong.Length > 0) failures.Add($"{runs[i].name}: not in the script's output: {string.Join("; ", wrong.Take(6))}");
         }
