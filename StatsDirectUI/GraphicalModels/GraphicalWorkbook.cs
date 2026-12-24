@@ -16,7 +16,6 @@ namespace StatsDirect.UI;
 // names, not stale coordinates in that data, track structural worksheet edits.
 internal sealed class GraphicalWorkbook
 {
-    private const string Format = "StatsDirect-Workbook-DAG";
     private const string Missing = "Missing column · ";
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static readonly Regex CellReference = new(
@@ -26,17 +25,6 @@ internal sealed class GraphicalWorkbook
     internal string Identity { get; } = Guid.NewGuid().ToString("N");
     internal bool HasModels => library != null;
     internal string ActiveId => library?["active"]?.GetValue<string>();
-
-    internal bool Contains(string id) => HasModels && !string.IsNullOrEmpty(id) &&
-        library["models"].AsArray().Any(model => Field(model, "id") == id);
-
-    // The active diagram is a view preference. Include it on the next save
-    // without making a clean workbook prompt for a save on close.
-    internal void Activate(string id)
-    {
-        if (Contains(id)) library["active"] = id;
-    }
-    private static string Unique() => Guid.NewGuid().ToString("N");
 
     internal static GraphicalWorkbook Open(Stream stream)
     {
@@ -151,87 +139,5 @@ internal sealed class GraphicalWorkbook
         GraphicalPackage.Write(stream, json);
         if (!string.Equals(GraphicalPackage.Read(stream), json, StringComparison.Ordinal))
             throw new IOException("The saved graphical models could not be verified.");
-    }
-
-    // A new anchor can only refer to a heading that the native reader actually
-    // returned in this workbook revision. Reuse existing names on label edits.
-    internal void Store(IWorkbook book, string filename, string id, string data, HashSet<string> verified,
-        HashSet<(string sheet, int row, string col)> read)
-    {
-        var diagram = JsonNode.Parse(data, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false })?.AsObject();
-        GraphicalValidation.Diagram(diagram);
-        var next = library?.DeepClone().AsObject() ?? new JsonObject {
-            ["format"] = Format, ["version"] = 1, ["models"] = new JsonArray()
-        };
-        var models = next["models"].AsArray();
-        var old = models.OfType<JsonObject>().FirstOrDefault(m => Field(m, "id") == id);
-        if (id != "" && old == null) throw new ArgumentException("This diagram is no longer in this workbook. Refresh and try again.");
-        if (old == null && models.Count >= 32) throw new ArgumentException("A workbook can hold up to 32 graphical models.");
-        if (old == null) id = Unique();
-        var anchors = new JsonObject();
-        var item = new JsonObject { ["id"] = id, ["diagram"] = diagram, ["anchors"] = anchors };
-        var previousView = old?.DeepClone().AsObject();
-        if (previousView != null) Resolve(book, filename, previousView);
-        var create = new Dictionary<string, (string formula, bool letters)>();
-        foreach (var node in Nodes(item))
-        {
-            if (node["link"] is not JsonObject link) continue;
-            string variable = Field(node, "id");
-            var previous = previousView == null ? null : Nodes(previousView).FirstOrDefault(n => Field(n,"id") == variable);
-            var saved = old == null ? null : Nodes(old).FirstOrDefault(n => Field(n,"id") == variable);
-            if (old?["anchors"]?[variable] is JsonNode prior &&
-                (JsonNode.DeepEquals(previous?["link"], link) ||
-                 (!verified.Contains(variable) && JsonNode.DeepEquals(saved?["link"], link))))
-            {
-                anchors[variable] = prior.DeepClone();
-                continue;
-            }
-            if (!verified.Contains(variable)) continue;
-            string sheet = Field(link, "sheet"), column = Field(link, "column");
-            int row = Row(link);
-            var choices = read.Where(h=>h.row == row && h.col == column && h.sheet.Normalize() == sheet.Normalize()).ToArray();
-            if (choices.Length != 1 || !filename.Normalize().Equals(Field(link,"workbook").Normalize(), StringComparison.Ordinal))
-                throw new ArgumentException("Read and confirm the column headings again before saving this diagram.");
-            sheet = choices[0].sheet;
-            string name = "_SDGM_" + Unique();
-            anchors[variable] = name;
-            create.Add(name, ("='" + sheet.Replace("'", "''") + "'!$" + column + "$" + Math.Max(1, row).ToString(CultureInfo.InvariantCulture), row == 0));
-        }
-        if (old == null) models.Add(item);
-        else models[models.IndexOf(old)] = item;
-        next["active"] = id;
-        GraphicalValidation.Library(next);
-        if (Encoding.UTF8.GetByteCount(next.ToJsonString(Json)) > 4 * 1024 * 1024)
-            throw new ArgumentException("The graphical models in a workbook can occupy up to 4 MB.");
-        var added = new List<IName>();
-        try
-        {
-            foreach (var entry in create)
-            {
-                if (book.Names[entry.Key] != null) throw new InvalidOperationException();
-                var anchor = book.Names.Add(entry.Key, entry.Value.formula);
-                added.Add(anchor);
-                anchor.Visible = false;
-                if (!Position(book, entry.Key, entry.Value.letters, out _, out _, out _))
-                    throw new ArgumentException("The worksheet could not keep that column link.");
-            }
-            library = next;
-        }
-        catch
-        {
-            foreach (var anchor in added) anchor.Delete();
-            throw;
-        }
-        // Only remove an obsolete hidden name owned by this exact old model.
-        if (old != null)
-        {
-            var kept = anchors.Select(kv => kv.Value.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
-            foreach (var entry in old["anchors"].AsObject())
-            {
-                var name = entry.Value.GetValue<string>();
-                if (!kept.Contains(name) && book.Names[name] is { Visible:false } former && former.Name == name)
-                    former.Delete();
-            }
-        }
     }
 }
