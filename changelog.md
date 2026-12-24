@@ -2,9 +2,25 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[Unreleased]
+##[v5.4.20] 2026-12-24
+
+### Changed
+- A number that a report takes from a worksheet is shown with 15 digits at the most, as in a cell. The sum of 0.1 and 0.2 was shown as 0.30000000000000004.
+- Graphical Model Designer: the details of a variable say when another column in the row has the same heading as its linked column.
 
 ### Fixed
+- Replace selection, for columns selected apart with Ctrl: results that would replace part of a merged cell or of an array formula are refused before anything changes. The first columns had been cleared by then, without an Undo. When there are more results than selected columns, the others go after the selection. They could replace a column that was not selected. If results cannot be written for another reason, for example into a locked column, the worksheet stays as it was.
+- Reports: what you type after deleting a result goes where the result was. After a result that ends with a chart it went above the chart, and it was lost beside a chart alone and in a report left empty. Typing in an empty report starts a section of text. Return over a selected result puts an empty line in its place.
+- Linearity with replicates, grouped covariance, conditional logistic regression, best subset regression and the test for trend after the log-rank test are right for numbers that are very large beside their differences, such as 100,000,001 and 100,000,002, also in Continue in R. Rounding could change or reverse the conclusion: repeat such an analysis. Data of ordinary size were not affected.
+- Linearity with replicates: columns with the same x count as one level of x. When the replicates do not vary, the report says why linearity cannot be tested.
+- Conditional logistic regression: data without a stratum that has both a case and a control are refused.
+- Crosstabs: a row or column with a score far from the others, such as 100,000 beside 1 and 2, no longer removes the tests that use the scores.
+- ROC curve: the area is right when there are more than about 46,000 observations in each group. It was a wrong number, and could be negative. Such a curve takes seconds; it took more than a minute. Confidence limits that cannot be worked out are shown as *: those of the area when a group has one observation, and those of a predictive value when no observation is on that side of the cut-off.
+- Sample size for t tests: very small differences, which need many millions of subjects, get the smallest number that is enough. It could be a few thousand too high, or one too low.
+- Universal agreement: the results are the same in any unit of measurement. Very small units gave P = 1. Continue in R no longer needs more memory than a computer has when there are ten objects.
+- Gini coefficient: the coefficient of variation is right in very large and very small units. Data with fewer than two positive observations are refused.
+- Two selections that must have the same number of rows are accepted when one of them has more blank rows at its end than the other.
+- The variance ratio test, weighted kappa, probit interpolation with natural mortality, and the confidence levels in the reports of the odds ratio and of the time series summary have the decimal places that you set. They could print all digits, as in 0.19999999999999996.
 - The reports of fitted values after logistic regression (individual records) and Poisson regression show * where a record has no figure, and the decimal places that you set. They printed -1.7976931348623157E+308 for a missing figure and all of the digits of the others.
 - Multiple linear, logistic and Poisson regression: a record that the model fits exactly whatever its value is, such as the only one in its category, has * for its studentised residual, Cook's distance and other figures that come from the fit without it. Rounding could show 0 or another number there. A figure that is missing is no longer marked as beyond its critical value.
 
