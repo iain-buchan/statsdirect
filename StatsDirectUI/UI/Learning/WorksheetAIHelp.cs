@@ -109,6 +109,19 @@ internal static class WorksheetAIHelp
     /// </summary>
     internal static JsonObject ClosestPage(string directory, string question)
     {
+        if (string.IsNullOrWhiteSpace(question)) return null;
+        // The fallback checks words in the article title. Expand these terms of the
+        // Help index for this local lookup only, without changing the user's question.
+        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        if (Regex.IsMatch(question, @"\b(?:dags?|directed[\s-]+acyclic[\s-]+graphs?)\b", options))
+            question = "graphical models " + question;
+        // Weighting for missing data or meta-analysis can refer to other techniques.
+        bool otherUse = Regex.IsMatch(question, @"\b(?:missing[\s-]+(?:data|values?)|meta[\s-]?analys(?:is|es)|inverse[\s-]+variance)\b", options);
+        bool balance = Regex.IsMatch(question, @"\b(?:balance|matching)\b", options)
+            && Regex.IsMatch(question, @"\b(?:smds?|standardi[sz]ed[\s-]+mean[\s-]+differences?|covariates?)\b", options);
+        if (!otherUse && (balance || Regex.IsMatch(question,
+            @"\b(?:iptw|ipw|inverse[\s-]+probability(?:[\s-]+of[\s-]+treatment)?[\s-]+weight(?:ing|ed|s)?|calipers?)\b", options)))
+            question = "propensity " + question;
         var topics = Search(directory, question);
         if (topics.Count == 0) return null;
         try

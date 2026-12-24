@@ -502,6 +502,20 @@ internal static partial class Program
                     && Page("How do I draw a causal diagram?").StartsWith(mayAnswer + "Graphical Models (Causal Diagrams)](", StringComparison.Ordinal)
                     && Page("How do I do a paired t test?").StartsWith(mayAnswer + "Paired Student t Test](", StringComparison.Ordinal),
                     "a blocked how-to question names the closest Help page, with its link");
+                Check(new[] { "How do I do inverse probability weighting?", "How do I fit inverse-probability weighted regression?",
+                              "How do I use IPTW?", "How do I check covariate balance?", "How can I check balance with an SMD?",
+                              "How do I balance covariates after matching?", "How do I use standardised mean differences in matching?",
+                              "How do I choose a caliper?" }.All(s => Page(s) == Page("Propensity scores"))
+                    && Page("How do I draw a DAG?") == Page("Graphical models")
+                    && Page("How do I draw a directed acyclic graph?") == Page("Graphical models")
+                    && Page(null) == "" && Page("   ") == ""
+                    && Page("How do I use an SMD?") != Page("Propensity scores")
+                    && Page("How do I use an SMD for meta-analysis?") != Page("Propensity scores")
+                    && Page("How do I use inverse variance weighting for SMD in a meta-analysis?") != Page("Propensity scores")
+                    && Page("How do I use IPW for missing data?") != Page("Propensity scores")
+                    && Page("How do I use IPW?", questionOnly: false) == ""
+                    && Page("How do I draw a DAG?", message: "Gemini timed out.") == "",
+                    "blocked question-only Help links recognise the names used for weighting, matching and causal diagrams");
                 Check(new[] { "What is the mean of my data?", "Can you see my data?", "Which test should I use for my two columns?", "Analyse this", "" }
                         .All(asked => Page(asked) == "")
                     && Page("How do I calculate a median?", questionOnly: false) == ""
