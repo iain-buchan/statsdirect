@@ -71,6 +71,11 @@ internal static partial class Program
         Check(Get(app, "CalculatorView") is Control startupView && startupView.ContainsFocus && main.ActiveMdiChild == null && !(bool)Get(main, "ShowOpeningDialog"),
             "legacy -calculator startup opens the integrated pane without a document");
         string selectedCheck = Environment.GetEnvironmentVariable("STATSDIRECT_SHELL_CHECK");
+        if (selectedCheck == "immediate-tab-open")
+        {
+            await CheckImmediateTabOpen(main);
+            return;
+        }
         if (selectedCheck == "main-window-placement")
         {
             CheckMainWindowPlacement(main, app);

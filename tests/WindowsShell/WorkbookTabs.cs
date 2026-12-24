@@ -5,6 +5,48 @@ using StatsDirect.UI;
 
 internal static partial class Program
 {
+    static async Task CheckImmediateTabOpen(frmMain main)
+    {
+        var tabs = (TabControl)Field(main, "tabWindows");
+        var timer = (System.Windows.Forms.Timer)Field(main, "postTabTimer");
+        Form Open() => (Form)Call(main, "CreateGrid");
+        TabPage Tab(Form child) => (TabPage)Get(child.Tag, "TabPage");
+        bool InFront(Form child) => main.ActiveMdiChild == child && tabs.SelectedTab == Tab(child);
+
+        var first = Open();
+        var front = Open();
+        await Task.Delay(150);
+        Check(InFront(front) && !timer.Enabled, "two workbooks open with the second in front and no pending activation");
+
+        async Task<Form> OpenImmediately(string scenario, Action change, Form expected)
+        {
+            var tick = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnTick(object sender, EventArgs e) => tick.TrySetResult();
+            timer.Tick += OnTick;
+            try
+            {
+                // No await or message pump between the earlier choice and opening a new document.
+                change();
+                bool pending = timer.Enabled && Field(main, "mostRecentlySelectedWindow") == expected;
+                var newest = Open();
+                Check(pending && !tick.Task.IsCompleted, scenario + ": a real earlier activation was pending when the new workbook opened");
+                Check(InFront(newest), scenario + ": the new workbook and its tab are immediately in front");
+                await tick.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Check(InFront(newest), scenario + ": the timer did not bring back the earlier window or tab");
+                await Task.Delay(150);
+                Check(InFront(newest) && !timer.Enabled, scenario + ": the new workbook and its tab remain in front");
+                return newest;
+            }
+            finally { timer.Tick -= OnTick; }
+        }
+
+        for (int round = 1; round <= 3; round++)
+        {
+            var closing = await OpenImmediately($"round {round}, select then open", () => tabs.SelectedTab = Tab(first), first);
+            front = await OpenImmediately($"round {round}, close then open", closing.Close, front);
+        }
+    }
+
     static async Task CheckWorkbookTabs(frmMain main, Form original, SpreadsheetGear.Windows.Forms.WorkbookView workbook)
     {
         var tabs = (TabControl)Field(main, "tabWindows");
