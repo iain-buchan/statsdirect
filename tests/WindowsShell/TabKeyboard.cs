@@ -31,6 +31,16 @@ internal static partial class Program
             }
             await Task.Delay(120);
         }
+        // A key by its number, as Windows sends it. The keys held down are what GetKeyState answers meanwhile.
+        async Task Key(int key, params int[] held)
+        {
+            var state = new byte[256]; foreach (int one in held) state[one] = 0x80;
+            SetKeyboardState(state);
+            int extended = key is >= 0x21 and <= 0x2E ? 0x01000000 : 0; var window = Keyboard();
+            PostMessage(window, 0x100, key, extended | 1); PostMessage(window, 0x101, key, unchecked((nint)0xC0000001) | extended);
+            await Task.Delay(250);
+            SetKeyboardState(new byte[256]);
+        }
         void ClickTab(Form child)
         {
             var box = tabs.GetTabRect(tabs.TabPages.IndexOf(Tab(child))); int at = (box.Top + box.Height / 2) << 16 | (box.Left + box.Width / 2);
@@ -97,17 +107,99 @@ internal static partial class Program
             SetActiveWindow(main.Handle); await Task.Delay(300); await Letter("back from another window of Windows");
         }
 
+        // Someone who goes to the row of tabs with the keyboard or a screen reader stays there: arrow keys choose a window, Enter goes into it.
+        await Click(caret); await Go(ClickTab, grid);
+        tabs.Focus(); await Task.Delay(300);
+        Check(tabs.Focused && main.ActiveMdiChild == grid, "the row of tabs keeps the keyboard when someone goes to it");
+        int step = tabs.TabPages.IndexOf(Tab(report)) > tabs.TabPages.IndexOf(Tab(grid)) ? 0x27 : 0x25;
+        for (int round = 0; round < 3; round++)
+        {
+            await Key(step); await Until(() => main.ActiveMdiChild == report); await Task.Delay(350);
+            Check(tabs.Focused && main.ActiveMdiChild == report, "an arrow key in the row brings the next window to the front, and the row keeps the keyboard");
+            await Key(step == 0x27 ? 0x25 : 0x27); await Until(() => main.ActiveMdiChild == grid); await Task.Delay(350);
+            Check(tabs.Focused && main.ActiveMdiChild == grid, "and the other arrow key brings the earlier one back");
+        }
+        using (var other = new Form { StartPosition = FormStartPosition.Manual, Location = main.Location })
+        {
+            other.Show(); SetActiveWindow(other.Handle); await Task.Delay(200); SetActiveWindow(main.Handle); await Task.Delay(300);
+            Check(tabs.Focused, "back from another window of Windows, the row still has the keyboard");
+        }
+        await Key(0x0D);
+        Check(cells.ContainsFocus, "Enter in the row goes into the worksheet");
+        tabs.Focus(); await Task.Delay(200);
+        PostMessage(tabs.Handle, 0x100, step, 0x01000001); PostMessage(tabs.Handle, 0x100, 0x0D, 1); await Until(() => main.ActiveMdiChild == report); await Task.Delay(350);
+        await Letter("an arrow key and Enter at once in the row of tabs");
+
+        // The Tab key itself goes on to the first button of the page; a window chosen with Ctrl+Tab has its caret.
+        const string firstButton = "(()=>{const all=[...document.querySelectorAll('button,select,input,a[href],[tabindex]')].filter(n=>!n.disabled&&n.tabIndex>=0&&n.getClientRects().length);return document.activeElement===all[0]?'first':document.activeElement.id||document.activeElement.className||document.activeElement.nodeName})()";
+        await Click(caret); Call(report, "EditFind"); await Task.Delay(150);
+        var finder = (Control)Field(report, "findBar");
+        for (int press = 0; press < 12 && finder.ContainsFocus; press++) await Key(9);
+        string reached = (await Page(firstButton)).GetString();
+        Check(browser.ContainsFocus && reached == "first", "Tab from the Find bar goes to the first button of the report" + (reached == "first" ? "" : $" (it went to {reached})"));
+        Call(finder, "Close"); await Task.Delay(150);
+        // After its last button the page goes on with its first, and before its first with its last, at one press each.
+        const string buttons = "const all=[...document.querySelectorAll('button,select,input,a[href],[tabindex]')].filter(n=>!n.disabled&&n.tabIndex>=0&&n.getClientRects().length);";
+        async Task<string> TabInPage(int modifiers)
+        {
+            foreach (string type in new[] { "rawKeyDown", "keyUp" })
+                await browser.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent", JsonSerializer.Serialize(new { type, key = "Tab", code = "Tab", windowsVirtualKeyCode = 9, modifiers }));
+            await Task.Delay(200);
+            return (await Page("(()=>{" + buttons + "const at=all.indexOf(document.activeElement);return document.hasFocus()?at===0?'first':at===all.length-1?'last':'number '+at:'nowhere'})()")).GetString();
+        }
+        await Page("(()=>{" + buttons + "all.at(-1).focus()})()");
+        string onward = await TabInPage(0), back = await TabInPage(8);
+        Check(onward == "first" && back == "last", $"Tab at the last button of the report goes to its first, and Shift+Tab there to its last (went to {onward}, {back})");
+        await Click(caret); await Go(ClickTab, grid);
+        await Go(child => { var state = new byte[256]; state[9] = state[0x11] = 0x80; SetKeyboardState(state); child.Activate(); }, report);
+        SetKeyboardState(new byte[256]); await Letter("back from the worksheet with Ctrl and Tab held");
+
+        // A window chosen just after a tab was clicked is the newer choice.
+        var third = (Form)Call(main, "CreateGrid"); await Task.Delay(300);
+        await Go(ClickTab, grid); ClickTab(report); third.Activate(); await Task.Delay(400);
+        Check(main.ActiveMdiChild == third && tabs.SelectedTab == Tab(third) && ((Control)Field(third, "workbookView")).ContainsFocus, "a window chosen just after a tab was clicked stays in front with the keyboard");
+        await Go(ClickTab, report); third.Close(); await Task.Delay(350);
+        Check(main.ActiveMdiChild == report, "and a workbook behind it can be closed");
+        third = (Form)Call(main, "CreateGrid"); await Task.Delay(300);
+        third.Close(); grid.Activate(); await Task.Delay(400);
+        Check(main.ActiveMdiChild == grid && tabs.SelectedTab == Tab(grid) && cells.ContainsFocus, "a window chosen just after another was closed stays in front with the keyboard");
+        await Go(ClickTab, report);
+
+        // What is opened just after a tab was clicked has the keyboard, over that tab's window: the window has come forward before the next key or click.
+        async Task NextInput()
+        {
+            var ran = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            main.BeginInvoke(() => ran.TrySetResult());
+            await ran.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        ClickTab(grid); await NextInput(); Call(app, "ShowCalculator"); await Task.Delay(300);
+        Check(main.ActiveMdiChild == grid && ((Control)Get(app, "CalculatorView")).ContainsFocus, "the calculator opened just after a tab was clicked has the keyboard, over that tab's window");
+        Call(Get(Field(app, "calculator"), "Session"), "Hide"); await Task.Delay(150);
+        ClickTab(report); await NextInput(); Call(report, "EditFind"); await Task.Delay(300);
+        Check(main.ActiveMdiChild == report && ((Control)Field(report, "findBar")).ContainsFocus, "Find opened just after a tab was clicked has the keyboard, in that tab's window");
+        Call(Field(report, "findBar"), "Close"); await Task.Delay(150);
+        using (var next = new Form { StartPosition = FormStartPosition.Manual, Location = main.Location, ShowInTaskbar = false })
+        {
+            var box = new TextBox(); next.Controls.Add(box);
+            ClickTab(grid); await NextInput(); next.Show(); SetActiveWindow(next.Handle); box.Focus(); await Task.Delay(300);
+            Check(box.Focused && main.ActiveMdiChild == grid, "another window opened just after a tab was clicked has the keyboard, and that tab's window is in front behind it");
+            SetActiveWindow(main.Handle);
+        }
+        await Task.Delay(150); ClickTab(grid); await NextInput(); tabs.Focus(); await Task.Delay(300);
+        Check(tabs.Focused && main.ActiveMdiChild == grid, "someone who goes to the row of tabs just after a tab was clicked stays there");
+        await Go(ClickTab, report);
+
         // A pane that is closed gives the keyboard to the document in front, which need not be the one that it was opened over.
         var help = Field(app, "htmlHelp"); var calculator = Field(app, "calculator"); var learning = Get(main, "Learning");
-        var panes = new (string Name, Func<Task<Control>> Open, Action Close)[]
+        var panes = new (string Name, Func<Form, Task<Control>> Open, Action Close)[]
         {
-            ("the calculator", () => { Call(app, "ShowCalculator"); return Task.FromResult((Control)Get(app, "CalculatorView")); }, () => Call(Get(calculator, "Session"), "Hide")),
-            ("Help", async () => { Call(app, "ShowHelp", main, "1020"); var shown = Get(help, "View"); await ((Task)Get(shown, "Ready")).WaitAsync(TimeSpan.FromSeconds(30)); return (Control)shown; }, () => Call(help, "Hide")),
-            ("AI Assist", async () => { Call(learning, "ShowReportAI", report, null); await Task.Delay(300); return (Control)Field(Field(learning, "ai"), "Composer"); }, () => Call(Field(learning, "ai"), "Hide")),
+            ("the calculator", _ => { Call(app, "ShowCalculator"); return Task.FromResult((Control)Get(app, "CalculatorView")); }, () => Call(Get(calculator, "Session"), "Hide")),
+            ("Help", async _ => { Call(app, "ShowHelp", main, "1020"); var shown = Get(help, "View"); await ((Task)Get(shown, "Ready")).WaitAsync(TimeSpan.FromSeconds(30)); return (Control)shown; }, () => Call(help, "Hide")),
+            ("AI Assist", async over => { if (over == grid) Call(learning, "ShowWorksheetAI", grid); else Call(learning, "ShowReportAI", report, null); await Task.Delay(300); return (Control)Field(Field(learning, "ai"), "Composer"); }, () => Call(Field(learning, "ai"), "Hide")),
         };
-        async Task HeldAndClosed(string name, Func<Task<Control>> open, Form over, Action close)
+        async Task HeldAndClosed(string name, Func<Form, Task<Control>> open, Form over, Action close)
         {
-            var pane = await open(); await Task.Delay(250);
+            var pane = await open(main.ActiveMdiChild); await Task.Delay(250);
             if (over != null) await Go(ClickTab, over);
             pane.Focus(); await Task.Delay(120);
             Check(pane.ContainsFocus, $"{name} has the keyboard while it is used");
@@ -118,7 +210,6 @@ internal static partial class Program
             await Click(caret);
             await HeldAndClosed(name, open, null, close);
             await Letter($"{name} closed");
-            if (name == "AI Assist") continue;   // it goes to another document with the tab
             await Click(caret);
             await Go(ClickTab, grid); await HeldAndClosed(name, open, report, close);
             await Letter($"{name} opened over the worksheet and closed over the report");
@@ -130,6 +221,12 @@ internal static partial class Program
         await Click(caret); Call(app, "ShowCalculator"); await Task.Delay(200); await Click(caret); Call(Get(calculator, "Session"), "Hide"); await Task.Delay(300);
         await Letter("the calculator closed while the report has the keyboard");
 
+        // One that is closed by the program leaves the keyboard where someone is typing: in the Find bar or in another pane.
+        Call(report, "EditFind"); await Task.Delay(150); Call(app, "ShowCalculator"); await Task.Delay(200);
+        ((Control)Field(finder, "txtFind")).Focus(); await Task.Delay(100); Call(Get(calculator, "Session"), "Hide"); await Task.Delay(300);
+        Check(finder.ContainsFocus, "the calculator closed while Find has the keyboard: Find keeps it");
+        Call(finder, "Close"); await Task.Delay(150);
+
         // The same for a pane in a window of its own.
         await Click(caret); Call(app, "ShowCalculator"); await Task.Delay(200);
         await (Task)Call(Get(calculator, "Session"), "ToggleModeAsync"); await Task.Delay(250);
@@ -137,6 +234,26 @@ internal static partial class Program
         Check(apart.FindForm() != main && apart.ContainsFocus, "the calculator popped out into its own window has the keyboard");
         Call(Get(calculator, "Session"), "Hide"); await Task.Delay(400);
         await Letter("the calculator's own window closed");
+        // Closed beside a dialog that waits for an answer, it leaves the keyboard with the dialog.
+        bool kept = false;
+        using (var box = new Form { StartPosition = FormStartPosition.Manual, Location = main.Location }) 
+        {
+            var field = new TextBox(); box.Controls.Add(field);
+            box.Shown += async (_, _) =>
+            {
+                try
+                {
+                    Call(app, "ShowCalculator"); await Task.Delay(300); ((Control)Get(app, "CalculatorView")).Focus(); await Task.Delay(100);
+                    Call(Get(calculator, "Session"), "Hide"); await Task.Delay(300);
+                    if (Keyboard() == IntPtr.Zero) SetActiveWindow(box.Handle);
+                    await Task.Delay(100); kept = field.Focused && box.ContainsFocus;
+                }
+                finally { box.Close(); }
+            };
+            box.ShowDialog(main);
+        }
+        Check(kept, "the calculator closed beside a dialog: the dialog has the keyboard");
+        await Task.Delay(300);
         Call(app, "ShowCalculator"); await Task.Delay(250); await (Task)Call(Get(calculator, "Session"), "ToggleModeAsync"); await Task.Delay(200); Call(Get(calculator, "Session"), "Hide"); await Task.Delay(250);
 
         // The Find bar keeps the keyboard that it had, and a chart stays the selected one.
@@ -144,11 +261,11 @@ internal static partial class Program
         var find = (Control)Field(report, "findBar");
         Check(find.ContainsFocus, "Find has the keyboard when it is opened");
         const string chart = "<svg xmlns='http://www.w3.org/2000/svg' width='136' height='66' viewBox='0 0 136 66'><rect width='136' height='66' fill='#4753a4'/></svg>";
-        await Open(chart + chart);
+        await Open(chart + chart.Replace("#4753a4", "#ef8e15"));
         await Click("(()=>{const c=document.querySelectorAll('#results svg')[1];c.scrollIntoView({block:'center'});const b=c.getBoundingClientRect();return [b.left+20,b.top+20]})()");
         await Go(ClickTab, grid); await Go(ClickTab, report);
         PostMessage(Keyboard(), 0x100, 0x2E, 0x01000001); PostMessage(Keyboard(), 0x101, 0x2E, unchecked((nint)0xC1000001)); await Task.Delay(250);
-        Check((await Page("document.querySelectorAll('#results svg').length")).GetInt32() == 1, "back from the worksheet, Delete removes the chart that was selected");
+        Check((await Page("[...document.querySelectorAll('#results svg rect')].map(r=>r.getAttribute('fill')).join()")).GetString() == "#4753a4", "back from the worksheet, Delete removes the chart that was selected and leaves the other");
         await CloseReportForTest(report);
 
         // A new report takes its first letters, also after a visit to a worksheet.
@@ -166,5 +283,41 @@ internal static partial class Program
             Check(code.Focused, $"back to a script by {name}: its text has the keyboard");
         }
         script.Close();
+
+        // The diagram editor that is still loading leaves the keyboard with a tool that was opened meanwhile.
+        await Go(ClickTab, grid);
+        var editor = Call(main, "ShowGraphicalModels", true, false);
+        Call(app, "ShowCalculator"); var tool = (Control)Get(app, "CalculatorView"); tool.Focus();
+        bool early = ((Control)Field(editor, "loading")).Visible && tool.ContainsFocus;
+        await Until(() => !((Control)Field(editor, "loading")).Visible); await Task.Delay(400);
+        Check(early && tool.ContainsFocus, "the calculator keeps the keyboard when the diagram editor has loaded" + (early ? "" : " (the editor had loaded before)"));
+        Call(Get(calculator, "Session"), "Hide"); await Task.Delay(300);
+        Check(((Control)Field(editor, "browser")).ContainsFocus, "and the diagram editor has it when the calculator is closed");
+        ((Form)Get(editor, "Window")).Close(); await Task.Delay(300);
+
+        // The other pages among the documents: what had the keyboard in the page has it again.
+        async Task KeepsPlace(string what, Form child, WebView2 page)
+        {
+            async Task<string> Js(string script) => JsonSerializer.Deserialize<string>(await page.CoreWebView2.ExecuteScriptAsync(script));
+            async Task Still(string way)
+            {
+                string now = await Js("document.hasFocus()&&document.activeElement===window.placeKept?'there':document.activeElement.outerHTML.slice(0,90)");
+                Check(now == "there" && page.ContainsFocus, $"{what}, {way}: its page has the keyboard where it was (now {now})");
+            }
+            await Go(ClickTab, child); page.Focus();
+            string place = await Js("(()=>{const all=[...document.querySelectorAll('textarea,input,select,button,a[href]')].filter(n=>!n.disabled&&n.getClientRects().length);" +
+                "window.placeKept=all.find(n=>n.matches('textarea,input'))||all.at(-1);placeKept.focus();return placeKept.outerHTML.slice(0,90)+' of '+all.length})()");
+            await Still("at first (" + place + ")");
+            foreach (var (name, go) in ways) { await Go(go, grid); await Go(go, child); await Still("back by " + name); }
+            ClickTab(child); await Task.Delay(350); await Still("after a click on its own tab");
+            Call(app, "ShowCalculator"); await Task.Delay(200); tool.Focus(); Call(Get(calculator, "Session"), "Hide"); await Task.Delay(350); await Still("when the calculator closes");
+            child.Close(); await Task.Delay(300);
+        }
+        Call(learning, "Show", false); var lessons = (Form)Get(learning, "View");
+        await ((TaskCompletionSource)Get(lessons, "Ready")).Task.WaitAsync(TimeSpan.FromSeconds(45)); await Task.Delay(400);
+        await KeepsPlace("the lessons", lessons, (WebView2)Get(lessons, "Browser"));
+        await Go(ClickTab, grid); Call(main, "OpenPropensityTab", grid);
+        await Until(() => main.ActiveMdiChild?.GetType().Name == "frmPropensity" && !((Control)Field(main.ActiveMdiChild, "loading")).Visible); await Task.Delay(500);
+        await KeepsPlace("the propensity guide", main.ActiveMdiChild, (WebView2)Field(main.ActiveMdiChild, "browser"));
     }
 }

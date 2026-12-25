@@ -280,7 +280,7 @@ internal static partial class Program
             finally
             {
                 CloseTestDocument(script);
-                await Wait(() => script.IsDisposed && !((System.Windows.Forms.Timer)Field(example.MdiParent, "postTabTimer")).Enabled,
+                await Wait(() => script.IsDisposed && Field(example.MdiParent, "mostRecentlySelectedWindow") == null,
                     "the reviewed partial script closes and its tab change settles");
                 example.Activate();
             }

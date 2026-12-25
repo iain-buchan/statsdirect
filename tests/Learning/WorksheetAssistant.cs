@@ -167,7 +167,7 @@ internal static partial class Program
         {
             CloseTestDocument(script);
             await Wait(() => script.IsDisposed, "the reviewed worksheet R script closes");
-            await Wait(() => !((System.Windows.Forms.Timer)Field(main, "postTabTimer")).Enabled,
+            await Wait(() => Field(main, "mostRecentlySelectedWindow") == null,
                 "closing the script finishes the deferred window-tab activation");
             WithWorksheet(view, sheet => { sheet.Cells["A2"].Value = 26; return true; });
             grid.Activate();

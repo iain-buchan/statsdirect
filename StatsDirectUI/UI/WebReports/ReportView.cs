@@ -18,11 +18,13 @@ internal sealed class ReportRefusedException(string message) : InvalidOperationE
 
 /// <summary>
 /// The browser of a document window. A window that comes to the front passes the keyboard on as the Tab key does, and WebView2 then goes to the
-/// first button of the page: Save, in a report. Here the page has the keyboard where it had it before: at the caret in the report.
+/// first button of the page: Save, in a report. Here the page has the keyboard where it had it before: at the caret in the report. Someone
+/// who comes with the Tab key itself, from the Find bar or from the end of the page, begins with the first button.
 /// </summary>
 internal sealed class DocumentBrowser : WebView2
 {
-    protected override void Select(bool directed, bool forward) => base.Select(directed && !forward, forward);
+    protected override void Select(bool directed, bool forward) =>
+        base.Select(directed && FindForm() is not StatsDirectForm { ComingToFront: true }, forward);
 }
 
 /// <summary>The browser boundary; it has no access to the engine or arbitrary native objects.</summary>

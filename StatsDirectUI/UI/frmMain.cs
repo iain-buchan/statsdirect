@@ -49,10 +49,6 @@ namespace StatsDirect.UI
         /// </summary>
         private const string OPERATION_MEMORY_NAME = "statsdirect-operation-list";
         /// <summary>
-        /// True if a child window is presently being activated via a tab click - in which case we don't try to set the active tab when the window notification comes in
-        /// </summary>
-        private bool activatingViaTab /* = false */;
-        /// <summary>
         /// True if a child window is presently being activated via a window click - in which case we don't try to set the active window when the tab notification comes in
         /// </summary>
         private bool activatingViaWindow;
@@ -60,6 +56,8 @@ namespace StatsDirect.UI
         /// A holder where we are activating a window via a tab.
         /// </summary>
         private Form mostRecentlySelectedWindow;
+        /// <summary>That window was in front before one that is closing now; it was not chosen by its tab.</summary>
+        private bool returningFromClosed;
         /// <summary>The open windows in the order in which they were last in front, the latest first: where a closing window returns to.</summary>
         private readonly List<StatsDirectForm> recentWindows = [];
         private StatsDirectForm lastSelectedReport;
@@ -162,7 +160,6 @@ namespace StatsDirect.UI
             tabWindows.DrawMode = TabDrawMode.OwnerDrawFixed;
             tabWindows.DrawItem += DrawWindowTab;
             tabWindows.SelectedIndexChanged += (_, _) => tabWindows.Invalidate();
-            tabWindows.GotFocus += (_, _) => BeginInvoke(KeyboardFromTabs);
             InitializeLearningCommands();
             // A menu temporarily owns keyboard focus. Remember its edit target
             // until Click has run, instead of editing the underlying worksheet.
@@ -173,6 +170,9 @@ namespace StatsDirect.UI
                 // focus. Keep the target captured by the first activation.
                 if (calculator?.ContainsFocus == true) calculatorMenuTarget = calculator;
             };
+            // Arrow keys in the row of tabs choose a window; Enter or Space goes into it.
+            tabWindows.PreviewKeyDown += (_, e) => e.IsInputKey |= e.KeyData is Keys.Enter or Keys.Space;
+            tabWindows.KeyDown += (_, e) => { if (e.KeyData is Keys.Enter or Keys.Space) { e.SuppressKeyPress = true; TabsOnlyPassing(); } };
             mnuMain.MenuDeactivate += (_, _) =>
             {
                 if (IsHandleCreated && !IsDisposed)
@@ -927,8 +927,9 @@ namespace StatsDirect.UI
                 };
                 tabWindows.TabPages.Add(tabPage);
                 tabWindows.SelectedTab = tabPage;
-                // A tab chosen a moment ago is brought to the front by a short timer (ActivateWindowViaTab), and so is the tab
-                // that a closing window returns to. A window opened before that timer has run is the newer choice: without
+                TabsOnlyPassing();
+                // A tab chosen a moment ago is brought to the front by a posted call (ActivateWindowViaTab), and so is the tab
+                // that a closing window returns to. A window opened before that call has run is the newer choice: without
                 // this, the earlier tab's window came to the front again, over the window just opened.
                 mostRecentlySelectedWindow = null;
 
@@ -1032,30 +1033,81 @@ namespace StatsDirect.UI
 
         private void ActivateWindowViaTab(StatsDirectForm window)
         {
-            activatingViaTab = true;
             // Defer activation until after the tab's processing finishes, as otherwise the tab forcibly grabs the focus back after we can't do anything about it.
+            // A posted call comes before the next key or click. The timer that did this came after them, and the window took the keyboard from
+            // wherever the user had gone meanwhile.
             mostRecentlySelectedWindow = window;
-            postTabTimer.Enabled = true;
-            activatingViaTab = false;
+            if (IsHandleCreated) BeginInvoke(ActivateChosenWindow);
+        }
+
+        private void ActivateChosenWindow()
+        {
+            var window = mostRecentlySelectedWindow;
+            mostRecentlySelectedWindow = null;
+            returningFromClosed = false;
+            try
+            {
+                if (window is { IsDisposed: false })
+                {
+                    // An arrow key in the row: its next arrow key is meant for the row too, not for the window that comes forward now.
+                    bool held = tabWindows.Focused && !tabsOnlyPassing;
+                    ActivateMdiChild(window);
+                    if (held) tabWindows.Focus();
+                }
+                BeginInvoke(KeyboardFromTabs);
+            }
+            catch (Exception ex)
+            {
+                EatException(ex);
+            }
         }
 
         /// <summary>
         /// The row of tabs takes the keyboard whenever a tab is selected in it, also when the window was chosen in the Window menu or by the
-        /// program, and when the tab in front is clicked. The document in front has it back.
+        /// program, when the tab in front is clicked, and when this window comes back to the front. The document in front has it back then.
+        /// Someone who goes to the row with the keyboard or a screen reader stays there and can choose another tab.
         /// </summary>
+        private void TabsOnlyPassing()
+        {
+            tabsOnlyPassing = true;
+            if (IsHandleCreated) BeginInvoke(KeyboardFromTabs);
+        }
+        private bool tabsOnlyPassing, tabsHeld;
+
         private void KeyboardFromTabs()
         {
             // A window chosen by its tab is still to come to the front, and takes the keyboard then.
-            if (!postTabTimer.Enabled && tabWindows.Focused) KeyboardToDocument();
+            if (mostRecentlySelectedWindow != null) return;
+            if (tabsOnlyPassing && tabWindows.Focused) KeyboardToDocument();
+            tabsOnlyPassing = false;
         }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            tabsHeld = tabWindows.Focused && !tabsOnlyPassing;
+            base.OnDeactivate(e);
+        }
+
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            if (!tabsHeld) TabsOnlyPassing();
+        }
+
+        /// <summary>A tool beside the documents, or in a window of its own, has the keyboard.</summary>
+        internal bool ToolHasKeyboard => Controls.Cast<Control>().Any(c => c.Tag is ToolWindows.ToolDockHost && c.ContainsFocus) ||
+            Application.OpenForms.OfType<ToolWindows.ToolWindow>().Any(f => f.ContainsFocus);
 
         /// <summary>The document in front has the keyboard: typing goes on where its caret or its cell is.</summary>
         public void KeyboardToDocument()
         {
             switch (ActiveMdiChild)
             {
+                case frmScript script: script.TakeKeyboard(); break;
                 case IFindTarget { FindUnavailable: false } text: text.FocusContent(); break;
                 case frmGraphicalModels designer: designer.View.TakeKeyboard(); break;
+                case frmPropensity guide: guide.TakeKeyboard(); break;
+                case StatsDirect.UI.Learning.LearningView { NeedsRecovery: false } lessons: lessons.Browser.Focus(); break;
                 case IGrid: FindGridOrNull(ActiveMdiChild)?.Focus(); break;
             }
         }
@@ -1077,7 +1129,14 @@ namespace StatsDirect.UI
             var earlier = recentWindows.FirstOrDefault(w => !w.IsDisposed && w.WindowInformation?.TabPage is { } tab && tabWindows.TabPages.Contains(tab));
             if (earlier != null) tabWindows.SelectedTab = earlier.WindowInformation.TabPage;
             // The tab chosen may be the one the row had already selected, which raises no event: activate its window either way.
-            if (tabWindows.SelectedTab?.Tag is WindowInformation { HasWindow: true } info) ActivateWindowViaTab(info.Window);
+            if (tabWindows.SelectedTab?.Tag is WindowInformation { HasWindow: true } info)
+            {
+                ActivateWindowViaTab(info.Window);
+                // Until the closed window is gone, Windows brings forward one of its own choosing. What is brought forward later has been chosen.
+                returningFromClosed = true;
+                window.Disposed += (_, _) => returningFromClosed = false;
+            }
+            TabsOnlyPassing();
         }
 
         private void RemoveTab(TabPage tabPage)
@@ -1116,13 +1175,17 @@ namespace StatsDirect.UI
         /// <param name="tabPage"></param>
         internal void EnsureTabSelected(TabPage tabPage)
         {
-            if (!activatingViaTab)
+            var window = (tabPage?.Tag as WindowInformation)?.Window;
+            // A tab was chosen a moment ago and another window has been chosen since: that is the newer choice, and the tab's window stays
+            // where it is. While a window closes, Windows brings forward one of its own choosing, which is no choice of the user's.
+            if (window != null && !returningFromClosed && window != mostRecentlySelectedWindow) mostRecentlySelectedWindow = null;
+            if (tabWindows.SelectedTab != tabPage)
             {
                 activatingViaWindow = true;
                 tabWindows.SelectedTab = tabPage;
                 activatingViaWindow = false;
+                TabsOnlyPassing();
             }
-            var window = (tabPage?.Tag as WindowInformation)?.Window;
             if (window is IReport) lastSelectedReport = window;
             if (window != null && (recentWindows.Count == 0 || recentWindows[0] != window))
             {
@@ -2603,6 +2666,7 @@ namespace StatsDirect.UI
         {
             try
             {
+                if (e.Button == MouseButtons.Left) TabsOnlyPassing();
                 if (e.Button == MouseButtons.Right)
                 {
                     lastClickedTabIndex = -1;
@@ -3900,30 +3964,6 @@ namespace StatsDirect.UI
                     }
 
                 }
-            }
-            catch (Exception ex)
-            {
-                EatException(ex);
-            }
-        }
-
-        /// <summary>
-        /// Activate the most recently selected (via tab) window.
-        /// </summary>
-        /// <param name="sender"></param>
-        /// <param name="e"></param>
-        /// <remarks>Required because tabs select themselves on the way out of the event handling, after we have the opportunity to select anything else.</remarks>
-        private void postTabTimer_Tick(object sender, EventArgs e)
-        {
-            try
-            {
-                postTabTimer.Enabled = false;
-                if (null != mostRecentlySelectedWindow)
-                {
-                    ActivateMdiChild(mostRecentlySelectedWindow);
-                    mostRecentlySelectedWindow = null;
-                }
-                BeginInvoke(KeyboardFromTabs);
             }
             catch (Exception ex)
             {

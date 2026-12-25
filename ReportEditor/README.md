@@ -58,6 +58,16 @@ Since 5.4.20 what is typed where whole results were goes to their place. `deleti
 - `transfer.mjs` opens the line for a paste too, and tells the editor what it has changed. Words pasted over a whole chart get a paragraph of their own.
 - In the Windows host (`host.js`) the first input in an empty report starts a section of text, which one Undo takes away. A chart that arrives after its analysis belongs to every version of its section in Undo and Redo, also while the section is deleted. The Mac's host has its own Undo and needs the same rule.
 
+Since 5.4.21, after Codex's review of 5.4.20, in `editor.mjs`:
+
+- `selectedInlinePicture` gives the outermost element that holds nothing but the chart, and `placeForText` the one place for what is typed, dictated or chosen in the emoji panel: before the text that follows, also outside a wrapper such as bold text, or before the chart if it ends its line.
+- `breakAfterInlinePicture` copies the paragraph with its format, without its `id`. A heading stays a heading if text follows the chart.
+- `downToLastPicture` finds the last line of text above any number of charts, also in results of their own.
+- A chart's own button takes no letters, composition or dictated text.
+- Return in the width box of a chart gives the keyboard back to the report with the chart still selected (the Mac's suggestion).
+- `focusResult(id)` is new. It puts the selection at the start of a result and remembers it at once. A host calls it when a new result takes the keyboard, in place of setting the selection itself: the page hears of that later than a quick key.
+- The listeners at the end of `start` that put the selection back in WebKit are gone, as in the Mac's source.
+
 - `upstream/Report` contains the baseline plus the recorded shared changes, locked dependency manifest and JavaScript tests; `upstream/Tests/Fixtures/Reports` contains their fixtures.
 - `upstream/LICENSE` retains the Mac repository licence.
 - `StatsDirectUI/Assets/ReportEditor/vendor` contains offline browser bundles and their third-party notices. `workspace.css` is based on the same Mac commit, with two chart-default selectors excluding the Windows importer's temporary container.

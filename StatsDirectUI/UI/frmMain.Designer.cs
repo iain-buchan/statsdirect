@@ -147,7 +147,6 @@ namespace StatsDirect.UI
             this.lblFollowOnInstructions = new System.Windows.Forms.Label();
             this.openFileDialog = new System.Windows.Forms.OpenFileDialog();
             this.tipVariables = new System.Windows.Forms.ToolTip(this.components);
-            this.postTabTimer = new System.Windows.Forms.Timer(this.components);
             this.tipBatch = new System.Windows.Forms.ToolTip(this.components);
             this.mnuMain.SuspendLayout();
             this.contextMenuStrip.SuspendLayout();
@@ -1382,11 +1381,6 @@ namespace StatsDirect.UI
             this.openFileDialog.DefaultExt = "xlsx";
             this.openFileDialog.Filter = "Supported files|*.xls;*.xlsx;*.xlsm;*.xlsb;*.xlt;*.xltx;*.xltm;*.csv;*.tsv;*.tab;*.rds;*.rdata;*.rda;*.ipynb;*.html;*.htm;*.rtf;*.txt;*.sdw;*.cs;*.vb;*.r;*.sdrsession;*.json|Excel workbooks and templates|*.xls;*.xlsx;*.xlsm;*.xlsb;*.xlt;*.xltx;*.xltm|Delimited data|*.csv;*.tsv;*.tab|R data files|*.rds;*.rdata;*.rda|StatsDirect Jupyter notebooks (*.ipynb)|*.ipynb|Reports|*.htm;*.html;*.rtf;*.txt|Script files (*.cs, *.vb, *.r)|*.cs;*.vb;*.r|StatsDirect R sessions (*.sdrsession)|*.sdrsession|Causal diagrams (*.json)|*.json|All files|*.*";
             // 
-            // postTabTimer
-            // 
-            this.postTabTimer.Interval = 10;
-            this.postTabTimer.Tick += new System.EventHandler(this.postTabTimer_Tick);
-            // 
             // frmMain
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
@@ -1543,7 +1537,6 @@ namespace StatsDirect.UI
         private System.Windows.Forms.Panel pnlVariables;
         private System.Windows.Forms.Button cmdVariables;
         private System.Windows.Forms.ToolTip tipVariables;
-        private System.Windows.Forms.Timer postTabTimer;
 
         private System.Windows.Forms.ContextMenuStrip contextMenuStrip;
         private System.Windows.Forms.ToolStripMenuItem cutContextMenuItem1;
