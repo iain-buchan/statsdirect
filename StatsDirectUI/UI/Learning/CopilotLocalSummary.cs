@@ -90,7 +90,7 @@ internal static class CopilotLocalSummary
         if (statistic == "count") return $"count = {n}";
         bool date1904 = unit == "date1904";
         bool dates = date1904 || unit == "date1900";
-        if (dates && statistic == "sum") return $"sum of date serial numbers = {Numeric(sum)}";
+        if (dates && statistic == "sum") return "a sum of calendar dates is not meaningful. Ask for a mean or median instead";
         if (dates && !date1904)
         {
             // Remove the fictitious leap day for arithmetic, then restore the serial
