@@ -102,6 +102,18 @@ namespace StatsDirect.UI
             }
         }
 
+        /// <summary>
+        /// The worksheet to ask for cells: the one in front.  With a report or another window in front, a further analysis asks in the sheet that its
+        /// data came from, if that is still open, and any other analysis asks in the worksheet that was used last.
+        /// </summary>
+        private IGrid WorksheetInUse()
+        {
+            SdApplication app = SdApplication.SoleInstance;
+            if (app.ActiveMdiChild is not IGrid && SourceCells.FirstSheet(Context) is { WindowInformation.Window: IGrid source } sheet && source.SelectPane(sheet))
+                return source;
+            return (IGrid)app.ActiveGrid.Window;
+        }
+
         public void Visit(FillableParameter parameter)
         {
             throw new NotImplementedException();
@@ -122,7 +134,7 @@ namespace StatsDirect.UI
                 SdApplication.SoleInstance.FriendlyError("There are no workbooks open from which to select data. Please create or open a workbook containing your data, then run the operation again.", null, false);
                 throw new TemplateOperationCancelledException();
             }
-            IGrid grid = (IGrid)SdApplication.SoleInstance.ActiveGrid.Window;
+            IGrid grid = WorksheetInUse();
             // #1403: Prevent looping with a selection if there was also a validation error.
             if (IsRepeatAfterValidationError)
                 grid.ClearSelection();
@@ -201,7 +213,7 @@ namespace StatsDirect.UI
 
         public void Visit(GroupedCovarianceParameter parameter)
         {
-            IGrid grid = (IGrid)SdApplication.SoleInstance.ActiveGrid.Window;
+            IGrid grid = WorksheetInUse();
             Builtins.GroupedCovarianceData data = new GridSelectionProcessor(grid).FillGroupedCovarianceParameter(Processor);
             if (null != data)
                 OutputParameters = new ParameterBag(parameter.Name, FilledParameterFactory.Input(data));
@@ -214,7 +226,7 @@ namespace StatsDirect.UI
                 SdApplication.SoleInstance.FriendlyError("There are no workbooks open from which to select data. Please create or open a workbook containing your data, then run the operation again.", null, false);
                 throw new TemplateOperationCancelledException();
             }
-            IGrid grid = (IGrid)SdApplication.SoleInstance.ActiveGrid.Window;
+            IGrid grid = WorksheetInUse();
             DataFrame2D frame = new GridSelectionProcessor(grid).FillFrameParameter2D(parameter, Processor, Context);
             OutputParameters = null == frame ? null : new ParameterBag(parameter.Name, FilledParameterFactory.Input(frame));
         }

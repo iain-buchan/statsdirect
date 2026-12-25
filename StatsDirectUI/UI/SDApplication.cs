@@ -447,6 +447,8 @@ namespace StatsDirect.UI
                 info.Window = null;
                 info.TabPage = null;
                 Windows.Remove(info);
+                // Another worksheet may still be open behind a report.
+                if (ActiveGrid == info) ActiveGrid = MainWindow?.LastWorksheet?.WindowInformation;
             }
         }
 

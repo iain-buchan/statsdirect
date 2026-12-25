@@ -831,7 +831,12 @@ namespace StatsDirect.UI
             public bool UserCancelled { get; set; }
             /// <summary>If true, the user changed from selecting groups by column to by identifier, or vice versa</summary>
             public bool WasPivoted { get; set; }
+            /// <summary>The other worksheet window that the user went to and selected in, or null</summary>
+            public frmSpreadsheetGear Elsewhere { get; set; }
         }
+
+        private frmSpreadsheetGear selectedIn;
+        internal frmSpreadsheetGear SelectedIn => selectedIn ?? this;
 
         /// <summary>
         /// Returns the user's cell selections within the active worksheet, or null if the user declined to select anything.
@@ -897,8 +902,14 @@ namespace StatsDirect.UI
                     fullSelectionMessage += " (" + minimumColumns.ToString() + " column" + (minimumColumns > 1 ? "s" : string.Empty) + ")";
                 else
                     fullSelectionMessage += " (Min " + minimumColumns.ToString() + ": Max " + maximumColumns.ToString() + ")";
+                // With a report or another window in front, the cells asked for could not be seen.
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                EnsureActive();
                 Color oldBackColor = BackColor;
                 BackColor = SystemColors.Info;
+                // The step ends with the worksheet that it asks in, as with Cancel.
+                static void EndWithWindow(object sender, FormClosedEventArgs e) => SdApplication.SoleInstance.NoteEndOfSelection(false);
+                FormClosed += EndWithWindow;
                 try
                 {
                     if (!SdApplication.SoleInstance.SelectCells(fullSelectionMessage, cancelButtonLabel, maximumColumns > 1, allowUserToPivot, out bool wasPivoted))
@@ -909,8 +920,11 @@ namespace StatsDirect.UI
                 }
                 finally
                 {
-                    BackColor = oldBackColor;
+                    FormClosed -= EndWithWindow;
+                    if (!IsDisposed) BackColor = oldBackColor;
                 }
+                if (SdApplication.SoleInstance.ActiveMdiChild is frmSpreadsheetGear other && other != this && ((IGrid)other).HasSelection())
+                    return new CellSelectionResult { Elsewhere = other };
 
                 // Clear this inappropriate selection (and go round the loop again)
                 sel.Clear();
@@ -945,6 +959,15 @@ namespace StatsDirect.UI
             }
 
             CellSelectionResult cellSelectionResult = GetSelection(minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, shouldDefaultSelection);
+            selectedIn = cellSelectionResult.Elsewhere;
+            if (selectedIn != null)
+            {
+                cellSelectionResult.Elsewhere.mostRecentCellSelectionDuringBatch = null;   // what is selected there now is meant, not that window's own last run
+                DataFrame there = selectedIn.GetCellArray(rowLengthHint, mode, minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, mightBeBatching,
+                    out userCancelled, out wasPivoted, originGroup, rowReference, codingRows);
+                selectedIn = selectedIn.SelectedIn;
+                return there;
+            }
             userCancelled = cellSelectionResult.UserCancelled;
             // Titles and values the selection read before this calculation are read again (A2, A3)
             if (!userCancelled && CalculateIfManual())

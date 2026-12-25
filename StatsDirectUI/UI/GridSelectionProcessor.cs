@@ -16,7 +16,7 @@ namespace StatsDirect.UI
     /// </summary>
     class GridSelectionProcessor
     {
-        private readonly IGrid grid;
+        private IGrid grid;
 
         public GridSelectionProcessor(IGrid g)
         {
@@ -190,7 +190,7 @@ namespace StatsDirect.UI
                         }
                         else
                         {
-                            frame = grid.GetCellArray(0, frameParameter.SelectionMode, minimumColumns, maximumColumns, selectionMessage, frameParameter.CancelSkipsParameter, frameParameter.ShouldAskForGroupId, false, out userCancelled, out wasPivoted, processor.NextOriginGroup());
+                            frame = AskForCells(0, frameParameter.SelectionMode, minimumColumns, maximumColumns, selectionMessage, frameParameter.CancelSkipsParameter, frameParameter.ShouldAskForGroupId, false, out userCancelled, out wasPivoted, processor.NextOriginGroup());
                         }
                         if (!wasPivoted)
                             break;
@@ -303,7 +303,7 @@ namespace StatsDirect.UI
                             for (int g = 0; g < groups; g++)
                             {
                                 ClearSelection();
-                                DataFrame subFrame = grid.GetCellArray(0, DataAcquisitionMode.NumericReplaceMissing, 1, 90, "Select subgroups for group " + (g + 1), parameter.CancelSkipsParameter, true, false, out userCancelled, out bool wasPivoted, originGroup);
+                                DataFrame subFrame = AskForCells(0, DataAcquisitionMode.NumericReplaceMissing, 1, 90, "Select subgroups for group " + (g + 1), parameter.CancelSkipsParameter, true, false, out userCancelled, out bool wasPivoted, originGroup);
                                 if (userCancelled)
                                     throw new TemplateOperationCancelledException();
                                 if (wasPivoted)
@@ -475,7 +475,7 @@ namespace StatsDirect.UI
             while (true)
             {
                 // The blank cells of X are kept, so that Y can be matched to it row by row
-                predictors = grid.GetCellArray(0, DataAcquisitionMode.NumericPreserveRows, 2, 200, "Select data for PREDICTOR (x axis) SERIES", null, true, false, out bool cancelled, out wasPivoted, 0);
+                predictors = AskForCells(0, DataAcquisitionMode.NumericPreserveRows, 2, 200, "Select data for PREDICTOR (x axis) SERIES", null, true, false, out bool cancelled, out wasPivoted, 0);
                 if (cancelled || wasPivoted || predictors == null)
                     return null;
                 NormalizePeerSelectedHeaders(predictors, grid as IGetCells);
@@ -575,7 +575,7 @@ namespace StatsDirect.UI
             while (true)
             {
                 ClearSelection();
-                DataFrame replicates = grid.GetCellArray(0, DataAcquisitionMode.NumericSkipMissing, x.Length, x.Length, "Select Data for OUTCOME (Y axis) REPLICATES for x SERIES " + group + " LEVELS", null, false, false, out bool cancelled, out _, 0);
+                DataFrame replicates = AskForCells(0, DataAcquisitionMode.NumericSkipMissing, x.Length, x.Length, "Select Data for OUTCOME (Y axis) REPLICATES for x SERIES " + group + " LEVELS", null, false, false, out bool cancelled, out _, 0);
                 if (cancelled)
                 {
                     y = null;
@@ -673,7 +673,7 @@ namespace StatsDirect.UI
                 {
                     try
                     {
-                        frame = grid.GetCellArray(requiredRows, mode, minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, mightBeBatching, out userCancelled, out wasPivoted, originGroup, groupHeaderReference, codingRows);
+                        frame = AskForCells(requiredRows, mode, minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, mightBeBatching, out userCancelled, out wasPivoted, originGroup, groupHeaderReference, codingRows);
                     }
                     catch (InvalidOperationException ex) when (ex is WorksheetPredictorRowCountException or WorksheetPredictorRowsException)
                     {
@@ -822,7 +822,7 @@ namespace StatsDirect.UI
             {
                 // call for group ID
                 ClearSelection();
-                DataFrame groupIdFrame = grid.GetCellArray(0, DataAcquisitionMode.CategoryCombineAllColumns, 1, 20, labg, null, true, false, out userCancelled, out wasPivoted, originGroup);
+                DataFrame groupIdFrame = AskForCells(0, DataAcquisitionMode.CategoryCombineAllColumns, 1, 20, labg, null, true, false, out userCancelled, out wasPivoted, originGroup);
                 if (userCancelled || wasPivoted)
                     return null;
 
@@ -1019,7 +1019,7 @@ namespace StatsDirect.UI
                 // BEWARE: Are group ID numbers being 0-based going to trip us up?
                 // call for treatment ID
                 ClearSelection();
-                DataFrame treatmentFrame = grid.GetCellArray(0, DataAcquisitionMode.CategoryCombineAllColumns, 1, 1, labt, null, true, false, out userCancelled, out wasPivoted, originGroup);
+                DataFrame treatmentFrame = AskForCells(0, DataAcquisitionMode.CategoryCombineAllColumns, 1, 1, labt, null, true, false, out userCancelled, out wasPivoted, originGroup);
                 if (userCancelled || wasPivoted)
                     return null;
                 ClassifierVariable treatmentVariable = (ClassifierVariable)treatmentFrame.Variables[0];
@@ -1120,7 +1120,7 @@ namespace StatsDirect.UI
         {
             ClearSelection();
             string groupSelectionLabel = mode == DataAcquisitionMode2D.BlockThenGroup ? "Select treatment group/column identifier" : "Select GROUP identifier"; // Only BlockThenGroup uses medical terminology.
-            DataFrame groupFrame = grid.GetCellArray(0, DataAcquisitionMode.CategoryCombineAllColumns, 1, 1, groupSelectionLabel, null, true, false, out userCancelled, out wasPivoted, originGroup);
+            DataFrame groupFrame = AskForCells(0, DataAcquisitionMode.CategoryCombineAllColumns, 1, 1, groupSelectionLabel, null, true, false, out userCancelled, out wasPivoted, originGroup);
             if (userCancelled)
                 throw new TemplateOperationCancelledException();
             if (wasPivoted || groupFrame == null)
@@ -1470,7 +1470,7 @@ namespace StatsDirect.UI
             {
                 // call for group ID
                 ClearSelection();
-                DataFrame groupIdentifiers = grid.GetCellArray(0, DataAcquisitionMode.CategoryCombineAllColumns, 1, 10, "Select GROUP/SERIES IDENTIFIERS", null, true, false, out bool cancelled, out wasPivoted, 0);
+                DataFrame groupIdentifiers = AskForCells(0, DataAcquisitionMode.CategoryCombineAllColumns, 1, 10, "Select GROUP/SERIES IDENTIFIERS", null, true, false, out bool cancelled, out wasPivoted, 0);
                 if (cancelled || wasPivoted)
                     return null;
 
@@ -1638,6 +1638,16 @@ namespace StatsDirect.UI
         private void ClearSelection()
         {
             grid.ClearSelection();
+        }
+
+        /// <summary>The cells that the user selects.  When they are selected in another worksheet window, reached by its tab, the steps that follow go on there.</summary>
+        private DataFrame AskForCells(int rowLengthHint, DataAcquisitionMode mode, int minimumColumns, int maximumColumns, string selectionMessage, string cancelButtonLabel, bool allowUserToPivot,
+            bool mightBeBatching, out bool userCancelled, out bool wasPivoted, int originGroup, WorksheetOrigin rowReference = null, IReadOnlyList<bool> codingRows = null)
+        {
+            DataFrame frame = grid.GetCellArray(rowLengthHint, mode, minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, mightBeBatching,
+                out userCancelled, out wasPivoted, originGroup, rowReference, codingRows);
+            if (grid is frmSpreadsheetGear window) grid = window.SelectedIn;
+            return frame;
         }
     }
 }
