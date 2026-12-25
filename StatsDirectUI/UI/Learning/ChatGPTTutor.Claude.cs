@@ -205,7 +205,7 @@ internal sealed partial class ChatGPTTutor
     {
         if (Account == null || Choice == null || Disabled) return;
         claudeEffort = level.Id;
-        SaveClaudeChoice("This reasoning effort could not be saved. It applies to this session only.");
+        SaveClaudeChoice(EffortNotSaved);
         OptionsChanged?.Invoke();
     }
 

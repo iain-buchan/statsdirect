@@ -68,11 +68,35 @@ internal sealed partial class ChatGPTTutor
         // Only the user's own Continue with Google may go on to Google's page.
         if (savedOnly) pipe.SavedSignInOnly();
         var client = gemini = new GeminiAcp(pipe, GeminiIdleTimeout);
+        client.ChooseLevel(SavedGeminiLevel());
         await client.ConnectAsync(check, token);
         check();
         Choice = new(client.ModelId, client.ModelName);
         Account = new("Google account", null, AIConnectionStore.UnknownRecipientKey());
     }
+
+    // The level of thinking is a setting of this computer's StatsDirect. It says nothing about the account, and it survives Disconnect.
+    private string GeminiLevelPath => Path.Combine(recordFolder, "gemini-level.json");
+    private string SavedGeminiLevel()
+    {
+        try { return LearningJson.Read(GeminiLevelPath, 1024).S("level") is { Length: > 0 and < 100 } level ? level : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException) { return null; }
+    }
+
+    private void ChooseGeminiLevel(AIReasoningEffort item)
+    {
+        gemini.ChooseLevel(item.Id);
+        ModelNotice = null;
+        try { LearningJson.Save(GeminiLevelPath, new JsonObject { ["level"] = item.Id }, 1024); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            ModelNotice = EffortNotSaved;
+        }
+        OptionsChanged?.Invoke();
+    }
+
+    /// <summary>Gemini is thinking about the question in hand, and no words of its answer have come yet. What it thinks is not passed on.</summary>
+    internal event Action Thinking;
 
     // A saved sign-in that this copy of Antigravity cannot be used with says nothing about the sign-in itself.
     private static bool GoogleRefused(Exception ex) =>
@@ -210,7 +234,7 @@ internal sealed partial class ChatGPTTutor
     {
         try
         {
-            var answer = await client.AskAsync(prompt, check, sent, progress, deadline);
+            var answer = await client.AskAsync(prompt, check, sent, progress, deadline, () => Thinking?.Invoke());
             check();
             return new Reply(ConversationRScript.JoinSplitBrackets(answer), client.ModelName, "");
         }

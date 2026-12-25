@@ -101,10 +101,13 @@ internal sealed partial class ChatGPTTutor
     private AIModelChoice EffortModel => State == AIConnectionState.Connected && options?.Catalog != null
         ? Choice ?? options.Standard : null;
     // A Claude level belongs to the chosen model and its verified key. Every Claude model is a concrete choice.
+    // Gemini's levels are those that Google's program offers for its one model.
     internal IReadOnlyList<AIReasoningEffort> Efforts => IsClaude
         ? (State == AIConnectionState.Connected ? Choice?.Efforts : null) ?? []
+        : IsGemini ? (State == AIConnectionState.Connected ? gemini?.Levels : null) ?? []
         : EffortModel?.Efforts ?? [];
-    internal AIReasoningEffort SelectedEffort => Efforts.FirstOrDefault(item => item.Id == (IsClaude ? claudeEffort : options.Preference?.Level));
+    internal AIReasoningEffort SelectedEffort => Efforts.FirstOrDefault(item => item.Id == (IsClaude ? claudeEffort : IsGemini ? gemini.Level : options.Preference?.Level));
+    private const string EffortNotSaved = "This reasoning effort could not be saved. It applies to this session only.";
 
     internal void ChooseEffort(AIReasoningEffort item)
     {
@@ -113,6 +116,11 @@ internal sealed partial class ChatGPTTutor
         if (IsClaude)
         {
             ChooseClaudeEffort(item);
+            return;
+        }
+        if (IsGemini)
+        {
+            ChooseGeminiLevel(item);
             return;
         }
         options.Preference = item.Id == null ? null : new(options.Recipient, EffortModel.Id, item.Id);

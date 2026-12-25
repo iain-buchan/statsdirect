@@ -344,6 +344,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         view.FontChanged += (_, _) => FitContent();
         viewport.ClientSizeChanged += (_, _) => layout.MinimumSize = new Size(0, viewport.ClientSize.Height);
         layout.MinimumSize = new Size(0, viewport.ClientSize.Height);
+        replyActivity.TextChanged += (_, _) => FitContent();
         Send.TextChanged += (_, _) => FitContent(); Send.VisibleChanged += (_, _) => FitContent(); SharingOptions.TextChanged += (_, _) => FitContent();
         foreach (var box in new[] { ShareScript, ShareWorkbook, Acknowledge }) box.TextChanged += (_, _) => FitContent();
         FitContent();
@@ -930,6 +931,13 @@ internal sealed partial class ScriptAIPane : IDisposable
             if (chat == current && script == origin && IsOpen) worksheetAction = reportCard;
         }
         if (!worksheetMode) sharingExpanded = false;
+        // Until the first words of the answer. What Gemini thinks is neither shown nor kept.
+        void ShowThinking()
+        {
+            if (!disposed && pending == request && partial.Length == 0) replyActivity.Text = AIReplyActivity.GeminiThinking;
+        }
+        replyActivity.Text = AIReplyActivity.InProgress;
+        service.Tutor.Thinking += ShowThinking;
         UpdateControls();
         try
         {
@@ -1440,7 +1448,7 @@ internal sealed partial class ScriptAIPane : IDisposable
                     Warn(omitted);
             }
             var reply = await service.Tutor.ConverseAsync(reference, outgoing, tools, true,
-                text => { if (!disposed && pending == request && chat == current) { partial = text; Render(); } },
+                text => { if (!disposed && pending == request && chat == current) { partial = text; replyActivity.Text = AIReplyActivity.InProgress; Render(); } },
                 gemini ? null : CallTool, request.Token, report: reportMode, guidanceOnly: guidanceOnly, worksheet: worksheetMode,
                 worksheetReadSent: worksheetMode ? context.WorksheetReadSent : null, questionNote: questionLines,
                 recipient: recipient, sent: Dispatched, modelReported: model => answeringModel = model,
@@ -1573,6 +1581,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         }
         finally
         {
+            service.Tutor.Thinking -= ShowThinking;
             if (pending == request)
             {
                 pending = null;

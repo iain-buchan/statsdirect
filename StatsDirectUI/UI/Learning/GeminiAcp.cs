@@ -37,8 +37,24 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
     private bool restart, waiting;
     private readonly HashSet<string> sessions = [];
     private string session;
+    // The model's value as this chat reports it, and the option that holds the level of thinking.
+    private string sessionModel, sessionModelName, levelOption, refusedLevel;
     internal string ModelId { get; private set; }
     internal string ModelName { get; private set; }
+    /// <summary>The levels of thinking that Google's program offers for the model. Empty when it offers none.</summary>
+    internal AIReasoningEffort[] Levels { get; private set; } = [];
+    private string level;
+    /// <summary>The user's choice, or null for Medium.</summary>
+    internal string WantedLevel { get; private set; }
+    private string LevelToUse => (Levels.FirstOrDefault(item => item.Id == WantedLevel)
+        ?? Levels.FirstOrDefault(item => item.Id.Equals("medium", StringComparison.OrdinalIgnoreCase) || item.Name.Equals("Medium", StringComparison.OrdinalIgnoreCase)))?.Id;
+    /// <summary>The level of the next question: Google's own where its program refused the one asked for.</summary>
+    internal string Level => LevelToUse is { } wanted && wanted != refusedLevel ? wanted : level;
+    internal void ChooseLevel(string id)
+    {
+        WantedLevel = id;
+        refusedLevel = null;
+    }
     internal const string ToolBlocked = "Gemini requested a tool or permission. StatsDirect blocked the request. Ask a self-contained question or approve a result for interpretation.";
     internal const string Limit = "Gemini’s free allowance may be exhausted. Check your Google account and try again later.";
     private const string Incomplete = "Gemini did not finish the reply. Review your question and try again.";
@@ -84,8 +100,9 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
         var opened = await Request("session/new", new() { ["cwd"] = pipe.Workspace, ["mcpServers"] = new JsonArray() }, check, token);
         session = opened.S("sessionId");
         if (string.IsNullOrWhiteSpace(session) || !sessions.Add(session)) throw new GeminiConnectionException("Antigravity did not start a fresh chat. Reconnect before sending.");
+        ReadOptions(opened);
         var model = opened.A("configOptions").FirstOrDefault(o => o.S("id") == "model");
-        var candidates = model == null ? opened["models"].A("availableModels") : model.A("options");
+        var candidates = model == null ? opened["models"].A("availableModels") : Choices(model);
         var offered = candidates.Select(item => (Id: item.S(model == null ? "modelId" : "value"), Name: item.S("name")))
             .Where(item => item.Id.Length > 0 && item.Id.Length < 180 && (ModelId == null || item.Id == ModelId) &&
                 (item.Name == "Gemini Helium" || item.Name == "Gemini Helium (Medium)" || item.Name == "Gemini Helium (Low)"))
@@ -94,25 +111,75 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
             throw new GeminiConnectionException("Gemini Helium is unavailable for this connection. No alternative model was used.");
         ModelId = offered.Id;
         ModelName = offered.Name;
-        if (model != null)
+        if (model == null)
         {
-            var result = await Request("session/set_config_option", new()
-                { ["sessionId"] = session, ["configId"] = "model", ["value"] = ModelId }, check, token);
-            if (result.A("configOptions").FirstOrDefault(o => o.S("id") == "model").S("currentValue") != ModelId)
-                throw new GeminiConnectionException("Antigravity did not confirm Gemini Helium.");
-        }
-        else
             await Request("session/set_model", new() { ["sessionId"] = session, ["modelId"] = ModelId }, check, token);
+            sessionModel = ModelId;
+            return;
+        }
+        await SetModelAsync(check, token);
+        await SetLevelAsync(check, token);
     }
 
-    internal async Task<string> AskAsync(string question, Action check, Action sent, Action<string> progress, CancellationToken token)
+    private Task<JsonObject> SetOption(string option, string value, Action check, CancellationToken token) => Request("session/set_config_option",
+        new() { ["sessionId"] = session, ["configId"] = option, ["value"] = value }, check, token);
+
+    private async Task SetModelAsync(Action check, CancellationToken token)
+    {
+        sessionModel = null;
+        ReadOptions(await SetOption("model", ModelId, check, token));
+        if (sessionModel != ModelId) throw new GeminiConnectionException("Antigravity did not confirm Gemini Helium.");
+    }
+
+    // Most of the wait for Gemini is thinking, and Google's own level is High. The level is an option of each chat. A program that
+    // does not offer it, or refuses it, answers at its own level: the question is asked all the same.
+    private async Task SetLevelAsync(Action check, CancellationToken token)
+    {
+        string wanted = LevelToUse;
+        if (wanted == null || wanted == level || wanted == refusedLevel) return;
+        try { ReadOptions(await SetOption(levelOption, wanted, check, token)); }
+        catch (GeminiTurnException) when (!waiting) { }
+        if (level != wanted) refusedLevel = wanted;
+        // A level may be a variant of the same model. It must not bring another model.
+        if (sessionModel == ModelId || sessionModelName == "Gemini Helium"
+            || sessionModelName.StartsWith("Gemini Helium (", StringComparison.Ordinal) && sessionModelName.EndsWith(')')) return;
+        refusedLevel = wanted;
+        await SetModelAsync(check, token);
+    }
+
+    // The complete list of options comes back with every change. The choices of an option can be in groups.
+    private void ReadOptions(JsonNode reported)
+    {
+        var options = reported.A("configOptions");
+        if (options.FirstOrDefault(o => o.S("id") == "model") is { } model)
+        {
+            sessionModel = model.S("currentValue");
+            sessionModelName = Choices(model).FirstOrDefault(item => item.S("value") == sessionModel).S("name");
+        }
+        var levels = options.FirstOrDefault(o => o.S("category") == "thought_level") ?? options.FirstOrDefault(o => o.S("id") == "thought_level");
+        levelOption = levels.S("id");
+        level = levels.S("currentValue");
+        var offered = levels.S("type") is not ("" or "select") || levelOption.Length is 0 or > 100 ? [] : Choices(levels)
+            .Where(item => item.S("value").Length is > 0 and < 100 && !item.S("value").Any(char.IsControl))
+            .Select(item => new AIReasoningEffort(item.S("value"), AIAccount.Line(item.S("name")) ?? item.S("value"), AIAccount.Line(item.S("description"), 400)))
+            .DistinctBy(item => item.Id).Take(12).ToArray();
+        // The same list stays the same object, so that an open list of the levels stays usable.
+        if (!offered.SequenceEqual(Levels)) Levels = offered;
+    }
+
+    private static IEnumerable<JsonNode> Choices(JsonNode option) =>
+        option.A("options").SelectMany(item => item is JsonObject group && group["options"] is JsonArray inner ? inner.AsEnumerable() : [item]);
+
+    internal async Task<string> AskAsync(string question, Action check, Action sent, Action<string> progress, CancellationToken token, Action thinking = null)
     {
         try
         {
             // A stopped worker is replaced only on the next explicit Send. No retries or replays.
             if (restart) await InitializeAsync(check, token);
             if (session == null) await NewSessionAsync(check, token);
-            return await PromptAsync(question, check, sent, progress, token);
+            // The first chat was opened with the connection. The user may have chosen another level since.
+            else await SetLevelAsync(check, token);
+            return await PromptAsync(question, check, sent, progress, token, thinking);
         }
         finally
         {
@@ -128,7 +195,7 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
         }
     }
 
-    private async Task<string> PromptAsync(string question, Action check, Action sent, Action<string> progress, CancellationToken token)
+    private async Task<string> PromptAsync(string question, Action check, Action sent, Action<string> progress, CancellationToken token, Action thinking)
     {
         var answer = new StringBuilder();
         // The overall deadline still applies. Reply text resets the inactivity limit, and so do Gemini's thoughts and
@@ -149,7 +216,7 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
                 if (!string.IsNullOrWhiteSpace(chunk)) idle.CancelAfter(idleTimeout);
                 answer.Append(chunk);
                 progress(answer.ToString());
-            }, () => idle.CancelAfter(idleTimeout));
+            }, () => { idle.CancelAfter(idleTimeout); if (answer.Length == 0) thinking?.Invoke(); });
         }
         catch (OperationCanceledException) when (idle.IsCancellationRequested && !token.IsCancellationRequested)
         {
@@ -218,7 +285,7 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
                     // Never make this exception for messages, tool activity or permission requests.
                     string source = p.S("sessionId");
                     if (source != session && sessions.Contains(source)) continue;
-                    if (update.A("configOptions").Any(o => o.S("id") == "model" && o.S("currentValue") != ModelId))
+                    if (update.A("configOptions").Any(o => o.S("id") == "model" && o.S("currentValue") != sessionModel))
                         throw new GeminiConnectionException("The Gemini model changed. Reconnect to continue.");
                 }
                 // Thoughts and a plan for the chat in hand say only that Gemini is still working.
