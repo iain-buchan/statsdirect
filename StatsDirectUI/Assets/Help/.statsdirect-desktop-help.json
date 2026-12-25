@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-12-24T12:51:28.1816145+00:00",
-  "sourceSha256": "be5a96d0b54f5f79d766de468bbdcfabc320017867ea544561a4a172ba873b2d",
+  "publishedAtUtc": "2026-12-25T10:11:06.3936672+00:00",
+  "sourceSha256": "56830331b4d5fdebc722dca90a444c7b48cf65ad5cbfffabc9b1bf7047035fd3",
   "entryPage": "index.html",
   "topicCount": 408,
   "searchDocumentCount": 407,
@@ -2301,8 +2301,8 @@
     },
     {
       "path": "basics/script_ai.htm",
-      "bytes": 24714,
-      "sha256": "2a7e3e0187c7b2a1511b1e4b5103ba9a0122db11219cf68b258615af28eb94d1"
+      "bytes": 25138,
+      "sha256": "0013bd5abfb23c424d0128db669e501627c5e9590f1709c163c85d2f1a51b3ec"
     },
     {
       "path": "basics/statistics.htm",
@@ -2332,7 +2332,7 @@
     {
       "path": "build-info.json",
       "bytes": 220,
-      "sha256": "35a5cd471e8454f978034061c11c66590e586ac9030457b5fb8f4a4f9bbb689e"
+      "sha256": "df744c1779f32777d1ce25d57e8c9ec06fa41d58c1f63c62ec08358d996b697d"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -2961,8 +2961,8 @@
     },
     {
       "path": "menus/open_file.htm",
-      "bytes": 8272,
-      "sha256": "64767b5cfbb54b283c69bfe1ecdde98edf0a1b92c39b99a15b0a4542da451436"
+      "bytes": 8732,
+      "sha256": "5e978c03beef4d241dd2b03e3050982be9d0bd14cdab5a99b7ee000699755358"
     },
     {
       "path": "menus/page_setup.htm",
@@ -3001,8 +3001,8 @@
     },
     {
       "path": "menus/save.htm",
-      "bytes": 8074,
-      "sha256": "25fd42b03ebc3fa9cee1af1ee5c4aaa0d0685ef88857e03272a9a7fc1f503f1b"
+      "bytes": 8075,
+      "sha256": "a1c414b6e09fd9efe0486fa5adb9fe8e2260954d7b3f36b61ed6d1185d080563"
     },
     {
       "path": "menus/save_as.htm",
@@ -5537,7 +5537,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "e145e9d190af888e055548e872ffee35de1e1030847868806e36c954936328f7"
+      "sha256": "300422059c78cab234b88e141bd689d6c56c0c8977b8452cf743422bffe11c2f"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6126,8 +6126,8 @@
     },
     {
       "path": "search-index.js",
-      "bytes": 909932,
-      "sha256": "410f8720edd8b4f5ded8cf47f4f71fc434bc398d2ef8bc404cf3ad871e09c1a5"
+      "bytes": 911512,
+      "sha256": "22506a8b17d57fe7740048abe18b569dc7b0232158dda431ed8b0da00eb9ee80"
     },
     {
       "path": "survival_analysis/abridged_life_table.htm",
@@ -6231,13 +6231,13 @@
     },
     {
       "path": "workbook/delete_worksheet.htm",
-      "bytes": 7850,
-      "sha256": "1e9a7a3297b30401f29594e9e9005620d27ab77dfcaef4989ce80b77b168d76f"
+      "bytes": 7945,
+      "sha256": "30d67f238a3b0a65f9c585bb6681c850ef348e0a333df2bca07c8691d217fa96"
     },
     {
       "path": "workbook/exporting_data.htm",
-      "bytes": 8183,
-      "sha256": "6d5188c5a38f51d1ca61de58389cd063054b7e7b2eeb5a4e565cc0526a8a49f5"
+      "bytes": 8440,
+      "sha256": "e751f112edca35047521a270bc1b056b48ce13667745ed1e9056c0326268aa84"
     },
     {
       "path": "workbook/fill_down.htm",
@@ -6346,13 +6346,13 @@
     },
     {
       "path": "workbook/hide_column.htm",
-      "bytes": 7768,
-      "sha256": "64aedcdf1cd4689da9ac41c8e8e5201c97e24f726f63c9102999a14462e40f0a"
+      "bytes": 7881,
+      "sha256": "e6769749bd215f27598f63b63ea6b016e4e776a0b6ae3878a21503d703ae3b15"
     },
     {
       "path": "workbook/hide_row.htm",
-      "bytes": 7753,
-      "sha256": "15e2aa8e34b8c8076e3d789c9173ae4f2ab985d36a5bd19bf689419d37e40c8d"
+      "bytes": 7863,
+      "sha256": "fcba5fb663546d817b9814e43ec3fbbbdef458430085e4905ec3dcab2ceaad7a"
     },
     {
       "path": "workbook/importing_data.htm",
@@ -6416,8 +6416,8 @@
     },
     {
       "path": "workbook/selecting_data.htm",
-      "bytes": 10451,
-      "sha256": "548e469eef13d67b5b1598f69e728dc2650149164dd2f9771d56f531b668471a"
+      "bytes": 11063,
+      "sha256": "40abc84762ab47c86a2c5979e0dba02cba78d4ec0a89d10cc201f5a8f9773cc8"
     },
     {
       "path": "workbook/set_area_to_print.htm",
@@ -6431,8 +6431,8 @@
     },
     {
       "path": "workbook/undo.htm",
-      "bytes": 7978,
-      "sha256": "7210974fede7270bf278d41a67680b3e0cbb39a5edf4fe290403b6ac0a73bbe6"
+      "bytes": 8150,
+      "sha256": "f9fc90ccd2f5584be0be760fa2bbb052f23695b5e5581aa3328cae4d290fc6ca"
     },
     {
       "path": "workbook/unhide_column.htm",
@@ -6446,8 +6446,8 @@
     },
     {
       "path": "workbook/workbook_basics.htm",
-      "bytes": 18893,
-      "sha256": "ce12405a62d0d4b4b26e4c0806950921a7e6d5e85dacd5fd3f8f9d65a4d0a2a6"
+      "bytes": 19396,
+      "sha256": "832686dd9d7a2a7617c0b5a5578f5c32c0385f86368daa67799e3e666e914c2a"
     },
     {
       "path": "workbook/workbook_options.htm",
@@ -6465,5 +6465,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "cdbb00311606e4edd9fec4a2e41f21dfe0bc9a6d45e4bfc073a4fd4f1e81cf13"
+  "publicationSnapshotSha256": "1274a92b45b460685c3da7ecdcc54d509a77d8389478df47ad49737d0eeb2c04"
 }
