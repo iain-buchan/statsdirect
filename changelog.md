@@ -2,6 +2,14 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.24] 2026-12-25
+
+### Changed
+- Date and Time Intervals: years and months are complete ones, as weeks, days and the smaller units already were. From 31 December to 1 January is 0 years and 0 months; it was 1, because the turns of the calendar were counted. Please repeat intervals that you worked out in years or months.
+
+### Fixed
+- Worksheet: a date typed, or pasted as text, without its year is read in the order that Windows uses for dates, as in Excel. With UK settings 5/6 is 5 June, where it was 6 May, and 13/5 is 13 May, where it stayed text. An entry that is no such day, for example 5/13, is the month and the year, May 2013. Please check dates that you entered without a year.
+
 ##[v5.4.23] 2026-12-25
 
 ### Changed

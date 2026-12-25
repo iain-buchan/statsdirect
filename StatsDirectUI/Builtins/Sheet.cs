@@ -1451,12 +1451,27 @@ namespace StatsDirect.Builtins
                 if (inputVariable.Data[i] == DateTime.MinValue || IsTime(inputVariable.Data[i]) != times)
                     outputVariable.Data[i] = Constant.MISSING;
                 else
-                    outputVariable.Data[i] = DateAndTime.DateDiff(interval, indate, inputVariable.Data[i]);
+                    outputVariable.Data[i] = interval switch
+                    {
+                        "yyyy" => CompleteMonths(indate, inputVariable.Data[i]) / 12,
+                        "m" => CompleteMonths(indate, inputVariable.Data[i]),
+                        _ => DateAndTime.DateDiff(interval, indate, inputVariable.Data[i])
+                    };
             }
 
             ParameterBag outputParameters = new();
             outputParameters.AddOutput("output", outputFrame);
             return new StepOutput(outputParameters);
+        }
+
+        // Months are complete, as the other units are: DateDiff counts the turns of the calendar, and makes 31 December to 1 January a year.
+        // A month that lacks the day of the earlier date is complete on the first day of the next one: from 29 February a year ends on 1 March.
+        private static int CompleteMonths(DateTime from, DateTime to)
+        {
+            if (to < from)
+                return -CompleteMonths(to, from);
+            int months = 12 * (to.Year - from.Year) + to.Month - from.Month;
+            return to.Day < from.Day || to.Day == from.Day && to.TimeOfDay < from.TimeOfDay ? months - 1 : months;
         }
 
         public static StepOutput ShtGroupSplit(ParameterBag parameters)

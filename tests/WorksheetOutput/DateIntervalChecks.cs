@@ -54,10 +54,42 @@ internal static class DateIntervalChecks
             Gives("times from a date are refused", "1/3/70", "h", times, "refused: The selected cells hold times without dates. For \"Time or date from\", type a time alone, for example 10:00.");
             Gives("a time among dates has no interval from a date", "28/2/1970", "d", Cells(Serial(1970, 3, 1), 0.5), "When~Days from 28/02/1970: 1 *");
 
-            // Complete units, but years and months by the calendar, as the help says
+            // Complete units: over the turn of the year no day has passed, and no month or year either (5.4.24; the calendar had turned, so it was 1)
             object? turn = Cells(Serial(2026, 1, 1) + 9.0 / 24);
-            foreach (var (unit, expected) in new[] { ("yyyy", "Years from 31/12/2025 10:00:00: 1"), ("m", "Months from 31/12/2025 10:00:00: 1"), ("w", "Weeks from 31/12/2025 10:00:00: 0"), ("d", "Days from 31/12/2025 10:00:00: 0"), ("h", "Hours from 31/12/2025 10:00:00: 23"), ("s", "Seconds from 31/12/2025 10:00:00: 82800") })
+            foreach (var (unit, expected) in new[] { ("yyyy", "Years from 31/12/2025 10:00:00: 0"), ("m", "Months from 31/12/2025 10:00:00: 0"), ("w", "Weeks from 31/12/2025 10:00:00: 0"), ("d", "Days from 31/12/2025 10:00:00: 0"), ("h", "Hours from 31/12/2025 10:00:00: 23"), ("s", "Seconds from 31/12/2025 10:00:00: 82800") })
                 Gives("over the turn of the year", "31/12/2025 10:00", unit, turn, "When~" + expected);
+            object? birthdays = Cells(Serial(2026, 6, 14), Serial(2026, 6, 15), Serial(2026, 6, 15) + 0.5, Serial(2008, 6, 16), Serial(2008, 6, 15), Serial(2008, 6, 14), null);
+            Gives("years from a date, before and after", "15/6/2017", "yyyy", birthdays, "When~Years from 15/06/2017: 8 9 9 -8 -9 -9 *");
+            Gives("months from a date, before and after", "15/6/2017", "m", birthdays, "When~Months from 15/06/2017: 107 108 108 -107 -108 -108 *");
+            Gives("years from a date with a time", "15/6/2017 10:00", "yyyy", birthdays, "When~Years from 15/06/2017 10:00:00: 8 8 9 -8 -9 -9 *");
+            // The end of a month: Excel's DATEDIF gives the same
+            object? ends = Cells(Serial(2024, 2, 28), Serial(2024, 2, 29), Serial(2024, 3, 1), Serial(2024, 3, 30), Serial(2024, 3, 31), Serial(2025, 1, 30), Serial(2025, 1, 31));
+            Gives("months from the last day of January", "31/1/2024", "m", ends, "When~Months from 31/01/2024: 0 0 1 1 2 11 12");
+            Gives("years from 29 February", "29/2/2024", "yyyy", Cells(Serial(2025, 2, 28), Serial(2025, 3, 1), Serial(2028, 2, 28), Serial(2028, 2, 29), Serial(2023, 3, 1), Serial(2023, 2, 28)), "When~Years from 29/02/2024: 0 1 3 4 0 -1");
+            // Against a count of the anniversaries one by one. One that a month does not have falls on the first day of the next month.
+            var random = new System.Random(5424); int unlike = 0, compared = 0;
+            foreach (string typed in new[] { "31/1/2024 10:00", "29/2/2024", "30/11/2023 23:59:59", "1/1/2020", "31/12/1999 00:00:01" })
+            {
+                var reference = DateTime.Parse(typed, new CultureInfo("en-GB"));
+                var days = Enumerable.Range(0, 400).Select(i => { var day = new DateTime(1995, 1, 1).AddDays(random.Next(14600)); if (i % 3 == 0) day = new DateTime(day.Year, day.Month, DateTime.DaysInMonth(day.Year, day.Month)); return i % 2 == 0 ? day : day.AddSeconds(random.Next(86400)); }).ToArray();
+                int Months(DateTime a, DateTime b)
+                {
+                    for (int k = 1; ; k++)
+                    {
+                        var month = new DateTime(a.Year, a.Month, 1).AddMonths(k);
+                        var anniversary = a.Day <= DateTime.DaysInMonth(month.Year, month.Month) ? month.AddDays(a.Day - 1) + a.TimeOfDay : month.AddMonths(1);
+                        if (anniversary > b) return k - 1;
+                    }
+                }
+                double[] Found(string unit) => Intervals(typed, unit, days).Split(": ")[1].Split(' ').Select(x => double.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+                double[] months = Found("m"), years = Found("yyyy");
+                for (int i = 0; i < days.Length; i++)
+                {
+                    int expected = days[i] >= reference ? Months(reference, days[i]) : -Months(days[i], reference); compared++;
+                    if (months[i] != expected || years[i] != expected / 12) unlike++;
+                }
+            }
+            Case(unlike == 0 && compared == 2000, $"complete months and years equal a count of the anniversaries for {compared} dates ({unlike} do not)");
 
             // Years of two figures: 30 to 99 are in the 1900s, as SpreadsheetGear reads them in a cell
             var view = (WorkbookView)grid.GetType().GetField("workbookView", Members)!.GetValue(grid)!;
@@ -140,7 +172,7 @@ internal static class DateIntervalChecks
         catch (StatsDirect.Utilities.TemplateOperationCancelledException refusal) { return "refused: " + refusal.Message; }
     }
 
-    static void Write1904(string path, params double[] serials)
+    internal static void Write1904(string path, params double[] serials)
     {
         const string m = "http://schemas.openxmlformats.org/spreadsheetml/2006/main", r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
             relations = "http://schemas.openxmlformats.org/package/2006/relationships", part = "application/vnd.openxmlformats-officedocument.spreadsheetml.";
