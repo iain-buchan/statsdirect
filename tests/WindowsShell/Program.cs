@@ -87,6 +87,11 @@ internal static partial class Program
             await CheckSelectionStep(main, app);
             return;
         }
+        if (selectedCheck == "paired-drag")
+        {
+            await CheckPairedDrag(main);
+            return;
+        }
         if (selectedCheck == "main-window-placement")
         {
             CheckMainWindowPlacement(main, app);
@@ -226,6 +231,7 @@ internal static partial class Program
         await CheckFurtherAnalysis(main, grid);
         await CheckFunnelPlotFollowOn(main, grid);
         await CheckSelectionStep(main, app);
+        await CheckPairedDrag(main);
         Console.WriteLine("BEGIN Ctrl+click selection checks");
         await CheckCtrlClickSelection(main);
         await CheckSelectionWithoutData(main);
