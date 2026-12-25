@@ -13,6 +13,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Date and Time Intervals: a year typed with two figures from 30 to 49 is in the 1900s in the reference and in dates kept as text, as it is in other worksheet cells and in the Help. It was in the 2000s.
 - Date and Time Intervals: dates in a workbook that counts its days from 1904, as older versions of Excel for Mac did, are no longer four years early.
 - Date and Time Intervals: dates in January and February 1900 are no longer a day early, and a number that is too large or too small to be a date is missing (*). It stopped the command.
+- The boxes and lists in which you type or choose values grow with the display scaling of Windows. At 250%, a date showed only its last characters, and the list in Convert Units less than half of its text.
 
 ##[v5.4.22] 2026-12-25
 

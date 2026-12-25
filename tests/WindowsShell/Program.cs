@@ -144,6 +144,12 @@ internal static partial class Program
             await CheckSelectionWithoutData(main);
             return;
         }
+        if (selectedCheck == "entry-boxes")
+        {
+            Call(main, "AddTemplates");
+            await CheckEntryBoxes(main, app);
+            return;
+        }
         if (selectedCheck == "ctrl-click-file")
         {
             Call(main, "AddTemplates");
@@ -235,6 +241,7 @@ internal static partial class Program
         Console.WriteLine("BEGIN Ctrl+click selection checks");
         await CheckCtrlClickSelection(main);
         await CheckSelectionWithoutData(main);
+        await CheckEntryBoxes(main, app);
         grid.Activate();
         CheckPasteDecision();
         await CheckTutorEncoding();
