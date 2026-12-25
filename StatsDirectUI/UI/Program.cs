@@ -107,8 +107,8 @@ namespace StatsDirect.UI
                 // Get ready to show the main window, without the recent files the preferences' load found are no longer there
                 Settings.Default.SettleRecentFiles();
                 frmMain mainWindow = SdApplication.SoleInstance.CreateMainWindow();
-                loader.CloseWhenShown(mainWindow);
                 ConfigureStartupCommand(args, mainWindow);
+                loader.CloseWhenShown(mainWindow);
 
                 // Keep the logo visible through launch-file loading and the main
                 // window's Load/Shown work. It closes once the workspace is visible.
