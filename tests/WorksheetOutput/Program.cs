@@ -81,6 +81,7 @@ internal static class Program
         string? only = Environment.GetEnvironmentVariable("STATSDIRECT_WORKSHEET_OUTPUT_ONLY");
         if (only == "sort") { UndoChecks.RunSort(main, Check); return; }
         if (only == "tables") { TableChecks.Run(main, Check); return; }
+        if (only == "hidden") { UndoChecks.RunHiddenColumns(main, Check); return; }
         IUserInterface host = (IUserInterface)app;
         var createGrid = typeof(frmMain).GetMethod("CreateGrid", Members, new[] { typeof(string) })!;
         var data = (IGrid)createGrid.Invoke(main, new object?[] { "Example data" })!;

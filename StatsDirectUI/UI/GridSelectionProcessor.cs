@@ -86,21 +86,46 @@ namespace StatsDirect.UI
                 if (variable.Length <= rows)
                     continue;
                 if (rows < 1 || cells == null || variable.Origin is not WorksheetOrigin origin
-                    || CellArrayProcessor.WorksheetDataRows(origin, variable.Length, cells, origin) is not int[] places)
+                    || CellArrayProcessor.WorksheetDataRows(origin, variable.Length, cells, origin) is not int[] places
+                    || !CellArrayProcessor.AreEmpty(cells, origin.Column, places[rows], places[^1]))
                     return;
-                (object[,] below, int count) = cells.GetCellObjects(origin.Column, places[rows], places[^1]);
-                for (int row = 0; row < count; row++)
-                    if (below[row, 0] != null)
-                        return;
                 longer.Add((variable, origin, places));
             }
             foreach (var (variable, origin, places) in longer)
             {
                 variable.TruncateDataToLength(rows);
-                origin.Rows = places[rows - 1] - origin.TopRow + 1;
-                if (origin.DataRowIndices != null)
-                    origin.DataRowIndices = places[..rows];
+                origin.EndAfter(rows, places);
             }
+        }
+
+        /// <summary>The origin that a further selection is matched to, with the columns selected so far for the same rows: they end with the
+        /// further selection where it ends before them and their cells below are empty. A column of that length without cells of its own was
+        /// worked out from them and could not end with them.</summary>
+        private static WorksheetOrigin MatchedTo(WorksheetOrigin reference, params IVariable[] selected)
+        {
+            if (reference != null)
+                reference.SameRows = Array.TrueForAll(selected, variable => variable.Origin is WorksheetOrigin) ? selected : null;
+            return reference;
+        }
+
+        /// <summary>Ends the columns selected so far where the further selection ends that was read for their first rows, if their cells below are empty.</summary>
+        /// <returns>Whether they end together</returns>
+        private static bool EndWith(DataFrame frame, int requiredRows, WorksheetOrigin reference, IGetCells cells)
+        {
+            int rows = frame.MaxRows;
+            if (reference?.SameRows == null || cells == null || rows < 1 || rows >= requiredRows || frame.MinRows != rows
+                || frame.Variables[0].Origin is not WorksheetOrigin here
+                || CellArrayProcessor.WorksheetDataRows(reference, requiredRows, cells, here) is not int[] required
+                || !frame.Variables.All(variable => variable.Origin is WorksheetOrigin origin
+                    && CellArrayProcessor.WorksheetDataRows(origin, rows, cells, origin) is int[] places && places.AsSpan().SequenceEqual(required.AsSpan(0, rows)))
+                || !CellArrayProcessor.CanEndAfter(rows, required, reference, cells, here))
+                return false;
+            foreach (IVariable variable in reference.SameRows)
+            {
+                variable.TruncateDataToLength(rows);
+                ((WorksheetOrigin)variable.Origin).EndAfter(rows, required);
+            }
+            return true;
         }
 
         internal ParameterBag FillFrameParameter(Parameter parameter, ITemplateProcessor processor, ParameterBag parameters)
@@ -133,12 +158,9 @@ namespace StatsDirect.UI
                                     DataFrame f = fp.AsDataFrame;
                                     requiredLength = f.MaxRows;
                                     rowsWithNumbers = RowsWithNumbers(f);
-                                    foreach (IVariable variable in f.Variables)
-                                        if (variable.Length == requiredLength && variable.Origin is WorksheetOrigin origin)
-                                        {
-                                            rowReference = origin;
-                                            break;
-                                        }
+                                    rowReference = MatchedTo(f.Variables.Where(variable => variable.Length == requiredLength).Select(variable => variable.Origin).OfType<WorksheetOrigin>().FirstOrDefault(),
+                                        parameters.Pairs.Select(pair => pair.Value).Where(value => value is { IsDataFrame: true }).SelectMany(value => value.AsDataFrame.Variables)
+                                            .Where(variable => variable.Length == requiredLength).Distinct().ToArray());
                                 }
                                 break;
                             }
@@ -337,7 +359,6 @@ namespace StatsDirect.UI
                         break;
                     case DataAcquisitionMode2D.BlockThenGroup:
                         {
-                            DataFrame2D frame = new();
                             int repeats = SdApplication.SoleInstance.GetInteger("Number of repeats", frame2dParameter.Operation.ToString(), 2, out bool userCancelled);
                             if (userCancelled || repeats <= 1)
                             {
@@ -346,74 +367,7 @@ namespace StatsDirect.UI
                                 continue;
                             }
 
-                            // If we get here, we have some repeats
-                            int cols = 0;
-                            int rows = 0;
-                            WorksheetOrigin repeatRowReference = null;
-                            bool startAgain = false;
-                            frame.Name = string.Empty;
-                            for (int rpt = 1; rpt <= repeats; rpt++)
-                            {
-                                frame.Name += " (";
-                                ClearSelection();
-                                DataFrame repeatFrame = ReadRepeatedObservations(rows, rpt, parameter.CancelSkipsParameter, originGroup, repeatRowReference, out userCancelled, out bool wasPivoted);
-                                // No frame was returned, either because the user cancelled or because of an error.  Distinguish the two cases!
-                                if (userCancelled)
-                                {
-                                    if (null != frame2dParameter.CancelSkipsParameter)
-                                        return null;
-                                    throw new TemplateOperationCancelledException();
-                                }
-                                if (null == repeatFrame)
-                                {
-                                    if (wasPivoted)
-                                        startAgain = true;
-                                    break;
-                                }
-
-                                bool ok = true;
-                                if (1 == rpt)
-                                {
-                                    // Wait for a selection then dim the array
-                                    rows = repeatFrame.MinRows;
-                                    cols = repeatFrame.VariableCount;
-                                    repeatRowReference = repeatFrame.Variables[0].Origin as WorksheetOrigin;
-                                    frame.EnsureVariablesSquare(rows, cols);
-                                    foreach (IList<IVariable> vl in frame.Variables)
-                                    {
-                                        for (int i = 0; i < vl.Count; i++)
-                                        {
-                                            DoubleVariable v = new();
-                                            v.EnsureLength(repeats);
-                                            vl[i] = v;
-                                        }
-                                    }
-                                }
-                                else
-                                {
-                                    if (repeatFrame.MinRows != rows || repeatFrame.VariableCount != cols)
-                                    {
-                                        SdApplication.SoleInstance.MsgboxX("You must have the same number of subjects and treatments for each repeat, mark missing data with an asterisk if they are at the end of a column", MessageBoxButtons.OK, MessageBoxIcon.Exclamation, frame2dParameter.Operation.ToString(), true);
-                                        rpt--; // Try again
-                                        ok = false;
-                                    }
-                                }
-                                if (ok)
-                                {
-                                    for (int c = 0; c < cols; c++)
-                                    {
-                                        DoubleVariable v = (DoubleVariable)repeatFrame.Variables[c];
-                                        // 'CDAT2(rpt, c) = CDAT1(c)
-                                        for (int r = 0; r < rows; r++)
-                                            ((DoubleVariable)frame.Variables[r][c]).Data[rpt - 1] = v.Data[r];
-                                        if (0 == c)
-                                            frame.Name += repeatFrame.Variables[c].Title;
-                                        else
-                                            frame.Name += ", " + repeatFrame.Variables[c].Title;
-                                    }
-                                }
-                                frame.Name += ")";
-                            }
+                            DataFrame2D frame = ReadRepeats(frame2dParameter, repeats, originGroup, out bool startAgain);
                             if (!startAgain)
                                 return frame;
                         }
@@ -422,6 +376,65 @@ namespace StatsDirect.UI
                         throw new ArgumentOutOfRangeException(nameof(parameter), frame2dParameter.DataAcquisitionMode, "Only GroupThenBlock and BlockThenGroup are known");
                 }
             }
+        }
+
+        /// <summary>The observations of each repeat, selected in turn as the same subjects (rows) by treatments (columns): a variable of the repeats
+        /// for each subject and treatment.</summary>
+        /// <param name="startAgain">true when the user changed to groups by identifier</param>
+        private DataFrame2D ReadRepeats(Frame2DParameter parameter, int repeats, int originGroup, out bool startAgain)
+        {
+            DataFrame2D frame = new() { Name = string.Empty };
+            var selected = new List<IVariable>();
+            int rows = 0, cols = 0;
+            startAgain = false;
+            for (int rpt = 1; rpt <= repeats;)
+            {
+                ClearSelection();
+                DataFrame repeatFrame = ReadRepeatedObservations(rows, rpt, parameter.CancelSkipsParameter, originGroup,
+                    MatchedTo(selected.FirstOrDefault()?.Origin as WorksheetOrigin, selected.ToArray()), out bool userCancelled, out startAgain);
+                if (userCancelled)
+                {
+                    if (null != parameter.CancelSkipsParameter)
+                        return null;
+                    throw new TemplateOperationCancelledException();
+                }
+                if (startAgain)
+                    return null;
+                if (null == repeatFrame)
+                    continue;   // The user was told what is wrong with this selection
+                if (1 == rpt)
+                {
+                    rows = repeatFrame.MinRows;
+                    cols = repeatFrame.VariableCount;
+                    frame.EnsureVariablesSquare(rows, cols);
+                    foreach (IList<IVariable> vl in frame.Variables)
+                        for (int i = 0; i < vl.Count; i++)
+                        {
+                            DoubleVariable v = new();
+                            v.EnsureLength(repeats);
+                            vl[i] = v;
+                        }
+                }
+                else
+                {
+                    // The repeats before this one end with it, where only empty cells followed in all of them
+                    rows = selected[0].Length;
+                    while (frame.Variables.Count > rows)
+                        frame.Variables.RemoveAt(rows);
+                    if (repeatFrame.MinRows != rows || repeatFrame.VariableCount != cols)
+                    {
+                        SdApplication.SoleInstance.MsgboxX("You must have the same number of subjects and treatments for each repeat, mark missing data with an asterisk if they are at the end of a column", MessageBoxButtons.OK, MessageBoxIcon.Exclamation, parameter.Operation.ToString(), true);
+                        continue;
+                    }
+                }
+                for (int c = 0; c < cols; c++)
+                    for (int r = 0; r < rows; r++)
+                        ((DoubleVariable)frame.Variables[r][c]).Data[rpt - 1] = ((DoubleVariable)repeatFrame.Variables[c]).Data[r];
+                frame.Name += " (" + string.Join(", ", repeatFrame.Variables.Select(variable => variable.Title)) + ")";
+                selected.AddRange(repeatFrame.Variables);
+                rpt++;
+            }
+            return frame;
         }
 
         private DataFrame ReadRepeatedObservations(int requiredRows, int repeat, string cancelLabel, int originGroup,
@@ -536,12 +549,11 @@ namespace StatsDirect.UI
         /// <returns>false when the user cancelled</returns>
         private bool SelectCovarianceOutcome(DoubleVariable predictor, int group, out double[] x, out double[][] y)
         {
-            WorksheetOrigin rows = predictor.Origin as WorksheetOrigin;
             string prompt = "Select Data for OUTCOME (Y) for PREDICTOR " + group + " {" + predictor.Title.Substring(0, Math.Min(20, predictor.Title.Length)) + "}";
             while (true)
             {
                 ClearSelection();
-                DataFrame outcomeFrame = GetCellEqual(predictor.Length, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 1, 1, prompt, null, false, DataAcquisitionWidth.Wide, false, out _, out _, 0, rows);
+                DataFrame outcomeFrame = GetCellEqual(predictor.Length, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 1, 1, prompt, null, false, DataAcquisitionWidth.Wide, false, out _, out _, 0, MatchedTo(predictor.Origin as WorksheetOrigin, predictor));
                 if (outcomeFrame == null)
                 {
                     x = null;
@@ -549,7 +561,7 @@ namespace StatsDirect.UI
                     return false;
                 }
                 double[] outcome = ((DoubleVariable)outcomeFrame.Variables[0]).Data;
-                string refusal = MismatchedRowsMessage(outcomeFrame, predictor.Length, rows, grid as IGetCells);
+                string refusal = MismatchedRowsMessage(outcomeFrame, predictor.Length, predictor.Origin as WorksheetOrigin, grid as IGetCells);
                 if (refusal == null)
                 {
                     int[] complete = Enumerable.Range(0, predictor.Length).Where(row => predictor.Data[row] != Constant.MISSING && outcome[row] != Constant.MISSING).ToArray();
@@ -701,6 +713,8 @@ namespace StatsDirect.UI
                 // One selected range may end at the last observation while another extends into blank rows.
                 if (requiredRows > 0 && frame.MinRows >= requiredRows && frame.MaxRows > requiredRows)
                     EndAfter(frame, requiredRows, grid as IGetCells);
+                else if (EndWith(frame, requiredRows, groupHeaderReference, grid as IGetCells))
+                    return frame;
                 // Find the index of the first non-matching column - if everything matches, c will equal frame.Variables
                 int maxRows = frame.MaxRows;
                 int c;
@@ -836,7 +850,7 @@ namespace StatsDirect.UI
 
                 // call for data
                 ClearSelection();
-                DataFrame dataFrame = GetCellEqual(groupIdVariable.Length, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 1, 1, labd, null, true, DataAcquisitionWidth.Wide, true, out userCancelled, out wasPivoted, originGroup, groupIdVariable.Origin as WorksheetOrigin);
+                DataFrame dataFrame = GetCellEqual(groupIdVariable.Length, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 1, 1, labd, null, true, DataAcquisitionWidth.Wide, true, out userCancelled, out wasPivoted, originGroup, MatchedTo(groupIdVariable.Origin as WorksheetOrigin, groupIdVariable));
                 if (userCancelled || wasPivoted)
                     return null;
 
@@ -1049,7 +1063,7 @@ namespace StatsDirect.UI
 
                 // call for block ID
                 ClearSelection();
-                DataFrame blockFrame = GetCellEqual(treatmentVariable.Length, DataAcquisitionMode.CategoryCombineAllColumns, GroupIdentifierMode.GroupIdentifier, 1, 1, labb, null, true, DataAcquisitionWidth.Wide, false, out userCancelled, out wasPivoted, originGroup);
+                DataFrame blockFrame = GetCellEqual(treatmentVariable.Length, DataAcquisitionMode.CategoryCombineAllColumns, GroupIdentifierMode.GroupIdentifier, 1, 1, labb, null, true, DataAcquisitionWidth.Wide, false, out userCancelled, out wasPivoted, originGroup, MatchedTo(treatmentVariable.Origin as WorksheetOrigin, treatmentVariable));
                 if (userCancelled || wasPivoted)
                     return null;
                 ClassifierVariable blockVariable = (ClassifierVariable)blockFrame.Variables[0];
@@ -1069,10 +1083,11 @@ namespace StatsDirect.UI
 
                 // call for data
                 ClearSelection();
-                DataFrame dataFrame = GetCellEqual(rows, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.TreatmentAndBlock, 1, 1, labd, null, true, DataAcquisitionWidth.Wide, false, out userCancelled, out wasPivoted, originGroup, treatmentVariable.Origin as WorksheetOrigin);
+                DataFrame dataFrame = GetCellEqual(rows, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.TreatmentAndBlock, 1, 1, labd, null, true, DataAcquisitionWidth.Wide, false, out userCancelled, out wasPivoted, originGroup, MatchedTo(treatmentVariable.Origin as WorksheetOrigin, treatmentVariable, blockVariable));
                 if (userCancelled || wasPivoted)
                     return null;
 
+                rows = treatmentVariable.Length;
                 DoubleVariable dataVariable = (DoubleVariable)dataFrame.Variables[0];
                 double[] dt = dataVariable.Data;
 
@@ -1162,12 +1177,13 @@ namespace StatsDirect.UI
             ClearSelection();
             if (null == subGroupSelectionLabel)
                 subGroupSelectionLabel = "Select SUB-GROUP identifier";
-            DataFrame subGroupFrame = GetCellEqual(rows, DataAcquisitionMode.CategoryCombineAllColumns, GroupIdentifierMode.GroupIdentifier, 1, 1, subGroupSelectionLabel, null, true, DataAcquisitionWidth.Wide, false, out userCancelled, out wasPivoted, originGroup);
+            DataFrame subGroupFrame = GetCellEqual(rows, DataAcquisitionMode.CategoryCombineAllColumns, GroupIdentifierMode.GroupIdentifier, 1, 1, subGroupSelectionLabel, null, true, DataAcquisitionWidth.Wide, false, out userCancelled, out wasPivoted, originGroup, MatchedTo(groupVariable.Origin as WorksheetOrigin, groupVariable));
             if (userCancelled)
                 throw new TemplateOperationCancelledException();
             if (wasPivoted || subGroupFrame == null)
                 return null;
             ClassifierVariable subGroupVariable = (ClassifierVariable)subGroupFrame.Variables[0];
+            rows = groupVariable.Length;
 
             int scats = subGroupVariable.GroupCount;
             double[] sgid = subGroupVariable.Data;
@@ -1189,12 +1205,13 @@ namespace StatsDirect.UI
             }
 
             ClearSelection();
-            DataFrame dataFrame = GetCellEqual(rows, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 1, 1, "Select DATA column", null, true, DataAcquisitionWidth.Wide, false, out userCancelled, out wasPivoted, originGroup, groupVariable.Origin as WorksheetOrigin);
+            DataFrame dataFrame = GetCellEqual(rows, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 1, 1, "Select DATA column", null, true, DataAcquisitionWidth.Wide, false, out userCancelled, out wasPivoted, originGroup, MatchedTo(groupVariable.Origin as WorksheetOrigin, groupVariable, subGroupVariable));
             if (userCancelled)
                 throw new TemplateOperationCancelledException();
             if (wasPivoted || dataFrame == null)
                 return null;
             DoubleVariable dataVariable = (DoubleVariable)dataFrame.Variables[0];
+            rows = groupVariable.Length;
 
             string dlab = dataVariable.Title;
             double[] dt = dataVariable.Data;
@@ -1547,9 +1564,10 @@ namespace StatsDirect.UI
                 minMax.MinY = double.MaxValue;
                 minMax.MaxY = double.MinValue;
                 ClearSelection();
-                DataFrame replicatesFrame = GetCellEqual(rows, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 1, 200, labd + " for Y (VERTICAL AXIS) REPLICATES", null, true, DataAcquisitionWidth.Wide, false, out cancelled, out wasPivoted, 0, groupIdentifierVariable.Origin as WorksheetOrigin);
+                DataFrame replicatesFrame = GetCellEqual(rows, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 1, 200, labd + " for Y (VERTICAL AXIS) REPLICATES", null, true, DataAcquisitionWidth.Wide, false, out cancelled, out wasPivoted, 0, MatchedTo(groupIdentifierVariable.Origin as WorksheetOrigin, groupIdentifierVariable));
                 if (cancelled || wasPivoted)
                     return null;
+                rows = groupIdentifierVariable.Length;
 
                 int nrep = replicatesFrame.VariableCount;
 
@@ -1569,9 +1587,11 @@ namespace StatsDirect.UI
                 minMax.MinX = double.MaxValue;
                 minMax.MaxX = double.MinValue;
                 ClearSelection();
-                DataFrame xFrame = GetCellEqual(rows, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 1, 1, labd + " for X (HORIZONTAL AXIS)", null, true, DataAcquisitionWidth.Wide, false, out cancelled, out wasPivoted, 0, groupIdentifierVariable.Origin as WorksheetOrigin);
+                DataFrame xFrame = GetCellEqual(rows, DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 1, 1, labd + " for X (HORIZONTAL AXIS)", null, true, DataAcquisitionWidth.Wide, false, out cancelled, out wasPivoted, 0,
+                    MatchedTo(groupIdentifierVariable.Origin as WorksheetOrigin, replicatesFrame.Variables.Append(groupIdentifierVariable).ToArray()));
                 if (cancelled || wasPivoted)
                     return null;
+                rows = groupIdentifierVariable.Length;
                 DoubleVariable xVariable = (DoubleVariable)xFrame.Variables[0];
                 unplaced = RowWithoutIdentifier(groupIdentifierVariable.Data, xVariable.Data, rows);
                 if (unplaced > 0)
@@ -1622,17 +1642,16 @@ namespace StatsDirect.UI
             }
         }
 
-        public static void SelNumWarn(int min, int max, int totcols, string msg_ti)
+        /// <summary>Says how many columns have to be selected.</summary>
+        /// <param name="hidden">The number of hidden columns in the selection, which are not among <paramref name="totcols"/></param>
+        public static void SelNumWarn(int min, int max, int totcols, string msg_ti, int hidden = 0)
         {
-            if (min == max)
-                SdApplication.SoleInstance.MsgboxX(Formatting.ERRCOLON + "you must select " + min.ToString() + " column" + (min > 1 ? "s" : string.Empty) + " but you selected " + totcols.ToString() + ".", MessageBoxButtons.OK, MessageBoxIcon.Exclamation, msg_ti, true);
-            else
-            {
-                if (totcols < min)
-                    SdApplication.SoleInstance.MsgboxX(Formatting.ERRCOLON + "you must select " + min.ToString() + " column" + (min > 1 ? "s" : string.Empty) + " or more but you selected " + totcols.ToString() + ".", MessageBoxButtons.OK, MessageBoxIcon.Exclamation, msg_ti, true);
-                else if (totcols > max)
-                    SdApplication.SoleInstance.MsgboxX(Formatting.ERRCOLON + "you must select " + max.ToString() + " column" + (max > 1 ? "s" : string.Empty) + " or fewer but you selected " + totcols.ToString() + ".", MessageBoxButtons.OK, MessageBoxIcon.Exclamation, msg_ti, true);
-            }
+            if (min != max && totcols >= min && totcols <= max)
+                return;
+            int wanted = totcols < min ? min : max;
+            string leftOut = hidden == 0 ? string.Empty : hidden == 1 ? " A hidden column in your selection was left out." : " " + hidden.ToString() + " hidden columns in your selection were left out.";
+            SdApplication.SoleInstance.MsgboxX(Formatting.ERRCOLON + "you must select " + wanted.ToString() + " column" + (wanted > 1 ? "s" : string.Empty)
+                + (min == max ? string.Empty : totcols < min ? " or more" : " or fewer") + " but you selected " + totcols.ToString() + "." + leftOut, MessageBoxButtons.OK, MessageBoxIcon.Exclamation, msg_ti, true);
         }
 
         private void ClearSelection()

@@ -86,6 +86,20 @@ namespace StatsDirect.Data
         [XmlIgnore]
         public bool WasPadded { get; set; }
 
+        /// <summary>The columns selected so far for the same rows as this one, while a further selection is matched to them, or null. An
+        /// acquisition-time fact only.</summary>
+        internal IVariable[] SameRows { get; set; }
+
+        /// <summary>Ends this origin after so many of its data values. <paramref name="rows"/> are the worksheet rows of all of them.</summary>
+        internal void EndAfter(int count, int[] rows)
+        {
+            Rows = rows[count - 1] - TopRow + 1;
+            if (DataRowIndices != null)
+                DataRowIndices = rows[..count];
+        }
+
+        internal WorksheetOrigin Copy() => (WorksheetOrigin)MemberwiseClone();
+
         public int OriginGroup { get; set; }
     }
 }

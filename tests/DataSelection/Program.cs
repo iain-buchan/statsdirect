@@ -123,6 +123,7 @@ static class Program
 
     private static int Main()
     {
+        if (Environment.GetEnvironmentVariable("STATSDIRECT_DATA_SELECTION_ONLY") == "ends") return EndTogetherChecks.Run() == 0 ? 0 : 1;
         double m = Constant.MISSING;
         Console.WriteLine("Group identifiers combined into one classifier of the rows");
         Check("two groups, no blanks", Combined(new[] { "a", "a", "b", "b", "b" }), 5, new[] { 0, 0, 1, 1, 1.0 }, "a:2 b:3");
@@ -182,6 +183,7 @@ static class Program
         failures += GroupedRepeatedSelectionChecks.Run();
         failures += RepeatedAcquisitionBoundaryChecks.Run();
         failures += SequentialSelectionChecks.Run();
+        failures += EndTogetherChecks.Run();
         failures += MixedSelectionChecks.Run();
         failures += ValidationPolicyChecks.Run();
         failures += ApplyFunctionSelectionChecks.Run();

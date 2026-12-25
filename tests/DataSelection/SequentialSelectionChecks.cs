@@ -27,7 +27,7 @@ internal static class SequentialSelectionChecks
                 if (Directory.Exists(Path.Combine(path.FullName, "StatsDirectUI", "Assets", "Operations"))) return path.FullName;
         throw new DirectoryNotFoundException("Cannot find operation definitions for sequential checks.");
     }
-    static FrameParameter Parameter(string operation, string name)
+    internal static FrameParameter Parameter(string operation, string name)
     {
         var document = XDocument.Load(Path.Combine(Root(), "StatsDirectUI", "Assets", "Operations", operation + ".xml"));
         XNamespace ns = "http://www.statsdirect.com/schemas/Operation.xsd";

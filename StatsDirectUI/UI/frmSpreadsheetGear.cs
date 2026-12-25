@@ -850,7 +850,7 @@ namespace StatsDirect.UI
         /// <param name="allowUserToPivot">If true, the user is prompted for groups by column / groups by identifier.  If false, the user is not prompted.</param>
         /// <param name="selectionWasDefaulted">If true, there's already a selection on the sheet but the user *must* interact to confirm it.  If false, if there's a selection we'll take it.</param>
         /// <returns>the user's cell selections within the active worksheet, or null if the user declined to select anything</returns>
-        private CellSelectionResult GetSelection(int minimumColumns, int maximumColumns, string selectionMessage, string cancelButtonLabel, bool allowUserToPivot, bool selectionWasDefaulted)
+        private CellSelectionResult GetSelection(int minimumColumns, int maximumColumns, string selectionMessage, string cancelButtonLabel, bool allowUserToPivot, bool selectionWasDefaulted, bool shownColumnsOnly)
         {
             // Handle default selections: we may need to come in with a pre-selected area and force the user to confirm it.  However, if the user gives an illegal selection, we need to give errors.  So we keep a state of whether the selection presently on the grid is the default or is user-selected.
             bool selectionIsDefault = selectionWasDefaulted;
@@ -864,6 +864,7 @@ namespace StatsDirect.UI
                 IGrid grid = this;
                 Range selection = grid.Selection;
                 Area usedArea = grid.UsedArea;
+                int hidden = 0;
                 // The cell where the cursor stood when ranges were added to it with Ctrl is not one of the columns (Range.DataAreas)
                 foreach (Area from in selection.DataAreas)
                 {
@@ -880,6 +881,11 @@ namespace StatsDirect.UI
                             // For each selected column, record the column index and how many rows it has
                             for (int c = usedFrom.Left; c <= usedFrom.Right; c++)
                             {
+                                if (shownColumnsOnly && IsHiddenColumn(c))
+                                {
+                                    hidden++;
+                                    continue;
+                                }
                                 CellColumnSelection ccs = new(this) { WorkbookPath = grid.WorkbookPath, WorksheetName = grid.ActiveWorksheetName, ColumnIndex = c, RowIndex = usedFrom.Top, RowCount = rows };
                                 sel.ColumnSelections.Add(ccs);
                             }
@@ -897,8 +903,8 @@ namespace StatsDirect.UI
                 // There's a problem, and this selection is inappropriate.  Or, this is the first time we've come in with a default selection, so the user has to confirm it.
 
                 // Create an intelligent message to the user and show it
-                if (hasSelection && sel.TotalColumns > 0 && !selectionIsDefault)
-                    GridSelectionProcessor.SelNumWarn(minimumColumns, maximumColumns, sel.TotalColumns, msgTi);
+                if (hasSelection && sel.TotalColumns + hidden > 0 && !selectionIsDefault)
+                    GridSelectionProcessor.SelNumWarn(minimumColumns, maximumColumns, sel.TotalColumns, msgTi, hidden);
                 string fullSelectionMessage = selectionMessage;
                 if (minimumColumns == maximumColumns)
                     fullSelectionMessage += " (" + minimumColumns.ToString() + " column" + (minimumColumns > 1 ? "s" : string.Empty) + ")";
@@ -960,7 +966,10 @@ namespace StatsDirect.UI
                 grid.Selection = new Range(new[] { new Area(grid, col.RowIndex, col.ColumnIndex, col.RowIndex + col.RowCount - 1, col.ColumnIndex) });
             }
 
-            CellSelectionResult cellSelectionResult = GetSelection(minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, shouldDefaultSelection);
+            // An analysis leaves out what is hidden: a hidden column between two that were selected in one drag is not a third. Commands that sort,
+            // export or change a block of cells (several columns in these modes) take the whole of it.
+            bool wholeBlock = maximumColumns > 1 && mode is DataAcquisitionMode.Text or DataAcquisitionMode.TextNoTitles or DataAcquisitionMode.TextWithFormulae or DataAcquisitionMode.Variant;
+            CellSelectionResult cellSelectionResult = GetSelection(minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, shouldDefaultSelection, !wholeBlock);
             selectedIn = cellSelectionResult.Elsewhere;
             if (selectedIn != null)
             {
