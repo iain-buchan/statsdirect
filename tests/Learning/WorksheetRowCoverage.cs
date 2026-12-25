@@ -72,8 +72,9 @@ internal static partial class Program
             });
             var filtered = await Read(2, 4, 2);
             Check(WithWorksheet(view, sheet => sheet.Cells["C9"].EntireRow.Hidden)
-                && filtered["rowCoverage"].I("lastDataRow") == 9 && filtered["rowCoverage"].B("hasLaterRows"),
-                "an AutoFilter cannot make an incomplete literal read look complete");
+                && filtered["rowCoverage"].I("lastDataRow") == 4 && !filtered["rowCoverage"].B("hasLaterRows")
+                && grid.LearningInfo().S("hidden").StartsWith("Row 9 is hidden."),
+                "a row that a filter leaves out is not data still to be read, and the workbook's summary names it");
         }
         finally { CloseTestDocument(grid); }
     }

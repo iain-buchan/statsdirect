@@ -210,7 +210,15 @@ internal sealed class WorksheetRPrompt : Form
 
     // 1.3 and 1.4: "Entire worksheet — A1:C4 (4 rows × 3 columns)", counts in digits with commas whatever the locale.
     private static string Describe(string label, WorksheetRData data) =>
-        $"{label} — {data.Address} ({Count(data.RowCount, "row")} × {Count(data.ColumnCount, "column")})";
+        $"{label} — {data.Address} ({Count(data.RowCount, "row")} × {Count(data.ColumnCount, "column")}{Hidden(data)})";
+
+    // R gets the cells that an analysis reads: "A1:C5 (4 rows × 3 columns, 1 hidden row left out)"
+    private static string Hidden(WorksheetRData data)
+    {
+        string[] parts = [.. new[] { data.HiddenRows > 0 ? Count(data.HiddenRows, "hidden row") : null,
+            data.HiddenColumns > 0 ? Count(data.HiddenColumns, "hidden column") : null }.Where(part => part != null)];
+        return parts.Length == 0 ? "" : ", " + string.Join(" and ", parts) + " left out";
+    }
 
     private static string Count(int n, string noun) =>
         n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " " + noun + (n == 1 ? "" : "s");

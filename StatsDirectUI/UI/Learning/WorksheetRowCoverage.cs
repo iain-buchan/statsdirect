@@ -21,21 +21,35 @@ internal static class WorksheetRowCoverage
         int top = int.MaxValue, bottom = -1;
         var used = sheet.UsedRange;
         int end = used.Row + used.RowCount - 1;
+        // Hidden rows are not read (LearningRead), so they are not data that is still to be read.
+        var hidden = HiddenCells.Rows(sheet, used.Row, end);
         foreach (int column in columns)
         {
             // LearningRead already supplies row-one text as the title. A numeric first observation still counts.
             int start = Math.Max(used.Row, sheet.Cells[0, column].Value is string ? 1 : 0);
             if (start > end || column < used.Column || column >= used.Column + used.ColumnCount) continue;
             int a, b;
-            if (sheet.AutoFilterMode)
+            if (sheet.AutoFilterMode || hidden.Count > 0)
             {
-                // Find skips filtered rows. Literal reads include them. Inspect presence only, not the cell contents.
+                // Find passes over hidden rows only while a filter is on. Inspect presence only, not the cell contents.
                 var cells = (SpreadsheetGear.Advanced.Cells.IValues)sheet;
                 a = start;
-                while (a <= end && cells[a, column] == null) a++;
+                for (int run = 0; a <= end;)
+                {
+                    while (run < hidden.Count && hidden[run].Last < a) run++;
+                    if (run < hidden.Count && hidden[run].First <= a) a = hidden[run].Last + 1;
+                    else if (cells[a, column] == null) a++;
+                    else break;
+                }
                 if (a > end) continue;
                 b = end;
-                while (b > a && cells[b, column] == null) b--;
+                for (int run = hidden.Count - 1; b > a;)
+                {
+                    while (run >= 0 && hidden[run].First > b) run--;
+                    if (run >= 0 && hidden[run].Last >= b) b = hidden[run].First - 1;
+                    else if (cells[b, column] == null) b--;
+                    else break;
+                }
             }
             else
             {

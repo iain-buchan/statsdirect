@@ -64,6 +64,7 @@ internal static partial class UndoChecks
         PromptGridCase(main, app, results);
         PlacementCases(main, app, results);
         SortCases(main, results);
+        HiddenSortCases(main, app, results);
         DeleteSheetCase(main, results);
         HiddenColumnCases(main, results);
 

@@ -7,10 +7,11 @@ using System.Reflection;
 // back, and left the comments and the links on the rows where the sort had put them.
 internal static partial class UndoChecks
 {
-    internal static void RunSort(frmMain main, Action<bool, string> check)
+    internal static void RunSort(frmMain main, object app, Action<bool, string> check)
     {
         var results = new List<(bool Good, string What)>();
         SortCases(main, results);
+        HiddenSortCases(main, app, results);
         DeleteSheetCase(main, results);
         foreach (var (good, what) in results) Console.WriteLine((good ? "  OK   " : "  WRONG ") + what);
         foreach (var (good, what) in results) check(good, what);

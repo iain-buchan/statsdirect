@@ -17,10 +17,11 @@ internal enum WorksheetRDataFormat { DataFrame, VectorList, Both }
 
 /// <summary>
 /// One data choice of the R import prompt: its cells in A1 notation as the prompt shows them, its size, whether its first row is
-/// suggested as headings, and the writer of its import (the CSV in a folder, and the R code that reads it).
+/// suggested as headings, and the writer of its import (the CSV in a folder, and the R code that reads it). The counts are of the cells
+/// that are sent: hidden rows and columns in the address are left out, as in an analysis, and the choice says how many.
 /// </summary>
 internal sealed record WorksheetRData(string Address, int RowCount, int ColumnCount,
-    bool SuggestHeaders, Func<bool, WorksheetRDataFormat, bool, string, string> WriteImportScript)
+    bool SuggestHeaders, Func<bool, WorksheetRDataFormat, bool, string, string> WriteImportScript, int HiddenRows = 0, int HiddenColumns = 0)
 {
     internal const string CsvFileName = "worksheet-data.csv";
 

@@ -113,7 +113,10 @@ internal static partial class Program
         {
             CancelProgress = () =>
             {
-                if (!File.Exists(id) || !int.TryParse(File.ReadAllText(id), out int pid)) return false;
+                string written;
+                try { written = File.ReadAllText(id); }
+                catch (IOException) { return false; }   // not there yet, or R is still writing it
+                if (!int.TryParse(written, out int pid)) return false;
                 observed = Process.GetProcessById(pid);
                 _ = observed.SafeHandle;
                 return true;

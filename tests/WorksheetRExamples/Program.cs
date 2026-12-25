@@ -77,6 +77,7 @@ internal static class Program
             int sharedCases = document.RootElement.GetProperty("cases").GetArrayLength();
             Check(sharedCases >= 50, $"the shared examples hold at least the 50 cases of the approved rules ({sharedCases})");
             CheckFilteredBounds(runs, work);
+            CheckHiddenCells(runs, work);
             RunR(runs, work);
             RunRPlus(runs.Where(run => RPlusCases.ContainsKey(run.Name)).ToList(), work);
             Check(runs.Count(run => RPlusCases.ContainsKey(run.Name)) == RPlusCases.Count,
@@ -581,8 +582,70 @@ internal static class Program
         }
     }
 
-    // Rule 2.1 under an AutoFilter, which makes Find pass over hidden rows: the bounds still take in a hidden row's data, and a
-    // formatted cell at the far corner of the grid (which widens the used range to every cell) does not make the prompt read every cell.
+    // Rule 2.1 as changed on 25 December 2026: hidden rows and columns are left out of every choice, as an analysis leaves them out, so
+    // that a check in R uses the same data.  The choice names the cells as they were selected and counts what is sent.
+    private static void CheckHiddenCells(List<Run> runs, string work)
+    {
+        IWorkbook workbook = Factory.GetWorkbook(CultureInfo.InvariantCulture);
+        try
+        {
+            var sheet = workbook.Worksheets[0];
+            sheet.Name = "Trial";
+            var values = new object[6, 5];
+            object[] headings = { "id", "when", "SECRET", "score", "note" };
+            for (int c = 0; c < 5; c++) values[0, c] = headings[c];
+            for (int r = 1; r <= 5; r++)
+            {
+                values[r, 0] = (double)r; values[r, 1] = 46026.0 + r; values[r, 2] = "SECRET " + r;
+                values[r, 3] = r == 3 ? 999.0 : r * 10.0; values[r, 4] = r == 3 ? "outlier" : new string((char)('a' + r - 1), 1);
+            }
+            sheet.Cells[0, 0, 5, 4].Value = values;
+            sheet.Range["B2:B6"].NumberFormat = "dd/mm/yyyy";
+            sheet.Range["B4"].NumberFormat = "0.00";   // the hidden row's own format is not the column's
+            sheet.Range["A4"].EntireRow.Hidden = true;
+            sheet.Range["C1"].EntireColumn.Hidden = true;
+            WorksheetRImportOptions Options(string selection) => WorksheetRImport.Describe(sheet, sheet.Range[selection], write => write());
+            static string Told(WorksheetRData data) => data == null ? "none" : $"{data.Address} {data.RowCount}x{data.ColumnCount} without {data.HiddenRows}, {data.HiddenColumns}{(data.SuggestHeaders ? ", headings" : "")}";
+
+            var rectangle = Options("A1:E6").SelectedCells;
+            Check(Told(rectangle) == "A1:E6 5x4 without 1, 1, headings", "a rectangle is sent without its hidden row and column: " + Told(rectangle));
+            const string expected = "data.frame(id = as.double(c(1, 2, 4, 5)), when = as.Date(c(\"2026-01-05\", \"2026-01-06\", \"2026-01-08\", \"2026-01-09\")), "
+                + "score = as.double(c(10, 20, 40, 50)), note = c(\"a\", \"b\", \"d\", \"e\"))";
+            foreach (var (name, data) in new[] { ("rectangle", rectangle), ("entire", Options("A1").EntireSheet), ("whole-columns", Options("A:E").SelectedCells), ("whole-rows", Options("1:6").SelectedCells) })
+            {
+                string folder = Path.Combine(work, "hidden-" + name);
+                Directory.CreateDirectory(folder);
+                string script = data.WriteImportScript(true, WorksheetRDataFormat.DataFrame, false, folder);
+                string sent = script + string.Concat(Directory.GetFiles(folder).Select(File.ReadAllText));
+                Check(script.Contains("\u201CTrial\u201D, A1:E6.\n# Row 4 and column C are hidden in the worksheet and left out, as in StatsDirect's analyses.\n", StringComparison.Ordinal)
+                    && !sent.Contains("SECRET", StringComparison.Ordinal) && !sent.Contains("999", StringComparison.Ordinal) && !sent.Contains("outlier", StringComparison.Ordinal),
+                    $"the script names what was left out, and no hidden value is written ({name})");
+                runs.Add(new Run("Windows: hidden row and column, " + name, folder, script, expected));
+            }
+
+            Check(Told(Options("A1:E8").SelectedCells) == "A1:E8 7x4 without 1, 1, headings", "a rectangle keeps the blank rows that were selected with it: " + Told(Options("A1:E8").SelectedCells));
+            Check(Told(Options("C:D").SelectedCells) == "C1:D6 5x1 without 1, 1, headings" && Told(Options("3:5").SelectedCells) == "A3:E5 2x4 without 1, 1",
+                $"whole columns and whole rows too: {Told(Options("C:D").SelectedCells)} | {Told(Options("3:5").SelectedCells)}");
+            var hidden = Options("C1:C6");
+            Check(hidden.SelectedCells == null && WorksheetRPrompt.SelectedLabel(hidden) == "Selected cells (the data in the selection are hidden)", "hidden cells alone are not offered: " + WorksheetRPrompt.SelectedLabel(hidden));
+            Check(WorksheetRPrompt.EntireLabel(hidden) == "Entire worksheet \u2014 A1:E6 (5 rows \u00d7 4 columns, 1 hidden row and 1 hidden column left out)", "the choice says how many: " + WorksheetRPrompt.EntireLabel(hidden));
+
+            // Blank rows and columns that only a hidden cell brings into the bounds are not sent
+            sheet.Range["H20"].Value = 1.0;
+            sheet.Range["A20"].EntireRow.Hidden = true;
+            Check(Told(Options("A1").EntireSheet) == "A1:H20 5x4 without 2, 1, headings" && Told(Options("A:H").SelectedCells) == "A1:H20 5x7 without 2, 1, headings",
+                $"a hidden cell further out does not bring blank rows with it: {Told(Options("A1").EntireSheet)} | {Told(Options("A:H").SelectedCells)}");
+            sheet.Range["A1"].EntireRow.Hidden = true;
+            Check(Told(Options("A1:E6").SelectedCells) == "A1:E6 4x4 without 2, 1", "a hidden first row gives no headings: " + Told(Options("A1:E6").SelectedCells));
+        }
+        finally
+        {
+            workbook.Close();
+        }
+    }
+
+    // Rule 2.1 under an AutoFilter, which makes Find pass over hidden rows: the cells named still take in a hidden row's data, which is
+    // counted as left out (5.4.22), and a formatted cell at the far corner of the grid (which widens the used range to every cell) does not make the prompt read every cell.
     private static void CheckFilteredBounds(List<Run> runs, string work)
     {
         IWorkbook workbook = Factory.GetWorkbook(CultureInfo.InvariantCulture);
@@ -596,10 +659,11 @@ internal static class Program
             sheet.Range["A1:A3"].AutoFilter(0, "<>2", AutoFilterOperator.And, null, true);
             sheet.Range["XFD1048576"].NumberFormat = "0.00";
             var describe = Task.Run(() => WorksheetRImport.Describe(sheet, sheet.Range["A1:C5"], write => write()));
-            bool finished = describe.Wait(TimeSpan.FromSeconds(20));
+            bool finished = describe.Wait(TimeSpan.FromSeconds(6));
             var options = finished ? describe.Result : null;
-            Check(finished && sheet.Range["A3"].EntireRow.Hidden && options!.EntireSheet?.Address == "A1:A3" && options.SelectedCells?.Address == "A1:C5",
-                $"under an AutoFilter with a formatted far corner, the prompt finds the data, a hidden row's included, within 20 s"
+            Check(finished && sheet.Range["A3"].EntireRow.Hidden && options!.EntireSheet?.Address == "A1:A3" && options.SelectedCells?.Address == "A1:C5"
+                    && options.EntireSheet is { RowCount: 2, ColumnCount: 1, HiddenRows: 1, HiddenColumns: 0 } && options.SelectedCells is { RowCount: 4, ColumnCount: 3, HiddenRows: 1 },
+                $"under an AutoFilter with a formatted far corner, the prompt finds the data and counts the hidden row as left out, within 6 s"
                 + (finished ? $" (entire {options!.EntireSheet?.Address}, selected {options.SelectedCells?.Address})" : " (it did not finish)"));
         }
         finally
@@ -625,12 +689,12 @@ internal static class Program
             sheet.Range["XFD1048576"].NumberFormat = "0.00";
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var describe = Task.Run(() => WorksheetRImport.Describe(sheet, sheet.Range["A1"], write => write()));
-            bool finished = describe.Wait(TimeSpan.FromSeconds(20));
-            Console.WriteLine($"Filtered bounds, 150,000 hidden rows, C hidden: " + (finished ? $"{watch.ElapsedMilliseconds:N0} ms" : "not finished in 20 s"));
+            bool finished = describe.Wait(TimeSpan.FromSeconds(6));
+            Console.WriteLine($"Filtered bounds, 150,000 hidden rows, C hidden: " + (finished ? $"{watch.ElapsedMilliseconds:N0} ms" : "not finished in 6 s"));
             var options = finished ? describe.Result : null;
-            Check(finished && sheet.Range["A2"].EntireRow.Hidden && options!.EntireSheet?.Address == "A1:C300001",
+            Check(finished && sheet.Range["A2"].EntireRow.Hidden && options!.EntireSheet is { Address: "A1:C300001", RowCount: 150_001, HiddenRows: 150_000, HiddenColumns: 1 },
                 "under an AutoFilter that hides 150,000 rows, with a formatted far corner, the prompt finds the data, a hidden column's in a hidden row "
-                + "included, within 20 s" + (finished ? $" (entire {options!.EntireSheet?.Address})" : " (it did not finish)"));
+                + "included, within 6 s" + (finished ? $" (entire {options!.EntireSheet?.Address})" : " (it did not finish)"));
         }
         finally
         {
@@ -650,12 +714,12 @@ internal static class Program
             sheet.Range["XFD1048576"].NumberFormat = "0.00";
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var describe = Task.Run(() => WorksheetRImport.Describe(sheet, sheet.Range["A1"], write => write()));
-            bool finished = describe.Wait(TimeSpan.FromSeconds(20));
-            Console.WriteLine($"Filtered bounds, 150,000 hidden rows, D:XFD hidden: " + (finished ? $"{watch.ElapsedMilliseconds:N0} ms" : "not finished in 20 s"));
+            bool finished = describe.Wait(TimeSpan.FromSeconds(6));
+            Console.WriteLine($"Filtered bounds, 150,000 hidden rows, D:XFD hidden: " + (finished ? $"{watch.ElapsedMilliseconds:N0} ms" : "not finished in 6 s"));
             var options = finished ? describe.Result : null;
-            Check(finished && sheet.Range["A200000"].EntireRow.Hidden && sheet.Range["Q1"].EntireColumn.Hidden && options!.EntireSheet?.Address == "A1:Q300001"
+            Check(finished && sheet.Range["A200000"].EntireRow.Hidden && sheet.Range["Q1"].EntireColumn.Hidden && options!.EntireSheet is { Address: "A1:Q300001", RowCount: 150_001, ColumnCount: 2, HiddenRows: 150_000, HiddenColumns: 14 }
                     && workbook.Worksheets.Count == 1 && sheet.AutoFilterMode && sheet.Range["A2"].EntireRow.Hidden,
-                "under an AutoFilter that hides 150,000 rows, with D:XFD hidden, the prompt finds the data in a hidden column of a hidden row within 20 s, "
+                "under an AutoFilter that hides 150,000 rows, with D:XFD hidden, the prompt finds the data in a hidden column of a hidden row within 6 s, "
                 + "and leaves the sheet as it was" + (finished ? $" (entire {options!.EntireSheet?.Address})" : " (it did not finish)"));
         }
         finally
@@ -690,8 +754,8 @@ internal static class Program
                 string folder = Path.Combine(work, "filtered-noncontiguous");
                 Directory.CreateDirectory(folder);
                 string script = rectangle.WriteImportScript(true, WorksheetRDataFormat.DataFrame, false, folder);
-                const string expected = "data.frame(id = as.double(1:10), group = rep(c(\"A\", \"B\"), 5), "
-                    + "score = as.double(seq(10, 100, 10)), comment = c(\"late start\", NA, \"retested\", rep(NA, 7)))";
+                const string expected = "data.frame(id = as.double(seq(1, 9, 2)), group = rep(\"A\", 5), "
+                    + "score = as.double(seq(10, 90, 20)), comment = c(\"late start\", \"retested\", rep(NA, 3)))";
                 runs.Add(new Run("Windows: A1:D11 under an AutoFilter with noncontiguous shown rows", folder, script, expected));
             }
         }
@@ -719,13 +783,13 @@ internal static class Program
                 sheet.Protect(password);
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 var describe = Task.Run(() => WorksheetRImport.Describe(sheet, sheet.Range["A1"], write => write()));
-                bool finished = describe.Wait(TimeSpan.FromSeconds(20));
-                Console.WriteLine($"Filtered bounds, 150,000 hidden rows, protected, {label}: " + (finished ? $"{watch.ElapsedMilliseconds:N0} ms" : "not finished in 20 s"));
+                bool finished = describe.Wait(TimeSpan.FromSeconds(6));
+                Console.WriteLine($"Filtered bounds, 150,000 hidden rows, protected, {label}: " + (finished ? $"{watch.ElapsedMilliseconds:N0} ms" : "not finished in 6 s"));
                 var options = finished ? describe.Result : null;
                 Check(finished && sheet.ProtectContents && sheet.AutoFilterMode && sheet.Range["A2"].EntireRow.Hidden && sheet.Range["J1"].EntireColumn.Hidden
-                        && workbook.Worksheets.Count == sheets && options!.EntireSheet?.Address == "A1:J300001",
+                        && workbook.Worksheets.Count == sheets && options!.EntireSheet is { Address: "A1:J300001", RowCount: 150_001, ColumnCount: 2, HiddenRows: 150_000, HiddenColumns: 7 },
                     $"on a protected sheet under an AutoFilter that hides 150,000 rows, with {label}, the prompt finds the data in a hidden column of a "
-                    + "hidden row within 20 s, and leaves the sheet as it was" + (finished ? $" (entire {options!.EntireSheet?.Address})" : " (it did not finish)"));
+                    + "hidden row within 6 s, and leaves the sheet as it was" + (finished ? $" (entire {options!.EntireSheet?.Address})" : " (it did not finish)"));
             }
             finally
             {

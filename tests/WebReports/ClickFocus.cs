@@ -34,8 +34,9 @@ internal static partial class Program
             var xy=await Js("(()=>{const r=chartProbe.root.querySelector('svg').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()");
             foreach(string type in new[]{"mousePressed","mouseReleased"})
                 await Input("dispatchMouseEvent",new{type,x=xy[0].GetDouble(),y=xy[1].GetDouble(),button="left",buttons=type=="mousePressed"?1:0,clickCount=1});
-            await Task.Delay(40);
-            if(!await True("chartProbe.selection()==='A/selected'"))throw new Exception("Could not select the first chart");
+            // The keys that follow are immediate on purpose. This click only prepares them, and on a busy machine it can take longer.
+            for(int i=0;i<75;i++){await Task.Delay(40);if(await True("chartProbe.selection()==='A/selected'"))return;}
+            throw new Exception("Could not select the first chart");
         }
         async Task Expect(string name,string expected)
         {

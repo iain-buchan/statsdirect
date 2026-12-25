@@ -1086,15 +1086,12 @@ namespace StatsDirect.UI
             return new ParameterBag();
         }
 
-        // Sort moves the rows of one block, as in Excel. Of columns that were selected apart it sorted only the first, without a word.
         private ParameterBag SortInPlace(IFillable fillable)
         {
-            string apart = MainWindow?.ActiveMdiChild is frmSpreadsheetGear { workbookView: var view }
-                ? view.WithLock(() => SelectedAreas.Block(view.RangeSelection) == null ? SelectedAreas.Address(view.RangeSelection) : null) : null;
-            if (apart != null)
-                throw new TemplateOperationCancelledException("Sort works on one block of cells, and you selected separate areas: " +
-                    apart.Replace("$", string.Empty, StringComparison.Ordinal).Replace(",", ", ", StringComparison.Ordinal) +
-                    ". Nothing was sorted. Select one block, then choose Sort again.", "Sort");
+            string refusal = MainWindow?.ActiveMdiChild is frmSpreadsheetGear { workbookView: var view }
+                ? view.WithLock(() => ctlSort.Refusal(view.RangeSelection)) : null;
+            if (refusal != null)
+                throw new TemplateOperationCancelledException(refusal, "Sort");
             return AmendUsingControl(fillable);
         }
 
