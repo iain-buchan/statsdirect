@@ -273,5 +273,32 @@ namespace StatsDirect.Numerics
                 return -1;
             return 0;
         }
+
+        /// <summary>
+        /// Where a unit lies once its own count is looked at, given where it lies about the lines (see Flag, whose values it returns).
+        /// The lines run between whole numbers of events, the upper ones below the last count that the tail area still allows, so a
+        /// unit can lie just outside a line although a result like its own is not that unusual: one event in the only case of a unit,
+        /// for example. A unit is outside a limit only where its count is as well: where the probability, at the target, of a count at
+        /// least as far out is no more than the tail area (the first method of Manktelow BN and Seaton SE, Specifying the probability
+        /// characteristics of funnel plot control limits, PLoS ONE 2012;7:e45723).
+        /// </summary>
+        public static int Place(FunnelKind kind, double target, double precision, double y, int byLines)
+        {
+            const double rounding = 1e-6;   // of an event: the value times the precision gives its count back only to rounding
+            double count = y * precision;
+            for (int level = Math.Abs(byLines); level > 0; level--)
+            {
+                double tail = level == 2 ? OuterTail : InnerTail;
+                if (byLines > 0 && count > CountQuantile(kind, target, precision, 1.0 - tail) + rounding)
+                    return level;
+                if (byLines < 0 && count < CountQuantile(kind, target, precision, tail) - rounding)
+                    return -level;
+            }
+            return 0;
+        }
+
+        // the smallest count whose cumulative probability at the target reaches p
+        private static long CountQuantile(FunnelKind kind, double target, double precision, double p)
+            => kind == FunnelKind.Proportion ? BinomialQuantile(target, Math.Max(1L, (long)Math.Round(precision)), p) : PoissonQuantile(target * precision, p);
     }
 }

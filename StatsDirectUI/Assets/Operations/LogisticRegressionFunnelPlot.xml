@@ -40,7 +40,7 @@
         </option>
         <double>
           <name>target</name>
-          <prompt>Target proportion (between 0 and 1)</prompt>
+          <prompt>Target proportion</prompt>
           <acquire-if-true>=parameters.ContainsKey("plot") &amp;&amp; "proportion".Equals(parameters["plot"].AsString) &amp;&amp; parameters.ContainsKey("targetkind") &amp;&amp; "typed".Equals(parameters["targetkind"].AsString)</acquire-if-true>
           <must-request>true</must-request>
           <default-value>=Regress.FunnelPlotOverallProportion(parameters)</default-value>
@@ -59,7 +59,7 @@
       <![CDATA[<report>
 <title>Logistic regression - funnel plot</title>
 <p>Plot: @plotname<br />
-Units (@unittitle) = @units<br />
+Units@{unittitle} = @units<br />
 Cases = @{cases:roundu}<br />
 Events observed = @{events:roundu}<br />
 Events expected = @{expected:roundu}<br />

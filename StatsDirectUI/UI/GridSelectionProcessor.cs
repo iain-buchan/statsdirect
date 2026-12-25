@@ -52,6 +52,27 @@ namespace StatsDirect.UI
             return null;
         }
 
+        /// <summary>The zero-based worksheet row that was read as the heading of the column that this selection is matched to, where every column
+        /// of the selection has it as its first row of data; otherwise -1. The first cell of a column of names is always read as its heading,
+        /// so names selected without one lose their first row.</summary>
+        internal static int HeadingReadFromData(DataFrame frame, int requiredRows, WorksheetOrigin reference, IGetCells cells)
+        {
+            if (frame == null || frame.VariableCount == 0 || requiredRows < 1 || reference is not { HasTitle: true })
+                return -1;
+            int heading = -1;
+            foreach (IVariable variable in frame.Variables)
+            {
+                if (variable.Origin is not WorksheetOrigin origin
+                    || CellArrayProcessor.WorksheetDataRows(reference, requiredRows, cells, origin) is not int[] required
+                    || CellArrayProcessor.WorksheetDataRows(origin, variable.Length, cells, origin) is not int[] rows)
+                    return -1;
+                heading = CellArrayProcessor.WorksheetHeadingRow(reference, required, cells);
+                if (heading < 0 || rows[0] != heading)
+                    return -1;
+            }
+            return heading;
+        }
+
         /// <summary>How many rows the frame has down to the last one with a number in it, or 0 if a column does not hold numbers.</summary>
         internal static int RowsWithNumbers(DataFrame frame)
         {
@@ -754,7 +775,8 @@ namespace StatsDirect.UI
                     string providedRows = allEqualLength ? frame.MinRows.ToString() + " rows"
                         : frame.MinRows.ToString() + " to " + frame.MaxRows.ToString() + " rows per column";
                     SdApplication.SoleInstance.MsgboxX(Formatting.ERRCOLON + "each selected column must provide " + requiredRows.ToString()
-                        + " data rows. This selection provides " + providedRows + ".\r\n\r\nSelect matching row ranges, checking their first and last rows and any blank or hidden rows.",
+                        + " data rows. This selection provides " + providedRows + ".\r\n\r\nSelect matching row ranges, checking their first and last rows and any blank or hidden rows."
+                        + (HeadingReadFromData(frame, requiredRows, groupHeaderReference, grid as IGetCells) is int headingRow and >= 0 ? Formatting.HeadingRowHint(headingRow) : string.Empty),
                         MessageBoxButtons.OK, MessageBoxIcon.Exclamation, "Worksheet Data Selection", true);
                 }
                 ClearSelection();

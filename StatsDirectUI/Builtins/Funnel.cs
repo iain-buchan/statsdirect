@@ -1,0 +1,263 @@
+using StatsDirect.Charting;
+using StatsDirect.Data;
+using StatsDirect.Numerics;
+using StatsDirect.Templates;
+using StatsDirect.Utilities;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace StatsDirect.Builtins
+{
+    /// <summary>
+    /// Funnel plots that compare units such as hospitals or surgeons: the plot of their crude proportions (Graphics, Funnel), and what
+    /// it shares with the risk-adjusted plot that follows a logistic regression (RegressFunnel.cs).
+    /// </summary>
+    public static class Funnel
+    {
+        /// <summary>One unit: its name, how far along the plot it lies, its value up the plot (missing where it has none) and its line of the report.</summary>
+        internal sealed record Unit(string Label, double Along, double Up, ParameterBag Report);
+
+        /// <summary>
+        /// The funnel plot of the units' proportions of events, as they are observed: no model and no adjustment for risk.
+        /// </summary>
+        /// <remarks>
+        /// The data are grouped (a number of events and a number of cases in each row) or individual (one case in each row, with an
+        /// outcome of 1 or 0). The rows of a unit are added together. The proportions are plotted against the numbers of cases, about
+        /// the overall proportion or a target that is entered, with the exact binomial limits of the target (Spiegelhalter 2005; see
+        /// FunnelLimits), or with limits that allow for over-dispersion between the units.
+        /// </remarks>
+        public static StepOutput RptFunnelPlot(ParameterBag parameters)
+        {
+            const string caption = "Funnel plot";
+            bool individual = "individual".Equals(parameters["grouping"].AsString);
+            string eventsName = individual ? "outcome" : "events";
+            if (Column(parameters, "unit") is not ClassifierVariable unitVariable)
+                throw new TemplateOperationCancelledException("A funnel plot needs the column that identifies the unit (for example the hospital or surgeon) of each row.", caption);
+            DoubleVariable eventsVariable = (DoubleVariable)Column(parameters, eventsName);
+            double[] unitIds = unitVariable.Data, events = eventsVariable.Data;
+            double[] total = individual ? null : ((DoubleVariable)Column(parameters, "total")).Data;
+            if (events.Length != unitIds.Length || (total != null && total.Length != unitIds.Length))
+                throw new TemplateOperationCancelledException("The columns of a funnel plot must cover the same worksheet rows.", caption);
+
+            // the units in the order in which the unit column first names them, each with its place in the sums
+            Dictionary<double, int> place = new();
+            List<string> labels = new();
+            foreach (Group group in unitVariable.Groups)
+            {
+                if (group == null || place.ContainsKey(group.Id))
+                    continue;
+                place[group.Id] = labels.Count;
+                labels.Add(group.Label);
+            }
+            double[] cases = new double[labels.Count], observed = new double[labels.Count];
+            bool[] nought = new bool[labels.Count];   // whether a row of the unit gives 0 cases
+
+            // the blank rows that whole columns have below the data are not rows with something missing
+            int rows = individual ? parameters.RowsWithData("unit", "outcome") : parameters.RowsWithData("unit", "events", "total");
+            int noUnit = 0, noEvents = 0, noTotal = 0;
+            for (int i = 0; i < rows; i++)
+            {
+                double t = individual ? 1.0 : total[i];
+                if (unitIds[i] == Constant.MISSING || !place.TryGetValue(unitIds[i], out int u))
+                {
+                    noUnit++;
+                    continue;
+                }
+                if (t == Constant.MISSING)
+                {
+                    noTotal++;
+                    continue;
+                }
+                if (events[i] == Constant.MISSING)
+                {
+                    noEvents++;
+                    continue;
+                }
+                if (events[i] > t)
+                    throw new TemplateOperationCancelledException($"{labels[u]} has {events[i]:0} events in {t:0} cases. The number of events cannot be more than the number of cases: check which columns you selected for EVENTS and for TOTAL.", caption);
+                cases[u] += t;
+                observed[u] += events[i];
+                nought[u] |= t == 0.0;
+            }
+
+            // the last line of a pivot table, which holds the totals of its other lines, is not a unit
+            string totalsLine = null;
+            if (!individual && cases.Count(c => c > 0.0) > 2)
+            {
+                double allCases = cases.Sum(), allObserved = observed.Sum();
+                int line = Enumerable.Range(0, labels.Count).FirstOrDefault(u => cases[u] > 0.0 && 2.0 * cases[u] == allCases && 2.0 * observed[u] == allObserved
+                    && labels[u].Contains("total", StringComparison.OrdinalIgnoreCase), -1);
+                if (line >= 0)
+                {
+                    totalsLine = labels[line];
+                    cases[line] = observed[line] = 0.0;
+                }
+            }
+
+            int units = cases.Count(c => c > 0.0);
+            double totalCases = cases.Sum(), totalObserved = observed.Sum();
+            if (units < 2)
+                throw new TemplateOperationCancelledException("A funnel plot compares units: the unit column must identify at least two units that have cases.", caption);
+            double overall = totalObserved / totalCases;
+            bool typedTarget = parameters.ContainsKey("targetkind") && "typed".Equals(parameters["targetkind"].AsString);
+            if (!typedTarget && !(overall > 0.0 && overall < 1.0))
+                throw new TemplateOperationCancelledException("The overall proportion of events is " + (overall > 0.0 ? "1" : "0") + ", which leaves no limits to draw about it. Choose a target proportion that you enter, or check the columns that you selected.", caption);
+            double target = typedTarget ? parameters.ContainsKey("target") && parameters["target"] != null ? parameters["target"].AsDouble : Constant.MISSING : overall;
+            if (!(target > 0.0 && target < 1.0))
+                throw new TemplateOperationCancelledException("The target proportion must be greater than 0 and less than 1.", caption);
+
+            ParameterBag output = new();
+            output.AddOutput("unittitle", Bracketed(unitVariable.Title));
+            output.AddOutput("units", units);
+            AddCount(output, "cases", totalCases);
+            AddCount(output, "eventcount", totalObserved);   // not "events": the column of events stays an input
+            output.AddOutput("overall", overall);
+            output.AddOutput("targetused", target);   // not "target": the typed target stays an input
+            output.AddOutput("targetnote", typedTarget ? " (entered)" : " (overall proportion)");
+
+            List<Unit> plotted = new();
+            for (int u = 0; u < labels.Count; u++)
+            {
+                if (cases[u] <= 0.0)
+                    continue;
+                ParameterBag line = new();
+                line.AddOutput("label", labels[u]);
+                AddCount(line, "n", cases[u]);
+                AddCount(line, "o", observed[u]);
+                double proportion = observed[u] / cases[u];
+                line.AddOutput("p", proportion);
+                plotted.Add(new Unit(labels[u], cases[u], proportion, line));
+            }
+
+            string eventsTitle = eventsVariable.Title?.Trim(), unitTitle = unitVariable.Title?.Trim();
+            List<ParameterBag> notes = Add(output, FunnelKind.Proportion, target, AllowsOverdispersion(parameters), plotted, Title(eventsTitle, unitTitle), "Number of cases", "Proportion");
+
+            if (totalsLine != null)
+                AddNote(notes, $"The line \"{totalsLine}\" was left out: it holds the totals of the other lines.");
+            List<string> noCases = labels.Where((_, u) => nought[u] && cases[u] <= 0.0).ToList();
+            if (noCases.Count > 0)
+                AddNote(notes, "Left out because the number of cases is 0: " + Names(noCases) + ".");
+            if (noUnit > 0)
+                AddNote(notes, Rows(noUnit) + " left out because " + (noUnit == 1 ? "it has" : "they have") + " no unit.");
+            if (noTotal > 0)
+                AddNote(notes, Rows(noTotal) + " left out because the number of cases is missing.");
+            if (noEvents > 0)
+                AddNote(notes, Rows(noEvents) + " left out because the " + (individual ? "outcome is missing." : "number of events is missing. Enter 0 where a unit had no events, then draw the plot again."));
+            return new StepOutput(output);
+
+            static string Rows(int count) => count == 1 ? "1 row was" : count + " rows were";
+        }
+
+        private static IVariable Column(ParameterBag parameters, string name) =>
+            parameters.TryGetValue(name, out FilledParameter column) && column != null && column.IsDataFrame && column.AsDataFrame.VariableCount > 0 ? column.AsDataFrame.Variables[0] : null;
+
+        internal static bool AllowsOverdispersion(ParameterBag parameters) =>
+            parameters.ContainsKey("overdispersion") && parameters["overdispersion"] != null && parameters["overdispersion"].AsBoolean;
+
+        internal static string Title(string eventsTitle, string unitTitle) =>
+            "Funnel plot" + (string.IsNullOrEmpty(eventsTitle) ? string.Empty : " of " + eventsTitle) + (string.IsNullOrEmpty(unitTitle) ? string.Empty : " by " + unitTitle);
+
+        // the heading of the unit column as the report shows it after "Units", or nothing for a column without a heading
+        internal static string Bracketed(string title) => string.IsNullOrWhiteSpace(title) ? string.Empty : " (" + title.Trim() + ")";
+
+        internal static void AddNote(List<ParameterBag> notes, string text) =>
+            notes.Add(new ParameterBag("note", new FilledStringParameter(FilledParameterDirection.Output, text)));
+
+        // A count is given as a whole number where it is one, so that the report prints it without decimal places.
+        internal static void AddCount(ParameterBag bag, string name, double value)
+        {
+            if (value == Math.Floor(value) && Math.Abs(value) < int.MaxValue)
+                bag.AddOutput(name, (int)value);
+            else
+                bag.AddOutput(name, value);
+        }
+
+        /// <summary>
+        /// What every funnel plot reports: the limits at each unit and where the unit lies about them, in the unit's line of the report;
+        /// how many units lie outside; the allowance for over-dispersion where it is asked for; the chart; and the notes, which are
+        /// returned for the command to add its own.
+        /// </summary>
+        internal static List<ParameterBag> Add(ParameterBag output, FunnelKind kind, double target, bool allowOverdispersion, List<Unit> units, string title, string alongTitle, string upTitle)
+        {
+            List<Unit> placed = units.Where(unit => unit.Up != Constant.MISSING).ToList();
+            double phi = Constant.MISSING, tau2 = 0.0;
+            if (allowOverdispersion)
+                FunnelLimits.Overdispersion(kind, placed.Select(unit => unit.Up).ToArray(), placed.Select(unit => unit.Along).ToArray(), target, out phi, out tau2);
+            output.AddOutput("limits", tau2 > 0.0 ? "allowing for over-dispersion between units (random effects)" : kind == FunnelKind.Proportion ? "exact binomial" : "exact Poisson");
+
+            List<ParameterBag> lines = new();
+            output.AddOutput("*unit", lines);
+            List<int> flags = new();
+            List<string> byLineOnly = new();   // outside a line, but not by their own count
+            foreach (Unit unit in units)
+            {
+                double lowerInner = Constant.MISSING, upperInner = Constant.MISSING, lowerOuter = Constant.MISSING, upperOuter = Constant.MISSING;
+                string flagText = string.Empty;
+                if (unit.Up != Constant.MISSING)
+                {
+                    FunnelLimits.Limits(kind, target, unit.Along, FunnelLimits.InnerTail, tau2, out lowerInner, out upperInner);
+                    FunnelLimits.Limits(kind, target, unit.Along, FunnelLimits.OuterTail, tau2, out lowerOuter, out upperOuter);
+                    int byLines = FunnelLimits.Flag(unit.Up, lowerInner, upperInner, lowerOuter, upperOuter);
+                    int flag = FunnelLimits.Place(kind, target, unit.Along, unit.Up, byLines);
+                    if (flag != byLines)
+                        byLineOnly.Add(unit.Label);
+                    flags.Add(flag);
+                    flagText = flag switch
+                    {
+                        2 => "above 99.8% limit",
+                        1 => "above 95% limit",
+                        -1 => "below 95% limit",
+                        -2 => "below 99.8% limit",
+                        _ => string.Empty
+                    };
+                }
+                unit.Report.AddOutput("l95", lowerInner);
+                unit.Report.AddOutput("u95", upperInner);
+                unit.Report.AddOutput("l998", lowerOuter);
+                unit.Report.AddOutput("u998", upperOuter);
+                unit.Report.AddOutput("flag", flagText);
+                lines.Add(unit.Report);
+            }
+            output.AddOutput("outside95", flags.Count(flag => flag != 0));
+            output.AddOutput("outside998", flags.Count(flag => Math.Abs(flag) == 2));
+
+            List<ParameterBag> overdispersion = new();
+            output.AddOutput("*od", overdispersion);
+            if (allowOverdispersion)
+            {
+                ParameterBag od = new();
+                overdispersion.Add(od);
+                od.AddOutput("phi", phi);
+                od.AddOutput("tau2", tau2);
+                od.AddOutput("odscale", kind == FunnelKind.Proportion ? "arcsine square root" : "square root");
+                od.AddOutput("odtext", tau2 > 0.0
+                    ? "The limits allow for this variance between units as a random effect, in place of the exact limits."
+                    : "No over-dispersion to allow for: the limits are the exact limits.");
+            }
+
+            output.AddOutput("chart", ChartRendererFactory.PrepForLater(ChartType.Funnel, new FunnelOptions(kind, target, tau2,
+                placed.Select(unit => unit.Along).ToArray(), placed.Select(unit => unit.Up).ToArray(), placed.Select(unit => unit.Label).ToArray(), flags.ToArray())
+            {
+                Title = title,
+                XAxisTitle = alongTitle,
+                YAxisTitle = upTitle
+            }));
+
+            List<ParameterBag> notes = new();
+            output.AddOutput("*note", notes);
+            if (byLineOnly.Count > 0)
+                AddNote(notes, "Just outside a line on the plot, but by " + (tau2 > 0.0 ? "an event or so" : "less than one event") + ", so not counted as outside that limit: " + Names(byLineOnly) + ".");
+            return notes;
+        }
+
+        // "A", "A and B", "A, B and C"; of a long list the first ten and how many more there are
+        private static string Names(List<string> names)
+        {
+            const int most = 10;
+            if (names.Count > most + 1)
+                return string.Join(", ", names.Take(most)) + " and " + (names.Count - most) + " more";
+            return names.Count == 1 ? names[0] : string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1];
+        }
+    }
+}
