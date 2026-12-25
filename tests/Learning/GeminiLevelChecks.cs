@@ -143,6 +143,7 @@ internal static partial class Program
                 && !order.Concat([reply.Text]).Any(text => text.Contains("PRIVATE")), "Gemini's thinking is announced until its first words, without what it thinks");
         }
         await InTheWindow(main);
+        await TestGeminiWait(main);
 
         async Task InTheWindow(frmMain main)
         {

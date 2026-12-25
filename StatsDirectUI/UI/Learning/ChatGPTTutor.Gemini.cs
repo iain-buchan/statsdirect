@@ -12,7 +12,11 @@ internal sealed partial class ChatGPTTutor
     // until Disconnect, as the other providers keep theirs: it is restored once, without a browser, when the connection
     // is first checked. After a failure there is no automatic reconnect: the user chooses Continue with Google.
     private GeminiAcp gemini;
+    // Google's program asks a busy Google again by itself, for the second time after more than a minute. The limit before
+    // the first sign of an answer leaves time for that. From the first sign on, the shorter limit applies between signs.
+    internal TimeSpan GeminiStartTimeout { get; init; } = TimeSpan.FromSeconds(100);
     internal TimeSpan GeminiIdleTimeout { get; init; } = TimeSpan.FromSeconds(60);
+    internal TimeSpan GeminiQuietAfter { get; init; } = TimeSpan.FromSeconds(15);
     private CancellationTokenSource geminiLogin, geminiRestore;
     private bool geminiRestoreTried;
     /// <summary>The checks give a stand-in, or their own copy of Google's program. StatsDirect itself uses the installed one.</summary>
@@ -67,7 +71,7 @@ internal sealed partial class ChatGPTTutor
         var pipe = GeminiPipe?.Invoke() ?? new AntigravityProcess(AntigravityProcess.InstalledProgram, GeminiSignIn);
         // Only the user's own Continue with Google may go on to Google's page.
         if (savedOnly) pipe.SavedSignInOnly();
-        var client = gemini = new GeminiAcp(pipe, GeminiIdleTimeout);
+        var client = gemini = new GeminiAcp(pipe, GeminiStartTimeout, GeminiIdleTimeout, GeminiQuietAfter);
         client.ChooseLevel(SavedGeminiLevel());
         await client.ConnectAsync(check, token);
         check();
@@ -97,6 +101,8 @@ internal sealed partial class ChatGPTTutor
 
     /// <summary>Gemini is thinking about the question in hand, and no words of its answer have come yet. What it thinks is not passed on.</summary>
     internal event Action Thinking;
+    /// <summary>Neither a thought nor a word has come for some time since the question in hand was sent. Google may be busy.</summary>
+    internal event Action Quiet;
 
     // A saved sign-in that this copy of Antigravity cannot be used with says nothing about the sign-in itself.
     private static bool GoogleRefused(Exception ex) =>
@@ -234,7 +240,7 @@ internal sealed partial class ChatGPTTutor
     {
         try
         {
-            var answer = await client.AskAsync(prompt, check, sent, progress, deadline, () => Thinking?.Invoke());
+            var answer = await client.AskAsync(prompt, check, sent, progress, deadline, () => Thinking?.Invoke(), () => Quiet?.Invoke());
             check();
             return new Reply(ConversationRScript.JoinSplitBrackets(answer), client.ModelName, "");
         }
