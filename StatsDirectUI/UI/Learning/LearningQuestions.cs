@@ -125,6 +125,16 @@ internal sealed partial class LearningService
         bool sent = false;
         QuestionContext workspace = null;
         string userMessageId = body.S("userMessageID");
+        // While nothing comes from Google the page says so in place of its own words, until the first sign of an answer.
+        bool quiet = false;
+        void Say(string words)
+        {
+            if (question == pending && !view.IsDisposed) _ = view.CallAsync("toolActivity", new JsonObject { ["id"] = id, ["text"] = words });
+        }
+        void ShowQuiet() { quiet = true; Say(AIReplyActivity.GeminiQuiet); }
+        void ShowThinking() { if (quiet) { quiet = false; Say("The tutor is thinking…"); } }
+        Tutor.Quiet += ShowQuiet;
+        Tutor.Thinking += ShowThinking;
         try
         {
             Tutor.CheckPolicy();
@@ -186,7 +196,7 @@ internal sealed partial class LearningService
                     _ = view.CallAsync("notice", JsonValue.Create(omitted));
             }
             var reply = await Tutor.ConverseAsync(context, messages, workspace.Tools, false,
-                text => { if (question == pending && !view.IsDisposed) _ = view.CallAsync("partial", new JsonObject { ["id"] = id, ["text"] = text }); },
+                text => { ShowThinking(); if (question == pending && !view.IsDisposed) _ = view.CallAsync("partial", new JsonObject { ["id"] = id, ["text"] = text }); },
                 async (name, arguments) =>
                 {
                     if (question == pending && !view.IsDisposed) _ = view.CallAsync("toolActivity", new JsonObject { ["id"] = id, ["text"] = "The tutor is reading " + name.Replace('_', ' ') + "…" });
@@ -231,7 +241,13 @@ internal sealed partial class LearningService
             }
             await view.CallAsync("tutorError", error);
         }
-        finally { if (question == pending) { question = null; requestId = null; } if (question == null) RefreshWorkspace(); }
+        finally
+        {
+            Tutor.Quiet -= ShowQuiet;
+            Tutor.Thinking -= ShowThinking;
+            if (question == pending) { question = null; requestId = null; }
+            if (question == null) RefreshWorkspace();
+        }
     }
     internal string TeachingContext(JsonNode lesson, JsonObject body, bool guidanceOnly = false)
     {

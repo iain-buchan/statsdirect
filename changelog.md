@@ -2,6 +2,19 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.23] 2026-12-25
+
+### Changed
+- AI Assist and Learning with Google Gemini: if no answer has begun after 15 seconds, StatsDirect says that Google may be busy and keeps waiting, for up to 100 seconds. It gave up after 60 seconds, sometimes just before Google's own program tried again. Stop ends the wait and keeps your question.
+
+### Fixed
+- Date and Time Intervals: a reference typed as a time alone, such as 10:00, is compared with the times in the worksheet. It was taken as that time today, which put the intervals more than a century out. If the cells hold only times and the reference has a date, StatsDirect says so.
+- Date and Time Intervals: an entry that is neither a date nor a time is marked for you to correct. It was taken as the first day of the year 1, without a message.
+- Date and Time Intervals: a year typed with two figures from 30 to 49 is in the 1900s in the reference and in dates kept as text, as it is in other worksheet cells and in the Help. It was in the 2000s.
+- Date and Time Intervals: dates in a workbook that counts its days from 1904, as older versions of Excel for Mac did, are no longer four years early.
+- Date and Time Intervals: dates in January and February 1900 are no longer a day early, and a number that is too large or too small to be a date is missing (*). It stopped the command.
+- The boxes and lists in which you type or choose values grow with the display scaling of Windows. At 250%, a date showed only its last characters, and the list in Convert Units less than half of its text.
+
 ##[v5.4.22] 2026-12-25
 
 ### Added

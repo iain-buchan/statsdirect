@@ -1433,13 +1433,22 @@ namespace StatsDirect.Builtins
                     throw new ArgumentException("parameters[interval]: Unexpected interval", nameof(parameters));
             }
 
-            string outputTitle = inputVariable.Title + "~" + q + " from " + indate;
+            // A time without a date is measured from a time without a date, and a date from a date. A time alone as the reference for dates is that time today.
+            static bool IsTime(DateTime value) => value.Date == Parsing.NoDate;
+            bool times = inputVariable.Data.Any(IsTime) && inputVariable.Data.All(value => value == DateTime.MinValue || IsTime(value));
+            if (times && !IsTime(indate))
+                throw new TemplateOperationCancelledException("The selected cells hold times without dates. For \"Time or date from\", type a time alone, for example 10:00.", "Date and Time Intervals");
+            if (!times && IsTime(indate))
+                indate = DateTime.Today + indate.TimeOfDay;
+
+            string from = times ? indate.ToString("T") : indate.TimeOfDay == TimeSpan.Zero ? indate.ToString("d") : indate.ToString();
+            string outputTitle = inputVariable.Title + "~" + q + " from " + from;
             DataFrame outputFrame = new();
             DoubleVariable outputVariable = new(inputVariable.Length, outputTitle);
             outputFrame.Variables.Add(outputVariable);
             for (int i = 0; i < inputVariable.Length; i++)
             {
-                if (inputVariable.Data[i] == DateTime.MinValue)
+                if (inputVariable.Data[i] == DateTime.MinValue || IsTime(inputVariable.Data[i]) != times)
                     outputVariable.Data[i] = Constant.MISSING;
                 else
                     outputVariable.Data[i] = DateAndTime.DateDiff(interval, indate, inputVariable.Data[i]);

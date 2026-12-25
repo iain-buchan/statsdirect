@@ -82,6 +82,7 @@ internal static class Program
         if (only == "sort") { UndoChecks.RunSort(main, app, Check); return; }
         if (only == "tables") { TableChecks.Run(main, Check); return; }
         if (only == "hidden") { UndoChecks.RunHiddenColumns(main, Check); return; }
+        if (only == "dates") { DateIntervalChecks.Run(main, Check); return; }
         IUserInterface host = (IUserInterface)app;
         var createGrid = typeof(frmMain).GetMethod("CreateGrid", Members, new[] { typeof(string) })!;
         var data = (IGrid)createGrid.Invoke(main, new object?[] { "Example data" })!;
@@ -207,6 +208,7 @@ internal static class Program
         }
         finally { datedView.ReleaseLock(); }
         TableChecks.Run(main, Check);
+        DateIntervalChecks.Run(main, Check);
 
         // Edit > Undo after an operation has written its results beside the selection
         UndoChecks.Run(main, app, Check);

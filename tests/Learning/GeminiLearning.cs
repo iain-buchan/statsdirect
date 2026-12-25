@@ -132,7 +132,7 @@ internal static partial class Program
             Check(File.ReadAllBytes(afresh.Program).SequenceEqual(afresh.Bytes) && asking.Starts == 1 && !again.Tutor.GeminiProgramMissing,
                 "A new sign-in gets Google's Antigravity CLI first, as Continue with Google does");
         }
-        var f = new GeminiFixture();
+        var f = new GeminiFixture { StartTimeout = TimeSpan.FromSeconds(60), QuietAfter = TimeSpan.FromSeconds(1), FirstPause = TimeSpan.FromSeconds(2) };
         frmScript script = null;
         using var service = UseService(main, "Gemini Learning", f.Start(), []);
         var tutor = service.Tutor;
@@ -174,6 +174,17 @@ internal static partial class Program
                 "Declining a document sends only the typed question");
             Check((await JS(view, "document.getElementById('workspaceChoice')!==null")).GetValue<bool>(),
                 "Level 1 offers an explicit workspace selector");
+
+            // A question that Google begins to answer late. The page's own words come back with the first sign of the answer.
+            await JS(view, "window.said=[];new MutationObserver(()=>{const now=document.getElementById('chatStatus')?.textContent??'';"
+                + "if(said.at(-1)!==now)said.push(now);}).observe(document.body,{childList:true,characterData:true,subtree:true});true");
+            f.Fault = "slow-start";
+            await LearningAsk(service, view, "What is statistical precision?");
+            f.Fault = null;
+            var said = (await JS(view, "said")).AsArray().Select(words => words.GetValue<string>()).ToArray();
+            Check(said.SequenceEqual(["The tutor is thinking…", AIReplyActivity.GeminiQuiet, "The tutor is thinking…", ""]) && f.Questions.Count == 2,
+                "Learning says that Google may be busy, until the first sign of an answer: " + string.Join(" / ", said));
+            f.Questions.RemoveAt(1);
 
             decision = LearningService.SharingDecision.Share;
             view.SourceId = script.Id();

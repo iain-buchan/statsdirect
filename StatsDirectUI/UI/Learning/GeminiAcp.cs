@@ -31,7 +31,7 @@ internal sealed class GeminiSavedSignInException() : Exception("The saved Google
 
 // StatsDirect is the visible client of Google's unmodified agent. One foreground user turn,
 // one fresh ACP session. No prior session IDs are loaded, forked, continued or shared.
-internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : IDisposable
+internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan startTimeout, TimeSpan idleTimeout, TimeSpan quietAfter) : IDisposable
 {
     private int sequence;
     private bool restart, waiting;
@@ -180,7 +180,8 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
     private static IEnumerable<JsonNode> Choices(JsonNode option) =>
         option.A("options").SelectMany(item => item is JsonObject group && group["options"] is JsonArray inner ? inner.AsEnumerable() : [item]);
 
-    internal async Task<string> AskAsync(string question, Action check, Action sent, Action<string> progress, CancellationToken token, Action thinking = null)
+    internal async Task<string> AskAsync(string question, Action check, Action sent, Action<string> progress, CancellationToken token,
+        Action thinking = null, Action quiet = null)
     {
         try
         {
@@ -189,7 +190,7 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
             if (session == null) await NewSessionAsync(check, token);
             // The first chat was opened with the connection. The user may have chosen another level since.
             else await SetLevelAsync(check, token);
-            return await PromptAsync(question, check, sent, progress, token, thinking);
+            return await PromptAsync(question, check, sent, progress, token, thinking, quiet);
         }
         finally
         {
@@ -205,15 +206,26 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
         }
     }
 
-    private async Task<string> PromptAsync(string question, Action check, Action sent, Action<string> progress, CancellationToken token, Action thinking)
+    private async Task<string> PromptAsync(string question, Action check, Action sent, Action<string> progress, CancellationToken token,
+        Action thinking, Action quiet)
     {
         var answer = new StringBuilder();
         bool begun = false;
         // The overall deadline still applies. Reply text resets the inactivity limit, and so do Gemini's thoughts and
         // plan for this chat: a model that says it is still thinking has not stopped responding. A question that needs
         // more than the limit of thinking before its first word would otherwise fail every time it is asked.
+        // Before the first of these signs the limit is longer. When Google's servers have no capacity for the level, its
+        // program tries again by itself, after some 10 seconds and then after a minute more, and says nothing here.
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(token);
-        idle.CancelAfter(idleTimeout);
+        idle.CancelAfter(startTimeout);
+        using var silence = CancellationTokenSource.CreateLinkedTokenSource(idle.Token);
+        void Sign()
+        {
+            begun = true;
+            silence.Cancel();
+            idle.CancelAfter(idleTimeout);
+        }
+        _ = AfterAsync(quietAfter, quiet, silence.Token);
         JsonObject result;
         try
         {
@@ -224,20 +236,28 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
             }, check, idle.Token, sent, chunk =>
             {
                 if (answer.Length + chunk.Length > 100000) throw new InvalidOperationException(Incomplete);
-                if (!string.IsNullOrWhiteSpace(chunk)) idle.CancelAfter(idleTimeout);
+                if (!string.IsNullOrWhiteSpace(chunk)) Sign();
                 answer.Append(chunk);
                 progress(answer.ToString());
-            }, () => { begun = true; idle.CancelAfter(idleTimeout); if (answer.Length == 0) thinking?.Invoke(); });
+            }, () => { Sign(); if (answer.Length == 0) thinking?.Invoke(); });
         }
         catch (OperationCanceledException) when (idle.IsCancellationRequested && !token.IsCancellationRequested)
         {
-            // When Google's servers have no capacity for the level, its program tries again and again by itself and says nothing here.
             throw new GeminiTurnException(begun || answer.Length > 0 ? "Gemini stopped responding. Your question is ready to try again."
                 : Levels.Length == 0 ? NotBegun : NotBegun + OtherLevel);
         }
+        finally { silence.Cancel(); }
         if (result.S("stopReason") != "end_turn" || string.IsNullOrWhiteSpace(answer.ToString()))
             throw new GeminiTurnException(Incomplete);
         return answer.ToString();
+    }
+
+    private static async Task AfterAsync(TimeSpan time, Action action, CancellationToken token)
+    {
+        try { await Task.Delay(time, token); }
+        catch (OperationCanceledException) { return; }
+        // The first sign can come between the end of the delay and this line.
+        if (!token.IsCancellationRequested) action?.Invoke();
     }
 
     // A redirected Windows pipe can stay in a native read until the worker exits. Stop waiting

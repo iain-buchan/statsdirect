@@ -2725,7 +2725,7 @@ namespace StatsDirect.UI
                                 Tag = parameter,
                                 Padding = new Padding(0, 3, 0, 3),
                                 AutoSize = true,
-                                MaximumSize = new Size(500, 500),
+                                MaximumSize = LogicalToDeviceUnits(new Size(500, 500)),
                                 Text = rubric
                             };
                             tlp.Controls.Add(lbl);

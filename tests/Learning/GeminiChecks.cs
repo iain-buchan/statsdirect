@@ -34,6 +34,11 @@ internal static partial class Program
         internal string KeptFile => Path.Combine(Folder, "gemini-sign-in.bin");
         internal List<string> Questions = [], Frames = [];
         internal TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
+        /// <summary>The limit before the first sign of an answer: the one between signs, unless a check gives its own.</summary>
+        internal TimeSpan? StartTimeout;
+        internal TimeSpan QuietAfter = TimeSpan.FromSeconds(15);
+        /// <summary>The pause before the first frame of a reply from the stand-in that begins late (Fault "slow-start").</summary>
+        internal TimeSpan FirstPause = TimeSpan.FromMilliseconds(900);
         private TaskCompletionSource blocked;
         internal Task PipeBlocked => blocked.Task;
         private string fault;
@@ -60,7 +65,7 @@ internal static partial class Program
         internal ChatGPTTutor Start() => new("unused", Folder ?? Path.Combine(root, Guid.NewGuid().ToString("N")), "")
         {
             ReadSecurityLevel = () => Level, ReadProviderPolicy = () => Policy, ReadWorkspaceId = () => Workspace,
-            GeminiIdleTimeout = IdleTimeout, GeminiSetup = Setup,
+            GeminiStartTimeout = StartTimeout ?? IdleTimeout, GeminiIdleTimeout = IdleTimeout, GeminiQuietAfter = QuietAfter, GeminiSetup = Setup,
             GeminiPipe = () =>
             {
                 Starts++;
@@ -124,10 +129,12 @@ internal static partial class Program
                 if (responses.Count == 0 && f.Fault is ("blocked-read" or "idle-read")) return await BlockPipe();
                 // A model that thinks before it answers: each of its frames arrives after a pause.
                 if (slowReads > 0 && responses.Count > 0) { slowReads--; await Task.Delay(f.ThinkingStep, token); }
+                if (lateStart && responses.Count > 0) { lateStart = false; await Task.Delay(f.FirstPause, token); }
                 if (responses.Count == 0) await Task.Delay(Timeout.Infinite, token);
                 return responses.Dequeue();
             }
             private int slowReads;
+            private bool lateStart;
             private string modelNow = "helium", levelNow = "high";
             private void Reply(JsonObject obj) { obj["jsonrpc"] = "2.0"; responses.Enqueue(obj.ToJsonString()); }
             public Task WriteAsync(string json, CancellationToken token)
@@ -205,6 +212,7 @@ internal static partial class Program
                         if (p.AsObject().Count != 2 || blocks.Count != 1 || blocks[0].AsObject().Count != 2 || blocks[0].S("type") != "text")
                             throw new Exception("Unexpected prompt shape");
                         f.Questions.Add(blocks[0].S("text"));
+                        lateStart = f.Fault == "slow-start";
                         if (f.Fault == "blocked-write") return BlockPipe();
                         if (f.Fault == "stall") return Task.CompletedTask;
                         if (f.Fault == "eof") { responses.Enqueue(null); return Task.CompletedTask; }

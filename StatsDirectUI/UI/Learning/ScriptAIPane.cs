@@ -939,12 +939,15 @@ internal sealed partial class ScriptAIPane : IDisposable
         }
         if (!worksheetMode) sharingExpanded = false;
         // Until the first words of the answer. What Gemini thinks is neither shown nor kept.
-        void ShowThinking()
+        void ShowActivity(string words)
         {
-            if (!disposed && pending == request && partial.Length == 0) replyActivity.Text = AIReplyActivity.GeminiThinking;
+            if (!disposed && pending == request && partial.Length == 0) replyActivity.Text = words;
         }
+        void ShowThinking() => ShowActivity(AIReplyActivity.GeminiThinking);
+        void ShowQuiet() => ShowActivity(AIReplyActivity.GeminiQuiet);
         replyActivity.Text = AIReplyActivity.InProgress;
         service.Tutor.Thinking += ShowThinking;
+        service.Tutor.Quiet += ShowQuiet;
         UpdateControls();
         try
         {
@@ -1589,6 +1592,7 @@ internal sealed partial class ScriptAIPane : IDisposable
         finally
         {
             service.Tutor.Thinking -= ShowThinking;
+            service.Tutor.Quiet -= ShowQuiet;
             if (pending == request)
             {
                 pending = null;

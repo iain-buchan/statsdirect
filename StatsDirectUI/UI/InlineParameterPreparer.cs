@@ -32,6 +32,11 @@ namespace StatsDirect.UI
             Processor = processor;
         }
 
+        /// <summary>
+        /// A size meant for a screen at 100%, as it is on this screen. The panel is filled after its window has been scaled, so nothing else scales what is put into it.
+        /// </summary>
+        private Size Scaled(int width, int height) => Form.LogicalToDeviceUnits(new Size(width, height));
+
         public void Visit(ConfidenceIntervalParameter parameter)
         {
             if (parameter.CanDefault && SdApplication.SoleInstance.Preferences.CanDefaultConfidenceInterval)
@@ -51,7 +56,7 @@ namespace StatsDirect.UI
             else
             {
                 TableLayoutPanel tlp = Form.GetUserInputTableForColumn(parameter.Column);
-                cbo = new ComboBox { Size = new Size(55, 18), FormattingEnabled = true };
+                cbo = new ComboBox { Size = Scaled(55, 18), FormattingEnabled = true };
                 AddAppropriateEventHandlersTo(cbo);
                 tlp.Controls.Add(cbo);
                 MaybeAddHelpTip(cbo, parameter);
@@ -139,13 +144,13 @@ namespace StatsDirect.UI
             };
             panel2By2.Controls.Add(lblRowsPrompt, 2, 1);
 
-            TextBox txtTL = new() { Name = "txtTL", Size = new Size(100, 18) };
+            TextBox txtTL = new() { Name = "txtTL", Size = Scaled(100, 18) };
             if (Context.ContainsKey(parameter.TopLeftName) && null != Context[parameter.TopLeftName] && Context[parameter.TopLeftName].IsInputParameter && Context[parameter.TopLeftName].IsDouble)
                 txtTL.Text = Context[parameter.TopLeftName].AsDouble.ToString();
             AddAppropriateEventHandlersTo(txtTL);
             panel2By2.Controls.Add(txtTL, 0, 2);
 
-            TextBox txtTR = new() { Name = "txtTR", Size = new Size(100, 18) };
+            TextBox txtTR = new() { Name = "txtTR", Size = Scaled(100, 18) };
             if (Context.ContainsKey(parameter.TopRightName) && null != Context[parameter.TopRightName] && Context[parameter.TopRightName].IsInputParameter && Context[parameter.TopRightName].IsDouble)
                 txtTR.Text = Context[parameter.TopRightName].AsDouble.ToString();
             AddAppropriateEventHandlersTo(txtTR);
@@ -159,13 +164,13 @@ namespace StatsDirect.UI
             };
             panel2By2.Controls.Add(lblTopRowPrompt, 2, 2);
 
-            TextBox txtBL = new() { Name = "txtBL", Size = new Size(100, 18) };
+            TextBox txtBL = new() { Name = "txtBL", Size = Scaled(100, 18) };
             if (Context.ContainsKey(parameter.BottomLeftName) && null != Context[parameter.BottomLeftName] && Context[parameter.BottomLeftName].IsInputParameter && Context[parameter.BottomLeftName].IsDouble)
                 txtBL.Text = Context[parameter.BottomLeftName].AsDouble.ToString();
             AddAppropriateEventHandlersTo(txtBL);
             panel2By2.Controls.Add(txtBL, 0, 3);
 
-            TextBox txtBR = new() { Name = "txtBR", Size = new Size(100, 18) };
+            TextBox txtBR = new() { Name = "txtBR", Size = Scaled(100, 18) };
             if (Context.ContainsKey(parameter.BottomRightName) && null != Context[parameter.BottomRightName] && Context[parameter.BottomRightName].IsInputParameter && Context[parameter.BottomRightName].IsDouble)
                 txtBR.Text = Context[parameter.BottomRightName].AsDouble.ToString();
             AddAppropriateEventHandlersTo(txtBR);
@@ -186,7 +191,7 @@ namespace StatsDirect.UI
         public void Visit(DoubleParameter parameter)
         {
             TableLayoutPanel tlp = Form.GetUserInputTableForColumn(parameter.Column);
-            TextBox txt = new() { Size = new Size(100, 18), Tag = parameter };
+            TextBox txt = new() { Size = Scaled(100, 18), Tag = parameter };
             if (!parameter.ForceDefault && Context.ContainsKey(parameter.Name) && null != Context[parameter.Name] && Context[parameter.Name].IsInputParameter && Context[parameter.Name].IsDouble)
             {
                 double defaultValue = Context[parameter.Name].AsDouble;
@@ -347,7 +352,7 @@ namespace StatsDirect.UI
         public void Visit(IntegerParameter parameter)
         {
             TableLayoutPanel tlp = Form.GetUserInputTableForColumn(parameter.Column);
-            TextBox txt = new() { Size = new Size(100, 18), Tag = parameter };
+            TextBox txt = new() { Size = Scaled(100, 18), Tag = parameter };
             if (!parameter.ForceDefault && Context.ContainsKey(parameter.Name) && null != Context[parameter.Name] && Context[parameter.Name].IsInputParameter && Context[parameter.Name].IsInt32)
             {
                 txt.Text = Context[parameter.Name].AsInt32.ToString();
@@ -611,7 +616,7 @@ namespace StatsDirect.UI
             TableLayoutPanel tlp = Form.GetUserInputTableForColumn(parameter.Column);
             TextBox txt = new();
             if (parameter.MaxLength <= 0)
-                txt.Size = new Size(250, 18);
+                txt.Size = Scaled(250, 18);
             else
             {
                 // Windows kerns fonts; so we measure two different strings to give us an idea of the kerning.
@@ -947,7 +952,7 @@ namespace StatsDirect.UI
                     Tag = parameter,
                     FormattingEnabled = true,
                     Name = "lstPickFromList",
-                    Size = new Size(250, 48)
+                    Size = Scaled(250, 48)
                 };
                 foreach (string value in values)
                     lstPickFromList.Items.Add(value);
@@ -956,7 +961,7 @@ namespace StatsDirect.UI
             }
             else
             {
-                ComboBox cbo = new() { Tag = parameter, MaximumSize = new Size(250, 21) };
+                ComboBox cbo = new() { Tag = parameter, MaximumSize = Scaled(300, 21) };
                 if (parameter.IncludeNoneEntry)
                     cbo.Items.Add("(none)");
                 foreach (string value in values)
@@ -998,7 +1003,7 @@ namespace StatsDirect.UI
                                 defaultValue = Processor.Evaluate(parameter.DefaultValueExpression, Context).ToString();
                         }
 
-                        ComboBoxEx cbo = new() { Tag = parameter, MaximumSize = new Size(250, 21) };
+                        ComboBoxEx cbo = new() { Tag = parameter, MaximumSize = Scaled(300, 21) };
                         ComboBoxExItem defaultItem = null;
                         foreach (OptionOption optionOption in parameter.Options)
                         {
@@ -1022,7 +1027,7 @@ namespace StatsDirect.UI
                             Tag = parameter,
                             Padding = new Padding(0, 6, 0, 3),
                             AutoSize = true,
-                            MaximumSize = new Size(500, 500),
+                            MaximumSize = Scaled(500, 500),
                             Text = parameter.Prompt(Processor, Context, string.Empty)
                         };
 
@@ -1154,7 +1159,7 @@ namespace StatsDirect.UI
             gridEditGrid.Name = "gridEditGrid";
             gridEditGrid.RowHeadersVisible = false;
             gridEditGrid.SelectionMode = DataGridViewSelectionMode.CellSelect;
-            gridEditGrid.Size = new Size(250, 48);
+            gridEditGrid.Size = Scaled(250, 48);
             colKey.AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells;
             colKey.HeaderText = "Key";
             colKey.Name = "colKey";
@@ -1218,22 +1223,22 @@ namespace StatsDirect.UI
             Label lblRowsPrompt = new() { Padding = new Padding(3, 6, 3, 3), AutoSize = true, Text = "Outcome:" };
             panel2By2ByK.Controls.Add(lblRowsPrompt, 2, 1);
 
-            TextBox txtTL = new() { Name = "txtTL", Size = new Size(100, 18) };
+            TextBox txtTL = new() { Name = "txtTL", Size = Scaled(100, 18) };
             AddAppropriateEventHandlersTo(txtTL);
             panel2By2ByK.Controls.Add(txtTL, 0, 2);
 
-            TextBox txtTR = new() { Name = "txtTR", Size = new Size(100, 18) };
+            TextBox txtTR = new() { Name = "txtTR", Size = Scaled(100, 18) };
             AddAppropriateEventHandlersTo(txtTR);
             panel2By2ByK.Controls.Add(txtTR, 1, 2);
 
             Label lblTopRowPrompt = new() { Padding = new Padding(3, 6, 3, 3), AutoSize = true, Text = "Present" };
             panel2By2ByK.Controls.Add(lblTopRowPrompt, 2, 2);
 
-            TextBox txtBL = new() { Name = "txtBL", Size = new Size(100, 18) };
+            TextBox txtBL = new() { Name = "txtBL", Size = Scaled(100, 18) };
             AddAppropriateEventHandlersTo(txtBL);
             panel2By2ByK.Controls.Add(txtBL, 0, 3);
 
-            TextBox txtBR = new() { Name = "txtBR", Size = new Size(100, 18) };
+            TextBox txtBR = new() { Name = "txtBR", Size = Scaled(100, 18) };
             AddAppropriateEventHandlersTo(txtBR);
             panel2By2ByK.Controls.Add(txtBR, 1, 3);
 
@@ -1241,7 +1246,7 @@ namespace StatsDirect.UI
             panel2By2ByK.Controls.Add(pnlNavigation, 0, 4);
             panel2By2ByK.SetColumnSpan(pnlNavigation, 3);
 
-            Button cmdPrevious = new() { Name = "cmdPrevious", Text = "<", Width = 20 };
+            Button cmdPrevious = new() { Name = "cmdPrevious", Text = "<", Width = Scaled(20, 0).Width };
             cmdPrevious.Click += cmdPrevious_KeyPress;
             cmdPrevious.Enabled = false;
             pnlNavigation.Controls.Add(cmdPrevious);
@@ -1250,7 +1255,7 @@ namespace StatsDirect.UI
             pnlNavigation.Controls.Add(lblStratum);
             lblStratum.Tag = 1;
 
-            Button cmdNext = new() { Name = "cmdNext", Text = ">", Width = 20 };
+            Button cmdNext = new() { Name = "cmdNext", Text = ">", Width = Scaled(20, 0).Width };
             cmdNext.Click += cmdNext_KeyPress;
             pnlNavigation.Controls.Add(cmdNext);
 
@@ -1283,7 +1288,10 @@ namespace StatsDirect.UI
         public void Visit(DateParameter parameter)
         {
             TableLayoutPanel tlp = Form.GetUserInputTableForColumn(parameter.Column);
-            TextBox txt = new() { Size = new Size(80, 18), Tag = parameter };
+            TextBox txt = new() { Tag = parameter };
+            // Room for the longest date with a time as this computer writes them.
+            string longest = new DateTime(2028, 12, 28, 22, 58, 58).ToString();
+            txt.Size = new Size(TextRenderer.MeasureText(longest, txt.Font).Width + 2 * SystemInformation.Border3DSize.Width, Scaled(80, 18).Height);
             if (!parameter.ForceDefault && Context.ContainsKey(parameter.Name) && null != Context[parameter.Name] && Context[parameter.Name].IsInputParameter && Context[parameter.Name].IsInt32)
             {
                 txt.Text = Context[parameter.Name].AsInt32.ToString();

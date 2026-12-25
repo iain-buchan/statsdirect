@@ -1037,15 +1037,20 @@ namespace StatsDirect.UI
             if (val is DateTime)
                 return (DateTime)val;
             if (val is double)
-                return DateTime.FromOADate((double)val);
+                return DayOf((double)val);
             if (val is int)
-                return DateTime.FromOADate((int)val);
+                return DayOf((int)val);
             if (val is string)
-            {
-                return DateTime.TryParse((string)val, out DateTime dt) ? dt : DateTime.MinValue;
-            }
+                return Parsing.Cdate_Txt((string)val);
             return DateTime.MinValue;
         }
+
+        /// <summary>
+        /// The day and time of a number in the worksheet, DateTime.MinValue where it is none. As Excel does, the worksheet counts a 29 February
+        /// 1900 that never was, so its days before that are one behind those of DateTime.FromOADate.
+        /// </summary>
+        private static DateTime DayOf(double number) =>
+            number is >= 0 and < 2958466 ? DateTime.FromOADate(number is >= 1 and < 60 ? number + 1 : number) : DateTime.MinValue;
 
         /// <summary>
         /// Get the single cell value at the specified row and column.
@@ -1289,9 +1294,11 @@ namespace StatsDirect.UI
         {
             (object[,] values, int nonHiddenRowCount) = GetCellObjects(column, firstRow, lastRow);
 
+            // In a workbook that counts its days from 1904 each day is a number 1462 lower. A time without a date is the same in both.
+            bool from1904 = workbookView.WithLock(() => workbookView.ActiveWorkbook.Date1904);
             DateTime[] returnValues = new DateTime[nonHiddenRowCount];
             for (int r = 0; r < nonHiddenRowCount; r++)
-                returnValues[r] = ToCellDateValue(values[r, 0]);
+                returnValues[r] = ToCellDateValue(from1904 && values[r, 0] is double day && day >= 1 ? day + 1462 : values[r, 0]);
             return (returnValues, nonHiddenRowCount);
         }
 
