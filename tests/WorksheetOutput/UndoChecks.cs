@@ -63,6 +63,8 @@ internal static partial class UndoChecks
         OtherSheetCase(main, app, results);
         PromptGridCase(main, app, results);
         PlacementCases(main, app, results);
+        SortCases(main, results);
+        DeleteSheetCase(main, results);
 
         // Every case is run and what it showed is printed before the first failure stops the checks
         foreach ((_, string description) in results.Where(result => !result.Passed)) Console.WriteLine("OBSERVED " + description);

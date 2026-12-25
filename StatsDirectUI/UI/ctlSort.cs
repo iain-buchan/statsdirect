@@ -223,7 +223,9 @@ namespace StatsDirect.UI
 
         public override string DisplayText => "Sort";
 
-        protected override CommandRangeUndoFlags UndoFlags => CommandRangeUndoFlags.Formats | CommandRangeUndoFlags.Values;
+        // The sort takes the comments and the links of the cells along, so Undo has to put them back too.
+        protected override CommandRangeUndoFlags UndoFlags => CommandRangeUndoFlags.Formats | CommandRangeUndoFlags.Values
+            | CommandRangeUndoFlags.Comments | CommandRangeUndoFlags.Hyperlinks;
 
         protected override bool Execute()
         {

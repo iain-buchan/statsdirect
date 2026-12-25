@@ -1743,6 +1743,12 @@ namespace StatsDirect.UI
 
         private void DeleteSheet()
         {
+            if (workbookView.WithLock(() => workbookView.ActiveWorkbook.Worksheets.Cast<IWorksheet>().Count(sheet => sheet.Visible == SheetVisibility.Visible)) < 2)
+            {
+                SdApplication.SoleInstance.MsgboxX("This is the only sheet that shows in the workbook, so it cannot be deleted. Add or unhide another sheet first.",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information, "Delete Sheet", false);
+                return;
+            }
             bool shouldDelete = SdApplication.SoleInstance.Query("This will delete the current sheet. You cannot undo this operation. Are you sure you want to delete this sheet?", "Delete sheet");
             if (shouldDelete)
                 workbookView.WithLock(() => workbookView.ActiveWorksheet.Delete());
