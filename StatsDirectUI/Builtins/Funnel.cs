@@ -51,6 +51,7 @@ namespace StatsDirect.Builtins
                 labels.Add(group.Label);
             }
             double[] cases = new double[labels.Count], observed = new double[labels.Count];
+            bool[] nought = new bool[labels.Count];   // whether a row of the unit gives 0 cases
 
             // the blank rows that whole columns have below the data are not rows with something missing
             int rows = individual ? parameters.RowsWithData("unit", "outcome") : parameters.RowsWithData("unit", "events", "total");
@@ -77,6 +78,7 @@ namespace StatsDirect.Builtins
                     throw new TemplateOperationCancelledException($"{labels[u]} has {events[i]:0} events in {t:0} cases. The number of events cannot be more than the number of cases: check which columns you selected for EVENTS and for TOTAL.", caption);
                 cases[u] += t;
                 observed[u] += events[i];
+                nought[u] |= t == 0.0;
             }
 
             // the last line of a pivot table, which holds the totals of its other lines, is not a unit
@@ -133,6 +135,9 @@ namespace StatsDirect.Builtins
 
             if (totalsLine != null)
                 AddNote(notes, $"The line \"{totalsLine}\" was left out: it holds the totals of the other lines.");
+            List<string> noCases = labels.Where((_, u) => nought[u] && cases[u] <= 0.0).ToList();
+            if (noCases.Count > 0)
+                AddNote(notes, "Left out because the number of cases is 0: " + Names(noCases) + ".");
             if (noUnit > 0)
                 AddNote(notes, Rows(noUnit) + " left out because " + (noUnit == 1 ? "it has" : "they have") + " no unit.");
             if (noTotal > 0)

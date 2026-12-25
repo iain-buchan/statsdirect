@@ -196,7 +196,7 @@ internal static partial class Program
         var menu=main.MainMenuStrip.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text.Replace("&","")=="Graphics");
         var item=(ToolStripMenuItem)menu.DropDownItems.Find("graphicalModelsMenuItem",false).Single();
         int index=menu.DropDownItems.IndexOf(item);
-        Check(item.Text=="&Graphical Model Designer"&&menu.DropDownItems[index-1].Text=="&Forest (Meta-analysis)"&&menu.DropDownItems[index+1].Text=="&Histogram"&&menu.DropDownItems[index+2].Text=="H&istogram (Text)","menu order and label");
+        Check(item.Text=="&Graphical Model Designer"&&menu.DropDownItems[index-2].Text=="&Forest (Meta-analysis)"&&menu.DropDownItems[index-1].Text=="Funnel (Comp&are Units)"&&menu.DropDownItems[index+1].Text=="&Histogram"&&menu.DropDownItems[index+2].Text=="H&istogram (Text)","menu order and label");
         Check(main.ActiveMdiChild==null&&menu.Enabled&&item.Enabled&&item.Available,"command available without workbook");
         var commands=main.WorksheetCommands();
         Check(commands.Length>100&&!commands.Any(c=>c.Item==item)&&commands.Any(c=>c.Operation=="HistogramPlot"),"graphical editor excluded from automatic worksheet methods");

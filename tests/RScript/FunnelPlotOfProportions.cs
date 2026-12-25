@@ -119,8 +119,8 @@ internal static partial class Program
             var (_, gaps) = Proportions("with missing values", Grouped(names, new[] { 3, M, 2, 4, 1, 0, 6, M, M }, new[] { 30, 20, 25, 40, M, 0, 50, M, M }), 3, folder);
             Console.WriteLine("      notes: " + Notes(gaps));
             Check(Units(gaps).Select(u => u["label"].AsString).SequenceEqual(new[] { "A", "C", "F" }) && gaps["cases"].AsInt32 == 120 && gaps["eventcount"].AsInt32 == 13
-                && Notes(gaps) == "1 row was left out because it has no unit. | 1 row was left out because the number of cases is missing. | 1 row was left out because the number of events is missing. Enter 0 where a unit had no events, then draw the plot again.",
-                  "a row without a unit, a total or a number of events is left out and counted, a unit of no cases is not plotted, and the blank rows below the data are not rows with something missing");
+                && Notes(gaps) == "Left out because the number of cases is 0: E. | 1 row was left out because it has no unit. | 1 row was left out because the number of cases is missing. | 1 row was left out because the number of events is missing. Enter 0 where a unit had no events, then draw the plot again.",
+                  "a row without a unit, a total or a number of events is left out and counted, a unit of no cases is left out and named, and the blank rows below the data are not rows with something missing");
             var (_, blanks) = Run("FunnelPlot", new() { ["grouping"] = "individual", ["targetkind"] = "overall", ["overdispersion"] = false,
                 ["unit"] = FunnelUnits("unit", new[] { "A", "A", "B", "B", "B", null }), ["outcome"] = Frame("died", new[] { 1, 0, M, 0, 1, M }) });
             Check(blanks.ParameterBag["cases"].AsInt32 == 4 && Notes(blanks.ParameterBag) == "1 row was left out because the outcome is missing.", "a case without an outcome is left out and counted");
