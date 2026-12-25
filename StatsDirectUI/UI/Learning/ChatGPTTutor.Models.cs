@@ -51,6 +51,14 @@ internal sealed record AIReasoningEffort(string Id, string Name, string Descript
         choices.Insert(0, new(null, "Model default", "Use the level Claude sets for this model, even if it changes."));
         return choices;
     }
+
+    // Google's program says which level a new chat has.
+    internal static AIReasoningEffort[] ForGemini(AIReasoningEffort[] levels, string own)
+    {
+        if (levels.Length < 2) return [];
+        string name = levels.FirstOrDefault(level => level.Id == own)?.Name;
+        return [new(null, name == null ? "Model default" : $"Model default ({name})", "Use the level Google sets for this model, even if it changes."), .. levels];
+    }
 }
 
 internal sealed record AIEffortPreference(string Recipient, string ModelId, string Level);
@@ -101,10 +109,13 @@ internal sealed partial class ChatGPTTutor
     private AIModelChoice EffortModel => State == AIConnectionState.Connected && options?.Catalog != null
         ? Choice ?? options.Standard : null;
     // A Claude level belongs to the chosen model and its verified key. Every Claude model is a concrete choice.
+    // Gemini's levels are those that Google's program offers for its one model.
     internal IReadOnlyList<AIReasoningEffort> Efforts => IsClaude
         ? (State == AIConnectionState.Connected ? Choice?.Efforts : null) ?? []
+        : IsGemini ? (State == AIConnectionState.Connected ? gemini?.Levels : null) ?? []
         : EffortModel?.Efforts ?? [];
-    internal AIReasoningEffort SelectedEffort => Efforts.FirstOrDefault(item => item.Id == (IsClaude ? claudeEffort : options.Preference?.Level));
+    internal AIReasoningEffort SelectedEffort => Efforts.FirstOrDefault(item => item.Id == (IsClaude ? claudeEffort : IsGemini ? gemini.Level : options.Preference?.Level));
+    private const string EffortNotSaved = "This reasoning effort could not be saved. It applies to this session only.";
 
     internal void ChooseEffort(AIReasoningEffort item)
     {
@@ -113,6 +124,11 @@ internal sealed partial class ChatGPTTutor
         if (IsClaude)
         {
             ChooseClaudeEffort(item);
+            return;
+        }
+        if (IsGemini)
+        {
+            ChooseGeminiLevel(item);
             return;
         }
         options.Preference = item.Id == null ? null : new(options.Recipient, EffortModel.Id, item.Id);

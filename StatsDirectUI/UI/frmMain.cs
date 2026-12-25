@@ -257,12 +257,10 @@ namespace StatsDirect.UI
                 askAiButton.Enabled = learnButton.Enabled = CurrentWorksheet() != null;
             });
             toolbarShown = ToolbarShownFor(ActiveMdiChild);
-            toolStrip.Visible = toolbarShown;
             MdiChildActivate += (_, _) =>
             {
                 if (picker.Visible && methodWorksheet != ActiveMdiChild) picker.Close(ToolStripDropDownCloseReason.AppFocusChange);
                 toolbarShown = ToolbarShownFor(ActiveMdiChild);
-                toolStrip.Visible = toolbarShown;
                 FitWindowTabsToText();   // the panel above the windows gives up the toolbar's height while it is hidden
             };
             tipBatch.SetToolTip(chkBatchMode, "Start another run after this one. StatsDirect will ask for new data.");
@@ -1094,6 +1092,9 @@ namespace StatsDirect.UI
             if (!tabsHeld) TabsOnlyPassing();
         }
 
+        /// <summary>The open worksheet window that was in front last.</summary>
+        internal frmSpreadsheetGear LastWorksheet => recentWindows.OfType<frmSpreadsheetGear>().FirstOrDefault(w => !w.IsDisposed);
+
         /// <summary>A tool beside the documents, or in a window of its own, has the keyboard.</summary>
         internal bool ToolHasKeyboard => Controls.Cast<Control>().Any(c => c.Tag is ToolWindows.ToolDockHost && c.ContainsFocus) ||
             Application.OpenForms.OfType<ToolWindows.ToolWindow>().Any(f => f.ContainsFocus);
@@ -1431,7 +1432,6 @@ namespace StatsDirect.UI
             //  What the designer's numbers were chosen for: Microsoft Sans Serif 8.25pt at 96 dpi
             const int designedTabHeight = 25;
             const int designedFontHeight = 13;
-            const int designedGapAboveTabs = 6;
 
             int tabHeight = Math.Max(designedTabHeight, (int)Math.Ceiling(tabWindows.Font.Height * (double)designedTabHeight / designedFontHeight));
             tabWindows.Padding = new Point(LogicalToDeviceUnits(12), LogicalToDeviceUnits(3));
@@ -1440,13 +1440,24 @@ namespace StatsDirect.UI
             tabWindows.MinimumSize = new Size(0, tabHeight);
             tabWindows.MaximumSize = new Size(0, tabHeight);
             tabWindows.Height = tabHeight;
+            FitTabsPanel();
+        }
 
-            int panelHeight = TopPanelHeight(LogicalToDeviceUnits(designedGapAboveTabs), tabHeight, toolStrip.Height, toolbarShown);
+        /// <summary>
+        /// Fits the panel of the tabs, with the toolbar below them.  The tabs stay in view whatever the bar shows: a step that asks for data or for choices
+        /// takes the toolbar's place only, so that the worksheet, the report and the other windows can still be reached while it waits.
+        /// </summary>
+        private void FitTabsPanel()
+        {
+            const int designedGapAboveTabs = 6;
+            bool alone = currentPanelType == PanelType.Default;
+            toolStrip.Visible = toolbarShown && alone;
+            int panelHeight = TopPanelHeight(LogicalToDeviceUnits(designedGapAboveTabs), tabWindows.Height, toolStrip.Height, toolbarShown && alone);
             pnlDefault.MaximumSize = Size.Empty;
             pnlDefault.MinimumSize = new Size(0, panelHeight);
             pnlDefault.MaximumSize = new Size(0, panelHeight);
             pnlDefault.Height = panelHeight;
-            if (pnlDefault.Visible)   // the panel that holds it follows, as ShowPanel sets it when the default panel shows
+            if (alone)   // the panel that holds it follows, as ShowPanel sets it when the default panel shows
             {
                 pnlTop.MinimumSize = new Size(0, panelHeight);   // the designer's minimum, 58 at 96 dpi, kept it at the toolbar's height once the toolbar was hidden
                 pnlTop.Height = panelHeight;
@@ -1874,20 +1885,22 @@ namespace StatsDirect.UI
             try
             {
                 pnlTop.SuspendLayout();
+                currentPanelType = panelType;
                 pnlOperations.Visible = PanelType.Operations == panelType;
                 pnlSelection.Visible = PanelType.Selection == panelType;
-                pnlDefault.Visible = PanelType.Default == panelType;
                 pnlProgress.Visible = PanelType.Progress == panelType;
                 pnlModalMessage.Visible = PanelType.ModalMessage == panelType;
+                // While a calculation runs it can only be cancelled, and a message is to be answered first.
+                tabWindows.Enabled = panelType is not (PanelType.Progress or PanelType.ModalMessage);
+                FitTabsPanel();
+                // A panel brought to the front is laid out last, so below the tabs.
                 switch (panelType)
                 {
                     case PanelType.Default:
-                        pnlDefault.BringToFront();
-                        pnlTop.Height = pnlDefault.Height;
                         break;
                     case PanelType.ModalMessage:
                         pnlModalMessage.BringToFront();
-                        pnlTop.Height = Math.Max(pnlModalMessage.PreferredSize.Height, 58);
+                        pnlTop.Height = pnlDefault.Height + Math.Max(pnlModalMessage.PreferredSize.Height, 58);
                         break;
                     case PanelType.Operations:
                         pnlOperations.BringToFront();
@@ -1895,11 +1908,11 @@ namespace StatsDirect.UI
                         break;
                     case PanelType.Progress:
                         pnlProgress.BringToFront();
-                        pnlTop.Height = pnlProgress.Height;
+                        pnlTop.Height = pnlDefault.Height + pnlProgress.Height;
                         break;
                     case PanelType.Selection:
                         pnlSelection.BringToFront();
-                        pnlTop.Height = pnlSelection.Height;
+                        pnlTop.Height = pnlDefault.Height + pnlSelection.Height;
                         break;
                     default:
                         throw new ArgumentOutOfRangeException(nameof(panelType), panelType, "Unknown panel type to be shown");
@@ -1910,7 +1923,6 @@ namespace StatsDirect.UI
                 pnlTop.ResumeLayout(false);
                 pnlTop.PerformLayout();
             }
-            currentPanelType = panelType;
         }
 
         private void ResizeContainer(bool enforceHeightOnOperations)
@@ -1928,13 +1940,13 @@ namespace StatsDirect.UI
             contentHeight = Math.Max(contentHeight, 58);
 
             // Set a constraint on the maximum height of the table so that it's never off the bottom of the window
-            int constrainedHeight = Math.Min(contentHeight, Height - HEIGHT_BREATHING_SPACE);
+            int constrainedHeight = Math.Min(contentHeight, Height - HEIGHT_BREATHING_SPACE - pnlDefault.Height);
             // A bar shorter than its content clips it: the Further analysis row suggested after a run was laid out below the visible edge
             // once the bar had shrunk to the default panel, which is short while a report is in front.  The heights are set whenever they
             // are too small, and otherwise only when the caller enforces them, which also lets them shrink.
-            if (enforceHeightOnOperations || pnlTop.Height < constrainedHeight)
+            if (enforceHeightOnOperations || pnlTop.Height < pnlDefault.Height + constrainedHeight)
             {
-                pnlTop.Height = constrainedHeight;
+                pnlTop.Height = pnlDefault.Height + constrainedHeight;
                 pnlOperations.Height = constrainedHeight;
                 tlpOperations.Height = contentHeight;
                 pnlUser.Height = contentHeight;

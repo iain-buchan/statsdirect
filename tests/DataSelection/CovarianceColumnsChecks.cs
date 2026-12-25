@@ -49,7 +49,7 @@ internal static class CovarianceColumnsChecks
         catch (TargetInvocationException ex) { return (null, ex.InnerException); }
     }
 
-    static string Pairs(GroupedCovarianceData data) => data == null ? "no data" : string.Join(" | ", Enumerable.Range(1, data.k).Select(g =>
+    internal static string Pairs(GroupedCovarianceData data) => data == null ? "no data" : string.Join(" | ", Enumerable.Range(1, data.k).Select(g =>
         string.Join(" ", Enumerable.Range(1, data.nxi[g]).Where(j => data.ny[g, j] > 0).Select(j => data.xt[g, j] + "," + string.Join("/", Enumerable.Range(1, data.ny[g, j]).Select(r => data.y[g, j, r]))))));
 
     static void Near(double got, double expected, string label) =>

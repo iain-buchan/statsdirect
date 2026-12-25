@@ -242,7 +242,8 @@ namespace StatsDirect.UI
             var openedVersion = track ? new WorkbookSource(original) : null;
             // Use the same file handle for the package and its named worksheet
             // references. Keep the ordinary import path for other formats.
-            using var temporary = original == null && extension == ".xlsx" ? File.OpenRead(filename) : null;
+            bool package = extension is ".xlsx" or ".xlsm" or ".xltx" or ".xltm";
+            using var temporary = original == null && package ? new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete) : null;
             var input = original ?? temporary;
             var models = new GraphicalWorkbook();
             if (extension == ".xlsx" && input != null)
@@ -251,6 +252,7 @@ namespace StatsDirect.UI
                 if (input.ReadByte() == 'P' && input.ReadByte() == 'K') models = GraphicalWorkbook.Open(input);
                 input.Position = 0;
             }
+            using var ordinary = package ? TableFormulas.Read(input) : null;
             return workbookView.WithLock(() =>
             {
                 var old = workbookView.ActiveWorkbook;
@@ -270,9 +272,9 @@ namespace StatsDirect.UI
                     }
                     isBundledExample = wb != null;
                 }
-                if (wb == null && models.HasModels)
+                if (wb == null && (models.HasModels || ordinary != null))
                 {
-                    wb = workbookView.ActiveWorkbookSet.Workbooks.OpenFromStream(input);
+                    wb = workbookView.ActiveWorkbookSet.Workbooks.OpenFromStream((Stream)ordinary ?? input);
                     if (!isTempFile) wb.FullName = System.IO.Path.GetFullPath(filename);
                 }
                 wb ??= rExecutable != null ? RDataFiles.Read(workbookView.ActiveWorkbookSet, filename, rExecutable, out metadata, workbookView) : SpreadsheetFiles.Open(workbookView.ActiveWorkbookSet, filename, DelimitedData.Choose);
@@ -831,7 +833,12 @@ namespace StatsDirect.UI
             public bool UserCancelled { get; set; }
             /// <summary>If true, the user changed from selecting groups by column to by identifier, or vice versa</summary>
             public bool WasPivoted { get; set; }
+            /// <summary>The other worksheet window that the user went to and selected in, or null</summary>
+            public frmSpreadsheetGear Elsewhere { get; set; }
         }
+
+        private frmSpreadsheetGear selectedIn;
+        internal frmSpreadsheetGear SelectedIn => selectedIn ?? this;
 
         /// <summary>
         /// Returns the user's cell selections within the active worksheet, or null if the user declined to select anything.
@@ -843,7 +850,7 @@ namespace StatsDirect.UI
         /// <param name="allowUserToPivot">If true, the user is prompted for groups by column / groups by identifier.  If false, the user is not prompted.</param>
         /// <param name="selectionWasDefaulted">If true, there's already a selection on the sheet but the user *must* interact to confirm it.  If false, if there's a selection we'll take it.</param>
         /// <returns>the user's cell selections within the active worksheet, or null if the user declined to select anything</returns>
-        private CellSelectionResult GetSelection(int minimumColumns, int maximumColumns, string selectionMessage, string cancelButtonLabel, bool allowUserToPivot, bool selectionWasDefaulted)
+        private CellSelectionResult GetSelection(int minimumColumns, int maximumColumns, string selectionMessage, string cancelButtonLabel, bool allowUserToPivot, bool selectionWasDefaulted, bool shownColumnsOnly)
         {
             // Handle default selections: we may need to come in with a pre-selected area and force the user to confirm it.  However, if the user gives an illegal selection, we need to give errors.  So we keep a state of whether the selection presently on the grid is the default or is user-selected.
             bool selectionIsDefault = selectionWasDefaulted;
@@ -857,6 +864,7 @@ namespace StatsDirect.UI
                 IGrid grid = this;
                 Range selection = grid.Selection;
                 Area usedArea = grid.UsedArea;
+                int hidden = 0;
                 // The cell where the cursor stood when ranges were added to it with Ctrl is not one of the columns (Range.DataAreas)
                 foreach (Area from in selection.DataAreas)
                 {
@@ -873,6 +881,11 @@ namespace StatsDirect.UI
                             // For each selected column, record the column index and how many rows it has
                             for (int c = usedFrom.Left; c <= usedFrom.Right; c++)
                             {
+                                if (shownColumnsOnly && IsHiddenColumn(c))
+                                {
+                                    hidden++;
+                                    continue;
+                                }
                                 CellColumnSelection ccs = new(this) { WorkbookPath = grid.WorkbookPath, WorksheetName = grid.ActiveWorksheetName, ColumnIndex = c, RowIndex = usedFrom.Top, RowCount = rows };
                                 sel.ColumnSelections.Add(ccs);
                             }
@@ -890,15 +903,21 @@ namespace StatsDirect.UI
                 // There's a problem, and this selection is inappropriate.  Or, this is the first time we've come in with a default selection, so the user has to confirm it.
 
                 // Create an intelligent message to the user and show it
-                if (hasSelection && sel.TotalColumns > 0 && !selectionIsDefault)
-                    GridSelectionProcessor.SelNumWarn(minimumColumns, maximumColumns, sel.TotalColumns, msgTi);
+                if (hasSelection && sel.TotalColumns + hidden > 0 && !selectionIsDefault)
+                    GridSelectionProcessor.SelNumWarn(minimumColumns, maximumColumns, sel.TotalColumns, msgTi, hidden);
                 string fullSelectionMessage = selectionMessage;
                 if (minimumColumns == maximumColumns)
                     fullSelectionMessage += " (" + minimumColumns.ToString() + " column" + (minimumColumns > 1 ? "s" : string.Empty) + ")";
                 else
                     fullSelectionMessage += " (Min " + minimumColumns.ToString() + ": Max " + maximumColumns.ToString() + ")";
+                // With a report or another window in front, the cells asked for could not be seen.
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                EnsureActive();
                 Color oldBackColor = BackColor;
                 BackColor = SystemColors.Info;
+                // The step ends with the worksheet that it asks in, as with Cancel.
+                static void EndWithWindow(object sender, FormClosedEventArgs e) => SdApplication.SoleInstance.NoteEndOfSelection(false);
+                FormClosed += EndWithWindow;
                 try
                 {
                     if (!SdApplication.SoleInstance.SelectCells(fullSelectionMessage, cancelButtonLabel, maximumColumns > 1, allowUserToPivot, out bool wasPivoted))
@@ -909,8 +928,11 @@ namespace StatsDirect.UI
                 }
                 finally
                 {
-                    BackColor = oldBackColor;
+                    FormClosed -= EndWithWindow;
+                    if (!IsDisposed) BackColor = oldBackColor;
                 }
+                if (SdApplication.SoleInstance.ActiveMdiChild is frmSpreadsheetGear other && other != this && ((IGrid)other).HasSelection())
+                    return new CellSelectionResult { Elsewhere = other };
 
                 // Clear this inappropriate selection (and go round the loop again)
                 sel.Clear();
@@ -944,7 +966,19 @@ namespace StatsDirect.UI
                 grid.Selection = new Range(new[] { new Area(grid, col.RowIndex, col.ColumnIndex, col.RowIndex + col.RowCount - 1, col.ColumnIndex) });
             }
 
-            CellSelectionResult cellSelectionResult = GetSelection(minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, shouldDefaultSelection);
+            // An analysis leaves out what is hidden: a hidden column between two that were selected in one drag is not a third. Commands that sort,
+            // export or change a block of cells (several columns in these modes) take the whole of it.
+            bool wholeBlock = maximumColumns > 1 && mode is DataAcquisitionMode.Text or DataAcquisitionMode.TextNoTitles or DataAcquisitionMode.TextWithFormulae or DataAcquisitionMode.Variant;
+            CellSelectionResult cellSelectionResult = GetSelection(minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, shouldDefaultSelection, !wholeBlock);
+            selectedIn = cellSelectionResult.Elsewhere;
+            if (selectedIn != null)
+            {
+                cellSelectionResult.Elsewhere.mostRecentCellSelectionDuringBatch = null;   // what is selected there now is meant, not that window's own last run
+                DataFrame there = selectedIn.GetCellArray(rowLengthHint, mode, minimumColumns, maximumColumns, selectionMessage, cancelButtonLabel, allowUserToPivot, mightBeBatching,
+                    out userCancelled, out wasPivoted, originGroup, rowReference, codingRows);
+                selectedIn = selectedIn.SelectedIn;
+                return there;
+            }
             userCancelled = cellSelectionResult.UserCancelled;
             // Titles and values the selection read before this calculation are read again (A2, A3)
             if (!userCancelled && CalculateIfManual())
@@ -1720,6 +1754,12 @@ namespace StatsDirect.UI
 
         private void DeleteSheet()
         {
+            if (workbookView.WithLock(() => workbookView.ActiveWorkbook.Worksheets.Cast<IWorksheet>().Count(sheet => sheet.Visible == SheetVisibility.Visible)) < 2)
+            {
+                SdApplication.SoleInstance.MsgboxX("This is the only sheet that shows in the workbook, so it cannot be deleted. Add or unhide another sheet first.",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information, "Delete Sheet", false);
+                return;
+            }
             bool shouldDelete = SdApplication.SoleInstance.Query("This will delete the current sheet. You cannot undo this operation. Are you sure you want to delete this sheet?", "Delete sheet");
             if (shouldDelete)
                 workbookView.WithLock(() => workbookView.ActiveWorksheet.Delete());

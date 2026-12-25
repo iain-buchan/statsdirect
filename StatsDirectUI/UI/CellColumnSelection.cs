@@ -50,6 +50,13 @@ namespace StatsDirect.UI
             this.cellGetter = cellGetter;
         }
 
+        /// <summary>The first rows of this column selection.</summary>
+        internal CellColumnSelection FirstRows(int rows) => new(cellGetter)
+        {
+            WorkbookPath = WorkbookPath, WorksheetName = WorksheetName, ColumnIndex = ColumnIndex, RowIndex = RowIndex, RowCount = rows,
+            datesTypedAsTextAreData = datesTypedAsTextAreData
+        };
+
         private void EnsureHasColumnTitleValues()
         {
             if (!hasColumnTitleValues)

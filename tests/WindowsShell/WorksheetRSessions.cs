@@ -284,7 +284,7 @@ internal static partial class Program
             });
             var filtered = Options();
             Check(Address(filtered, "EntireSheet") == "D5:E7" && Address(filtered, "SelectedCells") == "D5:H20",
-                "filtered-out worksheet values still define the bounds and explicitly selected cells keep their full range");
+                "the choices name the cells as they were selected, the rows that a filter leaves out included");
 
             Update(() =>
             {
@@ -294,7 +294,7 @@ internal static partial class Program
             });
             var filteredColumn = Options();
             Check(Address(filteredColumn, "EntireSheet") == "D3:F12" && Address(filteredColumn, "SelectedCells") == "E5:E7",
-                "a selected whole column ignores earlier and later rows in other columns and keeps its filter-hidden last row");
+                "a selected whole column ignores earlier and later rows in other columns");
 
             Update(() =>
             {
@@ -983,14 +983,15 @@ internal static partial class Program
         });
     }
 
-    // A long range of several areas (the prompt lists three, then ",…"), with the list's hint shown: the prompt grows to fit it.
+    // A long range of several areas (the prompt lists three, then ",…") with hidden cells in it, with the list's hint shown: the prompt
+    // grows to fit it.
     static void CheckWorksheetRPromptLayout(frmMain main)
     {
         var ui = typeof(frmMain).Assembly;
         var dataType = ui.GetType("StatsDirect.UI.WorksheetRData")!;
         var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-        object selection = Activator.CreateInstance(dataType, "XEW1000000:XEX1048576,XEZ1000000:XEZ1048576,XFB1000000:XFB1048576,\u2026", 48_577, 5, true, null)!;
-        object entire = Activator.CreateInstance(dataType, "A1:XFD1048576", 1_048_576, 16_384, true, null)!;
+        object selection = Activator.CreateInstance(dataType, "XEW1000000:XEX1048576,XEZ1000000:XEZ1048576,XFB1000000:XFB1048576,\u2026", 48_577, 5, true, null, 48_576, 4)!;
+        object entire = Activator.CreateInstance(dataType, "A1:XFD1048576", 1_048_576, 16_384, true, null, 1_048_575, 16_383)!;
         object options = Activator.CreateInstance(ui.GetType("StatsDirect.UI.WorksheetRImportOptions")!, "Sheet1", entire, selection, null)!;
         var prompt = (Form)Activator.CreateInstance(ui.GetType("StatsDirect.UI.WorksheetRPrompt")!, flags, null, new object[] { "Open in StatsDirect R", options }, null)!;
         try
@@ -1005,8 +1006,8 @@ internal static partial class Program
                 formats.SelectedIndex = hinted;
                 whole &= ((Label)Field(prompt, "formatHint")).Visible && PromptChoicesWhole(prompt);
             }
-            Check(selected.Text.Contains("XFB1000000:XFB1048576,\u2026 (48,577 rows \u00d7 5 columns)", StringComparison.Ordinal) && whole,
-                "a long range of several areas, with either hint shown, leaves every choice of the import prompt whole inside it");
+            Check(selected.Text.Contains("XFB1000000:XFB1048576,\u2026 (48,577 rows \u00d7 5 columns, 48,576 hidden rows and 4 hidden columns left out)", StringComparison.Ordinal) && whole,
+                "a long range of several areas with hidden cells, with either hint shown, leaves every choice of the import prompt whole inside it");
             // Where the dialog cannot be as large as its choices (a small working area, or a large display scale), the choices scroll:
             // the range label stays whole, and Open and Cancel stay in view (Codex's second review).
             prompt.ClientSize = new Size(prompt.LogicalToDeviceUnits(260), prompt.LogicalToDeviceUnits(150));

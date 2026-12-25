@@ -142,8 +142,7 @@ internal static partial class Program
             try
             {
                 combo.SelectedItem = combo.Items.Cast<SDListItem>().First(i => i.Operation == "LogisticRegressionFunnelPlot");
-                sheet.Activate();
-                Call(main, "DoCalculateInternal");   // Run
+                Call(main, "DoCalculateInternal");   // Run, with the report of the regression in front
             }
             catch (Exception ex) { failure = ex is TargetInvocationException thrown ? thrown.InnerException : ex; }
             finally { done = true; }
@@ -168,6 +167,7 @@ internal static partial class Program
             {
                 bool again = requests.Contains("selection");
                 requests.Add(again ? "selection again" : "selection");
+                if (!again) Check(main.ActiveMdiChild == sheet && TabsInView(main), "the worksheet comes to the front of the report when its column is asked for, and the tabs stay in view (5.4.22)");
                 Console.WriteLine("      selection asked: '" + message.Text + "'" + (again ? " again; Cancel" : " -> E1:E33"));
                 if (again) { cancel.PerformClick(); await Task.Delay(100); continue; }
                 workbook.GetLock();
@@ -187,6 +187,7 @@ internal static partial class Program
                     close.PerformClick(); await Task.Delay(100); continue;
                 }
                 offered.Add(state);
+                if (offered.Count == 1) Check(TabsInView(main), "the tabs stay in view above the choices of the plot (5.4.22)");
                 Console.WriteLine("      choices offered: " + state);
                 if (runs >= choose.Length)
                 {

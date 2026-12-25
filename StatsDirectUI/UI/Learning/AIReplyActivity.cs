@@ -10,6 +10,7 @@ namespace StatsDirect.UI.Learning;
 /// <summary>One static, accessible label. Only the small arc in its leading padding moves.</summary>
 internal sealed class AIReplyActivity : Label
 {
+    internal const string InProgress = "Reply in progress…", GeminiThinking = "Gemini is thinking…";
     private readonly Timer timer = new() { Interval = 50 };
     private readonly Func<bool> motionAllowed;
     private Form host;
@@ -19,7 +20,7 @@ internal sealed class AIReplyActivity : Label
     {
         this.motionAllowed = motionAllowed ?? WindowsAnimationsEnabled;
         Name = "aiReplyActivity";
-        Text = "Reply in progress…";
+        Text = InProgress;
         AutoSize = true;
         Visible = false;
         Margin = new Padding(6, 7, 3, 3);

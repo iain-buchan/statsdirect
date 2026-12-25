@@ -392,6 +392,7 @@ internal static partial class Program
 
             await TestWorksheetReadEvidence(grid);
             await TestRequestedColumnBounds(main);
+            await TestHiddenCellsAreNotRead(main);
 
             if (service.Tutor.Email == null) await service.Tutor.SignInAsync();
             await service.Tutor.RefreshAccountAsync();

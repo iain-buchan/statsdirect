@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using System.Data;
 using System.Windows.Forms;
 using SpreadsheetGear;
@@ -21,6 +22,89 @@ namespace StatsDirect.UI
             this.workbookView = workbookView;
             InitializeComponent();
             SetControlFromParameter();
+            if (range.WorkbookSet.WithLock(() => HeadingHidden(range))) chkUseHeaders.Enabled = false;
+            string beside = range.WorkbookSet.WithLock(() => HiddenBeside(range));
+            if (beside == null) return;
+            // Between the heading choice and the keys. The panel grows by it, so that the keys keep their room. A docked label breaks
+            // its lines only at a greatest width.
+            var note = new Label { Name = "lblHidden", Text = beside, AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(3, 3, 3, 6) };
+            void Fit() => note.MaximumSize = new System.Drawing.Size(ClientSize.Width, 0);
+            Fit();
+            Controls.Add(note);
+            Controls.SetChildIndex(note, 1);
+            Height += note.PreferredHeight;
+            SizeChanged += (_, _) => Fit();
+        }
+
+        /// <summary>
+        /// Why these cells cannot be sorted as they are selected, or null. Sort moves the rows of one block, as in Excel: of columns that
+        /// were selected apart it sorted only the first, without a word. And unless a filter is at work it moves the values of a hidden
+        /// row too, while the row stays hidden where it is: a value that was left out would come back into view, and into the analyses,
+        /// and another would go. Excel does not move hidden rows.
+        /// </summary>
+        internal static string Refusal(IRange selection)
+        {
+            IRange block = SelectedAreas.Block(selection);
+            if (block == null)
+                return "Sort works on one block of cells, and you selected separate areas: " +
+                    SelectedAreas.Address(selection).Replace("$", string.Empty, StringComparison.Ordinal).Replace(",", ", ", StringComparison.Ordinal) +
+                    ". Nothing was sorted. Select one block, then choose Sort again.";
+            IWorksheet sheet = block.Worksheet;
+            if (HiddenCells.FilterAtWork(sheet)) return null;
+            var hidden = HiddenCells.Rows(sheet, block.Row + (HeadingHidden(block) ? 1 : 0), LastRowWithData(block));
+            if (hidden.Count == 0) return null;
+            bool one = HiddenCells.Count(hidden) == 1;
+            return HiddenCells.Subject(hidden, Array.Empty<int>()) + " hidden in the cells that you selected. Sort would bring " + (one ? "its" : "their") +
+                " values into view and hide those of " + (one ? "another row" : "other rows") + ". Nothing was sorted. Choose Format, Row, Unhide, then choose Sort again. " +
+                "Rows that a filter leaves out (Data, Filter Worksheet Rows) can stay hidden: Sort does not move them.";
+        }
+
+        // A hidden first row of words alone holds the names of the columns, which stay where they are: the panel keeps that choice on.
+        private static bool HeadingHidden(IRange block)
+        {
+            if (block.RowCount < 2 || !block.Worksheet.Cells[block.Row, 0].EntireRow.Hidden) return false;
+            var cells = (SpreadsheetGear.Advanced.Cells.IValues)block.Worksheet;
+            IRange used = block.Worksheet.UsedRange;
+            int columns = Math.Min(block.Column + block.ColumnCount, used.Column + used.ColumnCount) - block.Column;
+            var names = Enumerable.Range(block.Column, Math.Max(columns, 0)).Select(column => cells[block.Row, column]).Where(value => value != null).ToArray();
+            return names.Length > 0 && names.All(value => value.Type == SpreadsheetGear.Advanced.Cells.ValueType.Text);
+        }
+
+        // Blank rows below the data stay below it, so a hidden row there is not touched.
+        private static int LastRowWithData(IRange block)
+        {
+            var cells = (SpreadsheetGear.Advanced.Cells.IValues)block.Worksheet;
+            IRange used = block.Worksheet.UsedRange;
+            int row = Math.Min(block.Row + block.RowCount, used.Row + used.RowCount) - 1;
+            int right = Math.Min(block.Column + block.ColumnCount, used.Column + used.ColumnCount) - 1;
+            bool Blank()
+            {
+                for (int column = block.Column; column <= right; column++) if (cells[row, column] != null) return false;
+                return true;
+            }
+            while (row >= block.Row && Blank()) row--;
+            return row;
+        }
+
+        // A hidden column next to the block cannot be seen to be left behind: a visible one can.
+        private static string HiddenBeside(IRange block)
+        {
+            IWorksheet sheet = block.Worksheet;
+            var cells = (SpreadsheetGear.Advanced.Cells.IValues)sheet;
+            IRange used = sheet.UsedRange;
+            int bottom = Math.Min(block.Row + block.RowCount, used.Row + used.RowCount) - 1, last = used.Column + used.ColumnCount - 1;
+            bool Holds(int column)
+            {
+                for (int row = block.Row; row <= bottom; row++) if (cells[row, column] != null) return true;
+                return false;
+            }
+            var beside = new List<int>();
+            for (int column = Math.Min(block.Column - 1, last); column >= 0 && HiddenCells.IsHidden(sheet, column); column--) if (Holds(column)) beside.Insert(0, column);
+            for (int column = block.Column + block.ColumnCount; column <= last && HiddenCells.IsHidden(sheet, column); column++) if (Holds(column)) beside.Add(column);
+            if (beside.Count == 0) return null;
+            bool one = beside.Count == 1;
+            return HiddenCells.Subject(Array.Empty<(int, int)>(), beside.ToArray()) + " hidden beside the cells that you selected, and " + (one ? "its" : "their") +
+                " values will not move with the rows. To sort " + (one ? "it" : "them") + " too, choose Cancel, show " + (one ? "it" : "them") + " and select " + (one ? "it" : "them") + " with the block.";
         }
 
         private void SetControlFromParameter()
@@ -223,7 +307,9 @@ namespace StatsDirect.UI
 
         public override string DisplayText => "Sort";
 
-        protected override CommandRangeUndoFlags UndoFlags => CommandRangeUndoFlags.Formats | CommandRangeUndoFlags.Values;
+        // The sort takes the comments and the links of the cells along, so Undo has to put them back too.
+        protected override CommandRangeUndoFlags UndoFlags => CommandRangeUndoFlags.Formats | CommandRangeUndoFlags.Values
+            | CommandRangeUndoFlags.Comments | CommandRangeUndoFlags.Hyperlinks;
 
         protected override bool Execute()
         {

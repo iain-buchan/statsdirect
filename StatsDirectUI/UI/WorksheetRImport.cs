@@ -20,6 +20,7 @@ internal static class WorksheetRImport
     internal const string NoSelection = "no selection";
     internal const string OneRectangle = "select one rectangle, or whole columns or rows";
     internal const string NoDataInSelection = "no data in the selection";
+    internal const string HiddenSelection = "the data in the selection are hidden";
 
     // ---------------------------------------------------------------------------------------------------------------- 2. Which cells
 
@@ -38,14 +39,49 @@ internal static class WorksheetRImport
 
     private static WorksheetRData Data(WorksheetRSource source, Func<Func<string>, string> withLock) =>
         new(source.LabelAreas, source.Rows.Length, source.Columns.Length, SuggestHeadings(source),
-            (headers, format, friendly, folder) => withLock(() => WriteScript(source, headers, format, friendly, folder)));
+            (headers, format, friendly, folder) => withLock(() => WriteScript(source, headers, format, friendly, folder)),
+            HiddenCells.Count(source.HiddenRows), source.HiddenColumns.Length);
+
+    /// <summary>
+    /// The cells of a choice that are sent: those that show. StatsDirect's analyses leave out the rows and columns that are hidden, by hand
+    /// or by a filter, so R would otherwise check them with other data (rule 2.1 as changed on 25 December 2026). Where the data set the
+    /// bounds, blank rows and columns that only a hidden cell had brought in go too. Null when no cell that shows holds anything.
+    /// </summary>
+    private static WorksheetRSource Shown(WorksheetRSource chosen, bool trimRows, bool trimColumns)
+    {
+        var sheet = chosen.Sheet;
+        var hiddenRows = WorksheetRSource.Runs(chosen.Rows).SelectMany(run => HiddenCells.Rows(sheet, run.First, run.Last)).ToList();
+        int[] hiddenColumns = chosen.Columns.Where(column => HiddenCells.IsHidden(sheet, column)).ToArray();
+        if (hiddenRows.Count == 0 && hiddenColumns.Length == 0) return chosen;
+        var hidden = hiddenRows.SelectMany(run => Enumerable.Range(run.First, run.Last - run.First + 1)).ToHashSet();
+        int[] rows = chosen.Rows.Where(row => !hidden.Contains(row)).ToArray(), columns = chosen.Columns.Except(hiddenColumns).ToArray();
+
+        var values = (SpreadsheetGear.Advanced.Cells.IValues)sheet;
+        var used = sheet.UsedRange;
+        int[] inside = columns.Where(column => column >= used.Column && column < used.Column + used.ColumnCount).ToArray();
+        bool BlankRow(int row) => row < used.Row || row >= used.Row + used.RowCount || inside.All(column => values[row, column] == null);
+        int first = 0, last = rows.Length - 1;
+        while (last >= 0 && BlankRow(rows[last])) last--;
+        if (last < 0) return null;
+        while (BlankRow(rows[first])) first++;
+        int[] holding = rows[first..(last + 1)];
+        if (trimColumns)
+        {
+            bool BlankColumn(int column) => holding.All(row => values[row, column] == null);
+            int left = 0, right = columns.Length - 1;
+            while (BlankColumn(columns[right])) right--;
+            while (BlankColumn(columns[left])) left++;
+            columns = columns[left..(right + 1)];
+        }
+        return new WorksheetRSource(sheet, trimRows ? holding : rows, columns) { Chosen = chosen, HiddenRows = hiddenRows, HiddenColumns = hiddenColumns };
+    }
 
     /// <summary>Rule 2.1: the smallest rectangle holding every non-blank cell, or null when there is none.</summary>
     internal static WorksheetRSource Entire(IWorksheet sheet)
     {
         var bounds = Bounds(sheet.UsedRange);
         return bounds is not var (top, bottom, left, right) ? null
-            : new WorksheetRSource(sheet, Span(top, bottom), Span(left, right));
+            : Shown(new WorksheetRSource(sheet, Span(top, bottom), Span(left, right)), trimRows: true, trimColumns: true);
     }
 
     /// <summary>Rules 2.2 to 2.6 and C6, C7: the selected cells, or why they cannot be sent.</summary>
@@ -54,6 +90,8 @@ internal static class WorksheetRImport
         if (selection == null || selection.AreaCount == 0) return (null, NoSelection);
         var cells = sheet.Cells;
         var areas = SelectedAreas.Of(selection);   // not the cell where the cursor stood before ranges were added to it with Ctrl
+        static (WorksheetRSource, string) Send(WorksheetRSource chosen, bool trimRows, bool trimColumns) =>
+            Shown(chosen, trimRows, trimColumns) is WorksheetRSource shown ? (shown, null) : (null, HiddenSelection);
         bool WholeColumns(IRange area) => area.RowCount == cells.RowCount;
         bool WholeRows(IRange area) => area.ColumnCount == cells.ColumnCount;
         var used = sheet.UsedRange;
@@ -73,7 +111,7 @@ internal static class WorksheetRImport
                     first = Math.Min(first, top);
                     last = Math.Max(last, bottom);
                 }
-            return last < 0 ? (null, NoDataInSelection) : (new WorksheetRSource(sheet, Span(first, last), columns), null);
+            return last < 0 ? (null, NoDataInSelection) : Send(new WorksheetRSource(sheet, Span(first, last), columns), true, false);
         }
 
         if (areas.All(WholeRows))   // C6: from the first to the last selected row holding data, across that data's columns
@@ -89,7 +127,7 @@ internal static class WorksheetRImport
                     left = Math.Min(left, l); right = Math.Max(right, r);
                 }
             return bottom < 0 ? (null, NoDataInSelection)
-                : (new WorksheetRSource(sheet, rows.Where(row => row >= top && row <= bottom).ToArray(), Span(left, right)), null);
+                : Send(new WorksheetRSource(sheet, rows.Where(row => row >= top && row <= bottom).ToArray(), Span(left, right)), true, true);
         }
 
         if (areas.Count != 1) return (null, OneRectangle);   // C7
@@ -99,8 +137,8 @@ internal static class WorksheetRImport
         int firstColumn = Math.Max(rectangle.Column, used.Column), lastColumn = Math.Min(rectangle.Column + rectangle.ColumnCount, used.Column + used.ColumnCount) - 1;
         bool holdsData = firstRow <= lastRow && firstColumn <= lastColumn && Bounds(cells[firstRow, firstColumn, lastRow, lastColumn]) != null;
         return !holdsData ? (null, NoDataInSelection)   // 2.2
-            : (new WorksheetRSource(sheet, Span(rectangle.Row, rectangle.Row + rectangle.RowCount - 1),
-                Span(rectangle.Column, rectangle.Column + rectangle.ColumnCount - 1)), null);
+            : Send(new WorksheetRSource(sheet, Span(rectangle.Row, rectangle.Row + rectangle.RowCount - 1),
+                Span(rectangle.Column, rectangle.Column + rectangle.ColumnCount - 1)), false, false);
     }
 
     private static int[] Span(int first, int last) => Enumerable.Range(first, last - first + 1).ToArray();
@@ -756,6 +794,8 @@ internal static class WorksheetRImport
         var script = new StringBuilder()
             .Append("# Data copied from the worksheet \u201C").Append(CommentText(sheet.Name))
             .Append("\u201D, ").Append(source.AllAreas).Append(".\n")
+            .Append(HiddenCells.Subject(source.HiddenRows, source.HiddenColumns) is string hidden
+                ? "# " + hidden + " hidden in the worksheet and left out, as in StatsDirect's analyses.\n" : "")
             .Append("# Blank cells, missing-value markers and spreadsheet errors are NA.\n");
         if (anyDates) script.Append("# Dates without a time of day are R Date values; other dates and times are text.\n");
         // 5.5 and 5.6: both forms, and what each is for.  An assistant that is shown the script reads these lines too.
@@ -843,31 +883,34 @@ internal static class WorksheetRImport
         var cells = sheet.Cells;
         var runs = WorksheetRSource.Runs(columns).ToArray();
         int batchRows = Math.Max(1, 16_384 / Math.Max(1, columns.Length));
-        foreach (var (firstRow, lastRow) in WorksheetRSource.Runs(rows))
-            for (int start = firstRow; start <= lastRow; start += batchRows)
+        for (int next = 0, following; next < rows.Length; next = following)
+        {
+            // Rows between those that are sent, such as the hidden rows of a filter, are read with their block and passed over.
+            int start = rows[next];
+            following = next + 1;
+            while (following < rows.Length && rows[following] - start < batchRows) following++;
+            int end = rows[following - 1];
+            var blocks = runs.Select(run => cells[start, run.First, end, run.Last]).ToArray();
+            var values = blocks.Select(block => block.Value).ToArray();
+            // A block whose cells share one number format answers for all of them; a mixed block is asked cell by cell.
+            // (A mixed block reports its first cell's format, so NumberFormatDefined is what tells the two apart.)
+            var uniform = blocks.Select(block => block.NumberFormatDefined).ToArray();
+            var types = blocks.Select(block => block.NumberFormatType).ToArray();
+            var formats = blocks.Select(block => block.NumberFormat).ToArray();
+            foreach (int row in rows.AsSpan(next, following - next))
             {
-                int end = Math.Min(lastRow, start + batchRows - 1);
-                var blocks = runs.Select(run => cells[start, run.First, end, run.Last]).ToArray();
-                var values = blocks.Select(block => block.Value).ToArray();
-                // A block whose cells share one number format answers for all of them; a mixed block is asked cell by cell.
-                // (A mixed block reports its first cell's format, so NumberFormatDefined is what tells the two apart.)
-                var uniform = blocks.Select(block => block.NumberFormatDefined).ToArray();
-                var types = blocks.Select(block => block.NumberFormatType).ToArray();
-                var formats = blocks.Select(block => block.NumberFormat).ToArray();
-                for (int row = start; row <= end; row++)
-                {
-                    int index = 0;
-                    for (int r = 0; r < runs.Length; r++)
-                        for (int column = runs[r].First; column <= runs[r].Last; column++, index++)
-                        {
-                            object value = values[r] is object[,] block ? block[row - start, column - runs[r].First] : values[r];
-                            int at = r, cellRow = row, cellColumn = column;
-                            visit(index, Classify(value,
-                                () => uniform[at] ? types[at] : cells[cellRow, cellColumn].NumberFormatType,
-                                () => uniform[at] ? formats[at] : cells[cellRow, cellColumn].NumberFormat, date1904, Address(row, column)));
-                        }
-                }
+                int index = 0;
+                for (int r = 0; r < runs.Length; r++)
+                    for (int column = runs[r].First; column <= runs[r].Last; column++, index++)
+                    {
+                        object value = values[r] is object[,] block ? block[row - start, column - runs[r].First] : values[r];
+                        int at = r, cellRow = row, cellColumn = column;
+                        visit(index, Classify(value,
+                            () => uniform[at] ? types[at] : cells[cellRow, cellColumn].NumberFormatType,
+                            () => uniform[at] ? formats[at] : cells[cellRow, cellColumn].NumberFormat, date1904, Address(row, column)));
+                    }
             }
+        }
     }
 
     private static string RStrings(IEnumerable<string> values) => "c(" + string.Join(", ", values.Select(RString)) + ")";
@@ -1132,6 +1175,11 @@ internal sealed class WorksheetRSource
     internal int[] Rows { get; }
     internal int[] Columns { get; }
 
+    /// <summary>The cells as they were chosen, hidden ones included, which the prompt and the script's comment name.  Null: these cells.</summary>
+    internal WorksheetRSource Chosen { get; init; }
+    internal IReadOnlyList<(int First, int Last)> HiddenRows { get; init; } = Array.Empty<(int, int)>();
+    internal int[] HiddenColumns { get; init; } = Array.Empty<int>();
+
     /// <summary>The cells in A1 notation, every area (rule 1.4), as the script's comment gives them.</summary>
     internal string AllAreas => string.Join(",", Areas());
 
@@ -1147,8 +1195,8 @@ internal sealed class WorksheetRSource
 
     private IEnumerable<string> Areas()
     {
-        foreach (var (top, bottom) in Runs(Rows))
-            foreach (var (left, right) in Runs(Columns))
+        foreach (var (top, bottom) in Runs((Chosen ?? this).Rows))
+            foreach (var (left, right) in Runs((Chosen ?? this).Columns))
                 yield return top == bottom && left == right ? Cell(top, left) : Cell(top, left) + ":" + Cell(bottom, right);
     }
 

@@ -121,8 +121,8 @@ internal static partial class Program
                 && JsonNode.DeepEquals(projected["values"], dates["columns"][0]["values"]) && !projected.ToJsonString().Contains("PRIVATE"),
                 "derived dates align with the original rows and omit cached display text for " + unit);
             Check(CopilotLocalSummary.Explain("Mean of my selection", Selection(unit, start, start + 1)).Contains("2024-01-02 12:00:00")
-                && CopilotLocalSummary.Explain("Sum of my selection", dates).Contains("sum of date serial numbers"),
-                "midday is preserved and an explicit serial sum is labelled for " + unit);
+                && CopilotLocalSummary.Explain("Sum of my selection", dates).Contains("Column A — a sum of calendar dates is not meaningful. Ask for a mean or median instead."),
+                "midday is preserved, and a sum of dates is answered with what to ask for, for " + unit);
         }
         Check(CopilotLocalSummary.Explain(ask, Selection("date1900", 59, 61)).Contains("mean = 1900-02-28 12:00:00")
             && CopilotLocalSummary.Explain(ask, Selection("date1904", 0, 2)).Contains("mean = 1904-01-02"),

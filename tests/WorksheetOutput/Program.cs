@@ -78,6 +78,10 @@ internal static class Program
 
     static void Run(frmMain main, object app)
     {
+        string? only = Environment.GetEnvironmentVariable("STATSDIRECT_WORKSHEET_OUTPUT_ONLY");
+        if (only == "sort") { UndoChecks.RunSort(main, app, Check); return; }
+        if (only == "tables") { TableChecks.Run(main, Check); return; }
+        if (only == "hidden") { UndoChecks.RunHiddenColumns(main, Check); return; }
         IUserInterface host = (IUserInterface)app;
         var createGrid = typeof(frmMain).GetMethod("CreateGrid", Members, new[] { typeof(string) })!;
         var data = (IGrid)createGrid.Invoke(main, new object?[] { "Example data" })!;
@@ -183,6 +187,26 @@ internal static class Program
         Check(listed.SequenceEqual(new[] { absent }),
             $"a recent file that could not be opened stays listed when its volume is absent ({absent[..2]}) and leaves the list when its volume is there: " +
             (listed.Length == 0 ? "none listed" : string.Join(" | ", listed.Select(Path.GetFileName))));
+
+        // Formulas that name an Excel table
+        // Results in a new column beside dates are numbers: a new column takes the format of its neighbour, and 45 would show as a date
+        var dated = (IGrid)createGrid.Invoke(main, new object?[] { "Dates" })!;
+        dated.SetValues(0, 0, new object[,] { { "When", "Rate" }, { 46000.0, 0.5 }, { 46001.0, 0.25 }, { 46002.0, 0.75 } });
+        var datedView = (SpreadsheetGear.Windows.Forms.WorkbookView)dated.GetType().GetField("workbookView", Members)!.GetValue(dated)!;
+        datedView.GetLock();
+        try { var cells = datedView.ActiveWorksheet.Cells; cells["A:A"].NumberFormat = "dd/mm/yyyy"; cells["B:B"].NumberFormat = "0%"; cells["A1:A4"].Select(); } finally { datedView.ReleaseLock(); }
+        dated.EnsureActive(); Application.DoEvents();
+        host.OutputFrame(Frame("Y Fit"), false, false, "*", Pick(Panes(dated)[0], RelativePosition.AfterSelection), RelativePosition.AfterSelection);
+        Application.DoEvents();
+        datedView.GetLock();
+        try
+        {
+            var cells = datedView.ActiveWorksheet.Cells;
+            Check(cells["B1"].Text == "Y Fit" && cells["B2"].NumberFormat == "General" && !cells["B2"].Text.Contains('/') && cells["A2"].Text == "09/12/2025" && cells["C2"].Text == "50%",
+                $"results in a new column beside dates and percentages are shown as numbers: {cells["A2"].Text} | {cells["B1"].Text}: {cells["B2"].Text} ({cells["B2"].NumberFormat}) | {cells["C2"].Text}");
+        }
+        finally { datedView.ReleaseLock(); }
+        TableChecks.Run(main, Check);
 
         // Edit > Undo after an operation has written its results beside the selection
         UndoChecks.Run(main, app, Check);

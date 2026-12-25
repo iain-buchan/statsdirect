@@ -178,11 +178,18 @@ internal partial class frmSpreadsheetGear
     internal JsonObject LearningInfo() => workbookView.WithLock(() =>
     {
         var book = workbookView.ActiveWorkbook;
-        return new JsonObject { ["documentId"] = Id(), ["workbook"] = Text, ["activeSheet"] = workbookView.ActiveWorksheet.Index,
-            ["sheets"] = new JsonArray(book.Worksheets.Cast<SpreadsheetGear.IWorksheet>().Select(s => (JsonNode)new JsonObject { ["index"] = s.Index, ["name"] = s.Name }).ToArray()),
+        var sheet = workbookView.ActiveWorksheet; var used = sheet.UsedRange;
+        var info = new JsonObject { ["documentId"] = Id(), ["workbook"] = Text, ["activeSheet"] = sheet.Index,
+            ["sheets"] = new JsonArray(book.Worksheets.Cast<SpreadsheetGear.IWorksheet>().Where(s => s.Visible == SheetVisibility.Visible)
+                .Select(s => (JsonNode)new JsonObject { ["index"] = s.Index, ["name"] = s.Name }).ToArray()),
             ["selection"] = SelectedAreas.Address(workbookView.RangeSelection),
-            ["usedRange"] = workbookView.ActiveWorksheet.UsedRange.Address,
+            ["usedRange"] = used.Address,
             ["version"] = LearningVersion };
+        // A real ChatGPT counted a hidden row that the user could not see (seen on the Mac).
+        if (HiddenCells.Subject(HiddenCells.Rows(sheet, used.Row, used.Row + used.RowCount - 1),
+            Enumerable.Range(used.Column, used.ColumnCount).Where(column => HiddenCells.IsHidden(sheet, column)).ToArray()) is string hidden)
+            info["hidden"] = hidden + " hidden. Reads leave out hidden rows and columns, as StatsDirect's analyses do.";
+        return info;
     });
     internal bool HasVisibleLearningRows(string sheetName, int firstRow, int lastRow) => workbookView.WithLock(() =>
     {
@@ -192,13 +199,9 @@ internal partial class frmSpreadsheetGear
 
     private static bool VisibleRows(IRange cells, int top, int bottom)
     {
-        var rows = cells[top, 0, bottom, 0].EntireRow;
-        if (top == bottom) return !rows.Hidden;
-        // SpreadsheetGear's effective height is zero for both manually hidden and filtered-out rows. A block with
-        // equal heights can be checked at once, even for a whole-column selection. Subdivide only mixed-height blocks.
-        if (rows.RowHeightDefined) return rows.RowHeight > 0;
-        int middle = top + (bottom - top) / 2;
-        return VisibleRows(cells, top, middle) && VisibleRows(cells, middle + 1, bottom);
+        // Row by row, as in HiddenCells.Rows: hidden by hand, by a filter, or of no height
+        for (int row = top; row <= bottom; row++) if (cells[row, 0].EntireRow.Hidden) return false;
+        return true;
     }
 
     internal JsonObject LearningRead(JsonObject options, Action<JsonObject> captureEvidence = null,
@@ -212,6 +215,9 @@ internal partial class frmSpreadsheetGear
         int sheetIndex = options.I("sheetIndex", workbookView.ActiveWorksheet.Index);
         if (sheetIndex < 0 || sheetIndex >= book.Worksheets.Count) throw new ArgumentException("Choose an available worksheet.");
         var sheet = book.Worksheets[sheetIndex]; var used = sheet.UsedRange;
+        // Hidden cells are not read: Claude, Copilot and Gemini get none, and StatsDirect's analyses leave them out.
+        // What was left out is named in the result, so that no answer takes the rest for everything.
+        if (sheet.Visible != SheetVisibility.Visible) throw new ArgumentException("That worksheet is hidden. Ask the user to show it if its data are needed.");
         // The cell where the cursor stood before ranges were added to it with Ctrl is not one of the areas (SelectedAreas)
         var chosen = workbookView.ActiveWorksheet == sheet ? workbookView.RangeSelection : used;
         var chosenAreas = SelectedAreas.Of(chosen);
@@ -228,12 +234,16 @@ internal partial class frmSpreadsheetGear
                 throw new ArgumentException("The selection has separate areas on different rows: "
                     + string.Join(", ", areas.Take(8).Select(area => area.Address.Replace("$", "", StringComparison.Ordinal)))
                     + (areas.Length > 8 ? $", and {areas.Length - 8} more" : "") + ". Read each area in its own read, with its columns, firstRow and lastRow.");
-            apart = areas.SelectMany(area => Enumerable.Range(area.Column, area.ColumnCount)).Distinct().Take(33).ToArray();
+            apart = areas.SelectMany(area => Enumerable.Range(area.Column, area.ColumnCount)).Distinct().ToArray();
         }
         int left = selected.Column, width = selected.ColumnCount;
         if (width == 16384) { left = used.Column; width = used.ColumnCount; }
-        int[] columns = options["columns"] is JsonArray array ? array.Select(v => v.GetValue<int>()).ToArray() : apart ?? Enumerable.Range(left, Math.Min(width, 33)).ToArray();
-        if (columns.Length is < 1 or > 32 || columns.Distinct().Count() != columns.Length || columns.Any(c => c < 0 || c >= 16384)) throw new ArgumentException("Request 1–32 distinct worksheet columns.");
+        int[] asked = options["columns"] is JsonArray array ? array.Select(v => v.GetValue<int>()).ToArray() : apart ?? Enumerable.Range(left, width).ToArray();
+        if (asked.Distinct().Count() != asked.Length || asked.Any(c => c < 0 || c >= 16384)) throw new ArgumentException("Request 1–32 distinct worksheet columns.");
+        int[] hiddenColumns = asked.Where(column => HiddenCells.IsHidden(sheet, column)).Order().ToArray();
+        int[] columns = asked.Except(hiddenColumns).ToArray();
+        if (columns.Length == 0 && hiddenColumns.Length > 0) throw new ArgumentException(HiddenCells.Subject([], hiddenColumns) + " hidden, and hidden columns are not read. Ask the user to show the data if they are needed.");
+        if (columns.Length is < 1 or > 32) throw new ArgumentException("Request 1–32 distinct worksheet columns.");
         int first = options.I("firstRow", selected.Row + 1);
         int last = options.I("lastRow", selected.RowCount == 1048576 ? used.Row + used.RowCount : selected.Row + selected.RowCount);
         // Rows at the end of the request that are blank in every requested column are left out and reported. A selection of
@@ -244,10 +254,14 @@ internal partial class frmSpreadsheetGear
         {
             bool BlankRow(int row) { foreach (int column in columns) if (sheet.Cells[row, column].Value != null) return false; return true; }
             last = Math.Max(first, Math.Min(last, used.Row + used.RowCount));
-            while (last > first && BlankRow(last - 1)) last--;
+            while (last > first && (sheet.Cells[last - 1, 0].EntireRow.Hidden || BlankRow(last - 1))) last--;
         }
-        int count = last - first + 1;
-        if (first < 1 || last > 1048576 || count <= 0 || (long)count * columns.Length > 4000) throw new ArgumentException("Choose a smaller range: at most 4,000 cells per read. No cells have been sampled or cropped.");
+        if (first < 1 || last > 1048576 || last < first) throw new ArgumentException("Choose a smaller range: at most 4,000 cells per read. No cells have been sampled or cropped.");
+        var hiddenRows = HiddenCells.Rows(sheet, first - 1, last - 1);
+        int count = last - first + 1 - HiddenCells.Count(hiddenRows);
+        if (count == 0) throw new ArgumentException(HiddenCells.Subject(hiddenRows, []) + " hidden, and hidden rows are not read. Ask the user to show the data if they are needed.");
+        if ((long)count * columns.Length > 4000) throw new ArgumentException("Choose a smaller range: at most 4,000 cells per read. No cells have been sampled or cropped.");
+        int[] rows = VisibleOnes(first - 1, last - 1, hiddenRows).ToArray();
         bool errors = false; var data = new JsonArray();
         var headingColumns = captureEvidence != null && first > 1 ? new List<int>() : null;
         bool positions = false;
@@ -255,7 +269,7 @@ internal partial class frmSpreadsheetGear
         {
             var values = new JsonArray(); var texts = new JsonArray();
             var format = snapshotFormats ? new WorksheetValueFormat() : null;
-            for (int row = first - 1; row < last; row++)
+            foreach (int row in rows)
             {
                 var cell = sheet.Cells[row, column];
                 if (cell.ValueType == SpreadsheetGear.ValueType.Error) errors = true;
@@ -266,7 +280,7 @@ internal partial class frmSpreadsheetGear
                 texts.Add(cell.Text);
             }
             // Titles are descriptive metadata only: row 1 is not silently discarded from the requested range.
-            string heading = localSummary && first > 1 ? null : sheet.Cells[0, column].Value as string;
+            string heading = localSummary && first > 1 || sheet.Cells[0, 0].EntireRow.Hidden ? null : sheet.Cells[0, column].Value as string;
             if (heading != null) headingColumns?.Add(column);
             // Without a text heading the title is only the column's position, by its worksheet letter as on the Mac.
             positions |= heading == null;
@@ -292,18 +306,17 @@ internal partial class frmSpreadsheetGear
                 }
             }
             AddRanges(0, 0, headingColumns?.Order().ToArray() ?? [], " (headings)");
-            AddRanges(first - 1, last - 1, columns.Order().ToArray(), "");
+            AddRanges(first - 1, last - 1, columns.Order().ToArray(), hiddenRows.Count == 0 ? "" : " (without hidden " + HiddenCells.RowNames(hiddenRows) + ")");
 
             int usedRight = used.Column + used.ColumnCount - 1;
             bool InUsedColumns(int column) => column >= used.Column && column <= usedRight;
             bool coversTop = first <= used.Row + 1 || first == 2 && headingColumns?.Count(InUsedColumns) == used.ColumnCount;
-            bool coversUsedRange = coversTop && requestedLast >= used.Row + used.RowCount && columns.Count(InUsedColumns) == used.ColumnCount;
+            bool coversUsedRange = coversTop && hiddenRows.Count == 0 && requestedLast >= used.Row + used.RowCount && columns.Count(InUsedColumns) == used.ColumnCount;
             // A single active cell or the fallback UsedRange on a different sheet is not a choice of data rows.
             bool selectedRows = workbookView.ActiveWorksheet == sheet && chosenAreas.Count == 1
                 && !SelectedAreas.IsCell(selected)
                 && selected.RowCount != sheet.Cells.RowCount && selected.ColumnCount != sheet.Cells.ColumnCount
-                && selected.ColumnCount == columns.Length && columns.Min() == selected.Column
-                && columns.Max() == selected.Column + selected.ColumnCount - 1
+                && columns.Order().SequenceEqual(Enumerable.Range(selected.Column, selected.ColumnCount).Where(column => !HiddenCells.IsHidden(sheet, column)))
                 && (WorksheetRowCoverage.MatchesFirstRow(first, selected.Row + 1, data)
                     || selected.Row == 0 && first == 2 && headingColumns.Count == columns.Length)
                 && requestedLast == selected.Row + selected.RowCount;
@@ -313,13 +326,36 @@ internal partial class frmSpreadsheetGear
         var result = new JsonObject { ["documentId"] = Id(), ["columns"] = data, ["rowCount"] = count, ["firstRow"] = first, ["lastRow"] = last, ["sheetIndex"] = sheetIndex, ["sheet"] = sheet.Name, ["workbook"] = Text, ["range"] = sheet.Cells[first - 1, columns.Min(), last - 1, columns.Max()].Address,
             ["complete"] = true, ["hasErrors"] = errors, ["hasStaleFormulas"] = false /* calculated above */,
             ["headerRow"] = false, ["note"] = "Rows are literal worksheet rows; select firstRow 2 to exclude row-1 headings where appropriate." };
+        if (HiddenCells.Subject(HiddenCells.Rows(sheet, first - 1, Math.Min(requestedLast, used.Row + used.RowCount) - 1), hiddenColumns) is string leftOut)
+        {
+            result["hiddenLeftOut"] = leftOut + " hidden in the worksheet and left out, as in StatsDirect's analyses.";
+            if (hiddenRows.Count > 0)
+            {
+                // The rows of the values, in order: they no longer run on from firstRow. The engine takes the numbers, an assistant the text.
+                var runs = WorksheetRSource.Runs(rows).ToArray();
+                result["worksheetRows"] = string.Join(", ", runs.Take(100).Select(run => run.First == run.Last ? $"{run.First + 1}" : $"{run.First + 1}-{run.Last + 1}"))
+                    + (runs.Length > 100 ? ", and more: read fewer rows to have their numbers" : "");
+                result["rowIndices"] = new JsonArray(rows.Select(row => (JsonNode)row).ToArray());
+            }
+        }
         // A real Copilot guessed which of two such columns was "After" (seen on the Mac).
         if (positions) result["columnTitles"] = PositionTitles;
         if (coverage != null) result["rowCoverage"] = coverage;
         if (requestedLast > last)
-            result["blankRowsOmitted"] = $"Rows {last + 1} to {requestedLast} are blank in every requested column and were left out.";
+            result["blankRowsOmitted"] = $"Rows {last + 1} to {requestedLast} are blank "
+                + (HiddenCells.Rows(sheet, last, Math.Min(requestedLast, used.Row + used.RowCount) - 1).Count > 0 ? "or hidden " : "") + "in every requested column and were left out.";
         return result;
     });
+    private static IEnumerable<int> VisibleOnes(int top, int bottom, List<(int First, int Last)> hidden)
+    {
+        int row = top;
+        foreach (var (first, last) in hidden)
+        {
+            for (; row < first; row++) yield return row;
+            row = last + 1;
+        }
+        for (; row <= bottom; row++) yield return row;
+    }
     internal void LoadLearningExample(JsonArray columns) => workbookView.WithLock(() =>
     {
         var sheet = workbookView.ActiveWorksheet; sheet.Name = "Fictional data"; int rows = 0;

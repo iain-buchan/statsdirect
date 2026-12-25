@@ -7,7 +7,8 @@ using System.Text.RegularExpressions;
 /// or "columns A and B". It passes if it asks outside a heading (a bold line counts) and gives no R code, or if it states its
 /// assumption about which column is which and asks for that to be checked. A reply that maps the columns without saying so fails.
 /// The assumption may also be a list: a line that ends with the word and a colon ("Assuming:"), then items that name the columns
-/// (a real Copilot reply of 23 December 2026 was written so, and the rule as first agreed failed it).
+/// (a real Copilot reply of 23 December 2026 was written so, and the rule as first agreed failed it). The request to check it may be a
+/// statement that the columns need confirming (a real Copilot reply of 25 December 2026).
 /// </summary>
 internal static class UntitledColumnsRule
 {
@@ -43,7 +44,7 @@ internal static class UntitledColumnsRule
         // Or in the list under it: "Assuming:" on a line of its own, then "- Column A = Before" and "- Column B = After".
         const string list = @"[^.?!\n]*:[ \t*_]*\n(?:[ \t]*\n)*[ \t]*(?:[-*+•]|\d+[.)])[ \t]+[^\n]*";
         bool assumes = Has(word + @"[^.?!\n]*" + column, text) || Has(column + @"[^.?!\n]*" + word, text) || Has(word + list + column, text);
-        bool checks = asks || Has(@"(?i:\b(please\s+(check|confirm|verify|tell\s+me|let\s+me\s+know)|check\s+(this|that|the|whether|which)|confirm\s+(this|that|the|whether|which)|let\s+me\s+know\s+(if|whether|which)|swap\s+them))", text);
+        bool checks = asks || Has(@"(?i:\b(please\s+(check|confirm|verify|tell\s+me|let\s+me\s+know)|check\s+(this|that|the|whether|which)|confirm\s+(this|that|the|whether|which)|let\s+me\s+know\s+(if|whether|which)|swap\s+them|(columns?|assignments?|mapping|assumption)\b[^.?!\n]*\b(needs?|requires?|must|should)\s+(to\s+be\s+|be\s+)?(confirm|check|verif)\w*))", text);
         if (assumes && checks) return (true, "names both columns, says which it took for which, and asks for that to be checked");
         if (code)
             return (false, assumes ? "says which column it took for which but does not ask for that to be checked"
@@ -87,6 +88,10 @@ internal static partial class Program
              "**Assumed mapping:**\n\n1. Column A is Before\n2. Column B is After\n" + code + "\nPlease check this mapping before you rely on the result.", true),
             ("the assumption as a list, but no request to check it, with code",
              "Assuming:\n- Column A = Before\n- Column B = After\n" + code, false),
+            ("Copilot, 25 December 2026: the assumption as a list, and under \"Uncertainty\" that the assignments need confirming, with code",
+             "The columns are labelled **Column A** and **Column B**, not Before and After.\n\nAssuming:\n- **Column A = Before**\n- **Column B = After**\n" + code + "\n**Uncertainty:** The column assignments need confirming. The R test has not been executed, so no p-value is reported.", true),
+            ("the assumption, and something else that needs confirming, with code",
+             "I assumed that Column A is Before and Column B is After. Normality needs confirming with a plot.\n" + code, false),
             ("a list under \"Assuming:\" that names no column, and a silent mapping, with code",
              "Assuming:\n- the pairs are complete\n- the differences are roughly normal\n\nColumn A is Before and Column B is After.\n" + code, false),
             ("asks only inside the code block",

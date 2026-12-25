@@ -5,6 +5,7 @@ using StatsDirect.Templates;
 using StatsDirect.Utilities;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 
@@ -31,6 +32,9 @@ namespace StatsDirect.UI
             // If we get here, the user selected some data.
             try
             {
+                int rowsToMatch = rowLengthHint;
+                if (!isRefill)
+                    (cellSelection, rowLengthHint, rowReference) = EndTogether(cellSelection, rowLengthHint, rowReference);
                 DataFrame frame;
                 switch (mode)
                 {
@@ -42,6 +46,8 @@ namespace StatsDirect.UI
                         break;
                     case DataAcquisitionMode.NumericPreserveRows:
                         frame = ProcessCellArrayNumericPreserveRows(cellSelection, rowLengthHint, isRefill, titleWasInData, originGroup);
+                        if (rowLengthHint < rowsToMatch)
+                            GridSelectionProcessor.NormalizeSelectedGroupHeaders(frame, rowLengthHint, rowReference, cellSelection.ColumnSelections[0].CellGetter);
                         break;
                     case DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows:
                         frame = ProcessCellArrayNumericCodingPreserveRows(cellSelection, rowLengthHint, isRefill, titleWasInData, originGroup, null, rowReference, codingRows);
@@ -498,6 +504,61 @@ namespace StatsDirect.UI
                 frame.Variables.Add(variable);
             }
             return frame;
+        }
+
+        /// <summary>Selections that are matched by row need not end at the same row where the cells below are empty: one of them can be a whole
+        /// column, or can have been dragged past its last value. Where they start together, and every cell below the first of their ends is
+        /// empty in all of them, this gives the new selection down to that end, and the rows that it then has to match. Otherwise nothing changes.</summary>
+        private static (CellSelection Selection, int Rows, WorksheetOrigin Reference) EndTogether(CellSelection selection, int rows, WorksheetOrigin reference)
+        {
+            if (rows < 1 || reference == null || selection.TotalColumns == 0)
+                return (selection, rows, reference);
+            CellColumnSelection any = selection.ColumnSelections[0];
+            var here = new WorksheetOrigin(any.WorkbookPath, any.WorksheetName, any.ColumnIndex, any.RowIndex, any.RowCount, reference.Mode, false, false, 0);
+            if (WorksheetDataRows(reference, rows, any.CellGetter, here) is not int[] required
+                || selection.ColumnSelections.TrueForAll(column => column.RowCount > 0 && column.RowIndex + column.RowCount - 1 == required[^1]))
+                return (selection, rows, reference);
+            // The values of each column start in the first of those rows, or one row further down the selection where that begins with a heading.
+            var columns = new List<(CellColumnSelection Column, int[] Visible, int First)>();
+            foreach (CellColumnSelection column in selection.ColumnSelections)
+            {
+                int[] visible = columns.Count > 0 && column.RowIndex == columns[0].Column.RowIndex && column.RowCount == columns[0].Column.RowCount ? columns[0].Visible
+                    : column.CellGetter.GetVisibleRowIndices(column.ColumnIndex, column.RowIndex, column.RowIndex + column.RowCount - 1);
+                int first = Array.IndexOf(visible, required[0], 0, Math.Min(2, visible.Length));
+                if (first < 0)
+                    return (selection, rows, reference);
+                columns.Add((column, visible, first));
+            }
+            int end = Math.Min(rows, columns.Min(column => column.Visible.Length - column.First));
+            foreach (var (column, visible, first) in columns)
+                if (!visible.AsSpan(first, end).SequenceEqual(required.AsSpan(0, end))
+                    || visible.Length > first + end && !AreEmpty(column.CellGetter, column.ColumnIndex, visible[first + end], visible[^1]))
+                    return (selection, rows, reference);
+            if (end < rows && !CanEndAfter(end, required, reference, any.CellGetter, here))
+                return (selection, rows, reference);
+            var ended = new CellSelection { ColumnSelections = columns.ConvertAll(c => c.Column.FirstRows(c.Visible[c.First + end - 1] - c.Column.RowIndex + 1)) };
+            ended.LongestRowCount = ended.ColumnSelections.Max(column => column.RowCount);
+            if (end < rows)
+                (reference = reference.Copy()).EndAfter(end, required);
+            return (ended, end, reference);
+        }
+
+        /// <summary>Whether the columns selected so far for the rows of this reference can end after so many of them: they are on the sheet that
+        /// <paramref name="cells"/> reads, that of <paramref name="onSheet"/>, and their cells in the rows below are empty.</summary>
+        internal static bool CanEndAfter(int count, int[] rows, WorksheetOrigin reference, IGetCells cells, WorksheetOrigin onSheet) =>
+            reference.SameRows is { Length: > 0 } selected && !string.IsNullOrWhiteSpace(onSheet.WorkbookPath) && !string.IsNullOrWhiteSpace(onSheet.WorksheetName)
+            && Array.TrueForAll(selected, variable => variable.Origin is WorksheetOrigin origin
+                && string.Equals(origin.WorkbookPath, onSheet.WorkbookPath, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(origin.WorksheetName, onSheet.WorksheetName, StringComparison.OrdinalIgnoreCase)
+                && AreEmpty(cells, origin.Column, rows[count], rows[^1]));
+
+        internal static bool AreEmpty(IGetCells cells, int column, int firstRow, int lastRow)
+        {
+            (object[,] values, int count) = cells.GetCellObjects(column, firstRow, lastRow);
+            for (int row = 0; row < count; row++)
+                if (values[row, 0] != null)
+                    return false;
+            return true;
         }
 
         /// <summary>Whether every column begins in the worksheet row above the first row of the data that it belongs to, where a heading stands.

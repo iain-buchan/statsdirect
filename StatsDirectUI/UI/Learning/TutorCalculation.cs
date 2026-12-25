@@ -59,6 +59,9 @@ internal sealed class TutorCalculation : ITemplateHost, IProgressBar
         var columns = dataset.A("columns"); int rows = dataset.I("rowCount");
         if (columns.Count < parameter.MinimumColumns(processor, context) || columns.Count > parameter.MaximumColumns(processor, context) || rows < 1 || parameter.HasLength && rows != parameter.Length(processor, context)) throw new ArgumentException("The range dimensions do not match this method. Read the required columns and rows explicitly.");
         var frame = new DataFrame();
+        // Hidden rows were left out of the read, so its values need not run on from the first row
+        int top = dataset.I("firstRow") - 1;
+        int[] visible = dataset["rowIndices"] is JsonArray indices ? indices.Select(row => row.GetValue<int>()).ToArray() : null;
         foreach (var column in columns)
         {
             var values = column.A("values");
@@ -67,7 +70,8 @@ internal sealed class TutorCalculation : ITemplateHost, IProgressBar
             // Match normal worksheet acquisition: paired methods retain missing rows; only
             // methods requesting NumericSkipMissing remove them, independently per column.
             if (parameter.DataAcquisitionMode == DataAcquisitionMode.NumericSkipMissing) numbers = numbers.Where(n => n != Constant.MISSING).ToArray();
-            frame.Variables.Add(new DoubleVariable(numbers, column.S("title")) { Origin = new WorksheetOrigin(workbook, dataset.S("sheet"), column.I("index"), dataset.I("firstRow") - 1, rows, parameter.DataAcquisitionMode, false, false, 1) });
+            frame.Variables.Add(new DoubleVariable(numbers, column.S("title")) { Origin = new WorksheetOrigin(workbook, dataset.S("sheet"), column.I("index"), top, dataset.I("lastRow") - top, parameter.DataAcquisitionMode, false, visible != null, 1)
+                { DataRowIndices = parameter.DataAcquisitionMode == DataAcquisitionMode.NumericPreserveRows ? visible : null } });
         }
         return frame;
     }

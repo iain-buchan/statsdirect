@@ -154,8 +154,8 @@ internal partial class frmSpreadsheetGear
     }
 
     /// <summary>
-    /// The number of columns that the selection spans, which its address alone gives, for the assistant: it is told the
-    /// address in any case. Null for whole rows, where the address names no columns.
+    /// The number of columns that can be seen in the selection, for the assistant and for the card of two sets of
+    /// measurements. No cell is read for it. Null for whole rows, where the address names no columns.
     /// </summary>
     internal int? SelectedColumnSpan() => workbookView.WithLock(() =>
     {
@@ -165,7 +165,8 @@ internal partial class frmSpreadsheetGear
         {
             IRange area = areas[index];
             if (area.ColumnCount >= workbookView.ActiveWorksheet.Cells.ColumnCount) return (int?)null;
-            for (int column = area.Column; column < area.Column + area.ColumnCount; column++) columns.Add(column);
+            for (int column = area.Column; column < area.Column + area.ColumnCount; column++)
+                if (!IsHiddenColumn(column)) columns.Add(column);
         }
         return columns.Count;
     });
@@ -229,23 +230,22 @@ internal partial class frmSpreadsheetGear
     private const string PairSelectionError = "Select two visible columns of matched measurements, over the same rows.";
 
     /// <summary>
-    /// The two selected columns of measurements, the left one first: one range of two columns, or two single columns chosen
-    /// separately (Ctrl+click) over the same rows, in whichever order they were chosen. Null for any other selection and
-    /// when either column is hidden. Call it under the workbook's lock.
+    /// The two selected columns of measurements, the left one first: the two that can be seen in one range, which may have
+    /// been dragged across hidden columns, or in ranges chosen separately (Ctrl+click) over the same rows, in whichever order
+    /// they were chosen. Null for any other selection. Call it under the workbook's lock.
     /// </summary>
     private (int Left, int Right, int Row, int RowCount)? SelectedColumnPair()
     {
         IList<IRange> areas = SelectedAreas.Of(workbookView.RangeSelection);
-        IRange selection = areas[0];
-        if (areas.Count == 1)
-            return selection.ColumnCount == 2 && !IsHiddenColumn(selection.Column) && !IsHiddenColumn(selection.Column + 1)
-                ? (selection.Column, selection.Column + 1, selection.Row, selection.RowCount) : null;
-        if (areas.Count != 2) return null;
-        IRange one = areas[0], other = areas[1];
-        if (one.ColumnCount != 1 || other.ColumnCount != 1 || one.Column == other.Column
-            || one.Row != other.Row || one.RowCount != other.RowCount
-            || IsHiddenColumn(one.Column) || IsHiddenColumn(other.Column)) return null;
-        return (Math.Min(one.Column, other.Column), Math.Max(one.Column, other.Column), one.Row, one.RowCount);
+        int row = areas[0].Row, rows = areas[0].RowCount;
+        var seen = new SortedSet<int>();
+        foreach (IRange area in areas)
+        {
+            if (area.Row != row || area.RowCount != rows) return null;
+            for (int column = area.Column; column < area.Column + area.ColumnCount; column++)
+                if (!IsHiddenColumn(column) && seen.Add(column) && seen.Count > 2) return null;
+        }
+        return seen.Count == 2 ? (seen.Min, seen.Max, row, rows) : null;
     }
 
     private void ReadSelectedMeasurementRows(string selectionError, Action<double, double> collect) => workbookView.WithLock(() =>

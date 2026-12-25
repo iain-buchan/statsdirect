@@ -1173,6 +1173,17 @@ internal static partial class Program
             + "5 Condition 1 - Condition 2 -1.4 to -0.3; refused; refused; refused; refused",
             "two separate columns over the same rows are read as a pair, left column first; other selections are refused (" + pairs + ")");
 
+        // A drag across a hidden column selects one range that holds it. The two columns that can be seen are the pair, as the count
+        // says (5.4.21 and earlier counted two and then refused them), and a row that is hidden, or lacks a value, is left out.
+        void Hide(string column, int row, bool hide) => WithWorksheet(view, sheet => { sheet.Cells[column + "1"].EntireColumn.Hidden = hide; sheet.Cells[row, 0].EntireRow.Hidden = hide; return true; });
+        Hide("F", 2, true);
+        string acrossHidden = string.Join("; ", new[] { "E1:G6", "E:G", "E1:F6,G1:G6", "E1:F6", "F1:F6", "E1:H6", "E1:F6,G2:G6" }.Select(range => Counted(range) + ", " + Pair(range)));
+        Hide("F", 2, false);
+        chooseRange("2:3");
+        Check(acrossHidden == "E1:G6 2 of 2, 4 Condition 1 - Condition 3 -1.4 to -0.7; E:G 2 of 2, 4 Condition 1 - Condition 3 -1.4 to -0.7; "
+            + "E1:F6,G1:G6 2 of 2, 4 Condition 1 - Condition 3 -1.4 to -0.7; E1:F6 1 of 1, refused; F1:F6 0 of 0, refused; E1:H6 3 of 3, refused; E1:F6,G2:G6 2 of 2, refused",
+            "two columns selected in one drag across a hidden column are counted and read as the pair (" + acrossHidden + ")");
+
         // Ranges added with Ctrl held from the first click keep the cell where the cursor stood as the first area of the selection
         // (a user's report of 23 December 2026).  That cell is not a column of measurements, also when it holds a number: the count,
         // the span and the pair are those of the selection without it.  A cell added to a range afterwards was clicked, and stays.

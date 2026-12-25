@@ -254,7 +254,7 @@ internal sealed class QuestionContext
             var tools = new JsonArray(Tool("statsdirect_method_help", "Read bundled method help using a StatsDirect operation ID, never a path or URL.", new() { ["operation"] = StringType }, "operation"));
             if (guidanceOnly) return tools;
             tools.Insert(0, Tool("statsdirect_workspace", "List only documents approved for this question.", new()));
-            if (documents.OfType<frmSpreadsheetGear>().Any()) tools.Add(Tool("statsdirect_read_data", "Read literal worksheet rows from one approved workbook, preserving blanks and text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. Use its documentId from statsdirect_workspace; titles can repeat. The result identifies the workbook and worksheet. Row numbers are 1-based; columns/sheetIndex 0-based. At most 32 columns and 4,000 cells. Never silently sampled. Exclude heading rows explicitly when calculating."
+            if (documents.OfType<frmSpreadsheetGear>().Any()) tools.Add(Tool("statsdirect_read_data", "Read literal worksheet rows from one approved workbook, preserving blanks and text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. Hidden or filtered-out rows and columns are left out, as in StatsDirect's analyses, and named in hiddenLeftOut; worksheetRows then gives the rows of the values, in order. Use its documentId from statsdirect_workspace; titles can repeat. The result identifies the workbook and worksheet. Row numbers are 1-based; columns/sheetIndex 0-based. At most 32 columns and 4,000 cells. Never silently sampled. Exclude heading rows explicitly when calculating."
                 + (trackWorksheetReads ? " complete refers only to the requested range. rowCoverage gives firstDataRow and lastDataRow for these columns (excluding row-1 text titles), and hasEarlierRows and hasLaterRows. Check these before using a preview." : ""),
                 new() { ["documentId"] = StringType, ["sheetIndex"] = IntegerType, ["firstRow"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 }, ["lastRow"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1 }, ["columns"] = new JsonObject { ["type"] = "array", ["items"] = IntegerType, ["minItems"] = 1, ["maxItems"] = 32 } }, "documentId"));
             if (documents.Any(d => d is frmScript or frmReportWebView)) tools.Add(Tool("statsdirect_read_document", "Read approved script/output snapshot or report. Does not run or edit code.", new() { ["documentId"] = StringType }, "documentId"));
@@ -303,6 +303,7 @@ internal sealed class QuestionContext
             var snapshot = (JsonObject)data.DeepClone();
             if (evidence == null) datasets[id] = (grid, snapshot);
             else pendingWorksheetReads[id] = (grid, snapshot, evidence);
+            data.Remove("rowIndices");   // for the engine alone: an assistant has the same rows as text
             // The R editor uses the same literal values, never a later read of the worksheet.
             data["rCode"] = ConversationRScript.Dataset(data);
             return data;
@@ -374,6 +375,8 @@ internal sealed class QuestionContext
             Check();
             var current = grid.LearningRead(new JsonObject { ["sheetIndex"] = data.I("sheetIndex"), ["firstRow"] = data.I("firstRow"), ["lastRow"] = data.I("lastRow"), ["columns"] = new JsonArray(data.A("columns").Select(c => (JsonNode)JsonValue.Create(c.I("index"))).ToArray()) });
             var original = data.DeepClone().AsObject(); original.Remove("datasetId"); original.Remove("blankRowsOmitted");
+            // Hidden rows still show, by their absence: only the words differ, which also name what was asked for beyond this range
+            original.Remove("hiddenLeftOut"); current.Remove("hiddenLeftOut");
             if (!JsonNode.DeepEquals(original, current)) throw new InvalidOperationException("The selected data changed after it was read. Review sharing again before calculating.");
         }
         CheckDataset();

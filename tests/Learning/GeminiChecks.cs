@@ -48,6 +48,10 @@ internal static partial class Program
             }
         }
         internal Action AtRead;
+        /// <summary>How the stand-in offers levels of thinking: null for a program without them, or one of the forms in the switch below.</summary>
+        internal string Levels;
+        /// <summary>The levels that StatsDirect asked for, one entry a request.</summary>
+        internal List<string> LevelRequests = [];
         /// <summary>The pause before each frame of a reply from the stand-in that thinks first (Fault "thinking").</summary>
         internal TimeSpan ThinkingStep = TimeSpan.FromMilliseconds(300);
         /// <summary>What the stand-in for Google's program says of its version and protocol at connection.</summary>
@@ -124,6 +128,7 @@ internal static partial class Program
                 return responses.Dequeue();
             }
             private int slowReads;
+            private string modelNow = "helium", levelNow = "high";
             private void Reply(JsonObject obj) { obj["jsonrpc"] = "2.0"; responses.Enqueue(obj.ToJsonString()); }
             public Task WriteAsync(string json, CancellationToken token)
             {
@@ -131,8 +136,24 @@ internal static partial class Program
                 var request = JsonNode.Parse(json);
                 var p = request["params"];
                 int id = request.I("id");
-                var model = new JsonObject { ["id"] = "model", ["currentValue"] = "helium", ["options"] = new JsonArray(
+                var model = new JsonObject { ["id"] = "model", ["currentValue"] = modelNow, ["options"] = new JsonArray(
                     new JsonObject { ["value"] = "helium", ["name"] = f.Fault == "unavailable" ? "Other model" : "Gemini Helium" }) };
+                if (f.Levels is "variant" or "other-model")
+                    model.A("options").Add(new JsonObject { ["value"] = "variant", ["name"] = f.Levels == "variant" ? "Gemini Helium (Medium)" : "Gemini Flash" });
+                // Every answer gives all the options as they stand, in the form of the agent client protocol's session options.
+                JsonArray Options()
+                {
+                    model["currentValue"] = modelNow;
+                    var all = new JsonArray(model.DeepClone());
+                    if (f.Levels == null) return all;
+                    var choices = new JsonArray(new[] { ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra") }
+                        .Where(level => f.Levels != "no-medium" || level.Item1 != "medium")
+                        .Select(level => (JsonNode)new JsonObject { ["value"] = level.Item1, ["name"] = level.Item2, ["description"] = "Thinks at " + level.Item2 }).ToArray());
+                    if (f.Levels == "groups") choices = new JsonArray(new JsonObject { ["group"] = "all", ["name"] = "Levels", ["options"] = choices });
+                    all.Insert(0, new JsonObject { ["id"] = f.Levels == "groups" ? "effort" : "thought_level", ["name"] = "Thinking level",
+                        ["category"] = f.Levels == "no-category" ? null : "thought_level", ["type"] = "select", ["currentValue"] = levelNow, ["options"] = choices });
+                    return all;
+                }
                 JsonObject result = new();
                 switch (request.S("method"))
                 {
@@ -154,11 +175,30 @@ internal static partial class Program
                         result["sessionId"] = (f.Fault == "repeat" ? 1 : ++f.Sessions).ToString();
                         if (f.Fault == "reordered" && f.Sessions > 1)
                             model.A("options").Insert(0, new JsonObject { ["value"] = "medium", ["name"] = "Gemini Helium (Medium)" });
-                        result["configOptions"] = new JsonArray(model);
+                        // Each chat starts at Google's own level.
+                        modelNow = "helium"; levelNow = "high";
+                        result["configOptions"] = Options();
                         break;
                     case "session/set_config_option":
-                        if (p.S("value") != "helium") throw new Exception("Fallback");
-                        result["configOptions"] = new JsonArray(model);
+                        if (p.S("sessionId") != f.Sessions.ToString() && f.Fault != "repeat") throw new Exception("Option of another chat");
+                        if (p.S("configId") == "model")
+                        {
+                            if (p.S("value") != "helium") throw new Exception("Fallback");
+                            modelNow = "helium";
+                        }
+                        else
+                        {
+                            if (f.Levels == null || p.S("configId") != (f.Levels == "groups" ? "effort" : "thought_level")) throw new Exception("Unknown option");
+                            f.LevelRequests.Add(p.S("value"));
+                            if (f.Levels == "refused")
+                            {
+                                Reply(new() { ["id"] = id, ["error"] = new JsonObject { ["code"] = -32602, ["message"] = "PRIVATE Thinking level is not offered" } });
+                                return Task.CompletedTask;
+                            }
+                            if (f.Levels != "ignored") levelNow = p.S("value");
+                            if (f.Levels is "variant" or "other-model") modelNow = "variant";
+                        }
+                        result["configOptions"] = Options();
                         break;
                     case "session/prompt":
                         var blocks = p.A("prompt");
@@ -195,6 +235,10 @@ internal static partial class Program
                                 ["update"] = new JsonObject { ["sessionUpdate"] = "config_option_update",
                                     ["configOptions"] = new JsonArray(new JsonObject { ["id"] = "model", ["currentValue"] = "other" }) }
                             }});
+                        // Google's program reports the options of the chat again while it answers.
+                        if (f.Levels != null)
+                            Reply(new() { ["method"] = "session/update", ["params"] = new JsonObject { ["sessionId"] = p.S("sessionId"),
+                                ["update"] = new JsonObject { ["sessionUpdate"] = "config_option_update", ["configOptions"] = Options() } } });
                         if (f.Fault == "tool") Update("tool_call", "PRIVATE");
                         Update("plan", "PRIVATE_PLAN");
                         Update("agent_thought_chunk", "PRIVATE");

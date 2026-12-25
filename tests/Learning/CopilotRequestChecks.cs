@@ -207,7 +207,8 @@ internal static partial class Program
                         foreach (string part in new[] { "aiProvider", "aiCopilotEmail", "aiCopilotCopy", "aiCopilotGuide" })
                         {
                             SendKey(form, Keys.Tab);
-                            await Wait(() => Part<Control>(form, part).Focused, "Tab reaches " + part + " with " + name);
+                            try { await Wait(() => Part<Control>(form, part).Focused, "Tab reaches " + part + " with " + name); }
+                            catch { Console.WriteLine(KeyboardNow(form)); throw; }
                             Check(Seen(Part<Control>(form, part)), $"with {name} the focused control is in view: {part}");
                         }
                         int before = copies.Count;
@@ -281,6 +282,15 @@ internal static partial class Program
         PostMessage(focus, 0x100, (IntPtr)(int)key, IntPtr.Zero);
         PostMessage(focus, 0x101, (IntPtr)(int)key, IntPtr.Zero);
     }
+    /// <summary>Where the keyboard is, for a check that fails now and then.</summary>
+    private static string KeyboardNow(Form form)
+    {
+        IntPtr focus = GetFocus(), window = GetActiveWindow();
+        return $"keyboard: the dialog's control is {form.ActiveControl?.Name ?? "none"}; the focus is in {(focus == IntPtr.Zero ? "no window of this thread" : Control.FromChildHandle(focus)?.Name ?? "a window of another kind")}; "
+            + $"the active window is {(window == form.Handle ? "the dialog" : Control.FromHandle(window)?.GetType().Name ?? "none")}; keys held: {Control.ModifierKeys}";
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetFocus();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetActiveWindow();
     private static Control Innermost(Control control) => control is ContainerControl { ActiveControl: { } inner } ? Innermost(inner) : control;
 
     private static void SaveForm(Form form, string name)

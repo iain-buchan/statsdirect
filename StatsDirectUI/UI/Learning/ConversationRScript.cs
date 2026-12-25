@@ -262,7 +262,8 @@ internal static class ConversationRScript
         var columns = data.A("columns");
         // Explicit column indices avoid collisions/guessed aliases and preserve blank rows.
         string notice = WorksheetRowCoverage.Notice(data);
-        return (notice == null ? "" : "# Check the rows. " + notice + "\n") +
+        string hidden = data.S("hiddenLeftOut");
+        return (notice == null ? "" : "# Check the rows. " + notice + "\n") + (hidden.Length == 0 ? "" : "# " + hidden + "\n") +
             "if (!exists(\".statsdirect_data\", inherits = FALSE)) .statsdirect_data <- list()\n" +
             ".statsdirect_data[[" + key + "]] <- setNames(list(\n" +
             string.Join(",\n", columns.Select(c => "  c(" + string.Join(", ", c.A("values").Select(Literal)) + ")")) +
