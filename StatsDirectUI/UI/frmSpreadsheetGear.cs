@@ -95,7 +95,13 @@ namespace StatsDirect.UI
             && workbookView.WithLock(() => workbookView.ActiveWorkbook.Worksheets.Cast<IWorksheet>()
                 .Select(sheet => sheet.Name).SequenceEqual(names));
 
-        private void workbookView_CellEndEdit(object sender, CellEndEditEventArgs e) => MarkWorkbookEdited();
+        // Every typed entry comes through here before it is taken: from the cell, from the formula bar, and for a whole selection with Ctrl+Enter.
+        private void workbookView_CellEndEdit(object sender, CellEndEditEventArgs e)
+        {
+            if (workbookView.WithLock(() => new DayFirstEntry(workbookView.ActiveWorkbookSet.Culture).InPlaceOf(e.Entry, e.ActiveCell.NumberFormat)) is { } entry)
+                e.Entry = entry;
+            MarkWorkbookEdited();
+        }
 
         private void workbookView_RangeChanged(object sender, RangeChangedEventArgs e)
         {
@@ -2391,6 +2397,30 @@ namespace StatsDirect.UI
         {
             return new ClipboardManglingPasteCommand(range);
         }
+
+        public override Command CreateCommandPasteSpecial(IRange range, PasteType pasteType, PasteOperation pasteOperation, bool skipBlanks, bool transpose)
+        {
+            return new DayFirstPasteSpecialCommand(range, pasteType, pasteOperation, skipBlanks, transpose);
+        }
+    }
+
+    // Paste Special reads text as Paste does, whichever kind is chosen.
+    public class DayFirstPasteSpecialCommand : CommandRange.PasteSpecial
+    {
+        public DayFirstPasteSpecialCommand(IRange range, PasteType pasteType, PasteOperation pasteOperation, bool skipBlanks, bool transpose)
+            : base(range, pasteType, pasteOperation, skipBlanks, transpose)
+        {
+        }
+
+        protected override bool Execute()
+        {
+            string text = DayFirstEntry.TextToPaste();
+            if (!base.Execute())
+                return false;
+            if (text is not null)
+                new DayFirstEntry(Range.Worksheet.Workbook.WorkbookSet.Culture).Correct(Range, text);
+            return true;
+        }
     }
 
     public class ClipboardManglingPasteCommand : CommandRange.Paste
@@ -2401,6 +2431,17 @@ namespace StatsDirect.UI
         }
 
         protected override bool Execute()
+        {
+            string text = DayFirstEntry.TextToPaste();
+            if (!PasteOrConvert())
+                return false;
+            // Undo puts back all cells of the paste, with those that this changes.
+            if (text is not null)
+                new DayFirstEntry(Range.Worksheet.Workbook.WorkbookSet.Culture).Correct(Range, text);
+            return true;
+        }
+
+        private bool PasteOrConvert()
         {
             try
             {
