@@ -41,15 +41,16 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
     private string sessionModel, sessionModelName, levelOption, refusedLevel;
     internal string ModelId { get; private set; }
     internal string ModelName { get; private set; }
-    /// <summary>The levels of thinking that Google's program offers for the model. Empty when it offers none.</summary>
+    /// <summary>The choice of following Google's own level, then the levels of thinking that its program offers for the model.
+    /// Empty when it offers none.</summary>
     internal AIReasoningEffort[] Levels { get; private set; } = [];
-    private string level;
-    /// <summary>The user's choice, or null for Medium.</summary>
+    // The level of the chat in hand, and the one that Google gives a new chat.
+    private string level, ownLevel;
+    private bool levelAsked;
+    /// <summary>The user's choice, or null for Google's own level.</summary>
     internal string WantedLevel { get; private set; }
-    private string LevelToUse => (Levels.FirstOrDefault(item => item.Id == WantedLevel)
-        ?? Levels.FirstOrDefault(item => item.Id.Equals("medium", StringComparison.OrdinalIgnoreCase) || item.Name.Equals("Medium", StringComparison.OrdinalIgnoreCase)))?.Id;
-    /// <summary>The level of the next question: Google's own where its program refused the one asked for.</summary>
-    internal string Level => LevelToUse is { } wanted && wanted != refusedLevel ? wanted : level;
+    /// <summary>The user's choice while Google's program offers it and has not refused it. Null is Google's own level.</summary>
+    internal string Level => WantedLevel != refusedLevel && Levels.Any(item => item.Id == WantedLevel) ? WantedLevel : null;
     internal void ChooseLevel(string id)
     {
         WantedLevel = id;
@@ -58,6 +59,8 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
     internal const string ToolBlocked = "Gemini requested a tool or permission. StatsDirect blocked the request. Ask a self-contained question or approve a result for interpretation.";
     internal const string Limit = "Gemini’s free allowance may be exhausted. Check your Google account and try again later.";
     private const string Incomplete = "Gemini did not finish the reply. Review your question and try again.";
+    internal const string NotBegun = "Gemini did not begin to answer. Google may be busy. Your question is ready to try again.";
+    internal const string OtherLevel = " If it happens again, choose another Reasoning effort under Advanced in AI Options.";
     internal const string SignInExpired = "Google sign-in expired. Reconnect in AI Options.";
     /// <summary>The oldest Antigravity that StatsDirect was tried with. Any later one is accepted while it passes the checks at connection.</summary>
     internal static readonly Version OldestAntigravity = new(1, 6, 1);
@@ -100,6 +103,7 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
         var opened = await Request("session/new", new() { ["cwd"] = pipe.Workspace, ["mcpServers"] = new JsonArray() }, check, token);
         session = opened.S("sessionId");
         if (string.IsNullOrWhiteSpace(session) || !sessions.Add(session)) throw new GeminiConnectionException("Antigravity did not start a fresh chat. Reconnect before sending.");
+        levelAsked = false;
         ReadOptions(opened);
         var model = opened.A("configOptions").FirstOrDefault(o => o.S("id") == "model");
         var candidates = model == null ? opened["models"].A("availableModels") : Choices(model);
@@ -131,12 +135,16 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
         if (sessionModel != ModelId) throw new GeminiConnectionException("Antigravity did not confirm Gemini Helium.");
     }
 
-    // Most of the wait for Gemini is thinking, and Google's own level is High. The level is an option of each chat. A program that
-    // does not offer it, or refuses it, answers at its own level: the question is asked all the same.
+    // The level is an option of each chat, and a new chat has Google's own. Nothing is asked for unless the user chose another: each level
+    // has a capacity of its own at Google, and on 25 December 2026 three of the first four questions at Medium were turned away while High
+    // and Low answered.
+    // A program that does not offer the choice, or refuses it, answers at its own level: the question is asked all the same.
     private async Task SetLevelAsync(Action check, CancellationToken token)
     {
-        string wanted = LevelToUse;
-        if (wanted == null || wanted == level || wanted == refusedLevel) return;
+        // The chat that is open already may have the level of an earlier choice.
+        string wanted = Level ?? ownLevel;
+        if (string.IsNullOrEmpty(wanted) || wanted == level) return;
+        levelAsked = true;
         try { ReadOptions(await SetOption(levelOption, wanted, check, token)); }
         catch (GeminiTurnException) when (!waiting) { }
         if (level != wanted) refusedLevel = wanted;
@@ -159,10 +167,12 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
         var levels = options.FirstOrDefault(o => o.S("category") == "thought_level") ?? options.FirstOrDefault(o => o.S("id") == "thought_level");
         levelOption = levels.S("id");
         level = levels.S("currentValue");
+        if (!levelAsked) ownLevel = level;
         var offered = levels.S("type") is not ("" or "select") || levelOption.Length is 0 or > 100 ? [] : Choices(levels)
             .Where(item => item.S("value").Length is > 0 and < 100 && !item.S("value").Any(char.IsControl))
             .Select(item => new AIReasoningEffort(item.S("value"), AIAccount.Line(item.S("name")) ?? item.S("value"), AIAccount.Line(item.S("description"), 400)))
             .DistinctBy(item => item.Id).Take(12).ToArray();
+        offered = AIReasoningEffort.ForGemini(offered, ownLevel);
         // The same list stays the same object, so that an open list of the levels stays usable.
         if (!offered.SequenceEqual(Levels)) Levels = offered;
     }
@@ -198,6 +208,7 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
     private async Task<string> PromptAsync(string question, Action check, Action sent, Action<string> progress, CancellationToken token, Action thinking)
     {
         var answer = new StringBuilder();
+        bool begun = false;
         // The overall deadline still applies. Reply text resets the inactivity limit, and so do Gemini's thoughts and
         // plan for this chat: a model that says it is still thinking has not stopped responding. A question that needs
         // more than the limit of thinking before its first word would otherwise fail every time it is asked.
@@ -216,11 +227,13 @@ internal sealed class GeminiAcp(IAntigravityPipe pipe, TimeSpan idleTimeout) : I
                 if (!string.IsNullOrWhiteSpace(chunk)) idle.CancelAfter(idleTimeout);
                 answer.Append(chunk);
                 progress(answer.ToString());
-            }, () => { idle.CancelAfter(idleTimeout); if (answer.Length == 0) thinking?.Invoke(); });
+            }, () => { begun = true; idle.CancelAfter(idleTimeout); if (answer.Length == 0) thinking?.Invoke(); });
         }
         catch (OperationCanceledException) when (idle.IsCancellationRequested && !token.IsCancellationRequested)
         {
-            throw new GeminiTurnException("Gemini stopped responding. Your question is ready to try again.");
+            // When Google's servers have no capacity for the level, its program tries again and again by itself and says nothing here.
+            throw new GeminiTurnException(begun || answer.Length > 0 ? "Gemini stopped responding. Your question is ready to try again."
+                : Levels.Length == 0 ? NotBegun : NotBegun + OtherLevel);
         }
         if (result.S("stopReason") != "end_turn" || string.IsNullOrWhiteSpace(answer.ToString()))
             throw new GeminiTurnException(Incomplete);

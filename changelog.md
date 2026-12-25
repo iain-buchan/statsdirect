@@ -5,13 +5,14 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ##[v5.4.22] 2026-12-25
 
 ### Added
-- AI Options has a choice of Reasoning effort for Google Gemini. Medium is now the usual level; Google's own is High. AI Assist shows "Gemini is thinking…" until the answer begins.
+- AI Options has a choice of Reasoning effort for Google Gemini, as for ChatGPT and Claude. Google's own level stays the default. AI Assist shows "Gemini is thinking…" until the answer begins.
 
 ### Changed
 - While an analysis asks you to select cells, the worksheet comes to the front and the tabs stay in view. You no longer have to minimize a report to see the data, as in the funnel plot after a logistic regression. The cells can also be selected in another worksheet, which you reach by its tab.
 - Hidden columns are left out of every analysis, as hidden rows are, and do not count as selected. Columns of categories or labels were read although they were hidden. Commands that sort, export, copy or change a block of cells still take the hidden columns in it.
 - AI Assist and Learning: ChatGPT no longer reads rows, columns and worksheets that are hidden or filtered out, so its answers rest on the same rows as StatsDirect's analyses. What was left out is named in Data used and in the R code. Claude, Copilot and Gemini already received no hidden cells.
 - Data for R: rows and columns that are hidden or filtered out are no longer copied into an R window, so that R checks an analysis with the same data. Each choice of data says how many are left out.
+- AI Assist with Google Gemini: when Gemini does not begin to answer, the message says that Google may be busy and what you can do.
 - AI Assist: if you ask for the sum of a column of dates, the summary made on your computer says to ask for a mean or median instead.
 
 ### Fixed
@@ -21,6 +22,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Excel workbooks: a formula that names an Excel table, such as =SUM(Scores[Score]), is read as an ordinary formula on the same cells. It opened as #REF!, and saving over the file wrote #REF! into it. A table becomes ordinary cells when you save the workbook in StatsDirect.
 - Excel workbooks without information on formats, as some other programs write them, can be opened. They were refused as corrupt.
 - Undo after a sort puts comments and links back with their rows. They stayed where the sort had put them.
+- AI Assist: a click on Send just after a message came up below it could do nothing, because the message's tooltip lay over the button.
 - AI Assist: two columns of matched measurements that you select in one drag across a hidden column are taken as the pair. The count said two, and then Check and Plot refused them.
 - Replicate Two Way: if the columns that you select for one of the repeats hold no data, you are asked for that repeat again. The analysis went on without it.
 - Delete Sheet says at once when the worksheet is the only visible one and cannot be deleted. It asked for confirmation first.

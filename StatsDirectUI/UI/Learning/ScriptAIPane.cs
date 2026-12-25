@@ -285,12 +285,13 @@ internal sealed partial class ScriptAIPane : IDisposable
         session.DockHost.Panel.VisibleChanged += (_, _) => replyActivity.RefreshHost();
         view.ParentChanged += (_, _) => replyActivity.RefreshHost();
         view.Disposed += (_, _) => detail.Dispose();
+        // Hide does nothing for a tooltip that Windows showed by itself.
+        status.MouseLeave += (_, _) => { if (!disposed && detail.GetToolTip(status).Length > 0) { detail.Active = false; detail.Active = true; } };
         status.TextChanged += (_, _) =>
         {
             if (disposed) return;
             status.Visible = status.Text.Length != 0;
             MarkStatus();
-            detail.SetToolTip(status, status.Text);
             FitContent();
         };
         void FitContent()
@@ -321,6 +322,12 @@ internal sealed partial class ScriptAIPane : IDisposable
             // Make room for a wrapped allowance notice, keeping the composer and transcript usable in short panes.
             int statusLines = Math.Clamp(view.ClientSize.Height / status.Font.Height - 14, 3, 7);
             status.MaximumSize = new Size(fixedWidth, status.Font.Height * statusLines + 8);
+            // A tooltip only for words that are cut off. Windows 11 keeps a tooltip until the pointer moves away, and after a click on Send
+            // the pointer rests here: a tooltip that repeated the message lay over Send and took the next click.
+            bool cut = TextRenderer.MeasureText(status.Text, status.Font, new Size(fixedWidth - status.Padding.Horizontal, int.MaxValue),
+                TextFormatFlags.WordBreak).Height + status.Padding.Vertical > status.MaximumSize.Height + status.Font.Height / 2;
+            string whole = cut ? status.Text : "";
+            if (!disposed && detail.GetToolTip(status) != whole) detail.SetToolTip(status, whole);
             // AutoSize checkboxes can clip wrapped text at high DPI. Measure the full label
             // and keep a scrollable minimum height for the conversation in small panes.
             foreach (var box in new[] { ShareScript, ShareWorkbook, Acknowledge })

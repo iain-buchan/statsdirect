@@ -490,6 +490,7 @@ internal static partial class Program
         Task<string> stdout=process.StandardOutput.ReadToEndAsync(),stderr=process.StandardError.ReadToEndAsync();
         try{await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));}catch{process.Kill(true);throw;}
         string output=await stdout+await stderr;File.WriteAllText(Path.Combine(folder,"output.txt"),output);
-        Check(process.ExitCode==0&&output.Contains(marker)&&!output.Contains("Error"),name+": real R executes the exported script and validates the original data ("+output.Trim().TakeLast(100).Aggregate("",(s,c)=>s+c)+")");
+        // An error of R begins its line. "Std. Error" is a column of an ordinary summary.
+        Check(process.ExitCode==0&&output.Contains(marker)&&!System.Text.RegularExpressions.Regex.IsMatch(output,@"(?m)^\s*Error\b"),name+": real R executes the exported script and validates the original data ("+output.Trim().TakeLast(100).Aggregate("",(s,c)=>s+c)+")");
     }
 }

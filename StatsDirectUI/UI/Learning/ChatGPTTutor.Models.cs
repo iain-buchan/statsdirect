@@ -51,6 +51,14 @@ internal sealed record AIReasoningEffort(string Id, string Name, string Descript
         choices.Insert(0, new(null, "Model default", "Use the level Claude sets for this model, even if it changes."));
         return choices;
     }
+
+    // Google's program says which level a new chat has.
+    internal static AIReasoningEffort[] ForGemini(AIReasoningEffort[] levels, string own)
+    {
+        if (levels.Length < 2) return [];
+        string name = levels.FirstOrDefault(level => level.Id == own)?.Name;
+        return [new(null, name == null ? "Model default" : $"Model default ({name})", "Use the level Google sets for this model, even if it changes."), .. levels];
+    }
 }
 
 internal sealed record AIEffortPreference(string Recipient, string ModelId, string Level);
