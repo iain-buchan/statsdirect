@@ -596,6 +596,12 @@ namespace StatsDirect.UI
                 }
             }
             DateTime value = Parsing.Cdate_Txt(raw);
+            // Neither a date nor a time: before 5.4.23 it was taken as the first day of the year 1.
+            if (DoValidation && value == DateTime.MinValue)
+            {
+                FailedValidationControl = txt;
+                return;
+            }
             OutputParameters[parameter.Name] = FilledParameterFactory.Input(value);
         }
 
