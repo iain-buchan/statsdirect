@@ -78,6 +78,9 @@ internal static class Program
 
     static void Run(frmMain main, object app)
     {
+        string? only = Environment.GetEnvironmentVariable("STATSDIRECT_WORKSHEET_OUTPUT_ONLY");
+        if (only == "sort") { UndoChecks.RunSort(main, Check); return; }
+        if (only == "tables") { TableChecks.Run(main, Check); return; }
         IUserInterface host = (IUserInterface)app;
         var createGrid = typeof(frmMain).GetMethod("CreateGrid", Members, new[] { typeof(string) })!;
         var data = (IGrid)createGrid.Invoke(main, new object?[] { "Example data" })!;
@@ -183,6 +186,9 @@ internal static class Program
         Check(listed.SequenceEqual(new[] { absent }),
             $"a recent file that could not be opened stays listed when its volume is absent ({absent[..2]}) and leaves the list when its volume is there: " +
             (listed.Length == 0 ? "none listed" : string.Join(" | ", listed.Select(Path.GetFileName))));
+
+        // Formulas that name an Excel table
+        TableChecks.Run(main, Check);
 
         // Edit > Undo after an operation has written its results beside the selection
         UndoChecks.Run(main, app, Check);

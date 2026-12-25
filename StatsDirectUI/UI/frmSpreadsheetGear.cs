@@ -242,7 +242,8 @@ namespace StatsDirect.UI
             var openedVersion = track ? new WorkbookSource(original) : null;
             // Use the same file handle for the package and its named worksheet
             // references. Keep the ordinary import path for other formats.
-            using var temporary = original == null && extension == ".xlsx" ? File.OpenRead(filename) : null;
+            bool package = extension is ".xlsx" or ".xlsm" or ".xltx" or ".xltm";
+            using var temporary = original == null && package ? new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete) : null;
             var input = original ?? temporary;
             var models = new GraphicalWorkbook();
             if (extension == ".xlsx" && input != null)
@@ -251,6 +252,7 @@ namespace StatsDirect.UI
                 if (input.ReadByte() == 'P' && input.ReadByte() == 'K') models = GraphicalWorkbook.Open(input);
                 input.Position = 0;
             }
+            using var ordinary = package ? TableFormulas.Read(input) : null;
             return workbookView.WithLock(() =>
             {
                 var old = workbookView.ActiveWorkbook;
@@ -270,9 +272,9 @@ namespace StatsDirect.UI
                     }
                     isBundledExample = wb != null;
                 }
-                if (wb == null && models.HasModels)
+                if (wb == null && (models.HasModels || ordinary != null))
                 {
-                    wb = workbookView.ActiveWorkbookSet.Workbooks.OpenFromStream(input);
+                    wb = workbookView.ActiveWorkbookSet.Workbooks.OpenFromStream((Stream)ordinary ?? input);
                     if (!isTempFile) wb.FullName = System.IO.Path.GetFullPath(filename);
                 }
                 wb ??= rExecutable != null ? RDataFiles.Read(workbookView.ActiveWorkbookSet, filename, rExecutable, out metadata, workbookView) : SpreadsheetFiles.Open(workbookView.ActiveWorkbookSet, filename, DelimitedData.Choose);
