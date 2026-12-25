@@ -1,10 +1,10 @@
-using StatsDirect.Charting;
 using StatsDirect.Data;
 using StatsDirect.Numerics;
 using StatsDirect.Templates;
 using StatsDirect.Utilities;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace StatsDirect.Builtins
 {
@@ -126,137 +126,45 @@ namespace StatsDirect.Builtins
             if (!(target > 0.0) || (kind == FunnelKind.Proportion && !(target < 1.0)) || target == Constant.MISSING)
                 throw new TemplateOperationCancelledException("The target proportion must be greater than 0 and less than 1.", caption);
 
-            // each unit's place on the plot: the precision along and its value up; a unit of which the model expects no event has no ratio
-            double[] along = new double[labels.Count], up = new double[labels.Count], ratio = new double[labels.Count], adjusted = new double[labels.Count];
-            List<double> plottedValues = new(), plottedPrecisions = new();
-            for (int u = 0; u < labels.Count; u++)
-            {
-                ratio[u] = adjusted[u] = up[u] = Constant.MISSING;
-                if (cases[u] <= 0.0)
-                    continue;
-                along[u] = kind == FunnelKind.Proportion ? cases[u] : expected[u];
-                if (!(expected[u] > 0.0))
-                    continue;
-                ratio[u] = observed[u] / expected[u];
-                adjusted[u] = ratio[u] * overall;
-                up[u] = kind == FunnelKind.Proportion ? adjusted[u] : ratio[u];
-                plottedValues.Add(up[u]);
-                plottedPrecisions.Add(along[u]);
-            }
-
-            bool allowOverdispersion = parameters.ContainsKey("overdispersion") && parameters["overdispersion"] != null && parameters["overdispersion"].AsBoolean;
-            double phi = Constant.MISSING, tau2 = 0.0;
-            if (allowOverdispersion)
-                FunnelLimits.Overdispersion(kind, plottedValues.ToArray(), plottedPrecisions.ToArray(), target, out phi, out tau2);
-
             ParameterBag outputParameters = new();
             outputParameters.AddOutput("plotname", kind == FunnelKind.Proportion ? "risk-adjusted proportion against number of cases" : "observed/expected against expected events");
-            outputParameters.AddOutput("unittitle", unitVariable.Title?.Trim() ?? string.Empty);
+            outputParameters.AddOutput("unittitle", Funnel.Bracketed(unitVariable.Title));
             outputParameters.AddOutput("units", units);
-            AddFunnelCount(outputParameters, "cases", totalCases);
-            AddFunnelCount(outputParameters, "events", totalObserved);
+            Funnel.AddCount(outputParameters, "cases", totalCases);
+            Funnel.AddCount(outputParameters, "events", totalObserved);
             outputParameters.AddOutput("expected", totalExpected);
             outputParameters.AddOutput("overall", overall);
             outputParameters.AddOutput("targetused", target);   // not "target": the typed target stays an input, offered again at the next run
             outputParameters.AddOutput("targetnote", kind == FunnelKind.Ratio ? " (observed = expected)" : typedTarget ? " (entered)" : " (overall proportion)");
-            outputParameters.AddOutput("limits", tau2 > 0.0 ? "allowing for over-dispersion between units (random effects)" : kind == FunnelKind.Proportion ? "exact binomial" : "exact Poisson");
 
-            List<ParameterBag> unitList = new();
-            outputParameters.AddOutput("*unit", unitList);
-            List<double> xs = new(), ys = new();
-            List<string> pointLabels = new();
-            List<int> pointFlags = new();
-            int outsideInner = 0, outsideOuter = 0;
+            // each unit's place on the plot: the precision along and its value up; a unit of which the model expects no event has no ratio
+            List<Funnel.Unit> plotted = new();
             for (int u = 0; u < labels.Count; u++)
             {
                 if (cases[u] <= 0.0)
                     continue;
+                double ratio = expected[u] > 0.0 ? observed[u] / expected[u] : Constant.MISSING;
+                double adjusted = expected[u] > 0.0 ? ratio * overall : Constant.MISSING;
                 ParameterBag unit = new();
-                unitList.Add(unit);
                 unit.AddOutput("label", labels[u]);
-                AddFunnelCount(unit, "n", cases[u]);
-                AddFunnelCount(unit, "o", observed[u]);
+                Funnel.AddCount(unit, "n", cases[u]);
+                Funnel.AddCount(unit, "o", observed[u]);
                 unit.AddOutput("e", expected[u]);
-                unit.AddOutput("oe", ratio[u]);
-                unit.AddOutput("rap", adjusted[u]);
-                double lowerInner = Constant.MISSING, upperInner = Constant.MISSING, lowerOuter = Constant.MISSING, upperOuter = Constant.MISSING;
-                string flagText = string.Empty;
-                if (up[u] != Constant.MISSING)
-                {
-                    FunnelLimits.Limits(kind, target, along[u], FunnelLimits.InnerTail, tau2, out lowerInner, out upperInner);
-                    FunnelLimits.Limits(kind, target, along[u], FunnelLimits.OuterTail, tau2, out lowerOuter, out upperOuter);
-                    int flag = FunnelLimits.Flag(up[u], lowerInner, upperInner, lowerOuter, upperOuter);
-                    if (flag != 0)
-                        outsideInner++;
-                    if (Math.Abs(flag) == 2)
-                        outsideOuter++;
-                    flagText = flag switch
-                    {
-                        2 => "above 99.8% limit",
-                        1 => "above 95% limit",
-                        -1 => "below 95% limit",
-                        -2 => "below 99.8% limit",
-                        _ => string.Empty
-                    };
-                    xs.Add(along[u]);
-                    ys.Add(up[u]);
-                    pointLabels.Add(labels[u]);
-                    pointFlags.Add(flag);
-                }
-                unit.AddOutput("l95", lowerInner);
-                unit.AddOutput("u95", upperInner);
-                unit.AddOutput("l998", lowerOuter);
-                unit.AddOutput("u998", upperOuter);
-                unit.AddOutput("flag", flagText);
+                unit.AddOutput("oe", ratio);
+                unit.AddOutput("rap", adjusted);
+                plotted.Add(new Funnel.Unit(labels[u], kind == FunnelKind.Proportion ? cases[u] : expected[u], kind == FunnelKind.Proportion ? adjusted : ratio, unit));
             }
-            outputParameters.AddOutput("outside95", outsideInner);
-            outputParameters.AddOutput("outside998", outsideOuter);
+            List<ParameterBag> noteList = Funnel.Add(outputParameters, kind, target, Funnel.AllowsOverdispersion(parameters), plotted, Funnel.Title(responseVariable.Title?.Trim(), unitVariable.Title?.Trim()),
+                kind == FunnelKind.Proportion ? "Number of cases" : "Expected events", kind == FunnelKind.Proportion ? "Risk-adjusted proportion" : "Observed / expected");
 
-            List<ParameterBag> overdispersionList = new();
-            outputParameters.AddOutput("*od", overdispersionList);
-            if (allowOverdispersion)
-            {
-                ParameterBag od = new();
-                overdispersionList.Add(od);
-                od.AddOutput("phi", phi);
-                od.AddOutput("tau2", tau2);
-                od.AddOutput("odscale", kind == FunnelKind.Proportion ? "arcsine square root" : "square root");
-                od.AddOutput("odtext", tau2 > 0.0
-                    ? "The limits allow for this variance between units as a random effect, in place of the exact limits."
-                    : "No over-dispersion to allow for: the limits are the exact limits.");
-            }
-
-            List<ParameterBag> noteList = new();
-            outputParameters.AddOutput("*note", noteList);
             if (notInModel > 0)
-                noteList.Add(new ParameterBag("note", new FilledStringParameter(FilledParameterDirection.Output,
-                    notInModel + (notInModel == 1 ? " row was" : " rows were") + " left out because the model could not use " + (notInModel == 1 ? "it" : "them") + " (missing data).")));
+                Funnel.AddNote(noteList, notInModel + (notInModel == 1 ? " row was" : " rows were") + " left out because the model could not use " + (notInModel == 1 ? "it" : "them") + " (missing data).");
             if (noUnit > 0)
-                noteList.Add(new ParameterBag("note", new FilledStringParameter(FilledParameterDirection.Output,
-                    noUnit + (noUnit == 1 ? " row of the model was" : " rows of the model were") + " left out because " + (noUnit == 1 ? "it has" : "they have") + " no unit.")));
-            if (xs.Count < units)
-                noteList.Add(new ParameterBag("note", new FilledStringParameter(FilledParameterDirection.Output,
-                    (units - xs.Count) + (units - xs.Count == 1 ? " unit is" : " units are") + " not plotted because the model expects no event there.")));
-
-            string responseTitle = responseVariable.Title?.Trim();
-            string unitTitle = unitVariable.Title?.Trim();
-            FunnelOptions options = new(kind, target, tau2, xs.ToArray(), ys.ToArray(), pointLabels.ToArray(), pointFlags.ToArray())
-            {
-                Title = "Funnel plot" + (string.IsNullOrEmpty(responseTitle) ? string.Empty : " of " + responseTitle) + (string.IsNullOrEmpty(unitTitle) ? string.Empty : " by " + unitTitle),
-                XAxisTitle = kind == FunnelKind.Proportion ? "Number of cases" : "Expected events",
-                YAxisTitle = kind == FunnelKind.Proportion ? "Risk-adjusted proportion" : "Observed / expected"
-            };
-            outputParameters.AddOutput("chart", ChartRendererFactory.PrepForLater(ChartType.Funnel, options));
+                Funnel.AddNote(noteList, noUnit + (noUnit == 1 ? " row of the model was" : " rows of the model were") + " left out because " + (noUnit == 1 ? "it has" : "they have") + " no unit.");
+            int noRatio = plotted.Count(unit => unit.Up == Constant.MISSING);
+            if (noRatio > 0)
+                Funnel.AddNote(noteList, noRatio + (noRatio == 1 ? " unit is" : " units are") + " not plotted because the model expects no event there.");
             return new StepOutput(outputParameters);
-        }
-
-        // A count is given as a whole number where it is one, so that the report prints it without decimal places.
-        private static void AddFunnelCount(ParameterBag bag, string name, double value)
-        {
-            if (value == Math.Floor(value) && Math.Abs(value) < int.MaxValue)
-                bag.AddOutput(name, (int)value);
-            else
-                bag.AddOutput(name, value);
         }
 
         /// <summary>

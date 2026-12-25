@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8"?>
+<operation xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="http://www.statsdirect.com/schemas/Operation.xsd">
+	<name>FunnelPlot</name>
+  <friendly-name lang="en-GB">Funnel plot of proportions</friendly-name>
+  <help chm-id="1409" />
+  <steps>
+      <parameters>
+        <option>
+          <name>grouping</name>
+          <prompt>Data</prompt>
+          <columns>1</columns>
+          <default-value>grouped</default-value>
+          <lifetime>SessionForThisOperation</lifetime>
+          <options>
+            <option value="grouped">Grouped (i.e. number of events and number of cases of a unit in each row)</option>
+            <option value="individual">Individual (i.e. one case in each row, with 0 [no event] or 1 [event])</option>
+          </options>
+        </option>
+        <option>
+          <name>targetkind</name>
+          <prompt>Target proportion</prompt>
+          <columns>1</columns>
+          <default-value>overall</default-value>
+          <options>
+            <option value="overall">Overall proportion of events in these data</option>
+            <option value="typed">A proportion that I enter</option>
+          </options>
+        </option>
+        <double>
+          <name>target</name>
+          <prompt>Target proportion</prompt>
+          <acquire-if-true>="typed".Equals(parameters["targetkind"].AsString)</acquire-if-true>
+          <must-request>true</must-request>
+          <minimum-value>0</minimum-value>
+          <maximum-value>1</maximum-value>
+        </double>
+        <boolean>
+          <name>overdispersion</name>
+          <prompt>Allow for over-dispersion between units?</prompt>
+          <default-value>false</default-value>
+        </boolean>
+      </parameters>
+      <parameters>
+        <frame>
+          <name>unit</name>
+          <prompt>Select the column that identifies the UNIT (e.g. hospital or surgeon) of each row</prompt>
+          <mode>CategoryReplaceMissing</mode>
+          <preserve-row-alignment>true</preserve-row-alignment>
+          <min-columns>1</min-columns>
+          <max-columns>1</max-columns>
+          <clear-selection-first>true</clear-selection-first>
+        </frame>
+      </parameters>
+	<test>
+		<condition>="grouped".Equals(parameters["grouping"].AsString)</condition>
+		<iftrue>
+        <parameters>
+          <frame>
+            <name>events</name>
+            <prompt>Select the number of EVENTS (e.g. deaths) in each row</prompt>
+            <validators>
+              <validator><name>NonNegative</name></validator>
+              <validator><name>Integer</name></validator>
+            </validators>
+            <validation-fail-message>The numbers of events must be whole numbers, 0 or more.</validation-fail-message>
+            <same-length-as>unit</same-length-as>
+            <mode>NumericReplaceMissing</mode>
+            <preserve-row-alignment>true</preserve-row-alignment>
+            <min-columns>1</min-columns>
+            <max-columns>1</max-columns>
+            <clear-selection-first>true</clear-selection-first>
+          </frame>
+          <frame>
+            <name>total</name>
+            <prompt>Select the TOTAL number of cases in each row</prompt>
+            <validators>
+              <validator><name>NonNegative</name></validator>
+              <validator><name>Integer</name></validator>
+            </validators>
+            <validation-fail-message>The numbers of cases must be whole numbers, 0 or more.</validation-fail-message>
+            <same-length-as>unit</same-length-as>
+            <mode>NumericReplaceMissing</mode>
+            <preserve-row-alignment>true</preserve-row-alignment>
+            <min-columns>1</min-columns>
+            <max-columns>1</max-columns>
+            <clear-selection-first>true</clear-selection-first>
+          </frame>
+        </parameters>
+		</iftrue>
+		<iffalse>
+        <parameters>
+          <frame>
+            <name>outcome</name>
+            <prompt>Select the OUTCOME of each case (1 = event, 0 = no event)</prompt>
+            <validators>
+              <validator><name>Boolean</name></validator>
+            </validators>
+            <validation-fail-message>The outcome of each case must be 1 (event) or 0 (no event).</validation-fail-message>
+            <same-length-as>unit</same-length-as>
+            <mode>NumericReplaceMissing</mode>
+            <preserve-row-alignment>true</preserve-row-alignment>
+            <min-columns>1</min-columns>
+            <max-columns>1</max-columns>
+            <clear-selection-first>true</clear-selection-first>
+          </frame>
+        </parameters>
+		</iffalse>
+	</test>
+		<builtin function-name="rptFunnelPlot" />
+    <report type="application/x-statsdirect-creole">
+      <![CDATA[<report>
+<title>Funnel plot of proportions</title>
+<p>Units@{unittitle} = @units<br />
+Cases = @{cases:roundu}<br />
+Events = @{eventcount:roundu}<br />
+Overall proportion of events = @{overall:roundu}<br />
+Target = @{targetused:roundu}@targetnote<br />
+Limits: @limits</p>
+<block name="od">
+<p>Over-dispersion factor (phi) = @{phi:roundu}<br />
+Variance between units (tau squared, on the @odscale scale) = @{tau2:roundu}<br />
+@odtext</p>
+</block>
+<table>
+<tr><th>Unit</th><th>Cases</th><th>Events</th><th>Proportion</th><th>95% limits</th><th>99.8% limits</th><th></th></tr>
+<block name="unit"><tr><td>@label</td><td>@{n:roundu}</td><td>@{o:roundu}</td><td>@{p:roundu}</td><td>@{l95:roundu} to @{u95:roundu}</td><td>@{l998:roundu} to @{u998:roundu}</td><td>@flag</td></tr>
+</block></table>
+
+<p>Units outside the 95% limits = @outside95<br />
+Units outside the 99.8% limits = @outside998</p>
+<block name="note"><p><warn>@note</warn></p>
+</block>
+<p>The proportions are not adjusted for differences in risk between the units' cases.</p>
+<p>@{chart:chart}</p>
+</report>]]>
+    </report>
+	</steps>
+</operation>

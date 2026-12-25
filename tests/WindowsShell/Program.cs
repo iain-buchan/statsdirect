@@ -126,10 +126,17 @@ internal static partial class Program
             await CheckFurtherAnalysis(main, (Form)Call(main, "CreateGrid"));
             return;
         }
+        if (selectedCheck == "funnel-command")
+        {
+            Call(main, "AddTemplates");
+            await CheckFunnelPlotCommand(main);
+            return;
+        }
         if (selectedCheck == "funnel-plot")
         {
             Call(main, "AddTemplates");
             await CheckFunnelPlotFollowOn(main, null);
+            await CheckFunnelPlotCommand(main);
             return;
         }
         if (selectedCheck == "ctrl-click-selection")
@@ -236,6 +243,8 @@ internal static partial class Program
         await CheckScriptSvgIsolation(main, grid, Environment.GetEnvironmentVariable("STATSDIRECT_SVG_ARTIFACTS"));
         await CheckFurtherAnalysis(main, grid);
         await CheckFunnelPlotFollowOn(main, grid);
+        await CheckFunnelPlotCommand(main);
+        grid.Activate();
         await CheckSelectionStep(main, app);
         await CheckPairedDrag(main);
         Console.WriteLine("BEGIN Ctrl+click selection checks");

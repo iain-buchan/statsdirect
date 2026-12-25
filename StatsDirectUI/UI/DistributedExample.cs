@@ -13,8 +13,8 @@ internal static class DistributedExample
     internal const string DisplayName = "Example workbook";
     internal static string BundledPath => Path.Combine(AppContext.BaseDirectory, "Data", FileName);
 
-    internal const long Length = 127363;
-    internal const string Sha256 = "503008AFFDDA776A2831C5B7F02F7DBEF8D7CF60B0BF725DD3DA5190D1D75757";
+    internal const long Length = 127589;
+    internal const string Sha256 = "8EBF87269772018A63D90011BCB24802A496B2E527EB160C0E91FFFE758DB792";
 
     internal static bool Matches(string path)
     {

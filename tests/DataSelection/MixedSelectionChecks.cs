@@ -307,7 +307,7 @@ internal static class MixedSelectionChecks
     static string Root() => (string)typeof(SequentialSelectionChecks).GetMethod("Root", Flags).Invoke(null, null);
     // By the templates of 5.4.16: 145 selections of 68 analyses must have the length of an earlier selection (144 of 67 from
     // 5.3.36, and the unit column of the funnel plot that follows a logistic regression, matched to the regression's outcome).
-    const int MatchedSelections = 145, MatchedAnalyses = 68;
+    const int MatchedSelections = 148, MatchedAnalyses = 69;
 
     // A selection that a template matches to an earlier one (it must have that selection's length) must come from the worksheet
     // rows of that selection: x for y, weights, exposure, events or deaths for times, totals, strata, groups, case-control
@@ -344,7 +344,8 @@ internal static class MixedSelectionChecks
         foreach (string expected in new[] { "MultipleLinearRegression weights", "LogisticRegression weight", "PoissonRegression exposure", "CoxRegression events",
             "CoxRegression strata", "ConditionalLogisticRegression case-control", "SimpleLinearRegression x", "PolynomialRegression x", "Crossover group1placebo",
             "MetaCorrelation n", "TimeSeriesSummary subjectIds", "KaplanMeier deaths", "KaplanMeier groups", "LogRank deaths", "ScatterPlot Xnew",
-            "PetoMeta xr", "Mantel strata", "Probit responders", "Crosstabs c2", "BarPlot labels", "LogisticRegressionFunnelPlot unit" })
+            "PetoMeta xr", "Mantel strata", "Probit responders", "Crosstabs c2", "BarPlot labels", "LogisticRegressionFunnelPlot unit",
+            "FunnelPlot events", "FunnelPlot total", "FunnelPlot outcome" })
             Check(matched.Contains(expected), $"paired rows: {expected} must come from the rows it is matched to");
         Check(!matched.Contains("MultipleLinearRegression outcome") && !matched.Contains("SimpleLinearRegression y") && !matched.Contains("KaplanMeier times"),
             "paired rows: the first selection of an analysis is matched to nothing");

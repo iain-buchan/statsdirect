@@ -85,6 +85,7 @@ namespace StatsDirect.Builtins
                 new PureBuiltin("rptFriedman", Nonparametric.RptFriedman),
                 new SafeBuiltin("rptFriedmanSimulateExactP", Nonparametric.RptFriedmanSimulateExactP),
                 new PureBuiltin("rptFrMultiple", Nonparametric.RptFrMultiple),
+                new PureBuiltin("rptFunnelPlot", Funnel.RptFunnelPlot),
                 new SafeBuiltin("rptGini", Nonparametric.RptGini),
                 new PureBuiltin("rptGroupedCovariance", RegressRpt.RptGroupedCovariance),
                 new PureBuiltin("rptGroupedCovariancePreprocess", RegressRpt.RptGroupedCovariancePreprocess),

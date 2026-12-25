@@ -332,6 +332,14 @@ namespace StatsDirect.Utilities
         public static string SelectedRowsMessage(int zeroBasedColumnNumber, int headingRow, int firstRow, int lastRow, int requiredFirstRow, int requiredLastRow) =>
             MatchedRowsMessage("selected column", zeroBasedColumnNumber, headingRow, firstRow, lastRow, requiredFirstRow, requiredLastRow);
 
+        /// <summary>
+        /// What is added to the message about the number of data rows when the column that a selection is matched to was selected without
+        /// its heading, so that its first cell of data was read as one: a column of names, for example. The row is zero-based and shown as
+        /// a worksheet row number. Shared with StatsDirect for Mac.
+        /// </summary>
+        public static string HeadingRowHint(int headingRow) =>
+            $"\r\n\r\nRow {headingRow + 1} was read as the heading of the column that this selection is matched to. If that row holds data, cancel, and select each column together with its heading.";
+
         private static string MatchedRowsMessage(string kind, int zeroBasedColumnNumber, int headingRow, int firstRow, int lastRow, int requiredFirstRow, int requiredLastRow)
         {
             static string Rows(int first, int last) => first == last ? $"row {first + 1}" : $"rows {first + 1} to {last + 1}";

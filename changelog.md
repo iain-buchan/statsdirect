@@ -2,6 +2,14 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.25] 2026-12-26
+
+### Added
+- Graphics, Funnel (Compare Units): a funnel plot of the unadjusted proportions of events of hospitals, surgeons or other units, for example when no logistic regression model can be fitted. It takes the numbers of events and cases of each unit, or one row for each case, and draws exact 95% and 99.8% limits about the overall proportion or a target that you enter, with an optional allowance for over-dispersion. The Example workbook has data to try it with (Graphics sheet: Hospital, Deaths, Operations).
+
+### Fixed
+- Funnel plot after logistic regression: a unit is marked as outside a limit only if its number of events is beyond that limit. A unit just outside a line was marked too, for example a surgeon whose only case had the event, which easily happens by chance. The limits have not changed. Please draw the plot again if a unit was marked as only just outside a limit.
+
 ##[v5.4.24] 2026-12-25
 
 ### Changed
