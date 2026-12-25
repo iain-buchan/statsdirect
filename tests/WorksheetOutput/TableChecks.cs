@@ -23,6 +23,7 @@ internal static class TableChecks
         {
             foreach (string extension in new[] { ".xlsx", ".xlsm" }) Opened(main, folder, extension, check);
             Untouched(folder, check);
+            WithoutStyles(main, folder, check);
         }
         finally { Directory.Delete(folder, true); }
     }
@@ -111,6 +112,37 @@ internal static class TableChecks
 
     static string Rounded(string text) => System.Text.RegularExpressions.Regex.Replace(text, @"0\.\d{4,}", number => Math.Round(double.Parse(number.Value, System.Globalization.CultureInfo.InvariantCulture), 6).ToString(System.Globalization.CultureInfo.InvariantCulture));
 
+    // A workbook without styles, as simple programs write one, was refused as corrupt
+    static void WithoutStyles(frmMain main, string folder, Action<bool, string> check)
+    {
+        string path = Path.Combine(folder, "No styles.xlsx"), copy = Path.Combine(folder, "No styles saved.xlsx");
+        Write(path, false, false, false);
+        byte[] file = File.ReadAllBytes(path);
+        string Seen(string name, bool save)
+        {
+            var grid = (Form)typeof(frmMain).GetMethod("CreateGrid", Members, Type.EmptyTypes)!.Invoke(main, null)!;
+            try
+            {
+                if (!(bool)grid.GetType().GetMethod("OpenFile", Members)!.Invoke(grid, new object?[] { name, false, null })!) return "not opened";
+                var view = (WorkbookView)grid.GetType().GetField("workbookView", Members)!.GetValue(grid)!;
+                view.GetLock();
+                try
+                {
+                    var sheet = view.ActiveWorkbook.Worksheets["Data"];
+                    if (save) view.ActiveWorkbook.SaveAs(copy, SpreadsheetGear.FileFormat.OpenXMLWorkbook);
+                    return string.Join(" ", new[] { "B3", "C3", "B4", "C4", "C6" }.Select(cell => cell + " " + sheet.Cells[cell].Text)) + ", " + sheet.Cells["C4"].Font.Name + " " + sheet.Cells["C4"].Font.Size;
+                }
+                finally { view.ReleaseLock(); }
+            }
+            finally { grid.GetType().GetProperty("Dirty", Members)!.SetValue(grid, false); grid.Close(); }
+        }
+        const string expected = "B3 Name C3 Value B4 r1 C4 1 C6 3, Calibri 11";
+        string opened = Seen(path, true);
+        check(opened == expected && File.ReadAllBytes(path).AsSpan().SequenceEqual(file), "a workbook without styles opens with its data, and the file is not changed (" + opened + ")");
+        string again = Seen(copy, false);
+        check(again == expected, "saved by StatsDirect, it opens again (" + again + ")");
+    }
+
     // Workbooks that have nothing to turn are opened from the file itself, as before
     static void Untouched(string folder, Action<bool, string> check)
     {
@@ -124,7 +156,7 @@ internal static class TableChecks
     }
 
     // A synthetic workbook as Excel writes one: a table with a calculated column, a shared formula, an array formula, names, and links to another workbook
-    static void Write(string path, bool macros, bool formulas)
+    static void Write(string path, bool macros, bool formulas, bool styles = true)
     {
         XNamespace m = "http://schemas.openxmlformats.org/spreadsheetml/2006/main", r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
         const string relations = "http://schemas.openxmlformats.org/package/2006/relationships", types = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -147,15 +179,15 @@ internal static class TableChecks
         void Add(string name, string xml) { using var writer = new StreamWriter(zip.CreateEntry(name).Open()); writer.Write("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n" + xml); }
         Add("[Content_Types].xml", $"<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>"
             + $"<Override PartName=\"/xl/workbook.xml\" ContentType=\"{main}\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"{part}worksheet+xml\"/><Override PartName=\"/xl/worksheets/sheet2.xml\" ContentType=\"{part}worksheet+xml\"/>"
-            + $"<Override PartName=\"/xl/tables/table1.xml\" ContentType=\"{part}table+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"{part}styles+xml\"/></Types>");
+            + $"<Override PartName=\"/xl/tables/table1.xml\" ContentType=\"{part}table+xml\"/>" + (styles ? $"<Override PartName=\"/xl/styles.xml\" ContentType=\"{part}styles+xml\"/>" : "") + "</Types>");
         Add("_rels/.rels", Related(("rId1", "officeDocument", "xl/workbook.xml")));
         Add("xl/workbook.xml", $"<workbook xmlns=\"{m}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Data\" sheetId=\"1\" r:id=\"rId1\"/><sheet name=\"It's other\" sheetId=\"2\" r:id=\"rId2\"/></sheets>" + (formulas ? "<definedNames><definedName name=\"Prices\">Sales[Double]</definedName></definedNames>" : "") + "</workbook>");
-        Add("xl/_rels/workbook.xml.rels", Related(("rId1", "worksheet", "worksheets/sheet1.xml"), ("rId2", "worksheet", "/xl/worksheets/sheet2.xml"), ("rId3", "styles", "styles.xml")));
+        Add("xl/_rels/workbook.xml.rels", Related(new[] { ("rId1", "worksheet", "worksheets/sheet1.xml"), ("rId2", "worksheet", "/xl/worksheets/sheet2.xml"), ("rId3", "styles", "styles.xml") }[..(styles ? 3 : 2)]));
         Add("xl/worksheets/sheet1.xml", Sheet(data, "<tableParts count=\"1\"><tablePart r:id=\"rId1\"/></tableParts>"));
         Add("xl/worksheets/_rels/sheet1.xml.rels", Related(("rId1", "table", "../tables/table1.xml")));
         Add("xl/worksheets/sheet2.xml", Sheet(other, ""));
         Add("xl/tables/table1.xml", $"<table xmlns=\"{m}\" id=\"1\" name=\"Sales\" displayName=\"Sales\" ref=\"B3:E6\" totalsRowShown=\"0\"><autoFilter ref=\"B3:E6\"/><tableColumns count=\"4\"><tableColumn id=\"1\" name=\"Name\"/><tableColumn id=\"2\" name=\"Value\"/><tableColumn id=\"3\" name=\"Double\"/><tableColumn id=\"4\" name=\"Share\"/></tableColumns></table>");
-        Add("xl/styles.xml", $"<styleSheet xmlns=\"{m}\"><fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"
+        if (styles) Add("xl/styles.xml", $"<styleSheet xmlns=\"{m}\"><fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"
             + "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>");
     }
 }

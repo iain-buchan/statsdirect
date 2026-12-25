@@ -15,13 +15,14 @@ namespace StatsDirect.UI;
 // could not be analysed, and a save wrote #REF! into the file. Here such formulas are read as ordinary references, the way Excel's own
 // Convert to Range writes them, in a copy of the package. The file itself stays as it is. A reference without an ordinary form, such as one
 // to a table of another workbook, gives way to the value that Excel saved.
+// The component also refuses a workbook without styles as corrupt. The format allows one, and simple programs write it: the copy has plain styles.
 internal static class TableFormulas
 {
     internal sealed record Table(string Sheet, int Top, int Left, int Bottom, int Headers, int Totals, string[] Columns);
 
     private static readonly XmlReaderSettings Reading = new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
 
-    /// <summary>The package with its table formulas as ordinary references; null when it has none, or cannot be read here.</summary>
+    /// <summary>The package with its table formulas as ordinary references, and with styles; null when it needs neither, or cannot be read here.</summary>
     internal static MemoryStream Read(Stream package)
     {
         try
@@ -54,19 +55,14 @@ internal static class TableFormulas
             foreach (var (name, part) in sheets)
                 foreach (var related in Related(entries, part, "/table"))
                     if (entries.TryGetValue(related.Part, out var tableEntry)) Add(tables, Load(tableEntry).Root, name);
-            if (tables.Count == 0) return null;
+            if (!Related(entries, main, "/styles").Any()) AddStyles(entries, main, changed);
 
-            foreach (var (name, part) in sheets)
+            foreach (var (name, part) in tables.Count == 0 ? [] : sheets)
                 if (Sheet(entries[part], name, tables) is { } sheet) changed[entries[part].FullName] = sheet;
             bool names = false;
             foreach (var name in book.Descendants().Where(e => e.Name.LocalName == "definedName").ToList())
                 if (Turn(name.Value, null, 0, tables) is { } turned && turned != name.Value) { name.Value = turned; names = true; }
-            if (names)
-            {
-                using var written = new MemoryStream();
-                book.Save(written, SaveOptions.DisableFormatting);
-                changed[bookEntry.FullName] = written.ToArray();
-            }
+            if (names) changed[bookEntry.FullName] = Bytes(book);
         }
         if (changed.Count == 0) return null;
 
@@ -76,7 +72,7 @@ internal static class TableFormulas
         using (var zip = new ZipArchive(copy, ZipArchiveMode.Update, true))
             foreach (var (name, bytes) in changed)
             {
-                using var part = zip.GetEntry(name).Open();
+                using var part = (zip.GetEntry(name) ?? zip.CreateEntry(name)).Open();
                 part.SetLength(0);
                 part.Write(bytes);
             }
@@ -89,6 +85,34 @@ internal static class TableFormulas
         using var stream = entry.Open();
         using var reader = XmlReader.Create(stream, Reading);
         return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+    }
+
+    private static byte[] Bytes(XDocument document)
+    {
+        using var written = new MemoryStream();
+        document.Save(written, SaveOptions.DisableFormatting);
+        return written.ToArray();
+    }
+
+    private static void AddStyles(Dictionary<string, ZipArchiveEntry> entries, string main, Dictionary<string, byte[]> changed)
+    {
+        int slash = main.LastIndexOf('/') + 1;
+        string part = main[..slash] + "styles.xml";
+        if (entries.ContainsKey(part) || !entries.TryGetValue("[Content_Types].xml", out var typesEntry)
+            || !entries.TryGetValue(main[..slash] + "_rels/" + main[slash..] + ".rels", out var relatedEntry)) return;
+        XDocument types = Load(typesEntry), related = Load(relatedEntry);
+        types.Root.Add(new XElement(types.Root.Name.Namespace + "Override", new XAttribute("PartName", "/" + part),
+            new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml")));
+        related.Root.Add(new XElement(related.Root.Name.Namespace + "Relationship", new XAttribute("Id", "StatsDirectStyles"),
+            new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"), new XAttribute("Target", "/" + part)));
+        (changed[typesEntry.FullName], changed[relatedEntry.FullName]) = (Bytes(types), Bytes(related));
+        changed[part] = Encoding.UTF8.GetBytes("<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">"
+            + "<fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/><family val=\"2\"/></font></fonts>"
+            + "<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>"
+            + "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"
+            + "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"
+            + "<cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></cellXfs>"
+            + "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>");
     }
 
     private static IEnumerable<(string Id, string Part)> Related(Dictionary<string, ZipArchiveEntry> entries, string part, string type)
