@@ -68,6 +68,9 @@ internal static partial class UndoChecks
                 "cancelled after: Error: you must select 1 column or more but you selected 0. 2 hidden columns in your selection were left out.");
             Case("without a hidden column the words are as before", "D1:D5", DataAcquisitionMode.CategoryReplaceMissing, 2, 100,
                 "cancelled after: Error: you must select 2 columns or more but you selected 1.");
+            Locked(() => view.ActiveWorksheet.Cells["A3"].EntireRow.Hidden = true);
+            Case("a hidden row is left out of an analysis", "A1:C5", DataAcquisitionMode.NumericPreserveRows, 2, 2, "Before 3, After 3");
+            Case("and of a block of cells that is exported", "D1:F5", DataAcquisitionMode.Text, 1, 256, "Kind 3, Mark 3, Place 3");
         }
         finally { form.GetType().GetProperty("Dirty", Members)!.SetValue(form, false); form.Close(); }
     }
