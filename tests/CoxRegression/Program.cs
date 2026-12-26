@@ -171,7 +171,7 @@ internal static partial class Program
         }
     }
 
-    private static ParameterBag Regression(List<Subject> data, int p, bool centre, double accuracy = 1e-12)
+    private static ParameterBag Regression(List<Subject> data, int p, bool centre)
     {
         ParameterBag bag = new();
         bag.AddInput("times", new DataFrame(new DoubleVariable(data.Select(s => s.Time).ToArray(), "Time")));
@@ -186,7 +186,6 @@ internal static partial class Program
             strata.Data = data.Select(s => s.Stratum == M ? M : s.Stratum - 1).ToArray();
             bag.AddInput("strata", new DataFrame(strata));
         }
-        bag.AddInput("accuracy", accuracy);
         bag.AddInput("centre-continuous-covariates", centre);
         return bag;
     }

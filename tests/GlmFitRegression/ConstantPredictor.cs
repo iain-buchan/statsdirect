@@ -76,11 +76,11 @@ internal static partial class Program
         bool useWeights = false;
         double[] beta = new double[p + 1], se = new double[p + 1], covariance = new double[p * (p + 1) / 2 + 1];
         double[] fit = new double[records + 1], residual = new double[records + 1], leverage = new double[records + 1];
-        double deviance = 0; int df = 0, rank = 0, errLevel; string dropped = "", errMsg = "";
+        double deviance = 0; int df = 0, rank = 0, errLevel; string errMsg = "";
         if (poisson)
-            Regress1.X_Poisson_Regression(true, true, ref useWeights, records, x, predictors, select, p, y, t, weight, ref deviance, ref df, beta, ref rank, se, covariance, 1e-12, 50, fit, residual, leverage, offset, out errLevel, ref dropped, ref errMsg);
+            Regress1.X_Poisson_Regression(true, true, useWeights, records, x, predictors, select, p, y, t, weight, ref deviance, ref df, beta, ref rank, se, covariance, 1e-12, 50, fit, residual, leverage, offset, out errLevel, ref errMsg);
         else
-            Regress1.X_Logistic_Regression(true, false, ref useWeights, records, x, predictors, select, p, y, t, weight, out deviance, ref df, beta, ref rank, se, covariance, 1e-12, 50, fit, residual, leverage, offset, out errLevel, ref dropped, ref errMsg);
+            Regress1.X_Logistic_Regression(true, false, useWeights, records, x, predictors, select, p, y, t, weight, out deviance, ref df, beta, ref rank, se, covariance, 1e-12, 50, fit, residual, leverage, offset, out errLevel, ref errMsg);
         return (beta, se, deviance, df, rank, errLevel, errMsg);
     }
 }

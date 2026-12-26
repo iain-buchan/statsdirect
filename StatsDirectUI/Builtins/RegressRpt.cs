@@ -534,11 +534,8 @@ namespace StatsDirect.Builtins
             int[] nct = new int[strata + 1 ];
 
             bool show_counts = parameters["show-counts"].AsBoolean;
-            double tol = Parsing.Cdbl_Txt(parameters["accuracy"].AsString);
-            if (tol > 0.001)
-                tol = 0.001;
-
-            const int maxit = 15;
+            // Most fits take fewer than 10 passes.  The likelihood of one with a coefficient that grows without limit converges after about 20.
+            const int maxit = 50;
 
             // first with a single unity predictor to get LR chi-square baseline
             // This fit stops with fault 5, since a predictor that is the same for everybody carries no information, but not before the likelihood of no
@@ -549,7 +546,7 @@ namespace StatsDirect.Builtins
             for (int i = 1; i <= rows; i++)
                 z_dum[i, 1] = 1.0;
 
-            clogit(rows, 1, strata, z_dum, rows, isz_dum, 1, ic, isi, out double devx, b, se, sc, cov, NCA, nct, tol, maxit, out int iter, out int ifault);
+            clogit(rows, 1, strata, z_dum, rows, isz_dum, 1, ic, isi, out double devx, b, out _, se, sc, cov, NCA, nct, Constant.CONVERGENCE, maxit, out int iter, out int ifault);
 
             bool[] kept = EstimableWithinStrata(z, isi, ic, rows, cols, strata, out double[] scales);
             int used = kept.Count(k => k);
@@ -557,18 +554,19 @@ namespace StatsDirect.Builtins
                 isz[i] = kept[i] ? 1 : 0;
             double dev = devx;
             Array.Clear(b);
+            double[] at = null;     // the coefficients that the standard errors belong to, one step before the estimates
             if (used > 0)
-                clogit(rows, cols, strata, z, rows, isz, used, ic, isi, out dev, b, se, sc, cov, NCA, nct, tol, maxit, out iter, out ifault);
+                clogit(rows, cols, strata, z, rows, isz, used, ic, isi, out dev, b, out at, se, sc, cov, NCA, nct, Constant.CONVERGENCE, maxit, out iter, out ifault);
             else if (ifault == 5)
                 ifault = 0;     // there is nothing to fit, and the fit of no effect stops with this fault
             // The estimates are in the order of the predictors that were used: those of the others, and all of them if the fit stopped, are missing
             double[] estimates = new double[cols + 1], errors = new double[cols + 1];
-            for (int i = 1, at = 0; i <= cols; i++)
+            for (int i = 1, k = 0; i <= cols; i++)
             {
                 if (kept[i])
-                    at++;
-                estimates[i] = kept[i] && ifault != 5 ? b[at] / scales[i] : Constant.MISSING;
-                errors[i] = kept[i] && ifault != 5 ? se[at] / scales[i] : Constant.MISSING;
+                    k++;
+                estimates[i] = kept[i] && ifault != 5 ? b[k] / scales[i] : Constant.MISSING;
+                errors[i] = kept[i] && ifault != 5 ? se[k] / scales[i] : Constant.MISSING;
                 if (!double.IsFinite(estimates[i]) || !double.IsFinite(errors[i]))
                     throw new TemplateOperationCancelledException("Rescale the predictors before fitting this model.", capti);
             }
@@ -580,8 +578,6 @@ namespace StatsDirect.Builtins
             {
                 case 1:
                 case 2:
-                case 3:
-                case 4:
                     throw new TemplateOperationCancelledException("Fault in calculation.", capti);
                 case 5:
                     warn = Formatting.ERRCOLON + "Matrix singularity.";
@@ -589,12 +585,32 @@ namespace StatsDirect.Builtins
                         warn += " Try using fewer predictors.";
                     break;
                 case 6:
-                    warn = Formatting.WRNCOLON + "Regression failed to converge.  Try reducing accuracy.";
+                    warn = Formatting.WRNCOLON + "Regression failed to converge.  Try using fewer predictors.";
                     break;
             }
-            if (used < cols)
-                warn += (warn.Length > 0 ? "  " : "") + Formatting.WRNCOLON + "a variable marked below was left out of the model, because it does not vary within the strata or can be worked out from the others.";
+            // The coefficients that nothing tells any more, but the differences that are on their way out of the likelihood, may be infinite
+            if (used > 0 && (ifault == 0 || ifault == 6))
+            {
+                bool[] told = ToldByWhatStays(z, isi, ic, rows, strata, kept, at, LastStep(used, sc, cov));
+                bool[] named = new bool[cols + 1];
+                string[] names = new string[cols + 1];
+                for (int i = 1, k = 0; i <= cols; i++)
+                {
+                    names[i] = cd[i].Title;
+                    named[i] = kept[i] && !told[++k];
+                }
+                string infinite = Regress.InfiniteCoefficientWarning(named, names, i => kept[i], "when the cases that differ from their controls always differ in the same direction");
+                if (infinite != null)
+                    warn = Formatting.WRNCOLON + infinite;
+            }
             ParameterBag outputParameters = new();
+            List<ParameterBag> warnings = new();
+            outputParameters.AddOutput("*warn", warnings);
+            if (warn.Length > 0)
+                warnings.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, warn)));
+            if (used < cols)
+                warnings.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output,
+                    Formatting.WRNCOLON + "a variable marked below was left out of the model, because it does not vary within the strata or can be worked out from the others.")));
             if (show_counts)
             {
                 IList<ParameterBag> countsList = new List<ParameterBag>();
@@ -618,7 +634,6 @@ namespace StatsDirect.Builtins
             }
 
             outputParameters.AddOutput("dv", dev);
-            outputParameters.AddOutput("warn", warn);
             outputParameters.AddOutput("x2", lrx2);
             outputParameters.AddOutput("p_dev", used > 0 ? PDF.chivalp(lrx2, used) : Constant.MISSING);
             outputParameters.AddOutput("r2", lrx2 / devx);
@@ -679,6 +694,76 @@ namespace StatsDirect.Builtins
                 orParameters.AddOutput("to", uci);
             }
             return new StepOutput(outputParameters);
+        }
+
+        /// <summary>The last step of a conditional logistic regression: the covariance matrix, in packed form, times the score.</summary>
+        private static double[] LastStep(int coefficients, double[] score, double[] covariance)
+        {
+            double[] step = new double[coefficients + 1];
+            for (int i = 1; i <= coefficients; i++)
+                for (int j = 1; j <= coefficients; j++)
+                    step[i] += covariance[j <= i ? i * (i - 1) / 2 + j : j * (j - 1) / 2 + i] * score[j];
+            return step;
+        }
+
+        /// <summary>
+        /// Which coefficients of a conditional logistic regression, by their numbers from 1 among those fitted, have a finite estimate.
+        /// </summary>
+        /// <remarks>
+        /// In a stratum with m cases the sets of m compete.  A set that differs from the most probable one by record j in place of record i has a
+        /// probability that is smaller by exp(u[i] - u[j]), where u is the linear predictor.  If the predictors separate cases from controls in some
+        /// direction, u[i] - u[j] grows without limit along it for some pairs, whose sets go out of the likelihood, and is 0 for the others.  The
+        /// likelihood nears that of the pairs that stay, and a coefficient has a finite estimate if their differences tell it apart from all others
+        /// (Geyer CJ. Likelihood inference in exponential families and directions of recession.  Electronic Journal of Statistics 2009;3:259-289).
+        ///
+        /// A pair is on its way out if the last step still moved it apart, or if u[i] - u[j] is so large that the pair counts for nothing.
+        /// z holds the predictors as they were fitted, scaled, and 0 for a record that does not count.
+        /// </remarks>
+        private static bool[] ToldByWhatStays(double[,] z, int[] isi, int[] ic, int rows, int strata, bool[] kept, double[] b, double[] step)
+        {
+            int[] fitted = Enumerable.Range(1, kept.Length - 1).Where(c => kept[c]).ToArray();
+            int ip = fitted.Length;
+            double[] u = new double[rows + 1], move = new double[rows + 1];
+            List<int>[] records = new List<int>[strata + 1];
+            int[] cases = new int[strata + 1];
+            for (int r = 1; r <= rows; r++)
+            {
+                for (int k = 1; k <= ip; k++)
+                {
+                    u[r] += b[k] * z[r, fitted[k - 1]];
+                    move[r] += step[k] * z[r, fitted[k - 1]];
+                }
+                (records[isi[r]] ??= new List<int>()).Add(r);
+                if (ic[r] == 0)
+                    cases[isi[r]]++;
+            }
+            double[,] sums = new double[ip + 1, ip + 1];    // the sums of squares and products of the differences that stay
+            double[] apart = new double[ip + 1];
+            for (int s = 1; s <= strata; s++)
+            {
+                if (records[s] == null || cases[s] == 0 || cases[s] == records[s].Count)
+                    continue;
+                int[] order = records[s].OrderByDescending(r => u[r]).ThenBy(r => ic[r]).ToArray();
+                for (int i = 0; i < cases[s]; i++)
+                {
+                    for (int j = cases[s]; j < order.Length; j++)
+                    {
+                        if (u[order[i]] - u[order[j]] > Regress1.OutOfTheLikelihood || move[order[i]] - move[order[j]] > Regress1.StillMoving)
+                            continue;
+                        for (int k = 1; k <= ip; k++)
+                        {
+                            apart[k] = z[order[i], fitted[k - 1]] - z[order[j], fitted[k - 1]];
+                            for (int l = 1; l <= k; l++)
+                                sums[k, l] += apart[k] * apart[l];
+                        }
+                    }
+                }
+            }
+            bool[] told = Enumerable.Repeat(true, ip + 1).ToArray();
+            foreach (double[] change in Regress1.ChangesThatNothingTells(sums, ip))
+                for (int k = 1; k <= ip; k++)
+                    told[k] &= change[k] == 0.0;
+            return told;
         }
 
         /// <summary>
@@ -778,8 +863,8 @@ namespace StatsDirect.Builtins
         ///  <param name="iter">On return, the number of passes made.</param>
         ///  <param name="ifault">
         ///  On return 0 if all is well; 1 if the arguments do not agree with one another; 2 if a stratum or a case-control indicator is out of range, or
-        ///  there are no more records than coefficients; 4 if a linear predictor is too large for its exponential to be taken; 5 if the information
-        ///  matrix is not positive definite; 6 if the fit has not converged in maxit passes.
+        ///  there are no more records than coefficients; 5 if the information matrix is not positive definite; 6 if the fit has not converged in maxit
+        ///  passes.
         ///  </param>
         ///  <remarks>
         ///  Prepares the data for clmain2, which makes the fit.  The records that are to be used are put in order, stratum by stratum, with the cases of
@@ -788,7 +873,7 @@ namespace StatsDirect.Builtins
         ///  the likelihood, but it makes the predictors of the cases of a stratum add up to nothing, which clmain2 relies upon.
         ///  While the records are being put in order nca and nct are used to keep places, not counts: see the comments in the body.
         ///  </remarks>
-        private static void clogit(int n, int m, int ns, double[,] z, int ldz, int[] isz, int ip, int[] ic, int[] isi, out double dev, double[] b, double[] se, double[] sc, double[] cov, int[] nca, int[] nct, double tol, int maxit, out int iter, out int ifault)
+        private static void clogit(int n, int m, int ns, double[,] z, int ldz, int[] isz, int ip, int[] ic, int[] isi, out double dev, double[] b, out double[] before, double[] se, double[] sc, double[] cov, int[] nca, int[] nct, double tol, int maxit, out int iter, out int ifault)
         {
             int k; // Used in many ways through this function; this should be optimised, but not trivial to do so
             // int nrec = 1; 
@@ -798,6 +883,7 @@ namespace StatsDirect.Builtins
             // Fault 1, unless the arguments agree with one another
             ifault = 1;
             iter = 0;
+            before = null;
             dev = Constant.MISSING;
 
             if (m < 1 || n < 2 || ns < 1 || ip < 1 || ldz < n)
@@ -956,11 +1042,11 @@ namespace StatsDirect.Builtins
                 for (int i = 1; i <= ip; i++)
                     wz[i, j] = wk[i + (j - 1) * ip];
 
-            clmain2(nobs, maxobs, ns, wz, nca, nct, ip, out dev, b, sc, cov, maxit, tol, out iter, ref ifault);
+            clmain2(nobs, maxobs, ns, wz, nca, nct, ip, out dev, b, out before, sc, cov, maxit, tol, out iter, ref ifault);
 
             // clmain2 returns the log likelihood: the deviance is minus twice that.  The standard errors are the square roots of the diagonal of the
             // covariance matrix, which is at i(i + 1)/2 in the packed form.
-            dev = -2.0 * dev; 
+            dev = Math.Max(0.0, -2.0 * dev);
             k = 0;
             for (int i = 1; i <= ip; i++)
             {
@@ -979,17 +1065,31 @@ namespace StatsDirect.Builtins
         /// of the u of the set.  Because clogit has made the predictors of the cases add up to nothing, the log likelihood of the stratum is -log B, the
         /// score is minus the first derivative of log B, which is dB / B, and the information is its second derivative, d2B / B - (dB / B)(dB / B)'.
         /// Howard2 supplies B, dB and d2B.  Each pass adds these up over the strata, solves (information) (step) = score for the step with the packed
-        /// Cholesky routines, and adds the step to b.  The fit stops when the log likelihood changes by no more than tol (1 + |log likelihood|).
+        /// Cholesky factor of the information, and adds the step to b.  The fit stops when a whole step changes the log likelihood by no more than
+        /// tol (1 + |log likelihood|).
         ///
-        /// To keep B within range every u of the stratum is divided by exp(c1), which divides B by exp(m c1).  m c1 is put back into the log likelihood,
-        /// and the derivatives of log B are not changed by it.
+        /// The predictors of a set are counted from those of the most probable set of the stratum, which holds the m people with the greatest u.  That
+        /// changes neither the score nor the information.  When the predictors separate the cases of a stratum from its controls, all but nothing of the
+        /// probability is with that set.  What the others tell is then a small sum, and not a small difference that rounding error would swamp.
+        ///
+        /// To keep B within range the u of each person becomes the chance p = u / (u + exp(c)), with 1 - p for a person who is not in the set.  c is the
+        /// level at which the chances of the stratum add up to about m, so that B becomes the probability of m cases among n independent people of whom
+        /// about m are expected, which is never small.  What this takes out of log B is put back into the log likelihood, and the derivatives of log B
+        /// are not changed by it.
+        ///
+        /// The log likelihood has one maximum and no other hill, but a step can go past it when a few people are far from the rest.  A step after which
+        /// the log likelihood is lower than before is halved, until it is not.
+        ///
+        /// A coefficient that grows without limit takes with it what the records tell on it.  Once that has fallen to about the rounding error of the
+        /// information, the step would be made of nothing else.  Damping is therefore added to the diagonal of the information before the step is worked
+        /// out.  It leaves such a coefficient about where it is and makes no difference to the others.
         ///
         /// z is z[predictor, record].  nca and nct are the numbers of cases and controls in each stratum; a stratum with no case, or with no control,
-        /// adds nothing.  On return b holds the coefficients after the last step, while dlik, sc and cov (the log likelihood, the score, and the inverse
-        /// of the information in packed form, which is the covariance matrix of the coefficients) belong to the coefficients as they were before it: at
-        /// convergence the difference is too small to matter.
+        /// adds nothing.  On return b holds the coefficients after the last step and before holds them as they were before it.  To these belong dlik, sc and
+        /// cov (the log likelihood, the score, and the inverse of the information in packed form, which is the covariance matrix of the coefficients): at
+        /// convergence the difference is too small to matter, unless a coefficient grows without limit.
         /// </remarks>
-        private static void clmain2(int nobs, int maxobs, int ns, double[,] z, int[] nca, int[] nct, int ip, out double dlik, double[] b, double[] sc, double[] cov, int maxit, double tol, out int iter, ref int ifault)
+        private static void clmain2(int nobs, int maxobs, int ns, double[,] z, int[] nca, int[] nct, int ip, out double dlik, double[] b, out double[] before, double[] sc, double[] cov, int maxit, double tol, out int iter, ref int ifault)
         {
             //      based on applied statistics algorithm as 196 (logcch)
             //      dimension b(ip), cov(ip*(ip+1)/2), sc(ip), u(*), wb(*), wd2b(ip*(ip+1)/2,*), wdb(ip,*), z(ldz,*), nca(ns), nct(ns)
@@ -1001,8 +1101,15 @@ namespace StatsDirect.Builtins
             double[,] wd2b = new double[ip * (ip + 1) / 2 + 1, maxobs + 1];
             double[] u = new double[maxobs + 1 ];
 
-            // The largest number whose exponential can be taken: minus the log of the smallest positive number, about 708
-            double toobig = -Math.Log(Constant.SPREAL);
+            double[] p = new double[maxobs + 1], q = new double[maxobs + 1];    // for each record of a stratum the chance, and what is left of 1
+            bool[] likely = new bool[maxobs + 1];                               // whether the record is in the most probable set of the stratum
+            double[,] apart = new double[ip + 1, maxobs + 1];                   // its predictors less those of the last record to come into that set
+            before = new double[ip + 1];                                        // the coefficients that the last step was added to
+            double[] whole = new double[ip + 1];                                // the diagonal of the information matrix before the means are taken away
+            double[] start = new double[ip + 1];                                // the same in the first pass
+            double[] damped = new double[ip * (ip + 1) / 2 + 1];                // the information matrix with its diagonal raised, and then its factor
+            const double damping = 1E-14, least = 1E-40;                        // the parts of whole and of start that are added
+            bool halved = false;                                                // whether no more than a part of the last step was taken
             iter = 0;
 
             do
@@ -1015,6 +1122,7 @@ namespace StatsDirect.Builtins
                 for (int j = 1; j <= ip; j++)
                 {
                     sc[j] = 0.0;
+                    whole[j] = 0.0;
                     for (int jj = 1; jj <= j; jj++)
                     {
                         k += 1;
@@ -1030,8 +1138,8 @@ namespace StatsDirect.Builtins
                     int n = m + nct[i];
                     if (nca[i] > 0 & nct[i] > 0)
                     {
-                        // The linear predictor z'b of each record of the stratum, in u, and their sum
-                        double sum = 0.0;
+                        // The linear predictor z'b of each record of the stratum, in u, with the least and the greatest of them
+                        double low = double.PositiveInfinity, high = double.NegativeInfinity;
                         for (int j = 1; j <= n; j++)
                         {
                             int j1 = j + nid;
@@ -1041,39 +1149,67 @@ namespace StatsDirect.Builtins
                                 t += b[k] * z[k, j1];
                             }
                             u[j] = t;
-                            sum += t;
+                            low = Math.Min(low, t);
+                            high = Math.Max(high, t);
                         }
-                        // c1 = (log gamma(n) - log gamma(m) - log gamma(n - m)) / m + the mean of the linear predictors.  The first part is about the log
-                        // of the number of sets of m, shared among the m, so that dividing each u by exp(c1) brings B to about the size of 1.
-                        double c1 = PDF.alogam(Convert.ToDouble(n)) - PDF.alogam(Convert.ToDouble(m)) - PDF.alogam(Convert.ToDouble(n - m));
-                        c1 = c1 / Convert.ToDouble(m) + sum / Convert.ToDouble(n);
+                        // c is found by halving the range that it must be in: were everybody at the least u, or at the greatest, it would be this far below
+                        // or above.  A sum within a tenth of m will do.
+                        double shift = Math.Log((n - m) / Convert.ToDouble(m)), c = low + shift;
+                        low += shift;
+                        high += shift;
+                        for (int halving = 0; halving < 100; halving++)
+                        {
+                            c = 0.5 * (low + high);
+                            double expected = 0.0;
+                            for (int j = 1; j <= n; j++)
+                                expected += 1.0 / (1.0 + Math.Exp(c - u[j]));
+                            if (Math.Abs(expected - m) <= 0.1)
+                                break;
+                            if (expected > m)
+                                low = c;
+                            else
+                                high = c;
+                        }
+                        // log B = log(what Howard2 finds) + scale
+                        double scale = m * c;
                         for (int j = 1; j <= n; j++)
                         {
-                            double eu = u[j] - c1;
-                            if (eu < toobig)
-                            {
-                                u[j] = Math.Exp(eu);
-                            }
-                            else
-                            {
-                                ifault = 4;
-                                return;
-                            }
+                            double d = u[j] - c;
+                            p[j] = 1.0 / (1.0 + Math.Exp(-d));
+                            q[j] = 1.0 / (1.0 + Math.Exp(d));
+                            scale += Math.Max(d, 0.0) + Math.Log(1.0 + Math.Exp(-Math.Abs(d)));
                         }
+                        // The m records with the greatest u.  The cases are the first m records, and a case comes before a control with the same u.
+                        Array.Clear(likely);
+                        int last = 0;
+                        for (int found = 0; found < m; found++)
+                        {
+                            last = 0;
+                            for (int j = 1; j <= n; j++)
+                                if (!likely[j] && (last == 0 || u[j] > u[last]))
+                                    last = j;
+                            likely[last] = true;
+                        }
+                        for (int j = 1; j <= n; j++)
+                            for (k = 1; k <= ip; k++)
+                                apart[k, j] = z[k, nid + j] - z[k, nid + last];
                         // B, dB and d2B for the sets of m of the n records are left in column m + 1 of wb, wdb and wd2b
-                        Howard2(m, n, u, z, nid + 1, ip, wb, wdb, wd2b);
+                        Howard2(m, n, p, q, likely, apart, ip, wb, wdb, wd2b);
                         double bmn = wb[m + 1];
-                        // -log B, with the scaling put back
-                        dlik = dlik - Math.Log(bmn) - c1 * Convert.ToDouble(m);
+                        dlik = dlik - Math.Log(bmn) - scale;
                         int l = 0;
                         int ir = 1;
                         int iis = 0;
                         //  cumulative score to stratum
-                        //  The score loses dB / B, and the information gains d2B / B - (dB / B)(dB / B)'.  l runs through the packed form, and ir and iis are
-                        //  the row and the column of element l.
+                        //  The score gains what the cases differ by from the most probable set, and loses dB / B.  The information gains
+                        //  d2B / B - (dB / B)(dB / B)'.  l runs through the packed form, and ir and iis are the row and the column of element l.
                         for (k = 1; k <= ip; k++)
                         {
+                            for (int j = 1; j <= n; j++)
+                                if (likely[j] != j <= m)
+                                    sc[k] += j <= m ? apart[k, j] : -apart[k, j];
                             sc[k] = sc[k] - wdb[k, m + 1] / bmn;
+                            whole[k] += wd2b[k * (k + 1) / 2, m + 1] / bmn;
                             for (int kk = 1; kk <= k; kk++)
                             {
                                 l += 1;
@@ -1090,10 +1226,24 @@ namespace StatsDirect.Builtins
                     nid += n;
                 }
 
-                //  factorize u (info mat)
-                //  cov holds the information matrix in packed form.  It is factorised as U'U, which fails (fault 5) if it is not positive definite.
+                // A step that lowered the log likelihood went too far.  The pass is made again from half way, and dlikx stays what it was.
+                if (iter > 1 && iter < maxit && !(dlik >= dlikx - (1.0 + Math.Abs(dlikx)) * tol))
+                {
+                    for (int i = 1; i <= ip; i++)
+                        b[i] = 0.5 * (b[i] + before[i]);
+                    halved = true;
+                    continue;
+                }
 
-                dpptrf(ip, cov, out info);
+                //  factorize u (info mat)
+                //  cov holds the information matrix in packed form.  With its diagonal raised it is factorised as U'U, which fails (fault 5) if nothing is
+                //  told on some coefficient at the start.
+                if (iter == 1)
+                    Array.Copy(whole, start, ip + 1);
+                Array.Copy(cov, damped, damped.Length);
+                for (int i = 1; i <= ip; i++)
+                    damped[i * (i + 1) / 2] += damping * whole[i] + least * start[i];
+                dpptrf(ip, damped, out info);
                 if (info > 0)
                 {
                     ifault = 5;
@@ -1107,17 +1257,20 @@ namespace StatsDirect.Builtins
                 {
                     for (int i = 1; i <= ip; i++)
                         wdb[i, 1] = sc[i];
-                    dpptrs(ip, cov, wdb, out info);
+                    dpptrs(ip, damped, wdb, out info);
                     for (int i = 1; i <= ip; i++)
+                    {
+                        before[i] = b[i];
                         b[i] = b[i] + wdb[i, 1];
+                    }
                 }
 
-                // Converged when the log likelihood has changed by no more than tol (1 + |log likelihood|) since the pass before.  Fault 6 if maxit
+                // Converged when a whole step has changed the log likelihood by no more than tol (1 + |log likelihood|).  Fault 6 if maxit
                 // passes have been made without that.  With maxit of 0 one pass is made and no step is taken, which gives the likelihood, the score and
                 // the information at the coefficients as they were given.
                 if (iter != 1)
                 {
-                    if (Math.Abs(dlikx - dlik) > (1.0 + Math.Abs(dlikx)) * tol)
+                    if (halved || Math.Abs(dlikx - dlik) > (1.0 + Math.Abs(dlikx)) * tol)
                     {
                         if (iter >= maxit)
                         {
@@ -1125,6 +1278,7 @@ namespace StatsDirect.Builtins
                             break;
                         }
                         dlikx = dlik;
+                        halved = false;
                     }
                     else
                         break;
@@ -1144,37 +1298,48 @@ namespace StatsDirect.Builtins
             while (true);
 
             //  invert u (info mat)
-            //  The inverse of the information matrix, put in place of its factor: the covariance matrix of the coefficients, in packed form
+            //  The inverse of the information matrix, put in its place: the covariance matrix of the coefficients, in packed form.  If what the records tell
+            //  on some coefficient has fallen to the rounding error, it is the inverse of the damped matrix, by which its standard error is very large.
+            dpptrf(ip, cov, out info);
+            for (int i = 1; i <= ip && info == 0; i++)
+                if (!(cov[i * (i + 1) / 2] * cov[i * (i + 1) / 2] > 10.0 * damping * whole[i]))
+                    info = i;
+            if (info > 0)
+                Array.Copy(damped, cov, damped.Length);
             dpptri(ip, cov, out info);
             if (info > 0)
                 ifault = 5;
         }
 
         /// <summary>
-        /// For one stratum, the sum over every set of m of its n records of the product of the u of the set, with its first and second derivatives with
-        /// respect to the coefficients.
+        /// For one stratum, the sum over every set of m of its n records of the product of the p of the set and the q of the others, with its first and
+        /// second derivatives with respect to the coefficients.
         /// </summary>
         /// <remarks>
         /// Write B(j, i) for the sum over the sets of j of the first i records.  A set either leaves record i out or has it in, so
-        ///     B(j, i) = B(j, i - 1) + u[i] B(j - 1, i - 1)
-        /// with B(0, i) = 1.  Since u[i] = exp(z'b), its derivative with respect to coefficient k is z[k] u[i], and the derivatives of B follow the same
-        /// recursion with the terms that the product rule adds:
-        ///     dB(j, i)  = dB(j, i - 1)  + u[i] dB(j - 1, i - 1)  + z u[i] B(j - 1, i - 1)
-        ///     d2B(j, i) = d2B(j, i - 1) + u[i] d2B(j - 1, i - 1) + z z' u[i] B(j - 1, i - 1) + z u[i] dB(j - 1, i - 1)' + u[i] dB(j - 1, i - 1) z'
+        ///     B(j, i) = q[i] B(j, i - 1) + p[i] B(j - 1, i - 1)
+        /// with B(0, i) = q[1] ... q[i].  p[i] / q[i] is exp(z'b) times a constant.  The derivatives are those of B divided by the product for the likely
+        /// set, and multiplied by it again: a set counts for the predictors z of the records that it has and the likely set has not, less those of the
+        /// records that the likely set has and it has not.  So z comes in with p[i] if record i is not in the likely set:
+        ///     dB(j, i)  = q[i] dB(j, i - 1)  + p[i] (dB(j - 1, i - 1) + z B(j - 1, i - 1))
+        ///     d2B(j, i) = q[i] d2B(j, i - 1) + p[i] (d2B(j - 1, i - 1) + z z' B(j - 1, i - 1) + z dB(j - 1, i - 1)' + dB(j - 1, i - 1) z')
+        /// and with q[i], and the other sign, if it is:
+        ///     dB(j, i)  = q[i] (dB(j, i - 1) - z B(j, i - 1)) + p[i] dB(j - 1, i - 1)
+        ///     d2B(j, i) = q[i] (d2B(j, i - 1) + z z' B(j, i - 1) - z dB(j, i - 1)' - dB(j, i - 1) z') + p[i] d2B(j - 1, i - 1)
         /// where z is that of record i.
         ///
-        /// The work is done in place.  Column j + 1 of wb, wdb and wd2b holds B(j, .), dB(j, .) and d2B(j, .); column 1 is B(0, .) = 1, whose derivatives
-        /// are zero.  Pass im of the outer loop brings record j + im - 1 into column j + 1, for j from 1 to m in turn, so that the column on its left has
-        /// always just been brought up to the record before.  After n - m + 1 passes column m + 1 holds the sums over the sets of m of all n records.  A
-        /// column to the left of it, j + 1, holds the sums over the sets of j of the first n - m + j records only, which is all that was needed of it.
+        /// The work is done in place.  Column j + 1 of wb, wdb and wd2b holds B(j, .), dB(j, .) and d2B(j, .).  Pass im of the outer loop brings record
+        /// j + im - 1 into column j + 1, for j from 1 to m in turn, so that the column on its left has always just been brought up to the record before,
+        /// and then record im into column 1.  After n - m + 1 passes column m + 1 holds the sums over the sets of m of all n records.  A column to the
+        /// left of it, j + 1, holds the sums over the sets of j of the first n - m + j records only, which is all that was needed of it.
         ///
-        /// The records of the stratum are u[1] to u[n], and their predictors are in columns idz to idz + n - 1 of z.  wd2b is in packed form: l runs
-        /// through the lower triangle by rows, and ir and iis are the row and the column of element l.
+        /// The records of the stratum are p[1] to p[n], and their predictors are in columns 1 to n of z.  wd2b is in packed form: l runs through the lower
+        /// triangle by rows, and ir and iis are the row and the column of element l.
         /// </remarks>
-        private static void Howard2(int m, int n, double[] u, double[,] z, int idz, int ip, double[] wb, double[,] wdb, double[,] wd2b)
+        private static void Howard2(int m, int n, double[] p, double[] q, bool[] likely, double[,] z, int ip, double[] wb, double[,] wdb, double[,] wd2b)
         {
             //      from as 196
-            //       dimension u(n), wb(n+1), wd2b(ip*(ip+1)/2,n+1),wdb(ip,n+1), z(ldz,*)
+            //       dimension p(n), q(n), wb(n+1), wd2b(ip*(ip+1)/2,n+1),wdb(ip,n+1), z(ip,n)
 
             for (int j = 1; j <= m + 1; j++)
             {
@@ -1185,32 +1350,36 @@ namespace StatsDirect.Builtins
                     wd2b[i, j] = 0.0;
             }
 
-            // B(0, .) = 1.  Then the recursion: record i is brought into column j + 1 from column j.
+            // B(0, 0) = 1.  Then the recursion: record i is brought into column j + 1 from column j.
             wb[1] = 1.0;
             for (int im = 1; im <= n - m + 1; im++)
             {
                 for (int j = 1; j <= m; j++)
+                    BringIn(j + im - 1, j + 1, j);
+                // no set of none has the record
+                BringIn(im, 1, 0);
+            }
+
+            // Record i into column to, whose sets have it if they are those of column from with it added
+            void BringIn(int i, int to, int from)
+            {
+                double pi = from > 0 ? p[i] : 0.0;
+                // z comes in through the sets without the record if it is in the likely set, and through those with it if not
+                int by = likely[i] ? to : from;
+                double sign = likely[i] ? -1.0 : 1.0, share = likely[i] ? q[i] : pi;
+                int l = 0;
+                for (int ir = 1; ir <= ip; ir++)
                 {
-                    int j1 = j + 1;
-                    int i = j + im - 1;
-                    int iz = idz + i - 1;
-                    int ir = 1;
-                    int iis = 0;
-                    int l;
-                    for (l = 1; l <= ip * (ip + 1) / 2; l++)
+                    for (int iis = 1; iis <= ir; iis++)
                     {
-                        iis += 1;
-                        if (iis > ir)
-                        {
-                            ir += 1;
-                            iis = 1;
-                        }
-                        wd2b[l, j1] = wd2b[l, j1] + u[i] * wd2b[l, j] + z[ir, iz] * z[iis, iz] * u[i] * wb[j] + z[ir, iz] * u[i] * wdb[iis, j] + z[iis, iz] * u[i] * wdb[ir, j];
+                        l++;
+                        wd2b[l, to] = q[i] * wd2b[l, to] + pi * wd2b[l, from]
+                            + share * (z[ir, i] * z[iis, i] * wb[by] + sign * (z[ir, i] * wdb[iis, by] + z[iis, i] * wdb[ir, by]));
                     }
-                    for (l = 1; l <= ip; l++)
-                        wdb[l, j1] = wdb[l, j1] + u[i] * wdb[l, j] + z[l, iz] * u[i] * wb[j];
-                    wb[j1] = wb[j1] + u[i] * wb[j];
                 }
+                for (l = 1; l <= ip; l++)
+                    wdb[l, to] = q[i] * wdb[l, to] + pi * wdb[l, from] + share * sign * z[l, i] * wb[by];
+                wb[to] = q[i] * wb[to] + pi * wb[from];
             }
         }
 

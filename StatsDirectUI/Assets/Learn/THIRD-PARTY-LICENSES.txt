@@ -579,7 +579,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 
-katex 0.19.1
+katex 0.19.2
 The MIT License (MIT)
 
 Copyright (c) 2013-2020 Khan Academy and other contributors
@@ -603,7 +603,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-highlight.js 11.12.0
+highlight.js 11.13.0
 BSD 3-Clause License
 
 Copyright (c) 2006, Ivan Sagalaev.

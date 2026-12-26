@@ -238,7 +238,7 @@ internal static partial class Program
     private static Dictionary<string, object> Models539PoissonAnswers(Func<DataAcquisitionMode, int[], DataFrame> sheet, int[] predictors, bool intercept, bool exposed, bool weighted) => new()
     {
         ["response"] = Models539Select(sheet, 0), ["weight"] = weighted ? Models539Select(sheet, 1) : null, ["exposure"] = exposed ? Models539Select(sheet, 2) : null,
-        ["predictors"] = Models539Select(sheet, predictors), ["gamma"] = .95, ["grouping"] = "individual", ["accuracy"] = "0.00000000001",
+        ["predictors"] = Models539Select(sheet, predictors), ["gamma"] = .95, ["grouping"] = "individual", 
         ["intercept"] = intercept, ["weights"] = weighted, ["has-exposure"] = exposed ? "true" : "false"
     };
 
@@ -275,12 +275,12 @@ internal static partial class Program
         ? new()
         {
             ["response"] = Models539Select(sheet, 0), ["total"] = Models539Select(sheet, 1), ["weight"] = Models539Select(sheet, 2), ["predictors"] = Models539Select(sheet, predictors),
-            ["gamma"] = .95, ["grouping"] = "grouped", ["accuracy"] = "0.00000000001", ["intercept"] = intercept, ["weights"] = true
+            ["gamma"] = .95, ["grouping"] = "grouped", ["intercept"] = intercept, ["weights"] = true
         }
         : new()
         {
             ["response"] = Models539Select(sheet, 0), ["weight"] = Models539Select(sheet, 1), ["predictors"] = Models539Select(sheet, predictors),
-            ["gamma"] = .95, ["grouping"] = "individual", ["accuracy"] = "0.00000000001", ["intercept"] = intercept, ["weights"] = true
+            ["gamma"] = .95, ["grouping"] = "individual", ["intercept"] = intercept, ["weights"] = true
         };
 
     // Item 5: the logistic Schwarz criterion counts the covariate patterns that have a positive prior weight, so that zero weights give
@@ -385,7 +385,7 @@ internal static partial class Program
     private static Dictionary<string, object> Models539CoxAnswers(Func<DataAcquisitionMode, int[], DataFrame> sheet, int[] predictors) => new()
     {
         ["times"] = Models539Select(sheet, 0), ["events"] = Models539Select(sheet, 1), ["predictors"] = Models539Select(sheet, predictors), ["strata"] = null,
-        ["accuracy"] = 1e-11, ["centre-continuous-covariates"] = true, ["useTimesAdjustment"] = false
+        ["centre-continuous-covariates"] = true, ["useTimesAdjustment"] = false
     };
 
     // Item 8: the survival plots are split by the choice in its place in the list, so that a predictor titled "None" or "Strata" is split
@@ -467,7 +467,7 @@ internal static partial class Program
             var (run, output) = Run("CoxRegression", new()
             {
                 ["times"] = Frame(0), ["events"] = Frame(1), ["predictors"] = Frame(2, 3, 4), ["strata"] = null,
-                ["accuracy"] = 1e-11, ["centre-continuous-covariates"] = true, ["useTimesAdjustment"] = false
+                ["centre-continuous-covariates"] = true, ["useTimesAdjustment"] = false
             });
             ParameterBag fit = output.ParameterBag;
             var (ratioRun, ratios) = Run("CoxHazardRatios", new() { ["gamma"] = .9 }, fit);

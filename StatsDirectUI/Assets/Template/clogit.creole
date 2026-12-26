@@ -1,5 +1,6 @@
 <report>
 <title>Conditional logistic regression</title>
+<block name="warn"><p><warn>@warn</warn></p></block>
 <block name="counts">
 
 <table>
@@ -8,7 +9,7 @@
 </table>
 </block>
 
-<p>Deviance (-2 log likelihood) = @{dv:roundu}   <warn>@warn</warn><br />
+<p>Deviance (-2 log likelihood) = @{dv:roundu}<br />
 Deviance (likelihood ratio) chi-square = @{x2:roundu}  <pval>@{p_dev:pval}</pval><br />
 Pseudo (McFadden) R-square = @{r2:roundu}</p>
 

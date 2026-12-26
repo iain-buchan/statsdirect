@@ -30,10 +30,10 @@ internal static partial class Program
         // regression's survival and hazard plots split by its one binary predictor, which adds the log-log plot; the logistic
         // regression's eight diagnostic plots; the linearized estimates' selected model through the data; the polynomial's curve
         // alone and with its confidence and prediction bands, at the level the follow-on is given
-        var coxAnswers = ExampleAnswers("CoxRegression.json", new() { ["accuracy"] = 0.000000001, ["centre-continuous-covariates"] = true, ["useTimesAdjustment"] = false, ["strata"] = null });
+        var coxAnswers = ExampleAnswers("CoxRegression.json", new() { ["centre-continuous-covariates"] = true, ["useTimesAdjustment"] = false, ["strata"] = null });
         var (cox, coxOutput) = Run("CoxRegression", coxAnswers);
         Plots("CoxHazardPlots", cox, coxOutput, new() { ["use-tics"] = true, ["use-markers"] = true, ["group"] = new[] { true, false } }, "cox-regression-plots.R", 3, folder);
-        var logisticAnswers = ExampleAnswers("LogisticRegression.json", new() { ["grouping"] = "grouped", ["accuracy"] = "0.0000001", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95 });
+        var logisticAnswers = ExampleAnswers("LogisticRegression.json", new() { ["grouping"] = "grouped", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95 });
         var (logistic, logisticOutput) = Run("LogisticRegression", logisticAnswers);
         Plots("LogisticRegressionDiagnostics", logistic, logisticOutput, new(), "logistic-regression-diagnostic-plots.R", 8, folder);
         var linearizedAnswers = ExampleAnswers("LinearizedEstimatePlot.json", new() { ["model"] = "2" });

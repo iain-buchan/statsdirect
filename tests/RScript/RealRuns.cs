@@ -29,7 +29,7 @@ internal static partial class Program
             // responsesCrosstab; the logistic regression's rest list took the grid the regression leaves in the bag; the survival plot's
             // and the Wei-Lachin test's frames are asked once per group or repeat, and the record kept the last ask only
             ("KappaScreen", new() { ["method"] = "1", ["doExactP"] = false, ["iterations"] = 1000, ["seed"] = 1 }, "", null),   // the dialog asks for the iterations and seed whatever doExactP says
-            ("LogisticRegression", new() { ["grouping"] = "grouped", ["accuracy"] = "0.0000001", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95 }, "", null),
+            ("LogisticRegression", new() { ["grouping"] = "grouped", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95 }, "", null),
             ("SurvivalPlot", new() { ["group-count"] = 2 }, "", new[] { "xdatNew", "cdatNew", "ydatNew", "ydatlNew", "ydatuNew" }),
             ("WeiLachin", new() { ["nr"] = 4 }, "", new[] { "scrapTimes", "scrapCensor" }),
             // (Crosstabs and LogRank are not run here: their classifiers and group identifiers are built by the worksheet's data

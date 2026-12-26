@@ -58,7 +58,7 @@ internal static partial class Program
         // report does, the one predictor's loop runs, and the interval is the run's level
         double[] dose = { 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4 };
         double[] response = { 0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0 };
-        (run, output) = Run("LogisticRegression", new() { ["grouping"] = "individual", ["accuracy"] = "0.0000001", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.99, ["response"] = Sheet(("response", response)), ["predictors"] = Sheet(("dose", dose)) });
+        (run, output) = Run("LogisticRegression", new() { ["grouping"] = "individual", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.99, ["response"] = Sheet(("response", response)), ["predictors"] = Sheet(("dose", dose)) });
         script = Script(run);
         Check(script.Contains("total <- NULL") && script.Contains("confidence <- 0.99") && script.Contains("if (is.null(total))"), "the logistic script of individual responses has no totals, the run's confidence level, and the merging of the rows");
         r = RunR(script, Path.Combine(folder, "logistic-individual"));
@@ -72,7 +72,7 @@ internal static partial class Program
 
         // logistic regression of grouped counts without an intercept and with prior weights
         double[] total = { 20, 20, 20, 20, 20, 20 }, responders = { 3, 6, 9, 12, 14, 17 }, level = { -2, -1, 0, 1, 2, 3 }, second = { 1, 0, 1, 0, 1, 0 }, prior = { 1, 2, 1, 2, 1, 2 };
-        (run, output) = Run("LogisticRegression", new() { ["grouping"] = "grouped", ["accuracy"] = "0.0000001", ["intercept"] = false, ["weights"] = true, ["gamma"] = 0.95, ["total"] = Sheet(("total", total)), ["response"] = Sheet(("responders", responders)), ["weight"] = Sheet(("prior", prior)), ["predictors"] = Sheet(("level", level), ("second", second)) });
+        (run, output) = Run("LogisticRegression", new() { ["grouping"] = "grouped", ["intercept"] = false, ["weights"] = true, ["gamma"] = 0.95, ["total"] = Sheet(("total", total)), ["response"] = Sheet(("responders", responders)), ["weight"] = Sheet(("prior", prior)), ["predictors"] = Sheet(("level", level), ("second", second)) });
         script = Script(run);
         r = RunR(script, Path.Combine(folder, "logistic-weighted"));
         slopes = Block(output.ParameterBag, "var").Where(v => v.ContainsKey("*ci")).ToList();
@@ -83,7 +83,7 @@ internal static partial class Program
 
         // Poisson regression of counts alone (no exposure) with one predictor, then with an exposure and prior weights
         double[] counts = { 2, 3, 6, 7, 8, 9, 10, 12, 15 }, xp = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
-        (run, output) = Run("PoissonRegression", new() { ["gamma"] = 0.95, ["grouping"] = "individual", ["accuracy"] = "0.0000001", ["intercept"] = true, ["weights"] = false, ["has-exposure"] = "false", ["response"] = Sheet(("counts", counts)), ["predictors"] = Sheet(("xp", xp)) });
+        (run, output) = Run("PoissonRegression", new() { ["gamma"] = 0.95, ["grouping"] = "individual", ["intercept"] = true, ["weights"] = false, ["has-exposure"] = "false", ["response"] = Sheet(("counts", counts)), ["predictors"] = Sheet(("xp", xp)) });
         script = Script(run);
         Check(script.Contains("exposure <- NULL"), "the Poisson script of counts alone has no exposure");
         r = RunR(script, Path.Combine(folder, "poisson-counts"));
@@ -92,7 +92,7 @@ internal static partial class Program
         Console.WriteLine($"      Poisson of counts alone: engine b {Shown(engineCoef)}, R b {Shown(rCoef)}");
         Check(Agree(rCoef, engineCoef) && engineCoef.Length == 2, "R's Poisson regression of the counts alone with one predictor gives the engine's two coefficients");
         double[] exposure = { 10, 12, 15, 14, 16, 15, 18, 20, 22 }, pw = { 1, 1, 2, 1, 2, 1, 1, 2, 1 };
-        (run, output) = Run("PoissonRegression", new() { ["gamma"] = 0.95, ["grouping"] = "individual", ["accuracy"] = "0.0000001", ["intercept"] = true, ["weights"] = true, ["has-exposure"] = "true", ["response"] = Sheet(("counts", counts)), ["exposure"] = Sheet(("exposure", exposure)), ["weight"] = Sheet(("pw", pw)), ["predictors"] = Sheet(("xp", xp)) });
+        (run, output) = Run("PoissonRegression", new() { ["gamma"] = 0.95, ["grouping"] = "individual", ["intercept"] = true, ["weights"] = true, ["has-exposure"] = "true", ["response"] = Sheet(("counts", counts)), ["exposure"] = Sheet(("exposure", exposure)), ["weight"] = Sheet(("pw", pw)), ["predictors"] = Sheet(("xp", xp)) });
         script = Script(run);
         r = RunR(script, Path.Combine(folder, "poisson-weighted"));
         preds = Block(output.ParameterBag, "pred");
@@ -112,7 +112,7 @@ internal static partial class Program
 
         // Cox regression with strata: the model is stratified as the run was
         double[] times = { 6, 7, 10, 15, 19, 25, 2, 4, 8, 12, 14, 20, 23, 30 }, events = { 1, 1, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 0 }, treatment = { 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1 }, stratum = { 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2 };
-        (run, output) = Run("CoxRegression", new() { ["accuracy"] = 0.000000001, ["centre-continuous-covariates"] = true, ["useTimesAdjustment"] = false, ["times"] = Sheet(("times", times)), ["events"] = Sheet(("events", events)), ["predictors"] = Sheet(("treatment", treatment)), ["strata"] = Classifier("stratum", stratum) });
+        (run, output) = Run("CoxRegression", new() { ["centre-continuous-covariates"] = true, ["useTimesAdjustment"] = false, ["times"] = Sheet(("times", times)), ["events"] = Sheet(("events", events)), ["predictors"] = Sheet(("treatment", treatment)), ["strata"] = Classifier("stratum", stratum) });
         script = Script(run);
         r = RunR(script + "\nstopifnot(length(attr(terms(fit),'specials')$strata)==1L)\ncat('STRATUM_MODEL_OK\\n')\n", Path.Combine(folder, "cox"));
         double engineCox = Num(Block(output.ParameterBag, "pred")[0], "b"), rCox = Numbers(r, "^\\S+ b1 = (-?[0-9.]+)")[0];
@@ -126,7 +126,7 @@ internal static partial class Program
         // the estimate is finite (log 5)
         double[] pair = { 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10 }, caseControl = { 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0 },
                  exposure1 = { 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0 };
-        (run, output) = Run("ConditionalLogisticRegression", new() { ["gamma"] = 0.95, ["accuracy"] = "0.0000001", ["show-counts"] = false, ["stratum"] = Classifier("pair", pair), ["case-control"] = Sheet(("case", caseControl)), ["predictors"] = Sheet(("exposure1", exposure1)) });
+        (run, output) = Run("ConditionalLogisticRegression", new() { ["gamma"] = 0.95, ["show-counts"] = false, ["stratum"] = Classifier("pair", pair), ["case-control"] = Sheet(("case", caseControl)), ["predictors"] = Sheet(("exposure1", exposure1)) });
         script = Script(run);
         r = RunR(script, Path.Combine(folder, "conditional"));
         double engineCond = Num(Block(output.ParameterBag, "est")[0], "b"), rCond = Numbers(r, "^exposure1 (-?[0-9.]+) -?[0-9.]+  z =")[0];

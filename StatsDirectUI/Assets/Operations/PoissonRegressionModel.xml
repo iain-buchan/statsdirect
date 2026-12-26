@@ -9,8 +9,7 @@
       <![CDATA[<report>
 <title>Poisson regression - model analysis</title>
 
-<p>Accuracy = @{acc:roundu}<br />
-Log likelihood with all covariates = @{ll:roundu}</p>
+<p>Log likelihood with all covariates = @{ll:roundu}</p>
 
 <p>Deviance with all covariates = @{dev:roundu}   df = @idf   rank = @rank<br />
 Akaike information criterion = @{aka:roundu}<br />

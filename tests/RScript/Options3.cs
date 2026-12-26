@@ -48,7 +48,7 @@ internal static partial class Program
 
         // Poisson regression at 99%
         double[] counts = { 2, 3, 6, 7, 8, 9, 10, 12, 15 }, xp = { 1, 2, 3, 4, 5, 6, 7, 8, 9 }, exposure = { 10, 12, 15, 14, 16, 15, 18, 20, 22 };
-        var (run, output) = Run("PoissonRegression", new() { ["gamma"] = 0.99, ["grouping"] = "individual", ["accuracy"] = "0.0000001", ["intercept"] = true, ["weights"] = false, ["has-exposure"] = "true", ["response"] = Sheet(("counts", counts)), ["exposure"] = Sheet(("exposure", exposure)), ["predictors"] = Sheet(("xp", xp)) });
+        var (run, output) = Run("PoissonRegression", new() { ["gamma"] = 0.99, ["grouping"] = "individual", ["intercept"] = true, ["weights"] = false, ["has-exposure"] = "true", ["response"] = Sheet(("counts", counts)), ["exposure"] = Sheet(("exposure", exposure)), ["predictors"] = Sheet(("xp", xp)) });
         string script = Script(run);
         string r = Rr(script, Path.Combine(folder, "poisson"));
         ParameterBag xpRow = Bags(output.ParameterBag).First(b => b.ContainsKey("lab") && b["lab"].AsObject.ToString() == "xp");
@@ -56,7 +56,7 @@ internal static partial class Program
 
         // conditional logistic regression at 99%, with a predictor whose title has a space
         double[] pair = { 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10 }, caseControl = { 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0 }, smoking = { 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0 };
-        (run, output) = Run("ConditionalLogisticRegression", new() { ["gamma"] = 0.99, ["accuracy"] = "0.0000001", ["show-counts"] = false, ["stratum"] = Classifier("pair", pair), ["case-control"] = Sheet(("case", caseControl)), ["predictors"] = Sheet(("Smoking status", smoking)) });
+        (run, output) = Run("ConditionalLogisticRegression", new() { ["gamma"] = 0.99, ["show-counts"] = false, ["stratum"] = Classifier("pair", pair), ["case-control"] = Sheet(("case", caseControl)), ["predictors"] = Sheet(("Smoking status", smoking)) });
         script = Script(run);
         r = Rr(script, Path.Combine(folder, "conditional"));
         Interval("conditional logistic odds ratio limits at 99%, for a predictor titled with a space", script, "confidence <- 0.99", Pair(r, "^`?Smoking status`? -?[0-9.]+ (-?[0-9.]+) to (-?[0-9.]+)"), Found(output.ParameterBag, "from")[0], Found(output.ParameterBag, "to")[0]);

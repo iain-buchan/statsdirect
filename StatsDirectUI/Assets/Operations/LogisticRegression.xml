@@ -16,13 +16,6 @@
             <option value="individual">Individual (i.e. 0 [not responded]  or 1 [responded] for individual i in row i)</option>
           </options>
         </option>
-        <string>
-          <name>accuracy</name>
-          <prompt>Precision of estimates:</prompt>
-          <lifetime>SessionForThisOperation</lifetime>
-          <prompt-precedes-parameter>true</prompt-precedes-parameter>
-          <default-value>="0.0000001"</default-value>
-        </string>
         <boolean>
           <name>intercept</name>
           <prompt>Calculate intercepts</prompt>

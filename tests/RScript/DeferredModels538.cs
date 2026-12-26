@@ -41,7 +41,7 @@ internal static partial class Program
         Dictionary<string, object> LogisticAnswers(Func<DataAcquisitionMode, int[], DataFrame> sheet, bool intercept = true) => new()
         {
             ["response"] = Select(sheet, 0), ["total"] = Select(sheet, 1), ["weight"] = Select(sheet, 2), ["predictors"] = Select(sheet, 3),
-            ["gamma"] = .95, ["grouping"] = "grouped", ["accuracy"] = "0.00000000001", ["intercept"] = intercept, ["weights"] = true
+            ["gamma"] = .95, ["grouping"] = "grouped", ["intercept"] = intercept, ["weights"] = true
         };
         ParameterBag LogisticModel(ParameterBag output) => Run("LogisticRegressionModel", new(), output).output.ParameterBag;
         string LogisticMatch(ParameterBag model) =>
@@ -113,7 +113,7 @@ internal static partial class Program
         Dictionary<string,object> PoissonAnswers(Func<DataAcquisitionMode,int[],DataFrame> sheet,bool intercept=true,bool exposed=true)=>new()
         {
             ["response"]=Select(sheet,0),["weight"]=Select(sheet,1),["exposure"]=exposed?Select(sheet,2):null,["predictors"]=Select(sheet,3),
-            ["gamma"]=.95,["grouping"]="individual",["accuracy"]="0.00000000001",["intercept"]=intercept,["weights"]=true,["has-exposure"]=exposed?"true":"false"
+            ["gamma"]=.95,["grouping"]="individual",["intercept"]=intercept,["weights"]=true,["has-exposure"]=exposed?"true":"false"
         };
         string PoissonMatch(ParameterBag model)=>Equal("coef(fit)",Block(model,"unscaled").Select(b=>Num(b,"coef")))+
             Equal("summary(fit)$coefficients[,2]",Block(model,"unscaled").Select(b=>Num(b,"err")),1e-7)+
@@ -194,7 +194,7 @@ internal static partial class Program
         foreach(bool stratified in new[]{false,true})
         {
             var sheet=Sheet(("Time",times),("Event",events),(title,treatment),("Stratum",strata));
-            var(run,output)=Run("CoxRegression",new(){["times"]=Select(sheet,0),["events"]=Select(sheet,1),["predictors"]=Select(sheet,2),["strata"]=stratified?sheet(DataAcquisitionMode.CategoryReplaceMissing,new[]{3}):null,["accuracy"]=1e-11,["centre-continuous-covariates"]=true,["useTimesAdjustment"]=false});
+            var(run,output)=Run("CoxRegression",new(){["times"]=Select(sheet,0),["events"]=Select(sheet,1),["predictors"]=Select(sheet,2),["strata"]=stratified?sheet(DataAcquisitionMode.CategoryReplaceMissing,new[]{3}):null,["centre-continuous-covariates"]=true,["useTimesAdjustment"]=false});
             double coefficient=Num(Block(output.ParameterBag,"pred")[0],"b");
             string coxText=Verify("cox-heading-"+headingNumber++,run,Equal("coef(fit)",new[]{coefficient})+
                 "stopifnot(identical(all.vars(fit$call$formula),c(sd_own[1:2],names(predictors),if(!is.null(stratum))sd_own[3])))\n");
@@ -218,7 +218,7 @@ internal static partial class Program
         foreach(string title in new[]{"Exposure","PAIRID","LBWT","a`b"})
         {
             var sheet=Sheet(("Pair",pair),("Case",isCase),(title,exposed));
-            var(run,output)=Run("ConditionalLogisticRegression",new(){["stratum"]=sheet(DataAcquisitionMode.CategoryReplaceMissing,new[]{0}),["case-control"]=Select(sheet,1),["predictors"]=Select(sheet,2),["gamma"]=.9,["accuracy"]="0.000000001",["show-counts"]=false});
+            var(run,output)=Run("ConditionalLogisticRegression",new(){["stratum"]=sheet(DataAcquisitionMode.CategoryReplaceMissing,new[]{0}),["case-control"]=Select(sheet,1),["predictors"]=Select(sheet,2),["gamma"]=.9,["show-counts"]=false});
             Verify("conditional-heading-"+headingNumber++,run,Equal("coef(fit)",Block(output.ParameterBag,"est").Select(b=>Num(b,"b")),1e-7));
         }
 

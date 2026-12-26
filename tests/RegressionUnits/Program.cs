@@ -54,7 +54,6 @@ ParameterBag Pairs(double[] stratum, double[] outcome, params double[][] columns
     args.AddInput("stratum", new DataFrame(groups));
     args.AddInput("case-control", Numbers(outcome));
     args.AddInput("predictors", Numbers(columns));
-    args.AddInput("accuracy", "0.000000001");
     args.AddInput("show-counts", false);
     return RegressRpt.RptConditionalLogisticRegression(args).ParameterBag;
 }
@@ -180,7 +179,6 @@ Case("prior weights", () =>
     input.AddInput("predictors", Numbers([0,0,0,0,0,1,1,1,1,1,0,missing,0]));
     input.AddInput("grouping","individual");
     input.AddInput("intercept",true);
-    input.AddInput("accuracy","0.000000001");
     input.AddInput("weights",true);
     input.AddInput("weight",Numbers([1,1,1,2,2,1,1,1,2,2,1,1,missing]));
     input.AddInput("gamma",.95);
@@ -291,6 +289,7 @@ foreach (var comparison in new[] { Comparison.GreaterEqual, Comparison.GreaterTh
         var text = Report("roc", roc);
         Check(text.Split("(* to *)").Length - 1 == absent.Length, "rendered missing intervals at a tied cutoff");
     });
+Case("coefficients that may be infinite", () => InfiniteCoefficients.Check(DispatchProxy.Create<IFormatting, Host>(), Check));
 Console.WriteLine($"Regression in other units: {pass} passed, {fail} failed");
 return fail == 0 ? 0 : 1;
 

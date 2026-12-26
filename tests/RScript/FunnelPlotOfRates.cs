@@ -28,7 +28,7 @@ internal static partial class Program
         {
             DataFrame x = new();
             for (int k = 0; k < predictors.Length; k++) x.Variables.Add(Program.Column(new[] { "Surgical", "Intensive care", "third" }[k], predictors[k]));
-            Dictionary<string, object> answers = new() { ["grouping"] = "individual", ["has-exposure"] = time == null ? "false" : "true", ["accuracy"] = "0.0000000001", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95,
+            Dictionary<string, object> answers = new() { ["grouping"] = "individual", ["has-exposure"] = time == null ? "false" : "true", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95,
                 ["response"] = OneColumn("Infections", events), ["predictors"] = x };
             if (time != null) answers["exposure"] = OneColumn("Bed-days", time);
             return Run("PoissonRegression", answers).output.ParameterBag;
@@ -194,7 +194,7 @@ internal static partial class Program
 
         // what the plot refuses, and why
         {
-            Dictionary<string, object> weighted = new() { ["grouping"] = "individual", ["has-exposure"] = "true", ["accuracy"] = "0.0000000001", ["intercept"] = true, ["weights"] = true, ["gamma"] = 0.95, ["response"] = OneColumn("Infections", infections),
+            Dictionary<string, object> weighted = new() { ["grouping"] = "individual", ["has-exposure"] = "true", ["intercept"] = true, ["weights"] = true, ["gamma"] = 0.95, ["response"] = OneColumn("Infections", infections),
                 ["exposure"] = OneColumn("Bed-days", days), ["predictors"] = OneColumn("Surgical", surgical), ["weight"] = OneColumn("weight", Enumerable.Repeat(2.0, 30).ToArray()) };
             string Refused(Dictionary<string, object> choices, ParameterBag model = null) => FunnelRefusal(choices, model ?? regression, "PoissonRegressionFunnelPlot");
             string refusal = Refused(Choices("rate"), Run("PoissonRegression", weighted).output.ParameterBag);
@@ -226,7 +226,7 @@ internal static partial class Program
         DataFrame risk = new();
         risk.Variables.Add(Column("medium risk", medium.ToArray()));
         risk.Variables.Add(Column("high risk", high.ToArray()));
-        ParameterBag regression = Run("LogisticRegression", new() { ["grouping"] = "grouped", ["accuracy"] = "0.0000000001", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95,
+        ParameterBag regression = Run("LogisticRegression", new() { ["grouping"] = "grouped", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95,
             ["total"] = OneColumn("cases", n.ToArray()), ["response"] = OneColumn("deaths", r.ToArray()), ["predictors"] = risk }).output.ParameterBag;
         IList<ParameterBag>[] both = new[] { "proportion", "ratio" }.Select(plot =>
         {
