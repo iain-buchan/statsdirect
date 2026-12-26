@@ -160,28 +160,22 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p><u>Funnel plot</u>
         </p>
-        <p>The funnel plot option compares the event rates of units, such as hospitals or wards, after allowing for the predictors in your Poisson model (<a href="../references/reference_list.htm#ref-spiegelhalter-2005-a">Spiegelhalter, 2005a</a>). It suits counts of events that can happen more than once, such as infections per 1,000 bed-days or falls per 1,000 patient-days. For an outcome that each person either has or does not have, such as death after an operation, use the funnel plot that follows a <a href="logistic.htm">logistic regression</a>.</p>
+        <p>The funnel plot compares units, such as hospitals or wards, by setting the number of events of each one against the number that your model predicts for its own mix of patients (<a href="../references/reference_list.htm#ref-spiegelhalter-2005-a">Spiegelhalter, 2005a</a>). It suits events that can happen more than once, such as infections per 1,000 bed-days. If each person either has the event or does not, as with death after an operation, use the funnel plot that follows a <a href="logistic.htm">logistic regression</a>.</p>
         <p> </p>
-        <p>Choose Funnel plot from the further analyses offered with the results of a Poisson regression, then select the worksheet column that identifies the unit of each row. That column must cover the same rows as the data of the regression. A unit can have any number of rows: one for each type of ward or each month, for example.</p>
+        <p>Choose Funnel plot from the further analyses offered with the results, then select the worksheet column that identifies the unit of each row. A unit can have several rows, such as one for each type of ward. Units outside the 99.8% limits are named on the plot, and the report marks each unit outside the 95% or 99.8% limits. The page on the <a href="../graphics/funnel.htm">funnel plot to compare units</a> explains how to read the plot, and there is a worked example at the end of this page.</p>
         <p> </p>
-        <p>For each unit StatsDirect gives the observed number of events, the number of events expected from the model (the sum of the fitted values of the unit's rows) and the ratio of observed to expected events. A unit whose patients are at higher risk has more expected events, so each unit is judged against its own mix of patients. You can plot either of these against the expected number of events:</p>
+        <p>You can plot either of these against the expected number of events, which decides how far a rate can stray by chance:</p>
         <ul>
-            <li><b>Risk-adjusted rate</b>: the ratio of observed to expected events multiplied by the overall rate of events. The target is the overall rate, or a rate that you enter, such as a national figure. An entered target moves the limits, not the units. This plot needs a model with an exposure (person-time). The rate is given for 1, 100, 1,000 or more units of exposure, whichever first makes the overall rate at least 1.</li>
-            <li><b>Observed/expected</b>: the target is 1. A model without an exposure gives only this plot.</li>
+            <li><b>Risk-adjusted rate</b>: the ratio of observed to expected events multiplied by the overall rate. The target is the overall rate, or one that you enter. This plot needs an exposure (person-time).</li>
+            <li><b>Observed/expected</b>, with a target of 1.</li>
         </ul>
-        <p>The horizontal axis is the expected number of events, not the exposure, because the expected number decides how far a rate can stray by chance. A small intensive care unit can expect as many infections as a much larger general ward.</p>
+        <p>The option to allow for over-dispersion widens the limits when units differ by more than chance explains, for example because infections come in outbreaks (<a href="../references/reference_list.htm#ref-spiegelhalter-2005-b">Spiegelhalter, 2005b</a>; <a href="../references/reference_list.htm#ref-spiegelhalter-2012">Spiegelhalter et al., 2012</a>).</p>
         <p> </p>
-        <p>Around the target are 95% and 99.8% control limits (about two and three standard deviations), which narrow as the expected number of events grows and give the plot its funnel shape. A unit that performs on target has about a 95% chance of lying within the inner limits and about a 99.8% chance of lying within the outer limits. Units outside the outer limits are named on the plot, and the table of units marks each unit that lies outside either pair of limits. A unit is marked only where its own number of events is beyond the limit; the report names any unit that lies just outside a line but is not marked (see <a href="../graphics/funnel.htm">funnel plot to compare units</a>).</p>
+        <p>A unit outside the limits is a signal to look further, not a verdict. Check the data first, then whether the model lacks a risk factor that differs between the units, and only then the unit's performance.</p>
         <p> </p>
-        <p>The limits are exact Poisson limits. If a unit with <i>E</i> expected events performs on target, its number of events has a Poisson distribution with mean <i>E</i>. The control limit of observed/expected at a cumulative probability <i>p</i> is:</p>
-        <p>limit = (<i>r</i> − <i>a</i>) / <i>E</i>, where <i>a</i> = [<i>F</i>(<i>r</i>) − <i>p</i>] / <i>f</i>(<i>r</i>)</p>
-        <p>Here <i>r</i> is the smallest number of events whose cumulative probability <i>F</i>(<i>r</i>) is at least <i>p</i>, and <i>f</i>(<i>r</i>) is the probability of exactly <i>r</i> events. The term <i>a</i> interpolates between whole numbers of events, which gives smoother lines (<a href="../references/reference_list.htm#ref-spiegelhalter-2005-a">Spiegelhalter, 2005a</a>). For the risk-adjusted rate the limit is multiplied by the overall rate. If you enter a target, <i>r</i>, <i>F</i> and <i>f</i> come from the Poisson distribution with mean <i>E</i> × target / overall rate. Other software may use approximate limits, which differ mostly for units with few expected events.</p>
+        <p>The limits are exact Poisson limits. They are calculated as for the funnel plot to compare units, but with the expected number of events, <i>E</i>, in place of <i>n</i>, the Poisson distribution with mean <i>E</i> in place of the binomial distribution, and the square root scale in place of the arcsine square root scale for over-dispersion. If you enter a target rate, the mean is <i>E</i> × target / overall rate.</p>
         <p> </p>
-        <p>Rates often vary between units by more than chance alone would explain, for example because infections come in outbreaks or because patients differ in ways that the model does not capture. Many units then lie outside the limits. The option to allow for over-dispersion estimates the extra variation between units and widens the limits by it (<a href="../references/reference_list.htm#ref-spiegelhalter-2005-b">Spiegelhalter, 2005b</a>; <a href="../references/reference_list.htm#ref-spiegelhalter-2012">Spiegelhalter et al., 2012</a>). The method is that of the <a href="../graphics/funnel.htm">funnel plot to compare units</a>, but on the square root scale, on which the ratio of observed to expected events has a variance of about 1/(4<i>E</i>).</p>
-        <p> </p>
-        <p>The plot is not offered for a model fitted with prior weights. Rows that the model could not use, and rows with no unit, are left out, and the report says how many. Continue in R on the result gives R code that repeats the table and the plot. This funnel plot is in StatsDirect for Windows from version 5.4.28.</p>
-        <p> </p>
-        <p>A funnel plot is a screening tool. Treat a unit outside the limits as a signal to look further, at the quality of the data, at differences between patients that the model does not capture and at chance, before drawing any conclusion about the unit. There is a worked example of this plot at the end of this page.</p>
+        <p>The plot is not offered for a model fitted with prior weights. It is in StatsDirect for Windows from version 5.4.28 and for Mac from version 1.3.3.</p>
         <p> </p>
         <p><u>Technical validation</u>
         </p>
@@ -910,11 +904,11 @@ for (i in 1:12) {
         <p> </p>
         <ul>
             <li><b>Elm</b> had 133 infections where the model expects about 89 for its mix of wards. Its risk-adjusted rate, 2.63 per 1,000 bed-days, lies above the 99.8% limits.</li>
-            <li><b>Oak</b> had 37 infections where about 74 would be expected. Its risk-adjusted rate, 0.88 per 1,000 bed-days, lies below the 99.8% limits.</li>
-            <li><b>Hazel</b> has the second highest unadjusted rate, 55 infections in 22,100 bed-days or 2.49 per 1,000, almost as high as Elm's 2.58. But 22% of its bed-days were in intensive care, against 4% to 6% in the other hospitals. The model expects 56 infections for that mix of wards, so Hazel lies almost on the target. Without the adjustment it would have looked like Elm.</li>
-            <li><b>Maple</b> is the smallest hospital. Its 10% excess over the expected number is well within the limits, which are widest for a unit with so few expected events.</li>
+            <li><b>Oak</b> had 37 infections where the model expects about 74. Its rate, 0.88, lies below the 99.8% limits.</li>
+            <li><b>Hazel</b> has an unadjusted rate of 2.49, almost as high as Elm's 2.58. But 22% of its bed-days were in intensive care, against 4% to 6% elsewhere. The model expects 56 infections for that mix of wards and Hazel had 55, so it lies almost on the target.</li>
+            <li><b>Maple</b>, the smallest hospital, is 10% above its expected number, well within the wide limits of a small unit.</li>
         </ul>
-        <p>Elm and Oak need a closer look, starting with how their infections were counted. A very low rate can mean that infections are not being recorded.</p>
+        <p>Elm and Oak need a closer look, starting with how their infections were counted: a very low rate can mean that some are not recorded.</p>
         <p> </p>
         <details class="rcode">
             <summary class="rcode"><img class="rlogo" src="../resources/images/rcode/r-logo.png" alt="R" title="R code for this example" style="width: 26px;height: 20px;" /> R code</summary>
