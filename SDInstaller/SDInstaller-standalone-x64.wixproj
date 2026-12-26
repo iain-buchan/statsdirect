@@ -31,13 +31,23 @@
   </ItemGroup>
   <!-- ReleaseWithSigning: sign StatsDirect.exe and StatsDirect.dll in StatsDirectUI's output before they are bound into the installer, so that the
        program itself carries the publisher's signature as well as the .msi and the setup bundle; and StatsDirectRetire.dll beside them, which the
-       installer runs as the system account. Runs once the project references are resolved,
+       installer runs as the system account. The libraries that their makers publish without a signature are signed as well: where Windows lets only
+       signed program files run (Smart App Control, or an organisation's App Control policy), it refuses to load them otherwise.
+       Runs once the project references are resolved,
        which is when StatsDirectUI has been built, and before CoreCompile binds the files. WiX keeps the resolved outputs in _WixReferencedProjectOutputs. -->
   <Target Name="SignStatsDirectBinaries" AfterTargets="_ConvertResolvedProjectReferencesIntoWixConstructs" BeforeTargets="CoreCompile" Condition="'$(SignOutput)' == 'true'">
     <ItemGroup>
       <_StatsDirectOutputDir Include="@(_WixReferencedProjectOutputs->'%(RootDir)%(Directory)')" Condition="'%(Filename)' == 'StatsDirect'" />
       <_StatsDirectBinaryToSign Include="@(_StatsDirectOutputDir->'%(Identity)StatsDirect.exe');@(_StatsDirectOutputDir->'%(Identity)StatsDirect.dll');@(_StatsDirectOutputDir->'%(Identity)StatsDirectRetire.dll');@(_StatsDirectOutputDir->'%(Identity)StatsDirect.RConsole.Native.exe')" />
     </ItemGroup>
+    <PropertyGroup>
+      <_StatsDirectOutputPath>@(_StatsDirectOutputDir->Distinct())</_StatsDirectOutputPath>
+    </PropertyGroup>
+    <ItemGroup>
+      <_LibraryToSign Include="$(_StatsDirectOutputPath)SpreadsheetGear*.dll;$(_StatsDirectOutputPath)UglyToad.PdfPig*.dll;$(_StatsDirectOutputPath)Antlr4.Runtime.dll;$(_StatsDirectOutputPath)ExcelDataReader.dll;$(_StatsDirectOutputPath)OpenMcdf.dll;$(_StatsDirectOutputPath)RtfPipe.dll" />
+      <_StatsDirectBinaryToSign Include="@(_LibraryToSign)" />
+    </ItemGroup>
+    <Error Condition="'@(_LibraryToSign)' == ''" Text="SignStatsDirectBinaries: no library was found beside StatsDirect.dll." />
     <Error Condition="'@(_StatsDirectBinaryToSign)' == ''" Text="SignStatsDirectBinaries: the StatsDirectUI project reference was not resolved, so there is nothing to sign." />
     <Message Importance="high" Text="SignStatsDirectBinaries: @(_StatsDirectBinaryToSign)" />
     <Exec Command="..\Key\sign.cmd &quot;%(_StatsDirectBinaryToSign.FullPath)&quot;" Condition="Exists('%(_StatsDirectBinaryToSign.FullPath)')" />

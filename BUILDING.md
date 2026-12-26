@@ -84,7 +84,7 @@ Release
 : Builds the StatsDirect executable, installer, and bundler; but does not sign them. Useful when checking build processes or when wishing to release an unsigned version.
 
 ReleaseWithSigning
-: Builds the StatsDirect executable, installer, and bundler, and signs `StatsDirect.exe` and `StatsDirect.dll` before they are packaged, then the installer (.msi), the setup bundle's engine and the bundled setup executable, all via `<repository-root>/Key/sign.cmd`. Each signature is verified after signing, so the build fails rather than producing an unsigned or untrusted file.
+: Builds the StatsDirect executable, installer, and bundler, and signs `StatsDirect.exe`, `StatsDirect.dll` and the libraries that come without a signature before they are packaged, then the installer (.msi), the setup bundle's engine and the bundled setup executable, all via `<repository-root>/Key/sign.cmd`. Each signature is verified after signing, so the build fails rather than producing an unsigned or untrusted file.
 
 ### Output locations
 

@@ -13,6 +13,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Poisson regression asks first whether the counts have an exposure (person-time), such as bed-days. A question that it did not use is gone.
 
 ### Fixed
+- StatsDirect stopped with "An Application Control policy has blocked this file" on a computer where Windows runs only signed program files (Smart App Control, or an organisation's policy). Every program file of StatsDirect is now signed.
 - Run no longer chooses the first option of a question that you have not answered. A Poisson regression could go on without its exposure in this way.
 - The window no longer flashes when a result is written into a report.
 - The worksheet stays still while an analysis asks for one selection of data after another. It moved and flashed with each selection.
