@@ -39,10 +39,12 @@
          dotnet.exe is a console program, so a runtime it cannot find is an exit code, where StatsDirect.exe (a windowed program) would put up the host's
          "You must install .NET" dialog and hold the installation for ever; and a new file cannot be an older build that ignores the errand and starts the
          whole application, as StatsDirect.exe can when StatsDirect was running during the upgrade and its files are only replaced at the next restart.
-         If dotnet.exe is not there, nothing is retired and the installation carries on. -->
+         If dotnet.exe is not there, nothing is retired and the installation carries on.
+         WiX's quiet runner starts it, because Windows Installer shows the black window of a console program that it starts itself, in a silent installation too. -->
     <!-- The helper also retires the Excel link add-in (ExcelAddInRetirer.cs) from the local user profiles and the shared Office folders, on an installation,
          upgrade or repair; it never starts Excel, and while Excel is running leaves the retirement to StatsDirect's next start-up. -->
-    <CustomAction Id="RetireOldSetups" Directory="INSTALLLOCATION" ExeCommand="&quot;[ProgramFiles64Folder]dotnet\dotnet.exe&quot; &quot;[INSTALLLOCATION]StatsDirectRetire.dll&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="RetireOldSetups" Value="&quot;[ProgramFiles64Folder]dotnet\dotnet.exe&quot; &quot;[INSTALLLOCATION]StatsDirectRetire.dll&quot;" Before="RetireOldSetups" Sequence="execute" />
+    <CustomAction Id="RetireOldSetups" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
       <!-- Retire the previous MSI inside the transaction so a failed upgrade rolls it back. -->
       <RemoveExistingProducts After="InstallInitialize" />

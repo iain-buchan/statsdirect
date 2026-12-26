@@ -10,6 +10,9 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ### Changed
 - Links to the StatsDirect and R websites use secure addresses.
 
+### Fixed
+- Installing or updating StatsDirect no longer shows a black command window for a moment, and a silent installation shows no window.
+
 ##[v5.4.29] 2026-12-26
 
 ### Added
