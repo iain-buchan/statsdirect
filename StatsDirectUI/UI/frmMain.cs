@@ -25,6 +25,7 @@ using System.Linq;
 using SpreadsheetGear.Windows.Forms;
 using SpreadsheetGear;
 using Color = System.Drawing.Color;
+using Icon = System.Drawing.Icon;
 using SystemColors = System.Drawing.SystemColors;
 using StatsDirect.R;
 using InvalidDataException = StatsDirect.Templates.InvalidDataException;
@@ -778,9 +779,6 @@ namespace StatsDirect.UI
                 string childName = child.Text + " " + SdApplication.SoleInstance.GetReportNumber();
                 child.Text = childName;
                 SetUpForm(child);
-                // Set the icon on the created MDI window, so WinForms can still
-                // resolve it when rebuilding controls as the last report closes.
-                child.Icon = Icon;
                 return child;
             }
         }
@@ -903,6 +901,35 @@ namespace StatsDirect.UI
             return opened;
         }
 
+        private static readonly Dictionary<bool, Icon> documentIcons = new();
+
+        /// <summary>
+        /// The picture that a document shows at the left of the menus, in the size of the display's small icons: a sheet for worksheets and scripts, the
+        /// program's own for the others. Windows Forms takes the nearest size that the icon holds, which on a display at 250% was 48 pixels for a report
+        /// and 16 for a worksheet. The row of the menus was then taller for a report, and the tabs and the document moved whenever one followed the other.
+        /// </summary>
+        private Icon DocumentIcon(StatsDirectForm child)
+        {
+            bool sheet = child is frmSpreadsheetGear or frmScript;
+            if (documentIcons.TryGetValue(sheet, out Icon icon)) return icon;
+            Size size = SystemInformation.SmallIconSize;
+            icon = new Icon(sheet ? child.Icon : Icon, size);
+            if (icon.Size != size)
+            {
+                using Bitmap nearest = icon.ToBitmap();
+                using Bitmap picture = new(size.Width, size.Height);
+                using (Graphics graphics = Graphics.FromImage(picture))
+                {
+                    graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                    graphics.DrawImage(nearest, new Rectangle(Point.Empty, size));
+                }
+                icon.Dispose();
+                icon = Icon.FromHandle(picture.GetHicon());   // kept, with its handle, for as long as the program runs
+            }
+            return documentIcons[sheet] = icon;
+        }
+
         /// <summary>
         /// Create and add a new grid window
         /// </summary>
@@ -911,6 +938,7 @@ namespace StatsDirect.UI
             using (new WaitCursor())
             {
                 // Make and add the child window
+                child.Icon = DocumentIcon(child);
                 child.MdiParent = this;
 
                 // Make and add the corresponding tab(page)
@@ -945,11 +973,7 @@ namespace StatsDirect.UI
                 // Work around an unpleasant glitch in the framework that stops maximised windows showing their icons when first shown.
                 // From http://www.xtremedotnettalk.com/showthread.php?t=94923
                 if (mnuMain.Items[0].GetType().Name == "SystemMenuItem")
-                {
-                    // int t = mnuMain.Height;
                     mnuMain.Items[0].Image = child.Icon.ToBitmap();
-                    // mnuMain.Height = t; // otherwise it goes too big.  Fixed by using 16x16 icons only.
-                }
             }
         }
 

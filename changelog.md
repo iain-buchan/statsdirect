@@ -2,6 +2,11 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.27] unreleased
+
+### Fixed
+- The tabs and the document stay in place when you change between a worksheet and a report. On displays with large text, such as 250%, they moved up or down by a few pixels.
+
 ##[v5.4.26] 2026-12-26
 
 ### Fixed
