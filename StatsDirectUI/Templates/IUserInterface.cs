@@ -97,5 +97,8 @@ namespace StatsDirect.Templates
         /// destination whichever sheet is in front; null otherwise.
         /// </summary>
         Pane SourcePane { get => null; set { } }
+
+        /// <summary>The questions before a calculation or an output have been answered.  A host that asks them on the screen can say so there.</summary>
+        void QuestionsAnswered() { }
     }
 }

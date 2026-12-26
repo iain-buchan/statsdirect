@@ -9,14 +9,14 @@
           <name>gamma</name>
         </confidence-interval>
         <option>
-          <name>grouping</name>
+          <name>has-exposure</name>
           <prompt>Response data</prompt>
           <columns>1</columns>
-          <default-value>individual</default-value>
           <lifetime>SessionForThisOperation</lifetime>
+          <must-request>true</must-request>
           <options>
-            <option value="grouped">Grouped (i.e. r out of n responded with covariates in row i)</option>
-            <option value="individual">Individual (i.e. 0 [not responded]  or 1 [responded] for individual i in row i)</option>
+            <option value="false">Counts of events only</option>
+            <option value="true">Counts of events and exposure (person-time), e.g. bed-days</option>
           </options>
         </option>
         <string>
@@ -38,15 +38,6 @@
           <lifetime>SessionForThisOperation</lifetime>
           <default-value>false</default-value>
         </boolean>
-        <option>
-          <name>has-exposure</name>
-          <lifetime>SessionForThisOperation</lifetime>
-          <must-request>true</must-request>
-          <options>
-            <option value="false">Counts of events only</option>
-            <option value="true">Counts of events and exposure (person-time)</option>
-          </options>
-        </option>
         <frame>
           <name>response</name>
           <prompt>Select data for RESPONSE/number of EVENTS</prompt>

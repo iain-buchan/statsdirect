@@ -10,9 +10,12 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
 ### Changed
 - Funnel plot after logistic regression, observed/expected: the limits are exact binomial limits, because each case either has the event or does not. They were Poisson limits, which are wider, and much wider where events are common. Please draw this plot again if a unit was only just inside a limit.
+- Poisson regression asks first whether the counts have an exposure (person-time), such as bed-days. A question that it did not use is gone.
 
 ### Fixed
+- Run no longer chooses the first option of a question that you have not answered. A Poisson regression could go on without its exposure in this way.
 - The window no longer flashes when a result is written into a report.
+- The worksheet stays still while an analysis asks for one selection of data after another. It moved and flashed with each selection.
 
 ##[v5.4.27] 2026-12-26
 

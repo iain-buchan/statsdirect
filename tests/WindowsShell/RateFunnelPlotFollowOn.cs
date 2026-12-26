@@ -44,7 +44,7 @@ internal static partial class Program
         {
             mine.Activate(); await Task.Delay(150);
             (bool completed, Exception failure, int requests) = await RunAsTheMenuDoes(main, workbook, TemplateFactory.Operations["PoissonRegression"], new Queue<string>(new[] { "A1:A31", "B1:B31", "C1:D31" }), () => Task.CompletedTask,
-                options: panel => Radio(panel, "Counts of events and exposure (person-time)").Checked = true);
+                options: panel => Radio(panel, "Counts of events and exposure (person-time), e.g. bed-days").Checked = true);
             Console.WriteLine($"      Poisson regression: {requests} request(s) answered; run {(completed ? "finished" : "did not finish")}" + (failure == null ? "" : "; threw " + failure));
             Check(completed && failure == null && finished.Contains("PoissonRegression") && combo.Items.Cast<SDListItem>().Any(i => i.Operation == plotName && combo.GetItemText(i) == "Funnel plot"),
                   "Funnel plot is offered in the Further analysis drop-down after a Poisson regression of counts with an exposure");

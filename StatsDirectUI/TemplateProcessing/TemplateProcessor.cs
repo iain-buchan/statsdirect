@@ -118,6 +118,8 @@ namespace StatsDirect.TemplateProcessing
             if (null == parameters)
                 return StepOutput.Empty();
             
+            if (step is not (ParametersStep or TestStep or IterationStep))
+                host.QuestionsAnswered();
             StepOutput result = step.ExecuteInternal(this, parameters);
             // If required, transfer input parameters where the same name is not already present in the results.
             if (null != result.ParameterBag)

@@ -97,6 +97,10 @@ namespace StatsDirect.UI
         private object lastSeenMenuItemTag;
 
         PanelType currentPanelType;
+        /// <summary>What stands above the documents.  The bar that asks for cells outlasts <see cref="currentPanelType"/> once it has its answer.</summary>
+        PanelType panelInView;
+        private bool answeredBarStays;
+        private Action selectionBarGoes;
         readonly Stack<PanelType> panelTypeStack;
 
         private Operation mostRecentOperation;
@@ -1489,6 +1493,11 @@ namespace StatsDirect.UI
         private void FitTabsPanel()
         {
             const int designedGapAboveTabs = 6;
+            if (panelInView != currentPanelType)
+            {
+                ShowPanel(currentPanelType, false);
+                return;
+            }
             bool alone = currentPanelType == PanelType.Default;
             bool toolbar = toolbarShown && alone;
             int panelHeight = TopPanelHeight(LogicalToDeviceUnits(designedGapAboveTabs), tabWindows.Height, toolStrip.Height, toolbar);
@@ -1601,6 +1610,7 @@ namespace StatsDirect.UI
             using (new DefaultCursor())
             {
                 lblSelectionMessage.Text = selectionMessage;
+                lblOkOrRightMouse.Visible = true;
                 ShowPanel(PanelType.Selection, false);
                 string oldCancelText = cmdCancel.Text;
                 if (null != cancelButtonLabel)
@@ -1631,11 +1641,64 @@ namespace StatsDirect.UI
                     wasPivoted = oldSelectGroupsByIdentifier != SdApplication.SoleInstance.Preferences.SelectGroupsByIdentifier;
                 }
                 if (!wasPivoted)
-                    ShowPanel(PanelType.Default, false);
+                    LeaveSelectionBar();
                 cmdCancel.Text = oldCancelText;
                 // Wait for the screen to update
             }
             return status;
+        }
+
+        /// <summary>
+        /// Ends a question for cells.  Its bar stays until something else takes its place, which is often the next question or the result.  The toolbar
+        /// came back in between until 5.4.28, so that the worksheet moved up and down again, and all of it was drawn anew, with every selection.
+        /// </summary>
+        private void LeaveSelectionBar()
+        {
+            currentPanelType = PanelType.Default;
+            PutAwaySoon();
+        }
+
+        private void PutAwaySoon()
+        {
+            if (IsHandleCreated) BeginInvoke(PutAwayAnsweredBar);
+            else PutAwayAnsweredBar();
+        }
+
+        /// <summary>Nothing has taken the place of a bar whose question has been answered, so it goes.</summary>
+        private void PutAwayAnsweredBar()
+        {
+            if (panelInView != currentPanelType && !answeredBarStays && !IsDisposed) ShowPanel(currentPanelType, false);
+        }
+
+        /// <summary>Shows a message in a window of its own.  The bar stays behind it: the question is often asked again after the message.</summary>
+        internal DialogResult ShowMessageBox(Func<DialogResult> show)
+        {
+            answeredBarStays = true;
+            try { return show(); }
+            finally
+            {
+                answeredBarStays = false;
+                PutAwaySoon();
+            }
+        }
+
+        /// <summary>The last question has its answer.  The bar says what goes on until the result is there.</summary>
+        internal void ShowThatQuestionsAreAnswered()
+        {
+            if (panelInView != PanelType.Selection || currentPanelType == PanelType.Selection) return;
+            lblSelectionMessage.Text = "Calculating...";
+            lblOkOrRightMouse.Visible = false;
+            CanSelectMultipleRows = false;
+            CanSelectGroupMethod = false;
+            pnlSelection.Update();
+            lblSelectionMessage.Update();
+        }
+
+        /// <summary>Does something once the bar that asks for cells goes out of view, or at once when it is not in view.</summary>
+        internal void WhenSelectionBarGoes(Action action)
+        {
+            if (panelInView == PanelType.Selection) selectionBarGoes += action;
+            else action();
         }
 
         private void cmdOK_Click(object sender, EventArgs e)
@@ -1980,11 +2043,13 @@ namespace StatsDirect.UI
         {
             // While a calculation runs it can only be cancelled, and a message is to be answered first.
             bool tabsEnabled = panelType is not (PanelType.Progress or PanelType.ModalMessage);
-            bool unseen = HoldTopPanel(tabsEnabled);
+            // For the next question for cells only the words in the bar change.
+            bool sameBar = panelType == PanelType.Selection && panelInView == PanelType.Selection;
+            bool unseen = !sameBar && HoldTopPanel(tabsEnabled);
             try
             {
                 pnlTop.SuspendLayout();
-                currentPanelType = panelType;
+                currentPanelType = panelInView = panelType;
                 pnlOperations.Visible = PanelType.Operations == panelType;
                 pnlSelection.Visible = PanelType.Selection == panelType;
                 pnlProgress.Visible = PanelType.Progress == panelType;
@@ -2022,6 +2087,10 @@ namespace StatsDirect.UI
                 pnlTop.PerformLayout();
                 ShowTopPanel(unseen);
             }
+            if (panelInView == PanelType.Selection) return;
+            Action gone = selectionBarGoes;
+            selectionBarGoes = null;
+            gone?.Invoke();
         }
 
         private void ResizeContainer(bool enforceHeightOnOperations)
@@ -3457,12 +3526,55 @@ namespace StatsDirect.UI
                 firstInvalidControl = iC;
             if (!allValid /* && null != firstInvalidControl - always the case */)
             {
-                // Set focus to the first invalid control.
-                firstInvalidControl.BackColor = Color.FromArgb(192, 255, 255);
-                firstInvalidControl.Focus();
+                PointOut(firstInvalidControl);
                 // System.Media.SystemSounds.Exclamation.Play(); 
             }
             return allValid;
+        }
+
+        /// <summary>
+        /// Marks the first question that still needs an answer, or a different one, and gives it the keyboard.  Where one of several options is to be
+        /// chosen, all of them are marked, the heading says so, and the choice stays with the user: Windows Forms chooses a radio button that is given
+        /// the keyboard, so until 5.4.28 the next click on Run went on with the first option.
+        /// </summary>
+        private void PointOut(Control answer)
+        {
+            Color marked = Color.FromArgb(192, 255, 255);
+            if (answer is not RadioButton first)
+            {
+                answer.BackColor = marked;
+                answer.Focus();
+                return;
+            }
+            Control options = first.Parent;
+            bool markedBefore = options.BackColor == marked;
+            options.BackColor = marked;
+            first.AutoCheck = false;
+            try { first.Focus(); }
+            finally
+            {
+                first.AutoCheck = true;
+                first.TabStop = true;
+            }
+            if (markedBefore) return;
+            var question = options.Parent as GroupBox;
+            string heading = question?.Text;
+            Size least = question?.MinimumSize ?? Size.Empty;
+            if (question != null)
+            {
+                question.Text = heading + " - please choose one";
+                question.MinimumSize = new Size(Math.Max(least.Width, TextRenderer.MeasureText(question.Text, question.Font).Width + LogicalToDeviceUnits(20)), least.Height);
+            }
+            foreach (RadioButton option in options.Controls.OfType<RadioButton>()) option.CheckedChanged += Answered;
+
+            void Answered(object sender, EventArgs e)
+            {
+                foreach (RadioButton option in options.Controls.OfType<RadioButton>()) option.CheckedChanged -= Answered;
+                options.ResetBackColor();
+                if (question == null) return;
+                question.Text = heading;
+                question.MinimumSize = least;
+            }
         }
 
         private TableLayoutPanel GetUserInputTable()

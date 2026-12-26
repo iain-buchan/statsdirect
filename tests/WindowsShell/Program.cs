@@ -161,6 +161,12 @@ internal static partial class Program
             await CheckSelectionWithoutData(main);
             return;
         }
+        if (selectedCheck == "questions-in-turn")
+        {
+            Call(main, "AddTemplates");
+            await CheckQuestionsInTurn(main);
+            return;
+        }
         if (selectedCheck == "steady-window")
         {
             Call(main, "AddTemplates");
@@ -269,6 +275,7 @@ internal static partial class Program
         await CheckSelectionWithoutData(main);
         await CheckEntryBoxes(main, app);
         await CheckSteadyWindow(main);
+        await CheckQuestionsInTurn(main);
         grid.Activate();
         CheckPasteDecision();
         await CheckTutorEncoding();
