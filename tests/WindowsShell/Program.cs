@@ -160,6 +160,12 @@ internal static partial class Program
             await CheckSelectionWithoutData(main);
             return;
         }
+        if (selectedCheck == "steady-window")
+        {
+            Call(main, "AddTemplates");
+            await CheckSteadyWindow(main);
+            return;
+        }
         if (selectedCheck == "entry-boxes")
         {
             Call(main, "AddTemplates");
@@ -260,6 +266,7 @@ internal static partial class Program
         await CheckCtrlClickSelection(main);
         await CheckSelectionWithoutData(main);
         await CheckEntryBoxes(main, app);
+        await CheckSteadyWindow(main);
         grid.Activate();
         CheckPasteDecision();
         await CheckTutorEncoding();
