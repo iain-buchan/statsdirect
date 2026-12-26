@@ -235,6 +235,7 @@ internal static class TableFormulas
     {
         if (!formula.Contains('[') && !tables.Keys.Any(name => formula.Contains(name, StringComparison.OrdinalIgnoreCase))) return formula;
         var text = new StringBuilder();
+        int mended = -1;
         for (int i = 0; i < formula.Length;)
         {
             int from = i;
@@ -249,12 +250,18 @@ internal static class TableFormulas
             {
                 while (i < formula.Length && NamePart(formula[i])) i++;
                 string name = formula[from..i];
-                bool elsewhere = from > 0 && formula[from - 1] == '!', brackets = i < formula.Length && formula[i] == '[';
+                bool elsewhere = from > 0 && formula[from - 1] is '!' or ']', brackets = i < formula.Length && formula[i] == '[';
                 if (brackets || !elsewhere && tables.ContainsKey(name) && (i == formula.Length || formula[i] is not ('(' or '!')))
                 {
                     if (elsewhere || !tables.TryGetValue(name, out var table)) return null;
                     int end = brackets ? Close(formula, i) : i - 1;
-                    if (end >= formula.Length || Reference(table, brackets ? formula[(i + 1)..end] : "", sheet, row) is not { } reference) return null;
+                    if (end >= formula.Length || Reference(table, brackets ? formula[(i + 1)..end] : "", sheet, row) is not { } reference)
+                    {
+                        if (mended == from) return null;
+                        formula = formula[..i] + Mended(formula[i..], table);
+                        mended = i = from;
+                        continue;
+                    }
                     text.Append(reference);
                     i = end + 1;
                     continue;
@@ -279,6 +286,18 @@ internal static class TableFormulas
             else if (text[i] == '[') depth++;
             else if (text[i] == ']' && --depth == 0) break;
         return i;
+    }
+
+    // StatsDirect for Mac up to 1.3.1 saved the headings It's double and Time (hh:mm) as [It's double] and [Time (hh]:[mm)]. A reference that
+    // cannot be read is read once more with the headings of its table as Excel writes them: [It''s double] and [Time (hh:mm)].
+    private static string Mended(string text, Table table)
+    {
+        foreach (string heading in table.Columns.Where(heading => heading.IndexOfAny(['[', ']', '#', '\'', ':']) >= 0))
+        {
+            string right = "[" + Regex.Replace(heading, @"[\[\]#']", "'$0") + "]";
+            text = text.Replace("[" + heading + "]", right).Replace("[" + heading.Replace(":", "]:[") + "]", right);
+        }
+        return text;
     }
 
     // What stands between the brackets after the name of a table: nothing, a column, or [items] and [columns]
@@ -311,10 +330,7 @@ internal static class TableFormulas
             }
             else
             {
-                int Named(string heading) => Array.FindIndex(table.Columns, Same(Decoded(heading)));
-                int column = Named(Regex.Replace(item, "'(.)", "$1", RegexOptions.Singleline));
-                // StatsDirect for Mac 1.1.6 to 1.3.1 saved a heading such as It's double without the apostrophe that belongs before its own
-                if (column < 0) column = Named(item);
+                int column = Array.FindIndex(table.Columns, Same(Decoded(Regex.Replace(item, "'(.)", "$1", RegexOptions.Singleline))));
                 if (column < 0 || first >= 0 && !range) return null;
                 if (first < 0) first = column;
                 last = column;
