@@ -11,9 +11,9 @@ using StatsDirect.Utilities;
 internal static partial class Program
 {
     // The funnel plot that follows a logistic regression (5.4.16): each unit's cases, observed and expected events, and where it lies
-    // about Spiegelhalter's exact limits.  Three things are held to independent figures: the limits themselves, against sums of the
+    // about Spiegelhalter's exact limits: binomial on both plots since 5.4.28, because each case has the event or not.  Three things are held to independent figures: the limits themselves, against sums of the
     // binomial and Poisson probabilities worked out here term by term; the report's figures, against the recipe run in R on the
-    // run's record (R's own glm, qbinom, pbinom, qpois and ppois); and the over-dispersion figures, against R's quantile and the
+    // run's record (R's own glm, qbinom and pbeta); and the over-dispersion figures, against R's quantile and the
     // moment estimate written out in the recipe.  The worked example is of eight invented hospitals: synthetic figures.
     private static void CheckFunnelPlot()
     {
@@ -21,7 +21,7 @@ internal static partial class Program
         string folder = Path.Combine(TemporaryRoot, "statsdirect-rscript-checks", "funnel-plot");
 
         // the limits against the probabilities summed term by term
-        double worstBinomial = 0, worstPoisson = 0;
+        double worstBinomial = 0, worstPoisson = 0, worstRatio = 0;
         foreach (long n in new long[] { 1, 2, 5, 17, 60, 150, 320, 900, 5000 })
             foreach (double theta in new[] { 0.004, 0.0971428571428571, 0.31, 0.5, 0.93 })
                 foreach (double p in new[] { 0.001, 0.025, 0.975, 0.999 })
@@ -30,8 +30,14 @@ internal static partial class Program
             foreach (double target in new[] { 1.0, 0.8 })
                 foreach (double p in new[] { 0.001, 0.025, 0.975, 0.999 })
                     worstPoisson = Math.Max(worstPoisson, Math.Abs(FunnelLimits.PoissonRatioLimit(target, expected, p) - DirectPoissonLimit(target, expected, p)));
-        Console.WriteLine($"      limits against direct sums: binomial worst difference {worstBinomial:E2}, Poisson {worstPoisson:E2}");
-        Check(worstBinomial < 1e-9 && worstPoisson < 1e-9, "the funnel plot's exact binomial and Poisson limits are those of the probabilities summed term by term, at 180 and 48 settings");
+        // observed/expected of cases: the proportion of the expected / overall proportion cases, whose number is seldom whole
+        foreach (double cases in new[] { 0.3, 1, 1.5, 4.25, 17, 60.6, 150, 900.9, 5000.1 })
+            foreach (double overallProportion in new[] { 0.004, 0.0971428571428571, 0.31, 0.6 })
+                foreach (double target in new[] { 1.0, 0.8, 1.3 })
+                    foreach (double p in new[] { 0.001, 0.025, 0.975, 0.999 })
+                        worstRatio = Math.Max(worstRatio, Math.Abs(FunnelLimits.BinomialRatioLimit(target, overallProportion, cases * overallProportion, p) * overallProportion - DirectBinomialLimit(target * overallProportion, cases, p, double.MaxValue)));
+        Console.WriteLine($"      limits against direct sums: binomial worst difference {worstBinomial:E2}, Poisson {worstPoisson:E2}, observed/expected of cases {worstRatio:E2}");
+        Check(worstBinomial < 1e-9 && worstPoisson < 1e-9 && worstRatio < 1e-9, "the funnel plot's exact binomial and Poisson limits are those of the probabilities summed term by term, at 180, 48 and 432 settings");
         // a limit never crosses the target, the outer limits lie outside the inner, and a small unit cannot lie below a lower limit of 0
         FunnelLimits.Limits(FunnelKind.Proportion, 0.1, 20, FunnelLimits.InnerTail, 0, out double l95, out double u95);
         FunnelLimits.Limits(FunnelKind.Proportion, 0.1, 20, FunnelLimits.OuterTail, 0, out double l998, out double u998);
@@ -100,22 +106,27 @@ internal static partial class Program
                 Console.WriteLine($"      {title}: phi {od["phi"].AsDouble:F6} (R {phi:F6}), tau squared {od["tau2"].AsDouble:F6} (R {tau2:F6})");
                 Check(Math.Abs(phi - od["phi"].AsDouble) < 2e-6 && Math.Abs(tau2 - od["tau2"].AsDouble) < 2e-6 && od["tau2"].AsDouble > 0 && native["limits"].AsString.Contains("over-dispersion"),
                       title + ": the over-dispersion factor and the variance between units are R's, and the limits are said to allow for it");
-                // observed/expected: FunnelPlotR 0.6.0 with its "CQC" method (Spiegelhalter's square root scale) gave these two figures
-                // for the worked example; it draws its limits on the square root scale, so only the two estimates are compared.
-                // The limits here are brought back to the scale of the plot: a unit lies outside one exactly when its z-score
-                // on the square root scale, with the variance between units added, is beyond the normal deviate of that limit.
+                // observed/expected as counts of events, without cases: FunnelPlotR 0.6.0 with its "CQC" method (Spiegelhalter's square root
+                // scale) gave these two figures for the worked example; it draws its limits on the square root scale, so only the two
+                // estimates are compared. After a logistic regression the scale is that of a proportion, the arcsine of the square root.
+                // The limits are brought back to the scale of the plot: a unit lies outside one exactly when its z-score
+                // on the stabilised scale, with the variance between units added, is beyond the normal deviate of that limit.
                 if ((string)choices["plot"] == "ratio")
-                    Check(Math.Abs(od["phi"].AsDouble - 2.1678223579) < 1e-6 && Math.Abs(od["tau2"].AsDouble - 0.0114075248) < 1e-6 && od["odscale"].AsString == "square root"
+                {
+                    FunnelLimits.Overdispersion(FunnelKind.Ratio, units.Select(b => b["oe"].AsDouble).ToArray(), units.Select(b => b["e"].AsDouble).ToArray(), 1.0, out double countPhi, out double countTau2);
+                    double overallProportion = native["overall"].AsDouble;
+                    Check(Math.Abs(countPhi - 2.1678223579) < 1e-6 && Math.Abs(countTau2 - 0.0114075248) < 1e-6 && od["odscale"].AsString == "arcsine square root"
                         && units.All(b =>
                         {
-                            double z = (Math.Sqrt(b["oe"].AsDouble) - 1) / Math.Sqrt(1 / (4 * b["e"].AsDouble) + od["tau2"].AsDouble);
+                            double z = (Math.Asin(Math.Sqrt(b["oe"].AsDouble * overallProportion)) - Math.Asin(Math.Sqrt(overallProportion))) / Math.Sqrt(overallProportion / (4 * b["e"].AsDouble) + od["tau2"].AsDouble);
                             string expected = z > 3.090232306 ? "above 99.8% limit" : z > 1.959963985 ? "above 95% limit" : z < -3.090232306 ? "below 99.8% limit" : z < -1.959963985 ? "below 95% limit" : "";
                             return b["flag"].AsString == expected;
                         }),
-                          "observed/expected: the over-dispersion factor and the variance between units on the square root scale are FunnelPlotR's, and each unit's flag is the one its z-score gives");
+                          "observed/expected: the over-dispersion factor and the variance between units on the square root scale are FunnelPlotR's, and after a logistic regression each unit's flag is the one that its z-score on the arcsine scale gives");
+                }
             }
             else
-                Check(((IList<ParameterBag>)native["*od"].AsObject).Count == 0 && native["limits"].AsString.StartsWith("exact", StringComparison.Ordinal), title + ": without the allowance the limits are the exact limits and the report has no over-dispersion lines");
+                Check(((IList<ParameterBag>)native["*od"].AsObject).Count == 0 && native["limits"].AsString == "exact binomial", title + ": without the allowance the limits are the exact binomial limits and the report has no over-dispersion lines");
             if (title.StartsWith("risk-adjusted proportions about an entered", StringComparison.Ordinal))
             {
                 // an entered target moves the funnel, not the units: each unit keeps its risk-adjusted proportion
@@ -153,6 +164,8 @@ internal static partial class Program
                       "the funnel chart draws: its limits are named 95% and 99.8%, the unit beyond the outer limits is labelled and a unit within them is not");
             }
         }
+
+        CheckLimitsByRisk(folder);
 
         // The target that the dialog offers for entry is worked out by the definition's own expression, through the script engine
         // as the dialog works it out; and the report as the program lays it out from the definition's template.
@@ -290,8 +303,9 @@ internal static partial class Program
 
     // The funnel plot's record and script, the script run in R, and R's table of units against the report's: every figure, each
     // unit's name in the same order, and each unit's place about the limits.
-    private static string FunnelAgainstR(string title, OperationRun run, ParameterBag native, int expectedUnits, string folder)
+    private static string FunnelAgainstR(string title, OperationRun run, ParameterBag native, int expectedUnits, string folder, string[] fields = null)
     {
+        fields ??= new[] { "n", "o", "e", "oe", "rap", "l95", "u95", "l998", "u998" };
         IList<ParameterBag> units = (IList<ParameterBag>)native["*unit"].AsObject;
         JsonElement record = Record(run);
         RScript script = RScriptWriter.Write(record, null, null);
@@ -306,11 +320,10 @@ internal static partial class Program
         if (!string.IsNullOrEmpty(keep)) RenderNativeChartD((ChartDefinition)native["chart"].AsObject).svg.Save(Path.Combine(keep, slug + ".svg"));
         // R's lines of units: the name, cases, observed, then seven figures to six places, then the unit's place about the limits
         string[] lines = r.Replace("\r", "").Split('\n');
-        int head = Array.FindIndex(lines, l => l.StartsWith("unit, cases, observed", StringComparison.Ordinal));
+        int head = Array.FindIndex(lines, l => l.StartsWith("unit, ", StringComparison.Ordinal));
         double worst = 0;
         int compared = 0;
         bool same = head > 0 && lines.Length > head + units.Count;
-        string[] fields = { "n", "o", "e", "oe", "rap", "l95", "u95", "l998", "u998" };
         for (int u = 0; same && u < units.Count; u++)
         {
             ParameterBag unit = units[u];
@@ -320,21 +333,24 @@ internal static partial class Program
             if (string.Join(" ", parts.Skip(fields.Length)) != unit["flag"].AsString) { same = false; Console.WriteLine($"      {label}: R says '{string.Join(" ", parts.Skip(fields.Length))}', the report '{unit["flag"].AsString}'"); }
             for (int f = 0; f < fields.Length; f++)
             {
-                worst = Math.Max(worst, Math.Abs(double.Parse(parts[f], inv) - unit[fields[f]].AsDouble));
+                worst = Math.Max(worst, Math.Abs(double.Parse(parts[f], inv) - (unit.ContainsKey(fields[f]) ? unit : ((IList<ParameterBag>)unit["*unittime"].AsObject)[0])[fields[f]].AsDouble));
                 compared++;
             }
         }
-        double rTarget = Figure(r, @"target = ([-0-9.eE]+)"), rOverall = Figure(r, @"overall proportion = ([-0-9.eE]+)"), rExpected = Figure(r, @"expected = ([-0-9.eE]+)");
-        worst = Math.Max(worst, Math.Max(Math.Abs(rTarget - native["targetused"].AsDouble), Math.Max(Math.Abs(rOverall - native["overall"].AsDouble), Math.Abs(rExpected - native["expected"].AsDouble))));
+        worst = Math.Max(worst, Math.Max(Math.Abs(Figure(r, @"target = ([-0-9.eE]+)") - native["targetused"].AsDouble), Math.Abs(Figure(r, @"expected = ([-0-9.eE]+)") - native["expected"].AsDouble)));
+        if (native.ContainsKey("overall"))
+            worst = Math.Max(worst, Math.Abs(Figure(r, @"overall proportion = ([-0-9.eE]+)") - native["overall"].AsDouble));
+        else if (((IList<ParameterBag>)native["*time"].AsObject).FirstOrDefault() is ParameterBag about)
+            worst = Math.Max(worst, Math.Max(Math.Abs(Figure(r, "overall rate" + Regex.Escape(about["per"].AsString) + @" = ([-0-9.eE]+)") - about["overall"].AsDouble), Math.Abs(Figure(r, @"exposure = ([-0-9.eE]+)") - about["exposuretotal"].AsDouble)));
         Console.WriteLine($"      {title}: {units.Count} units, {compared} figures, worst difference from R {worst:E2}; outside 95% {native["outside95"].AsInt32}, outside 99.8% {native["outside998"].AsInt32}");
-        Check(units.Count == expectedUnits && same && compared == 9 * expectedUnits && worst < 2e-6,
+        Check(units.Count == expectedUnits && same && compared == fields.Length * expectedUnits && worst < 2e-6,
               title + ": every figure of the report's table, the target, the units' order and each unit's place about the limits are those of the recipe run in R");
         return r;
     }
 
-    private static string FunnelRefusal(Dictionary<string, object> choices, ParameterBag context)
+    private static string FunnelRefusal(Dictionary<string, object> choices, ParameterBag context, string operation = "LogisticRegressionFunnelPlot")
     {
-        try { Run("LogisticRegressionFunnelPlot", choices, context); }
+        try { Run(operation, choices, context); }
         catch (Exception refusal) { return (refusal.InnerException ?? refusal).Message; }
         return "(not refused)";
     }
@@ -358,19 +374,20 @@ internal static partial class Program
     }
 
     // Spiegelhalter's interpolated limit from the binomial probabilities themselves: each term from the one before, on the
-    // logarithmic scale so that the first terms of a large unit, too small to hold, are no obstacle
-    private static double DirectBinomialLimit(double theta, long n, double p)
+    // logarithmic scale so that the first terms of a large unit, too small to hold, are no obstacle. Where the number of cases is
+    // not whole, the next whole number of events is the last, and has what is left of the probability.
+    private static double DirectBinomialLimit(double theta, double n, double p, double most = 1)
     {
         double logTerm = n * Math.Log(1 - theta), term = Math.Exp(logTerm), cumulative = term;
         long r = 0;
         while (cumulative < p && r < n)
         {
-            logTerm += Math.Log((n - r) / (double)(r + 1)) + Math.Log(theta / (1 - theta));
-            term = Math.Exp(logTerm);
-            cumulative += term;
+            logTerm += Math.Log((n - r) / (r + 1)) + Math.Log(theta / (1 - theta));
             r++;
+            term = r > n ? 1 - cumulative : Math.Exp(logTerm);
+            cumulative = r > n ? 1 : cumulative + term;
         }
-        return Math.Min(1, Math.Max(0, (r - Math.Min(1, Math.Max(0, (cumulative - p) / term))) / n));
+        return Math.Min(most, Math.Max(0, (r - Math.Min(1, Math.Max(0, (cumulative - p) / term))) / n));
     }
 
     private static double DirectPoissonLimit(double target, double expected, double p)

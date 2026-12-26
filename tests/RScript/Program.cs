@@ -187,7 +187,7 @@ internal static partial class Program
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "unusual-data") { CheckUnusualData(); Console.WriteLine($"PASS {checks} checks of scripts for unusual data"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "blank-below") { CheckBlankRowsBelow(); Console.WriteLine($"PASS {checks} checks of blank rows below the data"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "zero-counts") { CheckZeroCounts(); Console.WriteLine($"PASS {checks} checks of scripts for zero counts"); return 0; }
-            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "funnel-plot") { CheckFunnelPlot(); CheckFunnelPlotOfProportions(); Console.WriteLine($"PASS {checks} funnel plot checks"); return 0; }
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "funnel-plot") { CheckFunnelPlot(); CheckFunnelPlotOfProportions(); CheckFunnelPlotOfRates(); Console.WriteLine($"PASS {checks} funnel plot checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "follow-on-plots") { CheckFollowOnPlots(); Console.WriteLine($"PASS {checks} follow-on plot checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "acquisition-modes") { StatsDirect.R.RRecipes.Folder = Metadata("Recipes"); string folder = Path.Combine(TemporaryRoot, "statsdirect-acquisition-modes-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(folder); CheckAcquisitionModeReplay(folder); Console.WriteLine($"PASS {checks} acquisition-mode replay checks"); return 0; }
             CheckRound2Kappa();
@@ -223,6 +223,7 @@ internal static partial class Program
             CheckFollowOnPlots();
             CheckFunnelPlot();
             CheckFunnelPlotOfProportions();
+            CheckFunnelPlotOfRates();
             CheckRealRuns();
             CheckOptions();
             CheckOptions2();

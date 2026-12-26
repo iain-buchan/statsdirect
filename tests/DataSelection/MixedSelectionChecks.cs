@@ -344,7 +344,7 @@ internal static class MixedSelectionChecks
         foreach (string expected in new[] { "MultipleLinearRegression weights", "LogisticRegression weight", "PoissonRegression exposure", "CoxRegression events",
             "CoxRegression strata", "ConditionalLogisticRegression case-control", "SimpleLinearRegression x", "PolynomialRegression x", "Crossover group1placebo",
             "MetaCorrelation n", "TimeSeriesSummary subjectIds", "KaplanMeier deaths", "KaplanMeier groups", "LogRank deaths", "ScatterPlot Xnew",
-            "PetoMeta xr", "Mantel strata", "Probit responders", "Crosstabs c2", "BarPlot labels", "LogisticRegressionFunnelPlot unit",
+            "PetoMeta xr", "Mantel strata", "Probit responders", "Crosstabs c2", "BarPlot labels", "LogisticRegressionFunnelPlot unit", "PoissonRegressionFunnelPlot unit",
             "FunnelPlot events", "FunnelPlot total", "FunnelPlot outcome" })
             Check(matched.Contains(expected), $"paired rows: {expected} must come from the rows it is matched to");
         Check(!matched.Contains("MultipleLinearRegression outcome") && !matched.Contains("SimpleLinearRegression y") && !matched.Contains("KaplanMeier times"),

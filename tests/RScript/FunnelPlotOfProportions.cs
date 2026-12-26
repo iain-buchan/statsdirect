@@ -65,18 +65,18 @@ internal static partial class Program
         {
             int results = 0, wrong = 0, byLineOnly = 0;
             double furthest = 0;
-            void Compare(FunnelKind kind, double target, double precision, double[] f)
+            void Compare(FunnelKind kind, double target, double precision, double[] f, double proportion = 0)
             {
                 foreach (double tau2 in new[] { 0, 1e-9, 0.003 })
                 {
-                    FunnelLimits.Limits(kind, target, precision, FunnelLimits.InnerTail, tau2, out double l95, out double u95);
-                    FunnelLimits.Limits(kind, target, precision, FunnelLimits.OuterTail, tau2, out double l998, out double u998);
+                    FunnelLimits.Limits(kind, target, precision, FunnelLimits.InnerTail, tau2, out double l95, out double u95, proportion);
+                    FunnelLimits.Limits(kind, target, precision, FunnelLimits.OuterTail, tau2, out double l998, out double u998, proportion);
                     double few = 0;
                     for (int count = 0; count < f.Length; count++)
                     {
-                        double many = kind == FunnelKind.Proportion ? f.Skip(count).Sum() : 1 - few, y = count / precision;
+                        double many = kind == FunnelKind.Proportion || proportion > 0 ? f.Skip(count).Sum() : 1 - few, y = count / precision;
                         few += f[count];
-                        int byLines = FunnelLimits.Flag(y, l95, u95, l998, u998), place = FunnelLimits.Place(kind, target, precision, y, byLines);
+                        int byLines = FunnelLimits.Flag(y, l95, u95, l998, u998), place = FunnelLimits.Place(kind, target, precision, y, byLines, proportion);
                         int exact = many <= 0.001 ? 2 : many <= 0.025 ? 1 : few < 0.001 ? -2 : few < 0.025 ? -1 : 0;
                         results++;
                         if (tau2 == 0 ? place != exact : place != 0 && (Math.Sign(place) != Math.Sign(exact) || Math.Abs(place) > Math.Abs(exact))) wrong++;
@@ -92,6 +92,10 @@ internal static partial class Program
                     Compare(FunnelKind.Proportion, theta, n, Enumerable.Range(0, n + 1).Select(k => FunnelLimits.BinomialPmf(k, n, theta)).ToArray());
             foreach (double expected in new[] { 0.05, 0.7, 2.5, 17.2, 60.6 })
                 Compare(FunnelKind.Ratio, 1, expected, Enumerable.Range(0, 120).Select(k => FunnelLimits.PoissonPmf(k, expected)).ToArray());
+            // observed/expected of cases: so many cases as have the expected events at the overall proportion, whole or not
+            foreach (double n in new[] { 0.4, 1, 1.5, 3.3, 20.4, 77.7, 320 })
+                foreach (double proportion in new[] { 0.012, 0.07, 0.31, 0.6 })
+                    Compare(FunnelKind.Ratio, 1, n * proportion, Enumerable.Range(0, (int)Math.Ceiling(n) + 1).Select(k => FunnelLimits.BinomialPmf(k, n, proportion)).ToArray(), proportion);
             Console.WriteLine($"      marks against summed probabilities: {results} results, {wrong} differ; {byLineOnly} are outside a line only, the furthest by {furthest:F3} of an event");
             Check(wrong == 0 && byLineOnly > 0 && furthest < 1, "a unit is marked where so many events, or so few, have a probability of no more than 2.5% or 0.1% at the target, and nowhere else");
         }
@@ -222,7 +226,7 @@ internal static partial class Program
         List<string[]> rows = new();
         foreach (System.Xml.Linq.XElement row in Part(target).Descendants(x + "row"))
         {
-            string[] cells = Enumerable.Repeat(string.Empty, 60).ToArray();
+            string[] cells = Enumerable.Repeat(string.Empty, 200).ToArray();
             foreach (System.Xml.Linq.XElement cell in row.Elements(x + "c"))
             {
                 int column = ((string)cell.Attribute("r")).TakeWhile(char.IsLetter).Aggregate(0, (n, letter) => n * 26 + letter - 'A' + 1) - 1;

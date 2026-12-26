@@ -11,7 +11,7 @@ namespace StatsDirect.Builtins
 {
     /// <summary>
     /// Funnel plots that compare units such as hospitals or surgeons: the plot of their crude proportions (Graphics, Funnel), and what
-    /// it shares with the risk-adjusted plot that follows a logistic regression (RegressFunnel.cs).
+    /// it shares with the risk-adjusted plots that follow a logistic or a Poisson regression (RegressFunnel.cs).
     /// </summary>
     public static class Funnel
     {
@@ -173,50 +173,68 @@ namespace StatsDirect.Builtins
                 bag.AddOutput(name, value);
         }
 
+        /// <summary>Where a unit lies: its limits, where its value is about their lines, and where the unit is once its own count is looked at.</summary>
+        private sealed record Place(double LowerInner, double UpperInner, double LowerOuter, double UpperOuter, int ByLines, int Flag);
+
+        // The plot of the units that have a value, and the place of each: with the exact limits, or allowing for over-dispersion where that is asked for.
+        private static FunnelOptions Plot(FunnelKind kind, double target, bool allowOverdispersion, List<Unit> placed, double proportion, double scale, out double phi, out Place[] places)
+        {
+            double[] along = placed.Select(unit => unit.Along).ToArray(), up = placed.Select(unit => unit.Up).ToArray();
+            double tau2 = 0.0;
+            phi = Constant.MISSING;
+            if (allowOverdispersion)
+                FunnelLimits.Overdispersion(kind, Array.ConvertAll(up, value => value / scale), along, target / scale, out phi, out tau2, proportion);
+            FunnelOptions plot = new(kind, target, tau2, along, up, placed.Select(unit => unit.Label).ToArray(), null) { Proportion = proportion, Scale = scale };
+            places = placed.Select(unit =>
+            {
+                plot.Limits(unit.Along, FunnelLimits.InnerTail, out double lowerInner, out double upperInner);
+                plot.Limits(unit.Along, FunnelLimits.OuterTail, out double lowerOuter, out double upperOuter);
+                int byLines = FunnelLimits.Flag(unit.Up, lowerInner, upperInner, lowerOuter, upperOuter);
+                return new Place(lowerInner, upperInner, lowerOuter, upperOuter, byLines, plot.Place(unit.Along, unit.Up, byLines));
+            }).ToArray();
+            plot.Flags = places.Select(place => place.Flag).ToArray();
+            return plot;
+        }
+
+        /// <summary>Where each unit would lie on a plot, as FunnelLimits.Flag gives it; every unit must have a value.</summary>
+        internal static int[] Flags(FunnelKind kind, double target, bool allowOverdispersion, List<Unit> units, double proportion = 0.0) =>
+            Plot(kind, target, allowOverdispersion, units, proportion, 1.0, out _, out _).Flags;
+
         /// <summary>
         /// What every funnel plot reports: the limits at each unit and where the unit lies about them, in the unit's line of the report;
         /// how many units lie outside; the allowance for over-dispersion where it is asked for; the chart; and the notes, which are
-        /// returned for the command to add its own.
+        /// returned for the command to add its own. For the proportion and the scale of a ratio see FunnelOptions.
         /// </summary>
-        internal static List<ParameterBag> Add(ParameterBag output, FunnelKind kind, double target, bool allowOverdispersion, List<Unit> units, string title, string alongTitle, string upTitle)
+        internal static List<ParameterBag> Add(ParameterBag output, FunnelKind kind, double target, bool allowOverdispersion, List<Unit> units, string title, string alongTitle, string upTitle,
+            double proportion = 0.0, double scale = 1.0)
         {
-            List<Unit> placed = units.Where(unit => unit.Up != Constant.MISSING).ToList();
-            double phi = Constant.MISSING, tau2 = 0.0;
-            if (allowOverdispersion)
-                FunnelLimits.Overdispersion(kind, placed.Select(unit => unit.Up).ToArray(), placed.Select(unit => unit.Along).ToArray(), target, out phi, out tau2);
-            output.AddOutput("limits", tau2 > 0.0 ? "allowing for over-dispersion between units (random effects)" : kind == FunnelKind.Proportion ? "exact binomial" : "exact Poisson");
+            FunnelOptions plot = Plot(kind, target, allowOverdispersion, units.Where(unit => unit.Up != Constant.MISSING).ToList(), proportion, scale, out double phi, out Place[] places);
+            double tau2 = plot.Tau2;
+            int[] flags = plot.Flags;
+            bool binomial = kind == FunnelKind.Proportion || proportion > 0.0;
+            output.AddOutput("limits", tau2 > 0.0 ? "allowing for over-dispersion between units (random effects)" : binomial ? "exact binomial" : "exact Poisson");
 
             List<ParameterBag> lines = new();
             output.AddOutput("*unit", lines);
-            List<int> flags = new();
             List<string> byLineOnly = new();   // outside a line, but not by their own count
+            int next = 0;
             foreach (Unit unit in units)
             {
-                double lowerInner = Constant.MISSING, upperInner = Constant.MISSING, lowerOuter = Constant.MISSING, upperOuter = Constant.MISSING;
-                string flagText = string.Empty;
-                if (unit.Up != Constant.MISSING)
+                Place place = unit.Up == Constant.MISSING ? new Place(Constant.MISSING, Constant.MISSING, Constant.MISSING, Constant.MISSING, 0, 0) : places[next++];
+                if (place.Flag != place.ByLines)
+                    byLineOnly.Add(unit.Label);
+                unit.Report.AddOutput("l95", place.LowerInner);
+                unit.Report.AddOutput("u95", place.UpperInner);
+                unit.Report.AddOutput("l998", place.LowerOuter);
+                unit.Report.AddOutput("u998", place.UpperOuter);
+                unit.Report.AddOutput("flag", place.Flag switch
                 {
-                    FunnelLimits.Limits(kind, target, unit.Along, FunnelLimits.InnerTail, tau2, out lowerInner, out upperInner);
-                    FunnelLimits.Limits(kind, target, unit.Along, FunnelLimits.OuterTail, tau2, out lowerOuter, out upperOuter);
-                    int byLines = FunnelLimits.Flag(unit.Up, lowerInner, upperInner, lowerOuter, upperOuter);
-                    int flag = FunnelLimits.Place(kind, target, unit.Along, unit.Up, byLines);
-                    if (flag != byLines)
-                        byLineOnly.Add(unit.Label);
-                    flags.Add(flag);
-                    flagText = flag switch
-                    {
-                        2 => "above 99.8% limit",
-                        1 => "above 95% limit",
-                        -1 => "below 95% limit",
-                        -2 => "below 99.8% limit",
-                        _ => string.Empty
-                    };
-                }
-                unit.Report.AddOutput("l95", lowerInner);
-                unit.Report.AddOutput("u95", upperInner);
-                unit.Report.AddOutput("l998", lowerOuter);
-                unit.Report.AddOutput("u998", upperOuter);
-                unit.Report.AddOutput("flag", flagText);
+                    2 => "above 99.8% limit",
+                    1 => "above 95% limit",
+                    -1 => "below 95% limit",
+                    -2 => "below 99.8% limit",
+                    _ => string.Empty
+                });
                 lines.Add(unit.Report);
             }
             output.AddOutput("outside95", flags.Count(flag => flag != 0));
@@ -230,19 +248,16 @@ namespace StatsDirect.Builtins
                 overdispersion.Add(od);
                 od.AddOutput("phi", phi);
                 od.AddOutput("tau2", tau2);
-                od.AddOutput("odscale", kind == FunnelKind.Proportion ? "arcsine square root" : "square root");
+                od.AddOutput("odscale", binomial ? "arcsine square root" : "square root");
                 od.AddOutput("odtext", tau2 > 0.0
                     ? "The limits allow for this variance between units as a random effect, in place of the exact limits."
                     : "No over-dispersion to allow for: the limits are the exact limits.");
             }
 
-            output.AddOutput("chart", ChartRendererFactory.PrepForLater(ChartType.Funnel, new FunnelOptions(kind, target, tau2,
-                placed.Select(unit => unit.Along).ToArray(), placed.Select(unit => unit.Up).ToArray(), placed.Select(unit => unit.Label).ToArray(), flags.ToArray())
-            {
-                Title = title,
-                XAxisTitle = alongTitle,
-                YAxisTitle = upTitle
-            }));
+            plot.Title = title;
+            plot.XAxisTitle = alongTitle;
+            plot.YAxisTitle = upTitle;
+            output.AddOutput("chart", ChartRendererFactory.PrepForLater(ChartType.Funnel, plot));
 
             List<ParameterBag> notes = new();
             output.AddOutput("*note", notes);
@@ -252,7 +267,7 @@ namespace StatsDirect.Builtins
         }
 
         // "A", "A and B", "A, B and C"; of a long list the first ten and how many more there are
-        private static string Names(List<string> names)
+        internal static string Names(List<string> names)
         {
             const int most = 10;
             if (names.Count > most + 1)

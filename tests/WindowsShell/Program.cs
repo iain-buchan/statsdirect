@@ -145,6 +145,7 @@ internal static partial class Program
         {
             Call(main, "AddTemplates");
             await CheckFunnelPlotFollowOn(main, null);
+            await CheckRateFunnelPlotFollowOn(main, null);
             await CheckFunnelPlotCommand(main);
             return;
         }
@@ -258,6 +259,7 @@ internal static partial class Program
         await CheckScriptSvgIsolation(main, grid, Environment.GetEnvironmentVariable("STATSDIRECT_SVG_ARTIFACTS"));
         await CheckFurtherAnalysis(main, grid);
         await CheckFunnelPlotFollowOn(main, grid);
+        await CheckRateFunnelPlotFollowOn(main, grid);
         await CheckFunnelPlotCommand(main);
         grid.Activate();
         await CheckSelectionStep(main, app);

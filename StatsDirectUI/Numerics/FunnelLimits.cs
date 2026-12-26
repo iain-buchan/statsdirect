@@ -20,6 +20,14 @@ namespace StatsDirect.Numerics
     /// square root of a ratio (Spiegelhalter DJ and others, Statistical methods for healthcare regulation: rating, screening and
     /// surveillance, Journal of the Royal Statistical Society A 2012;175:1-47).
     /// </summary>
+    /// <remarks>
+    /// The events of a ratio are counted over time or place, and are Poisson, or they are the outcomes of cases, as after a logistic regression.
+    /// A case has the event once or not at all, so the number of events among cases varies less than a Poisson count, the more so the more common
+    /// the event. The functions then take the proportion of cases that have the event, and the count is binomial: that of the
+    /// expected / proportion cases which, at the overall proportion, have as many expected events as the unit. This follows the risk of a
+    /// unit's cases, which its number of cases does not. The proportion is 0 where the count is Poisson, to which the binomial tends as the
+    /// proportion falls to 0. The number of those cases is seldom whole, which the incomplete beta ratio does not need it to be.
+    /// </remarks>
     public static class FunnelLimits
     {
         /// <summary>The tail area beyond each inner (95%) limit.</summary>
@@ -31,8 +39,8 @@ namespace StatsDirect.Numerics
         /// <summary>The fraction of z-scores Winsorised at each end before the over-dispersion is estimated.</summary>
         public const double WinsorFraction = 0.1;
 
-        /// <summary>P(R &lt;= r) for R binomial on n trials with probability theta.</summary>
-        public static double BinomialCdf(long r, long n, double theta)
+        /// <summary>P(R &lt;= r) for R binomial on n trials with probability theta. The number of trials need not be whole.</summary>
+        public static double BinomialCdf(long r, double n, double theta)
         {
             if (r < 0)
                 return 0.0;
@@ -52,15 +60,20 @@ namespace StatsDirect.Numerics
             return Math.Min(1.0, sum);
         }
 
-        /// <summary>P(R = r) for R binomial on n trials with probability theta.</summary>
-        public static double BinomialPmf(long r, long n, double theta)
+        /// <summary>
+        /// P(R = r) for R binomial on n trials with probability theta. Of a number of trials that is not whole, the last count, the next whole
+        /// number above it, has the probability that the counts below leave.
+        /// </summary>
+        public static double BinomialPmf(long r, double n, double theta)
         {
-            if (r < 0 || r > n)
+            if (r < 0 || r >= n + 1.0)
                 return 0.0;
             if (theta <= 0.0)
                 return r == 0 ? 1.0 : 0.0;
             if (theta >= 1.0)
-                return r == n ? 1.0 : 0.0;
+                return r >= n ? 1.0 : 0.0;
+            if (r > n)
+                return 1.0 - BinomialCdf(r - 1, n, theta);
             return Math.Exp(PDF.alogam(n + 1.0) - PDF.alogam(r + 1.0) - PDF.alogam(n - r + 1.0)
                 + r * Math.Log(theta) + (n - r) * double.LogP1(-theta));
         }
@@ -93,9 +106,9 @@ namespace StatsDirect.Numerics
         }
 
         /// <summary>The smallest r with P(R &lt;= r) &gt;= p for R binomial on n trials with probability theta.</summary>
-        public static long BinomialQuantile(double theta, long n, double p)
+        public static long BinomialQuantile(double theta, double n, double p)
         {
-            long low = -1, high = n;   // the cumulative probability is below p at low and at least p at high
+            long low = -1, high = (long)Math.Ceiling(n);   // the cumulative probability is below p at low and at least p at high
             while (high - low > 1)
             {
                 long middle = low + (high - low) / 2;
@@ -133,10 +146,20 @@ namespace StatsDirect.Numerics
         /// proportion is the target: (r - a) / n, kept within 0 and 1.
         /// </summary>
         public static double BinomialProportionLimit(double target, long n, double p)
+            => Math.Min(1.0, Math.Max(0.0, BinomialCountLimit(target, n, p) / n));
+
+        /// <summary>
+        /// The interpolated exact limit of a ratio of observed to expected events at cumulative probability p, when the true ratio is the
+        /// target and the events are the outcomes of cases, of which the given proportion have the event: (r - a) / expected, never below 0.
+        /// </summary>
+        public static double BinomialRatioLimit(double target, double proportion, double expected, double p)
+            => Math.Max(0.0, BinomialCountLimit(target * proportion, expected / proportion, p) / expected);
+
+        // r - a for the smallest binomial count r whose cumulative probability reaches p
+        private static double BinomialCountLimit(double theta, double n, double p)
         {
-            long r = BinomialQuantile(target, n, p);
-            double limit = (r - Interpolation(BinomialCdf(r, n, target), BinomialPmf(r, n, target), p)) / n;
-            return Math.Min(1.0, Math.Max(0.0, limit));
+            long r = BinomialQuantile(theta, n, p);
+            return r - Interpolation(BinomialCdf(r, n, theta), BinomialPmf(r, n, theta), p);
         }
 
         /// <summary>
@@ -173,11 +196,19 @@ namespace StatsDirect.Numerics
         /// The limits at one precision (the number of cases of a proportion, the expected events of a ratio) that leave the given
         /// tail area beyond each: exact where tau2 is 0. Where over-dispersion is allowed for, the limits are worked out on the
         /// stabilised scale, the stabilised target -/+ z sqrt(1 / (4 precision) + tau2), and brought back to the scale of the plot.
+        /// The proportion is that of the cases that have the event, where the events of a ratio are the outcomes of cases: see the remarks above.
         /// </summary>
-        public static void Limits(FunnelKind kind, double target, double precision, double tail, double tau2, out double lower, out double upper)
+        public static void Limits(FunnelKind kind, double target, double precision, double tail, double tau2, out double lower, out double upper, double proportion = 0.0)
         {
             if (tau2 > 0.0)
             {
+                if (IsOfCases(kind, proportion))
+                {
+                    Limits(FunnelKind.Proportion, target * proportion, precision / proportion, tail, tau2, out lower, out upper);
+                    lower /= proportion;
+                    upper /= proportion;
+                    return;
+                }
                 double centre = Stabilised(kind, target);
                 double halfWidth = PDF.gauinv(1.0 - tail) * Math.Sqrt(StabilisedVariance(precision) + tau2);
                 double low = Math.Max(0.0, centre - halfWidth), high = centre + halfWidth;
@@ -199,12 +230,20 @@ namespace StatsDirect.Numerics
                 lower = BinomialProportionLimit(target, n, tail);
                 upper = BinomialProportionLimit(target, n, 1.0 - tail);
             }
+            else if (proportion > 0.0)
+            {
+                lower = BinomialRatioLimit(target, proportion, precision, tail);
+                upper = BinomialRatioLimit(target, proportion, precision, 1.0 - tail);
+            }
             else
             {
                 lower = PoissonRatioLimit(target, precision, tail);
                 upper = PoissonRatioLimit(target, precision, 1.0 - tail);
             }
         }
+
+        // Whether the events of a ratio are the outcomes of cases, so that the ratio is a proportion of cases over the overall proportion.
+        private static bool IsOfCases(FunnelKind kind, double proportion) => kind == FunnelKind.Ratio && proportion > 0.0;
 
         /// <summary>
         /// The over-dispersion of the units about the target. Each unit's z-score is taken on the stabilised scale: the stabilised
@@ -213,9 +252,17 @@ namespace StatsDirect.Numerics
         /// linear interpolation between order statistics). phi is the mean of the squared Winsorised z-scores; tau2, the additive
         /// variance between units on the stabilised scale, is (I phi - (I - 1)) / (sum w - sum w^2 / sum w) with w = 1 / s^2, or
         /// 0 where I phi does not exceed I - 1.
+        /// A ratio of events that are the outcomes of cases is taken as the proportion that it stands for, y times the proportion, of
+        /// precision / proportion cases, so its phi and tau2 are on the scale of a proportion.
         /// </summary>
-        public static void Overdispersion(FunnelKind kind, double[] y, double[] precision, double target, out double phi, out double tau2)
+        public static void Overdispersion(FunnelKind kind, double[] y, double[] precision, double target, out double phi, out double tau2, double proportion = 0.0)
         {
+            if (IsOfCases(kind, proportion))
+            {
+                Overdispersion(FunnelKind.Proportion, Array.ConvertAll(y, ratio => ratio * proportion), Array.ConvertAll(precision, expected => expected / proportion),
+                    target * proportion, out phi, out tau2);
+                return;
+            }
             int units = y.Length;
             phi = Constant.MISSING;
             tau2 = 0.0;
@@ -282,23 +329,24 @@ namespace StatsDirect.Numerics
         /// least as far out is no more than the tail area (the first method of Manktelow BN and Seaton SE, Specifying the probability
         /// characteristics of funnel plot control limits, PLoS ONE 2012;7:e45723).
         /// </summary>
-        public static int Place(FunnelKind kind, double target, double precision, double y, int byLines)
+        public static int Place(FunnelKind kind, double target, double precision, double y, int byLines, double proportion = 0.0)
         {
             const double rounding = 1e-6;   // of an event: the value times the precision gives its count back only to rounding
             double count = y * precision;
             for (int level = Math.Abs(byLines); level > 0; level--)
             {
                 double tail = level == 2 ? OuterTail : InnerTail;
-                if (byLines > 0 && count > CountQuantile(kind, target, precision, 1.0 - tail) + rounding)
+                if (byLines > 0 && count > CountQuantile(kind, target, precision, 1.0 - tail, proportion) + rounding)
                     return level;
-                if (byLines < 0 && count < CountQuantile(kind, target, precision, tail) - rounding)
+                if (byLines < 0 && count < CountQuantile(kind, target, precision, tail, proportion) - rounding)
                     return -level;
             }
             return 0;
         }
 
         // the smallest count whose cumulative probability at the target reaches p
-        private static long CountQuantile(FunnelKind kind, double target, double precision, double p)
-            => kind == FunnelKind.Proportion ? BinomialQuantile(target, Math.Max(1L, (long)Math.Round(precision)), p) : PoissonQuantile(target * precision, p);
+        private static long CountQuantile(FunnelKind kind, double target, double precision, double p, double proportion)
+            => kind == FunnelKind.Proportion ? BinomialQuantile(target, Math.Max(1L, (long)Math.Round(precision)), p)
+                : proportion > 0.0 ? BinomialQuantile(target * proportion, precision / proportion, p) : PoissonQuantile(target * precision, p);
     }
 }

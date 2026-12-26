@@ -16,15 +16,32 @@ namespace StatsDirect.Charting
         /// <summary>The additive variance between units; 0 for exact limits.</summary>
         public double Tau2;
 
+        /// <summary>The proportion of cases with the event, where the events of a ratio are the outcomes of cases; 0 where they are Poisson counts.</summary>
+        public double Proportion;
+
+        /// <summary>What the ratios are multiplied by: 1, or the overall rate where the plot is of risk-adjusted rates. The target is given multiplied.</summary>
+        public double Scale = 1.0;
+
         /// <summary>Each unit's precision: its number of cases, or its expected events.</summary>
         public double[] X;
 
-        /// <summary>Each unit's value: its risk-adjusted proportion, or its ratio of observed to expected events.</summary>
+        /// <summary>Each unit's value: its proportion, or its ratio of observed to expected events times the scale.</summary>
         public double[] Y;
         public string[] Labels;
 
         /// <summary>Where each unit lies about the limits, as FunnelLimits.Flag gives it; units beyond the outer limits are labelled.</summary>
         public int[] Flags;
+
+        /// <summary>The limits at one place along the plot, on the scale of its values.</summary>
+        public void Limits(double along, double tail, out double lower, out double upper)
+        {
+            FunnelLimits.Limits(Kind, Target / Scale, along, tail, Tau2, out lower, out upper, Proportion);
+            lower *= Scale;
+            upper *= Scale;
+        }
+
+        /// <summary>Where a unit lies about the limits, once its own count is looked at: see FunnelLimits.Place.</summary>
+        public int Place(double along, double up, int byLines) => FunnelLimits.Place(Kind, Target / Scale, along, up / Scale, byLines, Proportion);
 
         public override bool ShowLegendIsRelevant => false;
 

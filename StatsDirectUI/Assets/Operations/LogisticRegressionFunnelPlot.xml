@@ -23,7 +23,7 @@
           <default-value>proportion</default-value>
           <options>
             <option value="proportion">Risk-adjusted proportion against number of cases (binomial limits)</option>
-            <option value="ratio">Observed/expected against expected events (Poisson limits)</option>
+            <option value="ratio">Observed/expected against expected events (binomial limits)</option>
           </options>
         </option>
         <option>

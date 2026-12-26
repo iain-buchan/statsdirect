@@ -130,5 +130,6 @@
     <suggested-operation>PoissonRegressionModel</suggested-operation>
     <suggested-operation>PoissonRegressionIRR</suggested-operation>
     <suggested-operation>PoissonRegressionResiduals</suggested-operation>
+    <suggested-operation>PoissonRegressionFunnelPlot</suggested-operation>
   </suggested-operations>
 </operation>
