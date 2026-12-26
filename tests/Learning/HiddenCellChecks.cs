@@ -19,7 +19,7 @@ internal static partial class Program
                 sheet.Name = "Trial";
                 string[] headings = { "Before", "After", "SECRET HEADING", "Site" };
                 for (int c = 0; c < headings.Length; c++) sheet.Cells[0, c].Value = headings[c];
-                double[] before = { 10, 12, 9, 777, 14, 11, 13, 8, 15, 12, 888 }, after = { 12, 13, 12, 1, 15, 14, 15, 9, 18, 15, 2 };
+                double[] before = { 10, 12, 9, 777.5, 14, 11, 13, 8, 15, 12, 888.5 }, after = { 12, 13, 12, 1, 15, 14, 15, 9, 18, 15, 2 };
                 for (int i = 0; i < before.Length; i++)
                 {
                     sheet.Cells[i + 1, 0].Value = before[i]; sheet.Cells[i + 1, 1].Value = after[i];
@@ -59,7 +59,7 @@ internal static partial class Program
             var read = await Read(context, 2, 12, 0, 1, 2);
             string sent = read.ToJsonString();
             Check(Values(read, 0) == "10 12 9 14 11 13 8 15 12" && Values(read, 1) == "12 13 12 15 14 15 9 18 15" && read.A("columns").Count == 2 && read.I("rowCount") == 9
-                && !sent.Contains("SECRET") && !sent.Contains("777") && !sent.Contains("888"), "hidden rows and a hidden column are not read, not even when they are asked for");
+                && !sent.Contains("SECRET") && !sent.Contains("777.5") && !sent.Contains("888.5"), "hidden rows and a hidden column are not read, not even when they are asked for");
             Check(read.S("hiddenLeftOut") == "Rows 5 and 12 and column C are hidden in the worksheet and left out, as in StatsDirect's analyses."
                 && read.S("worksheetRows") == "2-4, 6-11" && read.I("firstRow") == 2 && read.I("lastRow") == 11 && read["rowIndices"] == null
                 && read.S("blankRowsOmitted") == "Rows 12 to 12 are blank or hidden in every requested column and were left out.",

@@ -143,6 +143,7 @@ namespace StatsDirect.Builtins
                 new SafeBuiltin("rptPoissonRegression", Regress.RptPoissonRegression),
                 new PureBuiltin("rptPoissonConfidenceInterval", Parametric.RptPoissonConfidenceInterval),
                 new PureBuiltin("rptPoissonRegressionFit", Regress.RptPoissonRegressionFit),
+                new PureBuiltin("rptPoissonRegressionFunnelPlot", Regress.RptPoissonRegressionFunnelPlot),
                 new PureBuiltin("rptPoissonRegressionIrr", Regress.RptPoissonRegressionIrr),
                 new PureBuiltin("rptPoissonRegressionModel", Regress.RptPoissonRegressionModel),
                 new PureBuiltin("rptPoissonRegressionResiduals", Regress.RptPoissonRegressionResiduals),

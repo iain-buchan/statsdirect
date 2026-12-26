@@ -145,6 +145,7 @@ internal static partial class Program
         {
             Call(main, "AddTemplates");
             await CheckFunnelPlotFollowOn(main, null);
+            await CheckRateFunnelPlotFollowOn(main, null);
             await CheckFunnelPlotCommand(main);
             return;
         }
@@ -158,6 +159,18 @@ internal static partial class Program
         {
             Call(main, "AddTemplates");
             await CheckSelectionWithoutData(main);
+            return;
+        }
+        if (selectedCheck == "questions-in-turn")
+        {
+            Call(main, "AddTemplates");
+            await CheckQuestionsInTurn(main);
+            return;
+        }
+        if (selectedCheck == "steady-window")
+        {
+            Call(main, "AddTemplates");
+            await CheckSteadyWindow(main);
             return;
         }
         if (selectedCheck == "entry-boxes")
@@ -252,6 +265,7 @@ internal static partial class Program
         await CheckScriptSvgIsolation(main, grid, Environment.GetEnvironmentVariable("STATSDIRECT_SVG_ARTIFACTS"));
         await CheckFurtherAnalysis(main, grid);
         await CheckFunnelPlotFollowOn(main, grid);
+        await CheckRateFunnelPlotFollowOn(main, grid);
         await CheckFunnelPlotCommand(main);
         grid.Activate();
         await CheckSelectionStep(main, app);
@@ -260,6 +274,8 @@ internal static partial class Program
         await CheckCtrlClickSelection(main);
         await CheckSelectionWithoutData(main);
         await CheckEntryBoxes(main, app);
+        await CheckSteadyWindow(main);
+        await CheckQuestionsInTurn(main);
         grid.Activate();
         CheckPasteDecision();
         await CheckTutorEncoding();

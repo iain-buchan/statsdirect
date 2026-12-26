@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<operation xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="http://www.statsdirect.com/schemas/Operation.xsd">
+	<name>PoissonRegressionFunnelPlot</name>
+	<friendly-name lang="en-GB">Funnel plot</friendly-name>
+  <prerequisite-operation>PoissonRegression</prerequisite-operation>
+  <steps>
+      <parameters>
+        <frame>
+          <name>unit</name>
+          <prompt>Select the column that identifies the UNIT (e.g. hospital or ward) of each row</prompt>
+          <same-length-as>response</same-length-as>
+          <mode>CategoryReplaceMissing</mode>
+          <preserve-row-alignment>true</preserve-row-alignment>
+          <min-columns>1</min-columns>
+          <max-columns>1</max-columns>
+          <clear-selection-first>true</clear-selection-first>
+        </frame>
+        <option>
+          <name>plot</name>
+          <prompt>Plot</prompt>
+          <acquire-if-true>="true".Equals(parameters["has-exposure"].AsString)</acquire-if-true>
+          <must-request>true</must-request>
+          <format-type>Radio</format-type>
+          <default-value>rate</default-value>
+          <options>
+            <option value="rate">Risk-adjusted rate against expected events (Poisson limits)</option>
+            <option value="ratio">Observed/expected against expected events (Poisson limits)</option>
+          </options>
+        </option>
+        <option>
+          <name>targetkind</name>
+          <prompt>Target rate</prompt>
+          <acquire-if-true>=parameters.ContainsKey("plot") &amp;&amp; "rate".Equals(parameters["plot"].AsString)</acquire-if-true>
+          <must-request>true</must-request>
+          <format-type>Radio</format-type>
+          <default-value>overall</default-value>
+          <options>
+            <option value="overall">Overall rate of events in these data</option>
+            <option value="typed">A rate that I enter</option>
+          </options>
+        </option>
+        <double>
+          <name>target</name>
+          <prompt>="Target rate" + Regress.FunnelPlotPer(parameters)</prompt>
+          <acquire-if-true>=parameters.ContainsKey("plot") &amp;&amp; "rate".Equals(parameters["plot"].AsString) &amp;&amp; parameters.ContainsKey("targetkind") &amp;&amp; "typed".Equals(parameters["targetkind"].AsString)</acquire-if-true>
+          <must-request>true</must-request>
+          <default-value>=Regress.FunnelPlotOverallRate(parameters)</default-value>
+          <minimum-value>0</minimum-value>
+        </double>
+        <boolean>
+          <name>overdispersion</name>
+          <prompt>Allow for over-dispersion between units?</prompt>
+          <default-value>false</default-value>
+          <must-request>true</must-request>
+        </boolean>
+      </parameters>
+		<builtin function-name="rptPoissonRegressionFunnelPlot" />
+    <report type="application/x-statsdirect-creole">
+      <![CDATA[<report>
+<title>Poisson regression - funnel plot</title>
+<p>Plot: @plotname<br />
+Units@{unittitle} = @units<br />
+Events observed = @{eventcount:roundu}<br />
+Events expected = @{expected:roundu}</p>
+<block name="time">
+<p>@exposuretitle = @{exposuretotal:roundu}<br />
+Overall rate@per = @{overall:roundu}</p>
+</block>
+<p>Target = @{targetused:roundu}@targetnote<br />
+Limits: @limits</p>
+<block name="od">
+<p>Over-dispersion factor (phi) = @{phi:roundu}<br />
+Variance between units (tau squared, on the @odscale scale) = @{tau2:roundu}<br />
+@odtext</p>
+</block>
+<table>
+<tr><th>Unit</th><block name="time"><th>@exposuretitle</th></block><th>Observed</th><th>Expected</th><th>Observed/expected</th><block name="time"><th>Risk-adjusted rate@per</th></block><th>95% limits</th><th>99.8% limits</th><th></th></tr>
+<block name="unit"><tr><td>@label</td><block name="unittime"><td>@{t:roundu}</td></block><td>@{o:roundu}</td><td>@{e:roundu}</td><td>@{oe:roundu}</td><block name="unittime"><td>@{rate:roundu}</td></block><td>@{l95:roundu} to @{u95:roundu}</td><td>@{l998:roundu} to @{u998:roundu}</td><td>@flag</td></tr>
+</block></table>
+
+<p>Units outside the 95% limits = @outside95<br />
+Units outside the 99.8% limits = @outside998</p>
+<block name="note"><p><warn>@note</warn></p>
+</block>
+<p>@{chart:chart}</p>
+</report>]]>
+    </report>
+	</steps>
+</operation>

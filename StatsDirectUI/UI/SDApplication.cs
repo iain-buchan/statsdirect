@@ -883,6 +883,10 @@ namespace StatsDirect.UI
             MainWindow.NoteEndOfSelection(ok);
         }
 
+        void IUserInterface.QuestionsAnswered() => MainWindow.ShowThatQuestionsAreAnswered();
+
+        internal void WhenSelectionBarGoes(Action action) => MainWindow.WhenSelectionBarGoes(action);
+
         internal bool SelectCells(string fullSelectionMessage, string cancelButtonLabel, bool canSelectMultipleRows, bool allowUserToPivot, out bool wasPivoted)
         {
             MainWindow.CanSelectMultipleRows = canSelectMultipleRows;
@@ -988,7 +992,8 @@ namespace StatsDirect.UI
             try
             {
                 if (owner != null) { owner.HelpRequested += handler; owner.Activate(); }
-                return MessageBox.Show(text, caption, buttons, icon, defaultButton, 0, owner != null);
+                DialogResult Show() => MessageBox.Show(text, caption, buttons, icon, defaultButton, 0, owner != null);
+                return MainWindow == null ? Show() : MainWindow.ShowMessageBox(Show);
             }
             finally
             {

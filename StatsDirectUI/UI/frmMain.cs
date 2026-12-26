@@ -21,6 +21,7 @@ using StatsDirect.Utilities;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Linq;
 using SpreadsheetGear.Windows.Forms;
 using SpreadsheetGear;
@@ -96,6 +97,10 @@ namespace StatsDirect.UI
         private object lastSeenMenuItemTag;
 
         PanelType currentPanelType;
+        /// <summary>What stands above the documents.  The bar that asks for cells outlasts <see cref="currentPanelType"/> once it has its answer.</summary>
+        PanelType panelInView;
+        private bool answeredBarStays;
+        private Action selectionBarGoes;
         readonly Stack<PanelType> panelTypeStack;
 
         private Operation mostRecentOperation;
@@ -935,6 +940,15 @@ namespace StatsDirect.UI
         /// </summary>
         private void SetUpForm(StatsDirectForm child)
         {
+            // The window changes once, when the document is ready.  Painted on the way, the document in front became small, with a title bar of its own,
+            // and the tabs were emptied and moved before the new one had filled its place.
+            DrawingControl.SuspendDrawing(this);
+            try { SetUpFormUnseen(child); }
+            finally { DrawingControl.ResumeDrawing(this); }
+        }
+
+        private void SetUpFormUnseen(StatsDirectForm child)
+        {
             using (new WaitCursor())
             {
                 // Make and add the child window
@@ -1458,12 +1472,17 @@ namespace StatsDirect.UI
             const int designedFontHeight = 13;
 
             int tabHeight = Math.Max(designedTabHeight, (int)Math.Ceiling(tabWindows.Font.Height * (double)designedTabHeight / designedFontHeight));
-            tabWindows.Padding = new Point(LogicalToDeviceUnits(12), LogicalToDeviceUnits(3));
-            tabWindows.ItemSize = new Size(0, tabHeight);
-            tabWindows.MaximumSize = Size.Empty;
-            tabWindows.MinimumSize = new Size(0, tabHeight);
-            tabWindows.MaximumSize = new Size(0, tabHeight);
-            tabWindows.Height = tabHeight;
+            Point padding = new(LogicalToDeviceUnits(12), LogicalToDeviceUnits(3));
+            // Setting them again, although they are right, empties the row of tabs for a moment.
+            if (tabWindows.Padding != padding || tabWindows.ItemSize.Height != tabHeight || tabWindows.Height != tabHeight)
+            {
+                tabWindows.Padding = padding;
+                tabWindows.ItemSize = new Size(0, tabHeight);
+                tabWindows.MaximumSize = Size.Empty;
+                tabWindows.MinimumSize = new Size(0, tabHeight);
+                tabWindows.MaximumSize = new Size(0, tabHeight);
+                tabWindows.Height = tabHeight;
+            }
             FitTabsPanel();
         }
 
@@ -1474,18 +1493,80 @@ namespace StatsDirect.UI
         private void FitTabsPanel()
         {
             const int designedGapAboveTabs = 6;
-            bool alone = currentPanelType == PanelType.Default;
-            toolStrip.Visible = toolbarShown && alone;
-            int panelHeight = TopPanelHeight(LogicalToDeviceUnits(designedGapAboveTabs), tabWindows.Height, toolStrip.Height, toolbarShown && alone);
-            pnlDefault.MaximumSize = Size.Empty;
-            pnlDefault.MinimumSize = new Size(0, panelHeight);
-            pnlDefault.MaximumSize = new Size(0, panelHeight);
-            pnlDefault.Height = panelHeight;
-            if (alone)   // the panel that holds it follows, as ShowPanel sets it when the default panel shows
+            if (panelInView != currentPanelType)
             {
-                pnlTop.MinimumSize = new Size(0, panelHeight);   // the designer's minimum, 58 at 96 dpi, kept it at the toolbar's height once the toolbar was hidden
-                pnlTop.Height = panelHeight;
+                ShowPanel(currentPanelType, false);
+                return;
             }
+            bool alone = currentPanelType == PanelType.Default;
+            bool toolbar = toolbarShown && alone;
+            int panelHeight = TopPanelHeight(LogicalToDeviceUnits(designedGapAboveTabs), tabWindows.Height, toolStrip.Height, toolbar);
+            if (toolStrip.Visible == toolbar && pnlDefault.Height == panelHeight && (!alone || pnlTop.Height == panelHeight && pnlTop.MinimumSize.Height == panelHeight))
+                return;
+            bool unseen = HoldTopPanel();
+            // Laid out once, with the toolbar and the height together: in steps, the tabs went to the bottom of the taller panel and back.
+            pnlTop.SuspendLayout();
+            pnlDefault.SuspendLayout();
+            try
+            {
+                toolStrip.Visible = toolbar;
+                pnlDefault.MaximumSize = Size.Empty;
+                pnlDefault.MinimumSize = new Size(0, panelHeight);
+                pnlDefault.MaximumSize = new Size(0, panelHeight);
+                pnlDefault.Height = panelHeight;
+                if (alone)   // the panel that holds it follows, as ShowPanel sets it when the default panel shows
+                {
+                    pnlTop.MinimumSize = new Size(0, panelHeight);   // the designer's minimum, 58 at 96 dpi, kept it at the toolbar's height once the toolbar was hidden
+                    pnlTop.Height = panelHeight;
+                }
+            }
+            finally
+            {
+                pnlTop.ResumeLayout(true);
+                pnlDefault.ResumeLayout(true);
+                ShowTopPanel(unseen);
+            }
+        }
+
+        /// <summary>
+        /// The panel above the documents, with the tabs, is painted once it has changed, and at once.  It was painted when all else was done, and until
+        /// then the row of tabs stood empty.  It is not held back while the keyboard may have to go to another control in it, which could not take it then.
+        /// </summary>
+        private bool HoldTopPanel(bool tabsStayEnabled = true)
+        {
+            bool unseen = pnlTop.IsHandleCreated && (!pnlTop.ContainsFocus || tabsStayEnabled && tabWindows.Focused);
+            if (unseen) DrawingControl.SuspendDrawing(pnlTop);
+            return unseen;
+        }
+
+        private void ShowTopPanel(bool unseen)
+        {
+            if (unseen) DrawingControl.ResumeDrawing(pnlTop);
+            else pnlTop.Update();
+        }
+
+        /// <summary>
+        /// Whenever a document comes to the front, Windows Forms has the frame of this window drawn again for a menu of the older kind, which it does
+        /// not have.  Windows then emptied the row of tabs, which stayed empty until the result had been written.
+        /// </summary>
+        protected override void OnMdiChildActivate(EventArgs e)
+        {
+            documentComingForward = true;
+            try { base.OnMdiChildActivate(e); }
+            finally { documentComingForward = false; }
+        }
+        private bool documentComingForward;
+
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_WINDOWPOSCHANGING = 0x46, SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOREDRAW = 8;
+            if (documentComingForward && m.Msg == WM_WINDOWPOSCHANGING)
+            {
+                int flags = 2 * IntPtr.Size + 4 * sizeof(int);   // where WINDOWPOS holds them
+                int value = Marshal.ReadInt32(m.LParam, flags);
+                if ((value & (SWP_NOSIZE | SWP_NOMOVE)) == (SWP_NOSIZE | SWP_NOMOVE)) Marshal.WriteInt32(m.LParam, flags, value | SWP_NOREDRAW);
+            }
+            base.WndProc(ref m);
         }
 
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -1529,6 +1610,7 @@ namespace StatsDirect.UI
             using (new DefaultCursor())
             {
                 lblSelectionMessage.Text = selectionMessage;
+                lblOkOrRightMouse.Visible = true;
                 ShowPanel(PanelType.Selection, false);
                 string oldCancelText = cmdCancel.Text;
                 if (null != cancelButtonLabel)
@@ -1559,11 +1641,64 @@ namespace StatsDirect.UI
                     wasPivoted = oldSelectGroupsByIdentifier != SdApplication.SoleInstance.Preferences.SelectGroupsByIdentifier;
                 }
                 if (!wasPivoted)
-                    ShowPanel(PanelType.Default, false);
+                    LeaveSelectionBar();
                 cmdCancel.Text = oldCancelText;
                 // Wait for the screen to update
             }
             return status;
+        }
+
+        /// <summary>
+        /// Ends a question for cells.  Its bar stays until something else takes its place, which is often the next question or the result.  The toolbar
+        /// came back in between until 5.4.28, so that the worksheet moved up and down again, and all of it was drawn anew, with every selection.
+        /// </summary>
+        private void LeaveSelectionBar()
+        {
+            currentPanelType = PanelType.Default;
+            PutAwaySoon();
+        }
+
+        private void PutAwaySoon()
+        {
+            if (IsHandleCreated) BeginInvoke(PutAwayAnsweredBar);
+            else PutAwayAnsweredBar();
+        }
+
+        /// <summary>Nothing has taken the place of a bar whose question has been answered, so it goes.</summary>
+        private void PutAwayAnsweredBar()
+        {
+            if (panelInView != currentPanelType && !answeredBarStays && !IsDisposed) ShowPanel(currentPanelType, false);
+        }
+
+        /// <summary>Shows a message in a window of its own.  The bar stays behind it: the question is often asked again after the message.</summary>
+        internal DialogResult ShowMessageBox(Func<DialogResult> show)
+        {
+            answeredBarStays = true;
+            try { return show(); }
+            finally
+            {
+                answeredBarStays = false;
+                PutAwaySoon();
+            }
+        }
+
+        /// <summary>The last question has its answer.  The bar says what goes on until the result is there.</summary>
+        internal void ShowThatQuestionsAreAnswered()
+        {
+            if (panelInView != PanelType.Selection || currentPanelType == PanelType.Selection) return;
+            lblSelectionMessage.Text = "Calculating...";
+            lblOkOrRightMouse.Visible = false;
+            CanSelectMultipleRows = false;
+            CanSelectGroupMethod = false;
+            pnlSelection.Update();
+            lblSelectionMessage.Update();
+        }
+
+        /// <summary>Does something once the bar that asks for cells goes out of view, or at once when it is not in view.</summary>
+        internal void WhenSelectionBarGoes(Action action)
+        {
+            if (panelInView == PanelType.Selection) selectionBarGoes += action;
+            else action();
         }
 
         private void cmdOK_Click(object sender, EventArgs e)
@@ -1906,16 +2041,20 @@ namespace StatsDirect.UI
         /// <remarks>Even if the panel is already shown, this re-shows; this is because the panel sometimes requires resizing.</remarks>
         private void ShowPanel(PanelType panelType, bool enforceHeightOnOperations)
         {
+            // While a calculation runs it can only be cancelled, and a message is to be answered first.
+            bool tabsEnabled = panelType is not (PanelType.Progress or PanelType.ModalMessage);
+            // For the next question for cells only the words in the bar change.
+            bool sameBar = panelType == PanelType.Selection && panelInView == PanelType.Selection;
+            bool unseen = !sameBar && HoldTopPanel(tabsEnabled);
             try
             {
                 pnlTop.SuspendLayout();
-                currentPanelType = panelType;
+                currentPanelType = panelInView = panelType;
                 pnlOperations.Visible = PanelType.Operations == panelType;
                 pnlSelection.Visible = PanelType.Selection == panelType;
                 pnlProgress.Visible = PanelType.Progress == panelType;
                 pnlModalMessage.Visible = PanelType.ModalMessage == panelType;
-                // While a calculation runs it can only be cancelled, and a message is to be answered first.
-                tabWindows.Enabled = panelType is not (PanelType.Progress or PanelType.ModalMessage);
+                tabWindows.Enabled = tabsEnabled;
                 FitTabsPanel();
                 // A panel brought to the front is laid out last, so below the tabs.
                 switch (panelType)
@@ -1946,7 +2085,12 @@ namespace StatsDirect.UI
             {
                 pnlTop.ResumeLayout(false);
                 pnlTop.PerformLayout();
+                ShowTopPanel(unseen);
             }
+            if (panelInView == PanelType.Selection) return;
+            Action gone = selectionBarGoes;
+            selectionBarGoes = null;
+            gone?.Invoke();
         }
 
         private void ResizeContainer(bool enforceHeightOnOperations)
@@ -2661,17 +2805,42 @@ namespace StatsDirect.UI
 
         private bool cancelProgressPressed;
 
+        // A calculation shows its progress once it has taken this long.  Most take a few milliseconds, and the bar then only flashed at the
+        // top left, while the document below it moved down and up again.
+        internal const int ProgressDelay = 500;
+        private readonly Stopwatch calculating = new();
+        private long? progressEnded;
+        private (string Description, bool Measured)? progressToShow;
+
         internal void StartProgress(string operationDescription, bool provideProgress)
         {
+            const int gapBetweenParts = 50;
+            // The parts of one calculation follow each other at once, and their times count together.
+            if (!calculating.IsRunning || calculating.ElapsedMilliseconds - progressEnded > gapBetweenParts)
+                calculating.Restart();
+            progressEnded = null;
+            progressToShow = (operationDescription, provideProgress);
+            cancelProgressPressed = false;
+        }
+
+        private void ShowProgress(string operationDescription, bool provideProgress)
+        {
+            progressToShow = null;
             ShowPanel(PanelType.Progress, false);
             progressBar.Style = provideProgress ? ProgressBarStyle.Continuous : ProgressBarStyle.Marquee;
             progressBar.Value = 0;
             lblProgress.Text = operationDescription;
-            cancelProgressPressed = false;
         }
 
         internal bool UpdateProgress(double fractionComplete)
         {
+            if (progressToShow is var (description, measured))
+            {
+                // Until then nothing is drawn and no key or click is taken, as in a calculation without progress.
+                if (calculating.ElapsedMilliseconds < ProgressDelay)
+                    return false;
+                ShowProgress(description, measured);
+            }
             // Prevent overzealous input causing exceptions
             if (ProgressBarStyle.Marquee != progressBar.Style)
             {
@@ -2690,12 +2859,17 @@ namespace StatsDirect.UI
         // Idempotent
         internal void FinishProgress()
         {
+            bool notShown = progressToShow != null;
+            progressToShow = null;
+            progressEnded = calculating.ElapsedMilliseconds;
             if (pnlProgress.Visible)
             {
                 progressBar.Value = 0;
                 lblProgress.Text = string.Empty;
                 ShowPanel(PanelType.Default, false);
             }
+            else if (notShown && currentPanelType != PanelType.Default)
+                ShowPanel(PanelType.Default, false);   // as after a calculation that has shown its progress
         }
 
         private void tabWindows_MouseDown(object sender, MouseEventArgs e)
@@ -2726,9 +2900,10 @@ namespace StatsDirect.UI
         /// <remarks>The return value may contain key->null for optional blank parameters.  It is up to the caller to handle this.</remarks>
         internal ParameterBag FillAndValidateCombinedParameters(ITemplateHost host, ITemplateProcessor processor, ParameterBag context, IList<Parameter> outstandingParameters)
         {
+            bool unseen = true;
+            DrawingControl.SuspendDrawing(pnlTop);
             try
             {
-                DrawingControl.SuspendDrawing(this);
                 ParameterBag outputParameters = new();
                 StartCombinedParameters();
                 bool willDisplayAtLeastOneParameter = false;
@@ -2785,7 +2960,8 @@ namespace StatsDirect.UI
                 MaybeShowVariables(context);
 
                 // Some parameters (notably CI parameters) may be defaulted - none will be shown.  If that's the case, don't show; just default them all!
-                DrawingControl.ResumeDrawing(this);
+                DrawingControl.ResumeDrawing(pnlTop);
+                unseen = false;
                 FillCombinedParameters(host, processor, context, willDisplayAtLeastOneParameter, atLeastOneNonCancel ? null : cancelSkipsParameterString, parametersToValidate, ref outputParameters);
                 return outputParameters;
             }
@@ -2809,7 +2985,7 @@ namespace StatsDirect.UI
                 cboConfidenceInterval.Tag = null;
 
                 // Make absolutely certain the window doesn't lock up and become unable to repaint
-                DrawingControl.ResumeDrawing(this);
+                if (unseen) DrawingControl.ResumeDrawing(pnlTop);
             }
         }
 
@@ -3350,12 +3526,55 @@ namespace StatsDirect.UI
                 firstInvalidControl = iC;
             if (!allValid /* && null != firstInvalidControl - always the case */)
             {
-                // Set focus to the first invalid control.
-                firstInvalidControl.BackColor = Color.FromArgb(192, 255, 255);
-                firstInvalidControl.Focus();
+                PointOut(firstInvalidControl);
                 // System.Media.SystemSounds.Exclamation.Play(); 
             }
             return allValid;
+        }
+
+        /// <summary>
+        /// Marks the first question that still needs an answer, or a different one, and gives it the keyboard.  Where one of several options is to be
+        /// chosen, all of them are marked, the heading says so, and the choice stays with the user: Windows Forms chooses a radio button that is given
+        /// the keyboard, so until 5.4.28 the next click on Run went on with the first option.
+        /// </summary>
+        private void PointOut(Control answer)
+        {
+            Color marked = Color.FromArgb(192, 255, 255);
+            if (answer is not RadioButton first)
+            {
+                answer.BackColor = marked;
+                answer.Focus();
+                return;
+            }
+            Control options = first.Parent;
+            bool markedBefore = options.BackColor == marked;
+            options.BackColor = marked;
+            first.AutoCheck = false;
+            try { first.Focus(); }
+            finally
+            {
+                first.AutoCheck = true;
+                first.TabStop = true;
+            }
+            if (markedBefore) return;
+            var question = options.Parent as GroupBox;
+            string heading = question?.Text;
+            Size least = question?.MinimumSize ?? Size.Empty;
+            if (question != null)
+            {
+                question.Text = heading + " - please choose one";
+                question.MinimumSize = new Size(Math.Max(least.Width, TextRenderer.MeasureText(question.Text, question.Font).Width + LogicalToDeviceUnits(20)), least.Height);
+            }
+            foreach (RadioButton option in options.Controls.OfType<RadioButton>()) option.CheckedChanged += Answered;
+
+            void Answered(object sender, EventArgs e)
+            {
+                foreach (RadioButton option in options.Controls.OfType<RadioButton>()) option.CheckedChanged -= Answered;
+                options.ResetBackColor();
+                if (question == null) return;
+                question.Text = heading;
+                question.MinimumSize = least;
+            }
         }
 
         private TableLayoutPanel GetUserInputTable()

@@ -1,5 +1,7 @@
 # Production Windows shell checks
 
+26 December 2026 steady main window: `STATSDIRECT_SHELL_CHECK=steady-window` runs a Mann-Whitney test twice as the menu does and counts what is seen as a flash: a progress bar shown for a few milliseconds, the document moved down and up again, a document drawn small with a title bar of its own, and the row of tabs emptied before it is drawn. The progress of a calculation must appear after half a second, count its short parts together, and take Cancel. It is part of the complete run.
+
 26 December 2026 start of the program: `STATSDIRECT_SHELL_CHECK=opening` starts the real logo and main window with a blank worksheet, with a file and with the calculator, on the screen of the desktop that it runs on. The main window must stay off the screen until it is finished, its first picture must be the finished one, and a message, a dialog or the time limit must show it before that.
 
 31 October 2026 integrated R window: **356 checks pass**, including the actual persistent console toolbar, default/closed devices, concurrent windows, explicit SVG/PNG/PDF output, source saving, and clipboard/report paste. Tests retain the native C#/VB editor checks separately. `STATSDIRECT_SHELL_CHECK=interactive-charts` or `interactive-chart-toolbar` selects the focused chart checks. Optional Office evidence from the new R Copy chart path confirms SVG and PNG fallback in PowerPoint; Word COM automation did not complete, so no Word acceptance pass is claimed. No installer was rebuilt.

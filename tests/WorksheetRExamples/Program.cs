@@ -597,7 +597,7 @@ internal static class Program
             for (int r = 1; r <= 5; r++)
             {
                 values[r, 0] = (double)r; values[r, 1] = 46026.0 + r; values[r, 2] = "SECRET " + r;
-                values[r, 3] = r == 3 ? 999.0 : r * 10.0; values[r, 4] = r == 3 ? "outlier" : new string((char)('a' + r - 1), 1);
+                values[r, 3] = r == 3 ? 999.5 : r * 10.0; values[r, 4] = r == 3 ? "outlier" : new string((char)('a' + r - 1), 1);
             }
             sheet.Cells[0, 0, 5, 4].Value = values;
             sheet.Range["B2:B6"].NumberFormat = "dd/mm/yyyy";
@@ -618,7 +618,7 @@ internal static class Program
                 string script = data.WriteImportScript(true, WorksheetRDataFormat.DataFrame, false, folder);
                 string sent = script + string.Concat(Directory.GetFiles(folder).Select(File.ReadAllText));
                 Check(script.Contains("\u201CTrial\u201D, A1:E6.\n# Row 4 and column C are hidden in the worksheet and left out, as in StatsDirect's analyses.\n", StringComparison.Ordinal)
-                    && !sent.Contains("SECRET", StringComparison.Ordinal) && !sent.Contains("999", StringComparison.Ordinal) && !sent.Contains("outlier", StringComparison.Ordinal),
+                    && !sent.Contains("SECRET", StringComparison.Ordinal) && !sent.Contains("999.5", StringComparison.Ordinal) && !sent.Contains("outlier", StringComparison.Ordinal),
                     $"the script names what was left out, and no hidden value is written ({name})");
                 runs.Add(new Run("Windows: hidden row and column, " + name, folder, script, expected));
             }

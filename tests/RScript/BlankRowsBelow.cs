@@ -163,7 +163,7 @@ internal static partial class Program
             "MethodComparisonRegression",  // needs a package that R does not come with
             "LogisticRegressionBootstrap", // another sample each time
             "PairSlopes",                  // refuses more pairs than the worksheet has rows, and there is no worksheet here
-            "ApplyFunction", "LogisticRegressionFunnelPlot",   // below, with data of their own
+            "ApplyFunction", "LogisticRegressionFunnelPlot", "PoissonRegressionFunnelPlot",   // below, with data of their own
             // these ask for values to be typed or for one of the model's predictors to be chosen, and take their rows from the fit
             "LogisticRegressionPrediction", "MultipleLinearRegressionPrediction", "MultipleLinearRegressionBestSubset", "PoissonRegressionIRR", "CoxHazardPlots",
         };
@@ -205,6 +205,7 @@ internal static partial class Program
         Compare("logistic regression, funnel plot", "LogisticRegression", Logistic, "LogisticRegressionFunnelPlot", Units);
         Compare("Poisson regression", "PoissonRegression", Poisson);
         Compare("Poisson regression, fits", "PoissonRegression", Poisson, "PoissonRegressionFitToWorksheet");
+        Compare("Poisson regression, funnel plot", "PoissonRegression", Poisson, "PoissonRegressionFunnelPlot", blank => { Dictionary<string, object> choices = Units(blank); choices["plot"] = "rate"; return choices; });
         Compare("Cox regression", "CoxRegression", Cox);
         Compare("Cox regression, residuals", "CoxRegression", Cox, "CoxResiduals", _ => new() { ["save"] = true });
         Compare("Cox regression, baseline", "CoxRegression", Cox, "CoxBaselineToWorksheet");

@@ -106,11 +106,11 @@ internal static partial class Program
             && section.I("outside") == 0,
             "a reply with two R blocks shows its explanation, then one closed Suggested R code section: Copy all R code and Run all blocks, and Copy and Run this block on each: " + section.ToJsonString());
         string exported = ConversationRScript.Build(messages, 1);
-        const string edited = "before <- after <- 999\n";
+        const string edited = "before <- after <- 999.5\n";   // not 999, which a random identifier can contain
         await console.ExecuteAsync("window.StatsDirectRHost.setScript(" + System.Text.Json.JsonSerializer.Serialize(edited) + ")");
         string editorBeforeRun = await console.GetScriptAsync();
-        Check(editorBeforeRun.Contains("999", StringComparison.Ordinal), "the R editor has unrun changes before the AI action");
-        Check(exported.Contains(source) && !exported.Contains("999"), "the reviewable export retains the original shared snapshot after the source script is edited");
+        Check(editorBeforeRun.Contains("999.5", StringComparison.Ordinal), "the R editor has unrun changes before the AI action");
+        Check(exported.Contains(source) && !exported.Contains("999.5"), "the reviewable export retains the original shared snapshot after the source script is edited");
         await RunConversationR(exported, "ai-pefr-open", "stopifnot(length(before)==9, length(after)==9, abs(unname(t.test(before, after, paired=TRUE)$statistic)-4.9257744860354)<1e-11, identical(d, before-after))\ncat('PEFR_CONTEXT_OK\\n')", "PEFR_CONTEXT_OK");
 
         int count = service.Documents.OfType<frmScript>().Count();
@@ -194,7 +194,7 @@ internal static partial class Program
         await pane.SendAsync();
         await pane.Transcript.SettledAsync();
         string followup = ConversationRScript.Build(messages, 3);
-        Check(followup.Contains(source) && !followup.Contains("999"), "a question-only follow-up retains the earlier approved snapshot without reading unshared edits");
+        Check(followup.Contains(source) && !followup.Contains("999.5"), "a question-only follow-up retains the earlier approved snapshot without reading unshared edits");
         await RunConversationR(followup, "ai-pefr-followup", "cat('FOLLOWUP_CONTEXT_OK\\n')", "FOLLOWUP_CONTEXT_OK");
         Check(!ConversationRScript.Build(messages, 1, 0).Contains("stopifnot(length(d)"), "an older reply's export excludes later replies");
         string runFollowup = ConversationRScript.BuildForCurrentSession(messages, 3);

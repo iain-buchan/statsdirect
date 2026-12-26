@@ -59,11 +59,11 @@ internal static partial class Program
             // another plot of the same model is one Run away.  Three runs: as offered; observed/expected with over-dispersion; and the
             // risk-adjusted proportion about a typed target.  The fourth offer is left with Return.
             string offeredTarget = null;
-            var asked = await RunFunnelPlot(main, mine, workbook, finished,
+            var asked = await RunFunnelPlot(main, mine, workbook, finished, "LogisticRegressionFunnelPlot", "E1:E33",
                 null,
                 user =>
                 {
-                    Radio(user, "Observed/expected against expected events (Poisson limits)").Checked = true;
+                    Radio(user, "Observed/expected against expected events (binomial limits)").Checked = true;
                     OverDispersion(user).Checked = true;
                 },
                 user =>
@@ -83,9 +83,9 @@ internal static partial class Program
                 && !asked.offered[0].Contains("TextBox", StringComparison.Ordinal),
                   "its choices open on the risk-adjusted proportion about the overall proportion, without over-dispersion, and the box for a typed target is out of sight until that is chosen");
             Check(asked.atRun.Count == 3 && !asked.atRun[1].Contains("Target proportion", StringComparison.Ordinal) && !asked.atRun[1].Contains("TextBox", StringComparison.Ordinal)
-                && asked.atRun[1].Contains("(o) Observed/expected against expected events (Poisson limits)", StringComparison.Ordinal) && asked.atRun[1].Contains("[x] Allow for over-dispersion", StringComparison.Ordinal),
+                && asked.atRun[1].Contains("(o) Observed/expected against expected events (binomial limits)", StringComparison.Ordinal) && asked.atRun[1].Contains("[x] Allow for over-dispersion", StringComparison.Ordinal),
                   "with observed/expected chosen the questions about a target proportion leave the top bar");
-            Check(asked.offered[2].Contains("(o) Observed/expected against expected events (Poisson limits)", StringComparison.Ordinal) && asked.offered[2].Contains("[x] Allow for over-dispersion", StringComparison.Ordinal)
+            Check(asked.offered[2].Contains("(o) Observed/expected against expected events (binomial limits)", StringComparison.Ordinal) && asked.offered[2].Contains("[x] Allow for over-dispersion", StringComparison.Ordinal)
                 && !asked.offered[2].Contains("Target proportion", StringComparison.Ordinal),
                   "the plot is offered again with the choices of the run before");
             Check(offeredTarget == "0.1011" && asked.atRun[2].Contains("(o) A proportion that I enter", StringComparison.Ordinal) && asked.atRun[2].Contains("TextBox '0.08'", StringComparison.Ordinal),
@@ -103,7 +103,7 @@ internal static partial class Program
                 && results[0].Contains("above 99.8% limit", StringComparison.Ordinal) && results[0].Contains("Units outside the 99.8% limits = 1", StringComparison.Ordinal),
                   "the first shows the eight hospitals with their cases, the exact limits about the overall proportion, and the one unit beyond the outer limits");
             Check(results[1].Contains("Plot: observed/expected against expected events", StringComparison.Ordinal) && results[1].Contains("(observed = expected)", StringComparison.Ordinal)
-                && results[1].Contains("Over-dispersion factor (phi) =", StringComparison.Ordinal) && results[1].Contains("on the square root scale", StringComparison.Ordinal)
+                && results[1].Contains("Over-dispersion factor (phi) =", StringComparison.Ordinal) && results[1].Contains("on the arcsine square root scale", StringComparison.Ordinal)
                 && results[1].Contains("allowing for over-dispersion between units", StringComparison.Ordinal),
                   "the second shows observed/expected with the over-dispersion factor and the variance between units");
             Check(results[2].Contains("Target = 0.08", StringComparison.Ordinal) && results[2].Contains("(entered)", StringComparison.Ordinal) && results[2].Contains("Limits: exact binomial", StringComparison.Ordinal)
@@ -129,11 +129,11 @@ internal static partial class Program
     }
 
     /// <summary>Chooses Funnel plot in the Further analysis drop-down and presses Run, as a user does after the regression, and answers
-    /// what it asks: the unit column with E1:E33 and OK, and each offer of its choices, changed first by that offer's action if one is
+    /// what it asks: the unit column with its range and OK, and each offer of its choices, changed first by that offer's action if one is
     /// given, with Run.  The offer after the last action is left with Return.  A second asking for the column, or choices that Run did
     /// not take (no run finished since), are recorded and left, so that a fault cannot hang the suite.</summary>
     static async Task<(bool ended, Exception failure, List<string> requests, List<string> offered, List<string> atRun)> RunFunnelPlot(
-        frmMain main, Form sheet, SpreadsheetGear.Windows.Forms.WorkbookView workbook, List<string> finished, params Action<Control>[] choose)
+        frmMain main, Form sheet, SpreadsheetGear.Windows.Forms.WorkbookView workbook, List<string> finished, string operation, string unitColumn, params Action<Control>[] choose)
     {
         var combo = (ComboBox)Field(main, "cboOperation");
         bool done = false; Exception failure = null; var requests = new List<string>(); var offered = new List<string>(); var atRun = new List<string>();
@@ -141,7 +141,7 @@ internal static partial class Program
         {
             try
             {
-                combo.SelectedItem = combo.Items.Cast<SDListItem>().First(i => i.Operation == "LogisticRegressionFunnelPlot");
+                combo.SelectedItem = combo.Items.Cast<SDListItem>().First(i => i.Operation == operation);
                 Call(main, "DoCalculateInternal");   // Run, with the report of the regression in front
             }
             catch (Exception ex) { failure = ex is TargetInvocationException thrown ? thrown.InnerException : ex; }
@@ -168,10 +168,10 @@ internal static partial class Program
                 bool again = requests.Contains("selection");
                 requests.Add(again ? "selection again" : "selection");
                 if (!again) Check(main.ActiveMdiChild == sheet && TabsInView(main), "the worksheet comes to the front of the report when its column is asked for, and the tabs stay in view (5.4.22)");
-                Console.WriteLine("      selection asked: '" + message.Text + "'" + (again ? " again; Cancel" : " -> E1:E33"));
+                Console.WriteLine("      selection asked: '" + message.Text + "'" + (again ? " again; Cancel" : " -> " + unitColumn));
                 if (again) { cancel.PerformClick(); await Task.Delay(100); continue; }
                 workbook.GetLock();
-                try { workbook.RangeSelection = workbook.ActiveWorksheet.Cells["E1:E33"]; }
+                try { workbook.RangeSelection = workbook.ActiveWorksheet.Cells[unitColumn]; }
                 finally { workbook.ReleaseLock(); }
                 await Task.Delay(50);
                 ok.PerformClick();
@@ -179,7 +179,7 @@ internal static partial class Program
             else
             {
                 string state = Choices(user);
-                int finishedNow = finished.Count(f => f == "LogisticRegressionFunnelPlot");
+                int finishedNow = finished.Count(f => f == operation);
                 if (runs > 0 && finishedNow == finishedAtRun)
                 {
                     requests.Add("choices refused");

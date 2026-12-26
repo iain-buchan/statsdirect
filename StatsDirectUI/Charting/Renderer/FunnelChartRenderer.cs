@@ -49,7 +49,7 @@ namespace StatsDirect.Charting.Renderer
             }
             if (points > 0 && smallest > 0.0)
             {
-                FunnelLimits.Limits(options.Kind, options.Target, smallest, FunnelLimits.OuterTail, options.Tau2, out double lowerAtSmallest, out double upperAtSmallest);
+                options.Limits(smallest, FunnelLimits.OuterTail, out double lowerAtSmallest, out double upperAtSmallest);
                 lowest = Math.Min(lowest, lowerAtSmallest);
                 highest = Math.Max(highest, upperAtSmallest);
             }
@@ -100,8 +100,8 @@ namespace StatsDirect.Charting.Renderer
             foreach (double x in grid)
             {
                 double[] limits = new double[4];
-                FunnelLimits.Limits(options.Kind, options.Target, x, FunnelLimits.InnerTail, options.Tau2, out limits[0], out limits[1]);
-                FunnelLimits.Limits(options.Kind, options.Target, x, FunnelLimits.OuterTail, options.Tau2, out limits[2], out limits[3]);
+                options.Limits(x, FunnelLimits.InnerTail, out limits[0], out limits[1]);
+                options.Limits(x, FunnelLimits.OuterTail, out limits[2], out limits[3]);
                 if (previous != null)
                     for (int line = 0; line < 4; line++)
                     {

@@ -59,8 +59,8 @@ internal static partial class Program
         var data = PropensitySheet.Read(grid);
         Check(data.sheet == "Regression" && data.example && data.type == "sheet", "verified Regression worksheet reaches local analysis");
         var columns = data.columns.ToDictionary(c => c.letter);
-        Check(columns.Count > 10 && columns.ContainsKey("CH") && !columns.ContainsKey("CS"), "original columns retained, the training data follow them without a gap and the empty column after the data is not offered");
-        var block = data.columns.TakeLast(10).ToArray();
+        Check(columns.Count > 10 && columns.ContainsKey("CH") && columns.ContainsKey("CW") && !columns.ContainsKey("CX"), "original columns retained, the training data and the funnel plot's hospitals follow them without a gap and the empty column after the data is not offered");
+        var block = data.columns.SkipWhile(c => c.letter != "CI").Take(10).ToArray();
         Check(block.Select(c => c.letter).SequenceEqual(new[] { "CI", "CJ", "CK", "CL", "CM", "CN", "CO", "CP", "CQ", "CR" }),
             "training variables occupy CI through CR");
         Check(block.Select(c => c.name).SequenceEqual(Headings), "all ten training headings");
@@ -343,16 +343,16 @@ internal static partial class Program
             await Until("q('#notice').innerText.includes('Select columns on Regression') && " + emptyRoles,
                 "wrong-sheet selection leaves all roles blank");
             await Tab(grid);
-            view.WithLock(() => { view.ActiveWorksheet = reg; reg.Cells["CS1"].Select(); });
+            view.WithLock(() => { view.ActiveWorksheet = reg; reg.Cells["CX1"].Select(); });
             await Tab(guide);
             await Click("#useSelection");
             await Until("q('#notice').innerText.includes('visible worksheet column') && " + emptyRoles,
                 "an unheaded selection assigns no variable");
             await Tab(grid);
-            view.WithLock(() => reg.Cells["CR1:CS1"].Select());
+            view.WithLock(() => reg.Cells["CW1:CX1"].Select());
             await Tab(guide);
             await Click("#useSelection");
-            await Until("q('#notice').innerText.includes('Column CS is hidden or has no heading') && " + emptyRoles,
+            await Until("q('#notice').innerText.includes('Column CX is hidden or has no heading') && " + emptyRoles,
                 "a mixed selection containing an unheaded column assigns no variable");
 
             await Pick("CJ2", "Cancel", "treatment");
@@ -530,13 +530,13 @@ internal static partial class Program
             {
                 reg.Cells["CK1"].EntireColumn.Hidden = true;
                 reg.Cells["CJ1:CL1"].Select();
-                reg.Cells["CT1"].Value = "Score";
-                reg.Cells["CU1"].Value = "Score";
-                reg.Cells["CT2"].Value = 11.0;
-                reg.Cells["CU2"].Value = 22.0;
+                reg.Cells["CY1"].Value = "Score";
+                reg.Cells["CZ1"].Value = "Score";
+                reg.Cells["CY2"].Value = 11.0;
+                reg.Cells["CZ2"].Value = 22.0;
             });
             var hidden = PropensitySheet.Read(grid);
-            Check(!hidden.columns.Any(c => c.letter is "CK" or "CS") && hidden.columns.Count(c => c.letter is "CJ" or "CL") == 2,
+            Check(!hidden.columns.Any(c => c.letter is "CK" or "CX") && hidden.columns.Count(c => c.letter is "CJ" or "CL") == 2,
                 "hidden baseline omitted from the list of selectable columns");
             await Open();
             guide = (frmPropensity)main.ActiveMdiChild;
@@ -547,25 +547,25 @@ internal static partial class Program
             await Until("q('#notice').innerText.includes('Column CK is hidden or has no heading') && " + emptyRoles,
                 "a hidden baseline between two valid headings rejects the entire selection");
             await Click("[data-role='baseline']");
-            await Column("CU");
-            await Until("role('baseline')==='CU'", "choose the second of two adjacent Score headings");
-            // Simulate inserting a column. CU is still called Score, but now holds the first measure.
+            await Column("CZ");
+            await Until("role('baseline')==='CZ'", "choose the second of two adjacent Score headings");
+            // Simulate inserting a column. CZ is still called Score, but now holds the first measure.
             await Tab(grid);
             view.WithLock(() =>
             {
-                reg.Cells["CV1"].Value = "Score";
-                reg.Cells["CV2"].Value = 22.0;
-                reg.Cells["CU2"].Value = 11.0;
-                reg.Cells["CT1"].Value = "New column";
-                reg.Cells["CT2"].Value = 0.0;
+                reg.Cells["DA1"].Value = "Score";
+                reg.Cells["DA2"].Value = 22.0;
+                reg.Cells["CZ2"].Value = 11.0;
+                reg.Cells["CY1"].Value = "New column";
+                reg.Cells["CY2"].Value = 0.0;
             });
             await Tab(guide);
             await Click("#reload");
             await Until("q('#pool') && q('#notice').innerText.includes('duplicated') && " + emptyRoles,
                 "reload rejects ambiguous column identity even when letter and heading still match");
             await Click("[data-role='baseline']");
-            await Column("CV");
-            await Until("role('baseline')==='CV'", "the intended column can be explicitly reselected after the move");
+            await Column("DA");
+            await Until("role('baseline')==='DA'", "the intended column can be explicitly reselected after the move");
             await Click("#close");
             Check(original.SequenceEqual(File.ReadAllBytes(DistributedExample.BundledPath)), "column tests leave the bundled Example unchanged");
         }

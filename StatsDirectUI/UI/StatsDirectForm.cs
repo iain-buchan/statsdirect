@@ -174,6 +174,21 @@ namespace StatsDirect.UI
                 Activate();
         }
 
+        /// <summary>
+        /// Brings this document to the front of the main window as a click on its tab does.  The Activate of Windows Forms shows it at its smaller
+        /// size first, with a title bar of its own, which flashed at the top left before the document filled the window.
+        /// </summary>
+        public new void Activate()
+        {
+            if (MdiParent is frmMain main && main.ActiveMdiChild != this)
+            {
+                main.ActivateMdiChild(this);
+                if (main.ActiveMdiChild == this)
+                    return;
+            }
+            base.Activate();
+        }
+
         public string Id()
         {
             return id;

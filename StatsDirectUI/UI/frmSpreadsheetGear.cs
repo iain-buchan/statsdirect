@@ -919,8 +919,10 @@ namespace StatsDirect.UI
                 // With a report or another window in front, the cells asked for could not be seen.
                 if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
                 EnsureActive();
+                // Between two questions the worksheet keeps the colour that marks it.
                 Color oldBackColor = BackColor;
-                BackColor = SystemColors.Info;
+                bool marks = oldBackColor != SystemColors.Info;
+                if (marks) BackColor = SystemColors.Info;
                 // The step ends with the worksheet that it asks in, as with Cancel.
                 static void EndWithWindow(object sender, FormClosedEventArgs e) => SdApplication.SoleInstance.NoteEndOfSelection(false);
                 FormClosed += EndWithWindow;
@@ -935,7 +937,7 @@ namespace StatsDirect.UI
                 finally
                 {
                     FormClosed -= EndWithWindow;
-                    if (!IsDisposed) BackColor = oldBackColor;
+                    if (marks) SdApplication.SoleInstance.WhenSelectionBarGoes(() => { if (!IsDisposed) BackColor = oldBackColor; });
                 }
                 if (SdApplication.SoleInstance.ActiveMdiChild is frmSpreadsheetGear other && other != this && ((IGrid)other).HasSelection())
                     return new CellSelectionResult { Elsewhere = other };
