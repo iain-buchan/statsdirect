@@ -49,13 +49,14 @@ internal static partial class Program
             Check(completed && failure == null && finished.Contains("PoissonRegression") && combo.Items.Cast<SDListItem>().Any(i => i.Operation == plotName && combo.GetItemText(i) == "Funnel plot"),
                   "Funnel plot is offered in the Further analysis drop-down after a Poisson regression of counts with an exposure");
 
-            // Three runs: as offered; risk-adjusted rates; and risk-adjusted rates about a typed target. The fourth offer is left with Return.
+            // Three runs: as offered; observed/expected; and risk-adjusted rates about a typed target. The fourth offer is left with Return.
             string offeredTarget = null;
             var asked = await RunFunnelPlot(main, mine, workbook, finished, plotName, "E1:E31",
                 null,
-                user => Radio(user, byRate).Checked = true,
+                user => Radio(user, byRatio).Checked = true,
                 user =>
                 {
+                    Radio(user, byRate).Checked = true;
                     Radio(user, "A rate that I enter").Checked = true;
                     var box = (TextBox)Find(user, c => c is TextBox && c.Visible);
                     offeredTarget = box?.Text;
@@ -63,10 +64,11 @@ internal static partial class Program
                 });
             Check(asked.failure == null && asked.ended && finished.Count(f => f == plotName) == 3 && asked.requests.SequenceEqual(new[] { "selection", "choices", "choices", "choices", "choices offered again" }),
                   "it asks once for the unit column, Run takes its choices, and each run offers the plot again for other choices");
-            Check(asked.offered[0].Contains("(o) " + byRatio, StringComparison.Ordinal) && asked.offered[0].Contains("( ) " + byRate, StringComparison.Ordinal) && !asked.offered[0].Contains("Target rate", StringComparison.Ordinal)
+            Check(asked.offered[0].Contains("(o) " + byRate, StringComparison.Ordinal) && asked.offered[0].Contains("( ) " + byRatio, StringComparison.Ordinal) && asked.offered[0].Contains("(o) Overall rate of events in these data", StringComparison.Ordinal)
                 && !asked.offered[0].Contains("TextBox", StringComparison.Ordinal) && asked.offered[0].Contains("[ ] Allow for over-dispersion between units?", StringComparison.Ordinal),
-                  "its choices open on observed/expected, and a target is asked for only with the rates");
-            Check(asked.atRun[1].Contains("(o) Overall rate of events in these data", StringComparison.Ordinal) && !asked.atRun[1].Contains("TextBox", StringComparison.Ordinal), "the rates are set against the overall rate unless another is entered");
+                  "its choices open on the risk-adjusted rate, set against the overall rate unless another is entered");
+            Check(asked.atRun[1].Contains("(o) " + byRatio, StringComparison.Ordinal) && !asked.atRun[1].Contains("Target rate", StringComparison.Ordinal) && !asked.atRun[1].Contains("TextBox", StringComparison.Ordinal),
+                  "a target is asked for only with the rates");
             Check(offeredTarget == "1.768" && asked.atRun[2].Contains("Target rate per 1,000", StringComparison.Ordinal) && asked.atRun[2].Contains("TextBox '1.5'", StringComparison.Ordinal),
                   "a rate is asked for per 1,000 bed-days without a question about it, with the overall rate, 1.768, offered");
 
@@ -76,7 +78,7 @@ internal static partial class Program
             Check(results.Length == 3 && results.All(r => r.Contains("Units (Hospital) = 10", StringComparison.Ordinal) && r.Contains("Events observed = 496", StringComparison.Ordinal) && r.Contains("Bed-days = 280600", StringComparison.Ordinal)
                     && r.Contains("Limits: exact Poisson", StringComparison.Ordinal) && r.Contains("Risk-adjusted rate per 1,000", StringComparison.Ordinal) && hospitals.All(h => r.Contains(h, StringComparison.Ordinal))),
                   "the report window holds the three results, each with the ten hospitals, their bed-days, their rates per 1,000 and exact Poisson limits");
-            Check(results[0].Contains("(observed = expected)", StringComparison.Ordinal) && results[1].Contains("(overall rate)", StringComparison.Ordinal) && results[2].Contains("Target = 1.5 (entered)", StringComparison.Ordinal)
+            Check(results[0].Contains("(overall rate)", StringComparison.Ordinal) && results[1].Contains("(observed = expected)", StringComparison.Ordinal) && results[2].Contains("Target = 1.5 (entered)", StringComparison.Ordinal)
                 && results.Take(2).All(r => r.Contains("Units outside the 99.8% limits = 2", StringComparison.Ordinal)),
                   "each says what its target is, and the same two hospitals are outside the outer limits on both plots");
             string charts = JsonSerializer.Deserialize<string>(await browser.CoreWebView2.ExecuteScriptAsync("[...document.querySelectorAll('#results svg')].map(e => e.textContent.replace(/\\s+/g, ' ')).join(' | ')"))!;

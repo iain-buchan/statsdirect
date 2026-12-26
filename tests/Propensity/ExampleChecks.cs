@@ -36,7 +36,8 @@ internal static partial class Program
         static bool Empty(object v) => v == null || v is string s && s.Length == 0;
         int last = rows.FindLastIndex(row => row.Any(v => !Empty(v)));
         width = rows.Max(row => Array.FindLastIndex(row, v => !Empty(v))) + 1;
-        Check(last == 614 && width == cr + 1, "the worksheet's data end at row 615 and column CR");
+        Check(last == 614 && width == cr + 6 && Enumerable.Range(cr + 1, 5).Select(c => At(0, c) as string).SequenceEqual(new[] { "Hospital", "Infections", "Bed-days", "Surgical", "Intensive care" }),
+            "the worksheet's data end at row 615 and column CW, with the hospitals of the funnel plot after the teaching data");
         Check(Enumerable.Range(ci, 10).Select(c => At(0, c) as string).SequenceEqual(Headings), "row 1 of CI to CR holds the ten headings of the worked example");
         Check(Headings.All(h => Enumerable.Range(0, width).Count(c => At(0, c) as string == h) == 1), "each of the ten headings stands once on the worksheet: the guide finds the example's columns by heading");
         Check(Enumerable.Range(0, width).All(c => !Empty(At(0, c)) && !Empty(At(1, c))), "every column has a heading and data: no empty column separates the teaching data from the earlier data");

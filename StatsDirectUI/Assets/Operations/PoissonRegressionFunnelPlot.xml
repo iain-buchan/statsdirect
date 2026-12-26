@@ -21,10 +21,10 @@
           <acquire-if-true>="true".Equals(parameters["has-exposure"].AsString)</acquire-if-true>
           <must-request>true</must-request>
           <format-type>Radio</format-type>
-          <default-value>ratio</default-value>
+          <default-value>rate</default-value>
           <options>
-            <option value="ratio">Observed/expected against expected events (Poisson limits)</option>
             <option value="rate">Risk-adjusted rate against expected events (Poisson limits)</option>
+            <option value="ratio">Observed/expected against expected events (Poisson limits)</option>
           </options>
         </option>
         <option>
