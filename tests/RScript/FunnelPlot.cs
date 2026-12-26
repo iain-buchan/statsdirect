@@ -67,7 +67,7 @@ internal static partial class Program
 
         // the worked example: the regression, then its funnel plot on the hospital column
         JsonElement example = JsonDocument.Parse(File.ReadAllText(Path.Combine(Metadata("Examples"), "LogisticRegressionFunnelPlot.json"))).RootElement;
-        Dictionary<string, object> answers = new() { ["grouping"] = "grouped", ["accuracy"] = "0.0000000001", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95 };
+        Dictionary<string, object> answers = new() { ["grouping"] = "grouped", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95 };
         string[] hospitals = null;
         foreach (JsonElement input in example.GetProperty("inputs").EnumerateArray())
         {
@@ -245,7 +245,7 @@ internal static partial class Program
             response.Variables.Add(Column("died", died));
             predictors.Variables.Add(Column("age", age));
             predictors.Variables.Add(Column("sex", sex));
-            var (_, individual) = Run("LogisticRegression", new() { ["grouping"] = "individual", ["accuracy"] = "0.0000000001", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95, ["response"] = response, ["predictors"] = predictors });
+            var (_, individual) = Run("LogisticRegression", new() { ["grouping"] = "individual", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95, ["response"] = response, ["predictors"] = predictors });
             foreach (string plot in new[] { "proportion", "ratio" })
             {
                 Dictionary<string, object> choices = new() { ["unit"] = FunnelUnits("unit", names), ["plot"] = plot, ["overdispersion"] = false };

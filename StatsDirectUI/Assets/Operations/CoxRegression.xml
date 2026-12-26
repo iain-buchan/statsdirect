@@ -45,12 +45,6 @@
           <max-columns>1</max-columns>
           <clear-selection-first>true</clear-selection-first>
         </frame>
-        <double>
-          <name>accuracy</name>
-          <prompt>Precision of estimates</prompt>
-          <default-value>0.000000001</default-value>
-          <minimum-value>0</minimum-value>
-        </double>
         <boolean>
           <name>centre-continuous-covariates</name>
           <prompt>Centre continuous covariates</prompt>

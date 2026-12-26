@@ -516,7 +516,7 @@ internal static partial class Program
         double[] coxEvents = coxTimes.Select((_, i) => i % 5 == 4 ? 0d : 1d).ToArray();
         double[] coxGroup = coxTimes.Select((_, i) => i < 21 ? 1d : 0d).ToArray();
         RecordCells cox = new(Cells539("Time", coxTimes), Cells539("Event", coxEvents), Cells539("Treated", coxGroup));
-        var (_, coxFit) = Run("CoxRegression", new() { ["times"] = Select539(cox, coxTimes.Length + 1, 0), ["events"] = Select539(cox, coxTimes.Length + 1, 1), ["predictors"] = Select539(cox, coxTimes.Length + 1, 2), ["strata"] = null, ["accuracy"] = 1e-9, ["centre-continuous-covariates"] = true, ["useTimesAdjustment"] = false });
+        var (_, coxFit) = Run("CoxRegression", new() { ["times"] = Select539(cox, coxTimes.Length + 1, 0), ["events"] = Select539(cox, coxTimes.Length + 1, 1), ["predictors"] = Select539(cox, coxTimes.Length + 1, 2), ["strata"] = null, ["centre-continuous-covariates"] = true, ["useTimesAdjustment"] = false });
         var (_, at95) = Run("CoxHazardRatios", new() { ["gamma"] = .95 }, coxFit.ParameterBag);
         ParameterBag reference = Rows539(at95.ParameterBag, "*hazard")[0];
         foreach (double confidence in new[] { 0d, 1d, .9 }) Case539("fallback CoxHazardRatios " + confidence.ToString("R", inv), () =>

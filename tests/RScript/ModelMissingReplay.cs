@@ -71,7 +71,7 @@ internal static partial class Program
             double[] exposure = { 100, 120, 140, 160, 180, 150, 110, 90, 130, 120, 150, 170 }, weights = { 1, 2, 1, 2, 1, 1, 2, 1, 2, 1, 1, 2 };
             if (missing) { response[0] = m; age[3] = m; veteran[8] = m; if (exposed) { exposure[1] = 0; exposure[9] = -1; exposure[10] = m; } if (weighted) weights[6] = m; }
             int expectedN = Enumerable.Range(0, response.Length).Count(i => response[i] != m && age[i] != m && veteran[i] != m && (!exposed || exposure[i] > 0 && exposure[i] != m) && (!weighted || weights[i] != m));
-            Dictionary<string, object> answers = new() { ["gamma"] = .95, ["grouping"] = "individual", ["accuracy"] = "0.000000001", ["intercept"] = true, ["weights"] = weighted, ["has-exposure"] = exposed ? "true" : "false", ["response"] = Frame(("Counts", response)), ["predictors"] = Frame(("Age", age), ("Veteran", veteran)) };
+            Dictionary<string, object> answers = new() { ["gamma"] = .95, ["grouping"] = "individual", ["intercept"] = true, ["weights"] = weighted, ["has-exposure"] = exposed ? "true" : "false", ["response"] = Frame(("Counts", response)), ["predictors"] = Frame(("Age", age), ("Veteran", veteran)) };
             if (exposed) answers["exposure"] = Frame(("Person time", exposure));
             if (weighted) answers["weight"] = Frame(("Prior weight", weights));
             var (run, output) = Run("PoissonRegression", answers);
@@ -93,7 +93,7 @@ internal static partial class Program
             double[] total = { 60, 17, 15, 8, 187, 85, 51, 23 }, response = { 5, 2, 1, 0, 35, 13, 15, 8 };
             double[] smoking = { 0, 1, 0, 1, 0, 1, 0, 1 }, obesity = { 0, 0, 1, 1, 0, 0, 1, 1 }, weights = { 1, 2, 1, 2, 1, 2, 1, 2 };
             if (missing) total[2] = m;
-            Dictionary<string, object> answers = new() { ["gamma"] = .95, ["grouping"] = "grouped", ["accuracy"] = "0.000000001", ["intercept"] = true, ["weights"] = weighted, ["total"] = Frame(("Total", total)), ["response"] = Frame(("Responders", response)), ["predictors"] = Frame(("Smoking", smoking), ("Obesity", obesity)) };
+            Dictionary<string, object> answers = new() { ["gamma"] = .95, ["grouping"] = "grouped", ["intercept"] = true, ["weights"] = weighted, ["total"] = Frame(("Total", total)), ["response"] = Frame(("Responders", response)), ["predictors"] = Frame(("Smoking", smoking), ("Obesity", obesity)) };
             if (weighted) answers["weight"] = Frame(("Prior weight", weights));
             VerifyLogistic("grouped-" + weighted + "-" + missing, answers, 4);
         }
@@ -103,7 +103,7 @@ internal static partial class Program
             double[] total = Enumerable.Repeat(20.0, 12).ToArray(), response = { 2, 5, 7, 9, 15, 18, 1, 4, 6, 10, 14, 17 };
             double[] dose = { -2, -1, 0, 1, 2, 3, -2, -1, 0, 1, 2, 3 }, marker = { 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1 }, weights = { 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2 };
             if (missing) { total[0] = m; response[3] = m; dose[8] = m; if (weighted) weights[10] = m; }
-            Dictionary<string, object> answers = new() { ["gamma"] = .95, ["grouping"] = "grouped", ["accuracy"] = "0.000000001", ["intercept"] = true, ["weights"] = weighted, ["total"] = Frame(("Total", total)), ["response"] = Frame(("Responders", response)), ["predictors"] = Frame(("Dose", dose), ("Marker", marker)) };
+            Dictionary<string, object> answers = new() { ["gamma"] = .95, ["grouping"] = "grouped", ["intercept"] = true, ["weights"] = weighted, ["total"] = Frame(("Total", total)), ["response"] = Frame(("Responders", response)), ["predictors"] = Frame(("Dose", dose), ("Marker", marker)) };
             if (weighted) answers["weight"] = Frame(("Prior weight", weights));
             VerifyLogistic("all-inputs-" + weighted + "-" + missing, answers, 6);
         }
@@ -116,7 +116,7 @@ internal static partial class Program
             double[] response = Enumerable.Range(1, 5).SelectMany(v => Enumerable.Range(0, 6).Select(i => i < v ? 1.0 : 0)).ToArray();
             double[] weights = Enumerable.Repeat(1.0, 30).ToArray();
             if (missing) { response[1] = m; predictor[8] = m; if (weighted) weights[13] = m; }
-            Dictionary<string, object> answers = new() { ["gamma"] = .95, ["grouping"] = "individual", ["accuracy"] = "0.000000001", ["intercept"] = true, ["weights"] = weighted, ["response"] = Frame(("Outcome", response)), ["predictors"] = Frame(("Dose", predictor)) };
+            Dictionary<string, object> answers = new() { ["gamma"] = .95, ["grouping"] = "individual", ["intercept"] = true, ["weights"] = weighted, ["response"] = Frame(("Outcome", response)), ["predictors"] = Frame(("Dose", predictor)) };
             if (weighted) answers["weight"] = Frame(("Prior weight", weights));
             VerifyLogistic("individual-" + weighted + "-" + missing, answers, 5);
         }
@@ -131,7 +131,7 @@ internal static partial class Program
             double[] response = Enumerable.Range(0, 24).Select(i => counts[i % 8] + i / 8).ToArray();
             double[] x1 = Enumerable.Range(0, 24).Select(i => (double)(i % 2)).ToArray(), x2 = Enumerable.Range(0, 24).Select(i => (double)(i / 2 % 2)).ToArray(), x3 = Enumerable.Range(0, 24).Select(i => (double)(i / 4 % 2)).ToArray();
             double[] weights = Enumerable.Range(0, 24).Select(i => i / 8 == 1 ? 2.0 : 1).ToArray();
-            VerifyLogistic("colliding-labels-" + titles[0], new() { ["gamma"] = .95, ["grouping"] = "grouped", ["accuracy"] = "0.000000001", ["intercept"] = true, ["weights"] = true, ["total"] = Frame(("Total", total)), ["response"] = Frame(("Responders", response)), ["weight"] = Frame(("Prior weight", weights)), ["predictors"] = Frame((titles[0], x1), (titles[1], x2), (titles[2], x3)) }, 16);
+            VerifyLogistic("colliding-labels-" + titles[0], new() { ["gamma"] = .95, ["grouping"] = "grouped", ["intercept"] = true, ["weights"] = true, ["total"] = Frame(("Total", total)), ["response"] = Frame(("Responders", response)), ["weight"] = Frame(("Prior weight", weights)), ["predictors"] = Frame((titles[0], x1), (titles[1], x2), (titles[2], x3)) }, 16);
         }
 
         // Native HL excludes zero prior frequencies and bases its df on occupied
@@ -178,7 +178,7 @@ internal static partial class Program
             int rows = response.Length + 1;
             Dictionary<string, object> answers = new()
             {
-                ["gamma"] = .95, ["grouping"] = totals == null ? "individual" : "grouped", ["accuracy"] = "0.000000001", ["intercept"] = true, ["weights"] = weights != null,
+                ["gamma"] = .95, ["grouping"] = totals == null ? "individual" : "grouped", ["intercept"] = true, ["weights"] = weights != null,
                 ["response"] = grid.Acquire(1, 0, rows, DataAcquisitionMode.NumericPreserveRows),
                 ["predictors"] = grid.Acquire(0, 0, rows, DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows)
             };

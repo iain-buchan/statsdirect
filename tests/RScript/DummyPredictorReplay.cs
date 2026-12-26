@@ -122,10 +122,10 @@ internal static partial class Program
                 return filled;
             });
             Dictionary<string, object> answers;
-            if (model == "CoxRegression") answers = new() { ["times"] = Select("times", 0), ["events"] = Select("events", 1), ["predictors"] = Select("predictors", 2), ["strata"] = null, ["accuracy"] = 1e-9, ["centre-continuous-covariates"] = true, ["useTimesAdjustment"] = false };
-            else if (model == "ConditionalLogisticRegression") answers = new() { ["stratum"] = Select("stratum", 0), ["case-control"] = Select("case-control", 1), ["predictors"] = Select("predictors", 2), ["gamma"] = .95, ["show-counts"] = true, ["accuracy"] = "0.0000001" };
+            if (model == "CoxRegression") answers = new() { ["times"] = Select("times", 0), ["events"] = Select("events", 1), ["predictors"] = Select("predictors", 2), ["strata"] = null, ["centre-continuous-covariates"] = true, ["useTimesAdjustment"] = false };
+            else if (model == "ConditionalLogisticRegression") answers = new() { ["stratum"] = Select("stratum", 0), ["case-control"] = Select("case-control", 1), ["predictors"] = Select("predictors", 2), ["gamma"] = .95, ["show-counts"] = true };
             else if (model == "MultipleLinearRegression") answers = new() { ["outcome"] = Select("outcome", 0), ["predictors"] = Select("predictors", 1, 2), ["ci"] = .95, ["calculateIntercept"] = true, ["useWeights"] = false };
-            else answers = new() { ["response"] = Select("response", 0), ["predictors"] = Select("predictors", 1, 2), ["gamma"] = .95, ["grouping"] = "individual", ["accuracy"] = "0.000000001", ["intercept"] = true, ["weights"] = false, ["has-exposure"] = "false" };
+            else answers = new() { ["response"] = Select("response", 0), ["predictors"] = Select("predictors", 1, 2), ["gamma"] = .95, ["grouping"] = "individual", ["intercept"] = true, ["weights"] = false, ["has-exposure"] = "false" };
             var (run, output) = Run(model, answers);
             int kept = acquired.Values.SelectMany(a => a.values).Select(v =>
             { int count = v.Length; while (count > 0 && v[count - 1] == null) count--; return count; }).Max();

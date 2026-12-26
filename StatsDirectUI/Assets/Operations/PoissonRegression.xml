@@ -19,13 +19,6 @@
             <option value="true">Counts of events and exposure (person-time), e.g. bed-days</option>
           </options>
         </option>
-        <string>
-          <name>accuracy</name>
-          <prompt>Precision of estimates:</prompt>
-          <lifetime>SessionForThisOperation</lifetime>
-          <prompt-precedes-parameter>true</prompt-precedes-parameter>
-          <default-value>="0.0000001"</default-value>
-        </string>
         <boolean>
           <name>intercept</name>
           <prompt>Calculate intercepts</prompt>

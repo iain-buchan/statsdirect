@@ -23,14 +23,14 @@ internal static partial class Program
         if (only is null or "s17") CheckRound2LinearTotals(folder);
         if (only is null or "s19") CheckRound2CoxCoding(folder);
         if (only is null or "x1") CheckRound2PoissonIncidence(folder);
-        if (only is null or "p1") CheckRound2Precision(folder);
+        if (only is null or "p1") CheckRound2Convergence(folder);
         if (only is null or "irr") CheckRound2IrrSelection(folder);
         if (only is null or "auc") CheckRound2ConstantPolynomial(folder);
+        if (only is null or "infinite") CheckInfiniteReports(folder);
     }
 
     private static (OperationRun Run, ParameterBag Main, ParameterBag Model) Round2Glm(bool logistic,
-        double[] y, (string Name, double[] Values)[] predictors, string precision = "0.0000001",
-        double[] weights = null, double[] exposure = null)
+        double[] y, (string Name, double[] Values)[] predictors, double[] weights = null, double[] exposure = null)
     {
         var columns = new List<(string, double[])> { ("Y", y) };
         columns.AddRange(predictors);
@@ -41,7 +41,7 @@ internal static partial class Program
         {
             ["response"] = Models539Select(sheet, 0),
             ["predictors"] = Models539Select(sheet, Enumerable.Range(1, predictors.Length).ToArray()),
-            ["gamma"] = .95, ["accuracy"] = precision, ["grouping"] = "individual",
+            ["gamma"] = .95, ["grouping"] = "individual",
             ["intercept"] = true, ["weights"] = weights != null, ["has-exposure"] = exposure == null ? "false" : "true"
         };
         if (weights != null) answers["weight"] = Models539Select(sheet, predictors.Length + 1);
@@ -77,7 +77,7 @@ internal static partial class Program
                 "oracle <- glm(cbind(c(1,2),c(2,1)) ~ X+X2, data=data.frame(X=0:1,X2=c(1,3)), family=binomial)")
         })
         {
-            var (run, main, model) = Round2Glm(true, y, predictors, "0.0000000001");
+            var (run, main, model) = Round2Glm(true, y, predictors);
             Check(Models539Number(model, "idf") == 0 && Models539Number(model, "rank") == predictors.Length,
                 label + ": compacted covariate patterns give the saturated estimable fit");
             Check(Models539Warnings(main).Any(w => w.Contains(predictors[^1].Item1 + " dropped from the model")),
@@ -97,13 +97,13 @@ internal static partial class Program
         foreach (bool logistic in new[] { true, false })
         {
             double[] y = logistic ? new[] { 0d, 0, 1, 0, 1, 1 } : new[] { 2d, 5, 3, 9, 6, 14 };
-            var (_, _, control) = Round2Glm(logistic, y, new[] { ("A", x) }, "1e-10");
+            var (_, _, control) = Round2Glm(logistic, y, new[] { ("A", x) });
             foreach (var (label, alias, expression) in new[]
             {
                 ("Affine", affine, "2*A+1"), ("Constant", Enumerable.Repeat(2d,6).ToArray(), "rep(2,6)")
             })
             {
-                var (run, main, model) = Round2Glm(logistic, y, new[] { ("A", x), (label, alias) }, "1e-15");
+                var (run, main, model) = Round2Glm(logistic, y, new[] { ("A", x), (label, alias) });
                 string id = (logistic ? "binomial-" : "poisson-") + label;
                 Check(Models539Warnings(main).Any(w => w.Contains(label + " dropped from the model")) &&
                     Round2Coefficients(logistic, model)[2] == 0 && Models539Number(model, "rank") == 2,
@@ -236,7 +236,7 @@ internal static partial class Program
             });
             int prompts = 0;
             var (run, output) = Run("CoxRegression", new() { ["times"] = Select(0), ["events"] = Select(1), ["predictors"] = Select(2),
-                ["strata"] = null, ["accuracy"] = 1e-9, ["centre-continuous-covariates"] = false, ["useTimesAdjustment"] = false },
+                ["strata"] = null, ["centre-continuous-covariates"] = false, ["useTimesAdjustment"] = false },
                 amend: fill => { if (fill is DummyOptions options) { prompts++; options.JDrop = 0; } });
             Check(prompts == (complete ? 1 : 0), "Cox predictor coding counts only rows with a time and an event (complete = " + complete + ")");
             if (!complete)
@@ -251,7 +251,7 @@ internal static partial class Program
         // An older record can already contain the unnecessary all-zero dummy.
         var legacy = Models539Sheet(("Time", t[..14]), ("Event", e[..14]), ("Treated(1)", x[..14]), ("Treated(2)", new double[14]));
         var (oldRun, _) = Run("CoxRegression", new() { ["times"] = Models539Select(legacy,0), ["events"] = Models539Select(legacy,1),
-            ["predictors"] = Models539Select(legacy,2,3), ["strata"] = null, ["accuracy"] = 1e-9, ["centre-continuous-covariates"] = false, ["useTimesAdjustment"] = false });
+            ["predictors"] = Models539Select(legacy,2,3), ["strata"] = null, ["centre-continuous-covariates"] = false, ["useTimesAdjustment"] = false });
         string oldText = Models539Verify(folder, "cox-legacy-aliased", oldRun,
             "stopifnot(df==1L,is.na(coef(fit)[2]),abs(coef(fit)[1]+.7478852)<1e-7)\n");
         Check(Regex.IsMatch(oldText, @"Treated\(2\).* b2 = \* +z = \* +P = \*"), "Cox replay reports an aliased coefficient as unavailable and finishes");
@@ -276,34 +276,27 @@ internal static partial class Program
         }
     }
 
-    private static void CheckRound2Precision(string folder)
+    // The iterations go on until the deviance changes by less than a billionth (Constant.CONVERGENCE), a level that nobody is asked for; the
+    // coefficients are then those of a much stricter fit in R.  The record of an earlier version, which holds the precision that was chosen
+    // there, still gives a script that runs.
+    private static void CheckRound2Convergence(string folder)
     {
         double[] x = Enumerable.Range(1,10).Select(i => (double)i).ToArray();
         foreach (bool logistic in new[] { false, true })
         {
             double[] y = logistic ? new[] { 0d,0,1,0,1,1,0,1,1,1 } : new[] { 2d,3,6,7,8,9,10,12,15,20 };
             string operation = logistic ? "LogisticRegression" : "PoissonRegression";
-            string xml = File.ReadAllText(Path.Combine(Metadata("Operations"), operation + ".xml"));
-            Check(!xml.Contains("<maximum-length>12</maximum-length>"), operation + ": the full precision entry fits the prompt");
-            var (_, _, defaults) = Round2Glm(logistic, y, new[] { ("X", x) });
-            var (_, _, tight) = Round2Glm(logistic, y, new[] { ("X", x) }, "1e-11");
-            foreach (string text in new[] { "0", "-0.0001", "0.00000000001", ".00000000001", "1E-11", "1d-3" })
-            {
-                var (run, _, model) = Round2Glm(logistic, y, new[] { ("X", x) }, text);
-                bool fallback = text is "0" or "-0.0001";
-                double expected = fallback ? 1e-7 : text == "1d-3" ? 1e-3 : 1e-11;
-                JsonElement setting = Record(run).GetProperty("parameters").GetProperty("accuracy");
-                Check(setting.ValueKind == JsonValueKind.Number && setting.GetDouble() == expected,
-                    operation + ": saved precision is the effective value for " + text);
-                if (text != "1d-3") Check(Round2Coefficients(logistic, model).SequenceEqual(Round2Coefficients(logistic, fallback ? defaults : tight)),
-                    operation + ": alternate precision entry produces the identical native fit for " + text);
-                string oracle = "stopifnot(precision==" + expected.ToString("R", inv) + ",fit$control$epsilon==precision)\n";
-                if (text is "0" or "0.00000000001")
-                    oracle += "Y <- " + Models539Vector(y) + "\nX <- 1:10\noracle <- glm(Y~X,family=" +
-                        (logistic ? "binomial" : "poisson") + ",control=glm.control(epsilon=1e-14,maxit=100))\n" +
-                        Models539Equal("coef(oracle)", Round2Coefficients(logistic, model), 1e-8);
-                Models539Verify(folder, operation + "-precision-" + text, run, oracle);
-            }
+            Check(!File.ReadAllText(Path.Combine(Metadata("Operations"), operation + ".xml")).Contains("<name>accuracy</name>"), operation + " asks for no precision");
+            var (run, _, model) = Round2Glm(logistic, y, new[] { ("X", x) });
+            Check(!Record(run).GetProperty("parameters").TryGetProperty("accuracy", out _), operation + " records no precision");
+            string oracle = "Y <- " + Models539Vector(y) + "\nX <- 1:10\noracle <- glm(Y~X,family=" + (logistic ? "binomial" : "poisson") +
+                ",control=glm.control(epsilon=1e-14,maxit=100))\n" + Models539Equal("coef(oracle)", Round2Coefficients(logistic, model), 1e-10);
+            Models539Verify(folder, operation + "-convergence", run, oracle);
+            JsonNode earlier = JsonNode.Parse(Record(run).GetRawText());
+            earlier["parameters"]["accuracy"] = 1e-3;
+            string replay = RunR(RScriptWriter.Write(JsonDocument.Parse(earlier.ToJsonString()).RootElement, null, null).Text + "\n" + oracle + "cat('EARLIER RECORD OK\\n')\n",
+                Path.Combine(folder, operation + "-earlier-record"));
+            Check(replay.Contains("EARLIER RECORD OK"), operation + ": the record of an earlier version, with the precision chosen there, still runs");
         }
     }
 
@@ -311,11 +304,11 @@ internal static partial class Program
     {
         double[] fixedValue = Enumerable.Repeat(1d,12).ToArray(), veteran = { 0,1,0,1,1,0,0,1,1,0,1,0 };
         var (_, main, _) = Round2Glm(false, Models539Counts, new[] { ("Fixed", fixedValue), ("Veteran", veteran), ("Dose", Models539Dose) },
-            precision: "0.000000013", exposure: Models539Exposures);
+            exposure: Models539Exposures);
         var (follow, output) = Run("PoissonRegressionIRR", new() { ["gamma"] = .95, ["cov"] = new[] { true } }, main);
         var tables = Models539Block(output.ParameterBag, "pop");
         var dose = Models539Block(tables[1], "par").First(row => row["par"].AsString == "Dose");
-        string oracle = "stopifnot(precision == 1.3e-8)\n" +
+        string oracle =
             "group_coef <- sum(coef(fit)[c('Veteran','Dose')])\n" +
             "group_half <- qnorm(.975)*sqrt(sum(vcov(fit)[c('Veteran','Dose'),c('Veteran','Dose')]))\n" +
             Models539Equal("exp(group_coef+c(0,-group_half,group_half))", new[] { "irr", "lci", "uci" }.Select(key => Models539Number(dose,key)));

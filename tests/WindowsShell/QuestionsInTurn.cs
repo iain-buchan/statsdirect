@@ -92,7 +92,7 @@ internal static partial class Program
             var options = Options(); var question = options[0].Parent; Color plain = question.BackColor, marked = Color.FromArgb(192, 255, 255);
             foreach (var answered in options.Where(o => o.Checked)) answered.Checked = false;   // an earlier check in this session has chosen one
             Check(options.Count == 2 && options.All(o => o.Parent == question && !o.Checked) && question.Parent is GroupBox { Text: "Response data" }
-                && options[1].Text.StartsWith("Counts of events and exposure (person-time)", StringComparison.Ordinal) && question.Parent.Top < All(user).OfType<TextBox>().First().Top,
+                && options[1].Text.StartsWith("Counts of events and exposure (person-time)", StringComparison.Ordinal) && question.Parent.Top < All(user).OfType<CheckBox>().Min(o => o.Top),
                 "it asks at the top, under a heading, whether the counts have an exposure, and no longer whether the data are grouped");
             for (int click = 1; click <= 2; click++)
             {

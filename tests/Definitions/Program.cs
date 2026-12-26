@@ -24,14 +24,11 @@ static class Program
         {
             XDocument doc = XDocument.Load(file);
             XNamespace ns = doc.Root.Name.Namespace;
-            if (Path.GetFileNameWithoutExtension(file) is "LogisticRegression" or "PoissonRegression")
+            // the iterations of a regression stop at a level that the program sets (Constant.CONVERGENCE), and nobody is asked for it
+            if (doc.Descendants(ns + "name").Any(e => e.Value == "accuracy"))
             {
-                XElement precision = doc.Descendants(ns + "string").SingleOrDefault(e => e.Element(ns + "name")?.Value == "accuracy");
-                if (precision == null || precision.Element(ns + "maximum-length") != null)
-                {
-                    failures++;
-                    Console.WriteLine($"FAIL  {Path.GetFileName(file)} must accept precision values longer than 12 characters");
-                }
+                failures++;
+                Console.WriteLine($"FAIL  {Path.GetFileName(file)} asks for the precision of the estimates");
             }
             var parameters = doc.Descendants(ns + "parameters").Elements()
                 .Where(e => e.Element(ns + "name") != null)

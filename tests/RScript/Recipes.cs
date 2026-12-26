@@ -155,7 +155,7 @@ internal static partial class Program
         Dictionary<string,object> answers = new()
         {
             ["gamma"]=level,["ci"]=level,["intercept"]=true,["calculateIntercept"]=true,["grouping"]=file=="logistic-regression.R"?"grouped":"individual",
-            ["accuracy"]=file=="cox-regression.R"?(object)1e-11:"0.00000000001",["weights"]=false,["useWeights"]=false,["has-exposure"]="true",["show-counts"]=false,
+            ["weights"]=false,["useWeights"]=false,["has-exposure"]="true",["show-counts"]=false,
             ["centre-continuous-covariates"]=true,["useTimesAdjustment"]=false,["strata"]=null
         };
         if(example.TryGetProperty("settings",out var settings))

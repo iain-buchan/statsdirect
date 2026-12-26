@@ -16,6 +16,12 @@ namespace StatsDirect.Numerics
         /// </summary>
         public const double DBL_SRS = 1.11022302462515654042E-016;
         /// <summary>
+        /// The level at which the iterations of a regression have converged: its deviance or its log likelihood changes by no more than this part of
+        /// itself.  Logistic, conditional logistic, Poisson and Cox regression use it, as R's coxph and clogit do (R's glm stops at 1e-8).  It
+        /// leaves the coefficients right in the decimal places that a report shows, and a finer level takes no less time and shows no difference.
+        /// </summary>
+        public const double CONVERGENCE = 1E-9;
+        /// <summary>
         /// log(DBL_MAX)
         /// </summary>
         public const double MAXEXP = 709.78271289338399672;

@@ -77,7 +77,7 @@ internal static partial class Program
                     Add($"log-rank, {g.Distinct().Count()} groups{(s == null ? "" : ", strata")}", $"log-rank, {g.Distinct().Count()} groups{(s == null ? "" : ", strata")}, {name}", "LogRank", new() { ["gid"] = Groups(g), ["times"] = Columns(("Time", time)), ["deaths"] = Columns(("Death", deaths)), ["strata"] = s == null ? null : Groups(s), ["gamma"] = 0.95, ["wt_method"] = "1", ["group_scores"] = g == arms ? Columns(("Column 1", new double[] { 1, 2, 5 })) : null });
             // (with nobody dying in a group the estimate is infinite, and where an algorithm stops is its own affair)
             foreach (string[] s in deaths == nobodyInB ? Array.Empty<string[]>() : new[] { null, site })
-                Add("Cox regression" + (s == null ? "" : ", strata"), "Cox regression" + (s == null ? "" : ", strata") + ", " + name, "CoxRegression", new() { ["times"] = Columns(("Time", time)), ["events"] = Columns(("Death", deaths)), ["predictors"] = Columns(("Arm", arm.Select(a => a == "B" ? 1d : 0).ToArray()), ("Age", new double[] { 51, 62, 47, 70, 58, 66, 49, 55, 73, 61, 52, 68, 57, 64, 71, 50 })), ["strata"] = s == null ? null : Groups(s), ["accuracy"] = 1e-11, ["centre-continuous-covariates"] = false, ["useTimesAdjustment"] = false });
+                Add("Cox regression" + (s == null ? "" : ", strata"), "Cox regression" + (s == null ? "" : ", strata") + ", " + name, "CoxRegression", new() { ["times"] = Columns(("Time", time)), ["events"] = Columns(("Death", deaths)), ["predictors"] = Columns(("Arm", arm.Select(a => a == "B" ? 1d : 0).ToArray()), ("Age", new double[] { 51, 62, 47, 70, 58, 66, 49, 55, 73, 61, 52, 68, 57, 64, 71, 50 })), ["strata"] = s == null ? null : Groups(s), ["centre-continuous-covariates"] = false, ["useTimesAdjustment"] = false });
         }
         // 2 by k tables with an empty column; and with everybody or nobody in a row
         foreach (string op in new[] { "Chi2byNWithoutTrend", "Chi2byNWithTrend", "Chi2byNLinearTrend" })
@@ -152,7 +152,7 @@ internal static partial class Program
         double[] total = { 60, 17, 8, 2, 187, 85, 51, 23 }, some = { 5, 2, 1, 0, 35, 13, 15, 8 };
         foreach ((string name, double[] response) in new[] { ("some respond", some), ("nobody responds", total.Select(_ => 0d).ToArray()), ("everybody responds", total) })
             foreach (bool intercept in response == some ? new[] { true, false } : new[] { true })
-                Add("logistic regression" + (intercept ? "" : " without an intercept"), $"logistic regression{(intercept ? "" : " without an intercept")}, {name}", "LogisticRegression", new() { ["response"] = Columns(("Respond", response)), ["total"] = Columns(("Total", total)), ["weight"] = null, ["predictors"] = Columns(("Smoking", new double[] { 0, 1, 0, 1, 0, 1, 0, 1 }), ("Obesity", new double[] { 0, 0, 1, 1, 0, 0, 1, 1 })), ["gamma"] = .95, ["grouping"] = "grouped", ["accuracy"] = "0.0000001", ["intercept"] = intercept, ["weights"] = false });
+                Add("logistic regression" + (intercept ? "" : " without an intercept"), $"logistic regression{(intercept ? "" : " without an intercept")}, {name}", "LogisticRegression", new() { ["response"] = Columns(("Respond", response)), ["total"] = Columns(("Total", total)), ["weight"] = null, ["predictors"] = Columns(("Smoking", new double[] { 0, 1, 0, 1, 0, 1, 0, 1 }), ("Obesity", new double[] { 0, 0, 1, 1, 0, 0, 1, 1 })), ["gamma"] = .95, ["grouping"] = "grouped", ["intercept"] = intercept, ["weights"] = false });
         // sample sizes at the ends of their ranges, and the comparison of two agreements without a difference
         foreach ((string name, double at, double fut, string kind) in new[] { ("accrual and follow-up", 24d, 12d, "time"), ("no accrual time", 0d, 12d, "time"), ("no accrual time, from the hazard ratio", 0d, 12d, "hr"), ("no further follow-up", 24d, 0d, "time") })
             Add("size, survival", "size, survival, " + name, "SizeSurvival", new() { ["ct"] = 12d, ["time-or-hr"] = kind, ["et"] = 18d, ["hr"] = 1.5, ["at"] = at, ["fut"] = fut, ["m"] = 2d, ["p"] = 0.8, ["a"] = 0.05 });
@@ -223,7 +223,7 @@ internal static partial class Program
             DataFrame predictors = third == null ? Columns(("A", x), ("B", z)) : Columns(("A", x), ("B", z), ("C", x.Select((_, i) => third(i)).ToArray()));
             Add("logistic regression, equal predictors", "logistic regression, " + name, "LogisticRegression", new()
             {
-                ["grouping"] = "grouped", ["accuracy"] = "0.0000001", ["intercept"] = true, ["weights"] = false, ["gamma"] = .95, ["predictors"] = predictors, ["weight"] = null,
+                ["grouping"] = "grouped", ["intercept"] = true, ["weights"] = false, ["gamma"] = .95, ["predictors"] = predictors, ["weight"] = null,
                 ["total"] = Columns(("Total", x.Select((_, i) => 20d + i).ToArray())), ["response"] = Columns(("Responders", x.Select((_, i) => (double)(3 + i * 5 % 11)).ToArray()))
             });
         }
@@ -238,23 +238,23 @@ internal static partial class Program
             Add("conditional logistic regression", "conditional logistic regression, " + name, "ConditionalLogisticRegression", new()
             {
                 ["stratum"] = Groups(dose.Select((_, i) => "Set " + (char)('A' + i / 4)).ToArray()), ["case-control"] = Columns(("Case", dose.Select((_, i) => i % 4 == i / 4 % 3 ? 1d : 0).ToArray())), ["gamma"] = .95, ["show-counts"] = false,
-                ["accuracy"] = "0.000000001", ["predictors"] = predictors
+                ["predictors"] = predictors
             });
             if (name == "a predictor with one value in each stratum") continue;
             Dictionary<string, object> survival = cases.First(c => c.set == "Cox regression").answers.ToDictionary(p => p.Key, p => p.Value);
             survival["predictors"] = Columns(predictors.Variables.Select(v => (v.Title, ((DoubleVariable)v).Data[..time.Length])).ToArray());
             Add("logistic regression, equal predictors, one row to a person", "logistic regression, one row to a person, " + name, "LogisticRegression", new()
             {
-                ["grouping"] = "individual", ["accuracy"] = "0.0000001", ["intercept"] = true, ["weights"] = false, ["weight"] = null, ["gamma"] = .95, ["predictors"] = predictors, ["response"] = Columns(("Response", dose.Select((v, i) => v + i % 5 > 5 ? 1d : 0).ToArray()))
+                ["grouping"] = "individual", ["intercept"] = true, ["weights"] = false, ["weight"] = null, ["gamma"] = .95, ["predictors"] = predictors, ["response"] = Columns(("Response", dose.Select((v, i) => v + i % 5 > 5 ? 1d : 0).ToArray()))
             });
             Add("Cox regression, equal predictors", "Cox regression, " + name, "CoxRegression", survival);
             Add("Poisson regression, equal predictors", "Poisson regression, " + name, "PoissonRegression", new()
             {
                 ["response"] = Columns(("Count", dose.Select((v, i) => v + i % 5).ToArray())), ["weights"] = false, ["weight"] = null, ["predictors"] = predictors, ["exposure"] = Columns(("Exposure", age.Select(v => v * 10).ToArray())),
-                ["has-exposure"] = "true", ["grouping"] = "individual", ["intercept"] = true, ["gamma"] = .95, ["accuracy"] = "0.0000001"
+                ["has-exposure"] = "true", ["grouping"] = "individual", ["intercept"] = true, ["gamma"] = .95
             });
         }
-        Dictionary<string, object> matched = ExampleAnswers("ConditionalLogisticRegression.json", new() { ["gamma"] = .95, ["show-counts"] = false, ["accuracy"] = "0.0000001" });
+        Dictionary<string, object> matched = ExampleAnswers("ConditionalLogisticRegression.json", new() { ["gamma"] = .95, ["show-counts"] = false });
         double[] Values(string input, int variable = 0) => ((DoubleVariable)((DataFrame)matched[input]).Variables[variable]).Data;
         foreach (int rows in new[] { Values("stratum").Length, 20, 12, 7 })
             Add("conditional logistic regression, the Help's example", $"conditional logistic regression, {rows} rows of the Help's example", "ConditionalLogisticRegression", matched.ToDictionary(p => p.Key, p => p.Key switch

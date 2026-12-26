@@ -3,6 +3,7 @@
 using System.Reflection;
 using StatsDirect.Builtins;
 using StatsDirect.Data;
+using StatsDirect.Numerics;
 using StatsDirect.Templates;
 
 internal static partial class Program
@@ -20,7 +21,7 @@ internal static partial class Program
         SplitChoices();
     }
 
-    private static ParameterBag Regression(double[] time, double[] code, double[][] columns, double accuracy)
+    private static ParameterBag Regression(double[] time, double[] code, double[][] columns)
     {
         ParameterBag bag = new();
         bag.AddInput("times", new DataFrame(new DoubleVariable((double[])time.Clone(), "Time")));
@@ -28,7 +29,6 @@ internal static partial class Program
         DataFrame predictors = new(new DoubleVariable((double[])columns[0].Clone(), "Z1"));
         for (int k = 1; k < columns.Length; k++) predictors.Variables.Add(new DoubleVariable((double[])columns[k].Clone(), "Z" + (k + 1)));
         bag.AddInput("predictors", predictors);
-        bag.AddInput("accuracy", accuracy);
         bag.AddInput("centre-continuous-covariates", true);
         return bag;
     }
@@ -58,8 +58,8 @@ internal static partial class Program
             try
             {
                 double[][] others = columns.Where((c, k) => k != redundant).ToArray();
-                StepOutput without = Coxreg.RptCoxRegression(Regression(time, code, others, 1e-10));
-                ParameterBag bag = Regression(time, code, columns, 1e-10);
+                StepOutput without = Coxreg.RptCoxRegression(Regression(time, code, others));
+                ParameterBag bag = Regression(time, code, columns);
                 StepOutput with = Coxreg.RptCoxRegression(bag);
                 double[,,] a = (double[,,])with.ParameterBag["ARR3"].AsObject, b = (double[,,])without.ParameterBag["ARR3"].AsObject;
                 double worst = 0;
@@ -156,11 +156,11 @@ internal static partial class Program
         object[] a =
         {
             n, columns, x, n, 1, 3, 0, 2, 0, maxit, accuracy, p, nvef, indef, 0, 0, new double[p + 1, 5], p, 0.0, new double[p + 1, p + 1], p,
-            new double[p + 1], new double[n + 1, 7], n, new double[p + 1], new int[n + 1], 0, 0
+            new double[p + 1], new double[n + 1, 7], n, new double[p + 1], new bool[p + 1], new int[n + 1], 0, 0
         };
         typeof(Coxreg).GetMethod("coxreg", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, a);
         double[,] coef = (double[,])a[16];
-        return ((int)a[27], (double[,])a[22], Enumerable.Range(1, p).Select(i => coef[i, 1]).ToArray());
+        return ((int)a[28], (double[,])a[22], Enumerable.Range(1, p).Select(i => coef[i, 1]).ToArray());
     }
 
     private static void Data(System.Random random, int n, double slope, out double[] time, out double[] censor, out double[] z1, out double[] z2)
@@ -219,25 +219,24 @@ internal static partial class Program
         Check("the figures of the other records are those of the fit without it", worst, 1e-10, true);
     }
 
-    // With a precision of 0, which the dialog box allows, the change in the log likelihood has to vanish altogether, and in some sets of data it
-    // never quite does.  The fit then either gives its result or says that it has not converged; it does not blame a predictor.
+    // With a precision of 0, which the program never sets, the change in the log likelihood has to vanish altogether, and in some sets of data it
+    // never quite does.  The fit then either ends or says that it has not converged (faults 3 and 5); it does not blame a predictor.  At the
+    // precision that the program sets every one of them converges, in a few iterations.
     private static void NotConverged()
     {
         Console.WriteLine("A fit that cannot converge");
         System.Random random = new(4);
-        int results = 0, notConverged = 0;
-        List<string> others = new();
+        int results = 0, notConverged = 0, few = 0;
+        List<int> others = new();
         for (int set = 1; set <= 200; set++)
         {
             Data(random, 20 + random.Next(60), 0.6, out double[] time, out double[] censor, out double[] z1, out double[] z2);
-            double[] code = censor.Select(c => 1 - c).ToArray();
-            try { Coxreg.RptCoxRegression(Regression(time, code, new[] { z1, z2 }, 0.0)); results++; }
-            catch (Exception ex)
-            {
-                string message = Message(ex);
-                if (message.Contains("Calculation failed to converge")) notConverged++; else if (!others.Contains(message)) others.Add(message);
-            }
+            double[] ones = Enumerable.Repeat(1.0, time.Length).ToArray();
+            int fault = Fit(time, censor, ones, new[] { z1, z2 }, 50, 0.0).fault;
+            if (fault == 0) results++; else if (fault is 3 or 5) notConverged++; else others.Add(fault);
+            if (Fit(time, censor, ones, new[] { z1, z2 }, 10, Constant.CONVERGENCE).fault == 0) few++;
         }
-        Say(others.Count == 0 && notConverged > 0 && results > 0, $"200 sets with a precision of 0: {results} results, {notConverged} that did not converge and said so" + (others.Count > 0 ? "; other messages: " + string.Join(" | ", others) : ""), true);
+        Say(others.Count == 0 && notConverged > 0 && results > 0, $"200 sets with a precision of 0: {results} results, {notConverged} that did not converge and said so" + (others.Count > 0 ? "; other faults: " + string.Join(" ", others) : ""), true);
+        Say(few == 200, $"the same 200 at the precision that the program sets: {few} converge within 10 iterations", true);
     }
 }

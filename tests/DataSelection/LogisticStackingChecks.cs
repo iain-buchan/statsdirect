@@ -45,7 +45,7 @@ internal static class LogisticStackingChecks
     static ParameterBag Fit(double[] x, double[] response, double[] total, double[] weights = null, bool individual = false)
     {
         var input = new ParameterBag();
-        input.AddInput("accuracy", "0.0000000001"); input.AddInput("gamma", .95);
+        input.AddInput("gamma", .95);
         input.AddInput("grouping", individual ? "individual" : "grouped");
         input.AddInput("intercept", true); input.AddInput("weights", weights != null);
         input.AddInput("predictors", new DataFrame(new DoubleVariable(x, "X")));

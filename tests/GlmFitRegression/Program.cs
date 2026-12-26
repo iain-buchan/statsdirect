@@ -196,12 +196,12 @@ internal static partial class Program
         bool useWeights = prior != null;
         double[] beta = new double[p + 1], se = new double[p + 1], covariance = new double[p * (p + 1) / 2 + 1];
         double[] fit = new double[records + 1], residual = new double[records + 1], leverage = new double[records + 1];
-        double deviance = 0; int df = 0, rank = 0, errLevel; string dropped = "", errMsg = "";
+        double deviance = 0; int df = 0, rank = 0, errLevel; string errMsg = "";
         if (poisson)
-            Regress1.X_Poisson_Regression(constant, false, ref useWeights, records, xUsed, predictors, select, p, y, t, weight, ref deviance, ref df, beta, ref rank, se, covariance, 1e-12, 50, fit, residual, leverage, offset, out errLevel, ref dropped, ref errMsg);
+            Regress1.X_Poisson_Regression(constant, false, useWeights, records, xUsed, predictors, select, p, y, t, weight, ref deviance, ref df, beta, ref rank, se, covariance, 1e-12, 50, fit, residual, leverage, offset, out errLevel, ref errMsg);
         else
-            Regress1.X_Logistic_Regression(constant, false, ref useWeights, records, xUsed, predictors, select, p, y, t, weight, out deviance, ref df, beta, ref rank, se, covariance, 1e-12, 50, fit, residual, leverage, offset, out errLevel, ref dropped, ref errMsg);
-        Console.WriteLine($"      error level {errLevel} {errMsg} {dropped}; rank {rank}, df {df}, deviance {deviance:F6}; coefficients " + string.Join(", ", beta.Skip(1).Select(v => v.ToString("F6"))));
+            Regress1.X_Logistic_Regression(constant, false, useWeights, records, xUsed, predictors, select, p, y, t, weight, out deviance, ref df, beta, ref rank, se, covariance, 1e-12, 50, fit, residual, leverage, offset, out errLevel, ref errMsg);
+        Console.WriteLine($"      error level {errLevel} {errMsg}; rank {rank}, df {df}, deviance {deviance:F6}; coefficients " + string.Join(", ", beta.Skip(1).Select(v => v.ToString("F6"))));
 
         // the design matrix as fitted, 0-based columns: constant first, then the selected predictors in order
         double[,] d = new double[records + 1, p];

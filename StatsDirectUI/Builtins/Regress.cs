@@ -69,7 +69,6 @@ namespace StatsDirect.Builtins
             /// <remarks>1-based when used as predictor titles, 0-based when used for polynomial regression.  Sorry!</remarks>
             public string[] Titles { get; set; }
 
-            public double TOL { get; set; }
             //public double[] V1;
             public double[,] V { get; set; }
             public double[] VIF { get; set; }
@@ -2814,25 +2813,82 @@ namespace StatsDirect.Builtins
             return new StepOutput(outputParameters);
         }
 
-        /// <summary>
-        /// The report of a logistic regression.
-        /// </summary>
-        /// <remarks>
-        /// The data are read grouped (a total and a number responding for each record) or individual (a response of 0 or 1, with a total of 1).  Records
-        /// with the same values of every predictor, and the same prior weight, are added together: the fit is of covariate patterns.  Records with a
-        /// missing value are left out, with a warning.  A response of nothing, or of the whole total, is moved in by the rounding unit, so that the
-        /// fit can take its logarithm.
-        /// The model with a constant only is fitted first, for the deviance and the log likelihood against which the model is judged, and then the
-        /// model itself (X_Logistic_Regression in Regress1.cs).  Reported: the deviance, with its P from chi-square on its degrees of freedom; the fall
-        /// in deviance from the model with a constant only, likewise; and each coefficient as an odds ratio, exp(b), with a confidence interval
-        /// exp(b -/+ z se) and the two-sided P of b / se.  What the later reports need is kept in the context.
-        /// </remarks>
-        private static double GlmPrecision(ParameterBag parameters, int roundingUnits)
+        /// <summary>Rows of a logistic regression are equal if they have the same value of every predictor and the same prior weight.</summary>
+        private sealed class SameCovariatePattern(double[,] predictors, double[] weight) : IEqualityComparer<int>
         {
-            double value = Parsing.Cdbl_Txt(parameters["accuracy"].AsString);
-            if (!double.IsFinite(value) || value <= 0) return 0.0000001;
-            // Match the solvers' existing lower limit before saving the setting.
-            return value < Constant.EPSNEG ? roundingUnits * Constant.EPSNEG : Math.Min(value, 0.01);
+            public bool Equals(int a, int b)
+            {
+                if (weight[a] != weight[b])
+                    return false;
+                for (int k = 0; k < predictors.GetLength(0); k++)
+                    if (predictors[k, a] != predictors[k, b])
+                        return false;
+                return true;
+            }
+
+            public int GetHashCode(int row)
+            {
+                HashCode code = new();
+                code.Add(weight[row]);
+                for (int k = 0; k < predictors.GetLength(0); k++)
+                    code.Add(predictors[k, row]);
+                return code.ToHashCode();
+            }
+        }
+
+        /// <summary>
+        /// The words of the warning that names the coefficients that may be infinite, or null if there is none.
+        /// </summary>
+        /// <param name="unbounded">For each coefficient, from 1, whether it may be infinite.</param>
+        /// <param name="names">The predictor of each coefficient, or null for the intercept.</param>
+        /// <param name="estimated">For each coefficient whether it was estimated, and not left out of the model.</param>
+        /// <param name="when">When it happens, such as "when a group has no events".</param>
+        internal static string InfiniteCoefficientWarning(bool[] unbounded, IList<string> names, Func<int, bool> estimated, string when)
+        {
+            int[] coefficients = Enumerable.Range(1, unbounded.Length - 1).ToArray();
+            string[] predictors = coefficients.Where(i => unbounded[i] && names[i] != null).Select(i => names[i]).ToArray();
+            bool intercept = coefficients.Any(i => unbounded[i] && names[i] == null);
+            if (predictors.Length == 0 && !intercept)
+                return null;
+            string which = (intercept ? "the intercept" : string.Empty) + (intercept && predictors.Length > 0 ? " and " : string.Empty)
+                + (predictors.Length == 0 ? string.Empty : (predictors.Length == 1 ? "the coefficient of " : "the coefficients of ") + string.Join(", ", predictors));
+            bool one = predictors.Length + (intercept ? 1 : 0) == 1;
+            return which + " may be infinite, as happens " + when + ". "
+                + (one ? "Its estimate, standard error, confidence interval and P value" : "Their estimates, standard errors, confidence intervals and P values")
+                + " should not be relied upon; "
+                + (coefficients.Any(i => !unbounded[i] && estimated(i)) ? "the other coefficients and the likelihood ratio test stand." : "the likelihood ratio test stands.");
+        }
+
+        private static bool AddInfiniteCoefficientWarning(IList<ParameterBag> warnings, bool[] unbounded, string[] labels, double[] se, bool intercept, string when)
+        {
+            string[] names = Enumerable.Range(0, unbounded.Length).Select(i => i == 0 || intercept && i == 1 ? null : labels[i - (intercept ? 1 : 0)]).ToArray();
+            string warning = InfiniteCoefficientWarning(unbounded, names, i => se[i] > 0, when);
+            if (warning != null)
+                warnings.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, Formatting.WRNCOLON + warning)));
+            return warning != null;
+        }
+
+        /// <summary>
+        /// Says how many of the observations have a fitted value that cannot be told from the boundary, as an extreme value of a predictor can give.
+        /// </summary>
+        /// <param name="weight">The prior weights, or null.</param>
+        /// <param name="total">The total of each record of a logistic regression, or null for a Poisson regression.</param>
+        private static void AddBoundaryNote(IList<ParameterBag> warnings, double[] weight, int records, double[] fit, double[] total, string what)
+        {
+            const double limit = 1E-15;
+            double at = 0, all = 0;
+            for (int i = 1; i <= records; i++)
+            {
+                if (weight != null && !(weight[i] > 0.0))
+                    continue;
+                double count = total == null ? 1.0 : total[i];
+                all += count;
+                if (fit[i] < limit * count || total != null && count - fit[i] < limit * count)
+                    at += count;
+            }
+            if (at > 0)
+                warnings.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output,
+                    at.ToString("0.##", CultureInfo.CurrentCulture) + " of the " + all.ToString("0.##", CultureInfo.CurrentCulture) + " observations " + (at == 1 ? "has " : "have ") + what + ", to rounding error.")));
         }
 
         private static void AddGlmAliasWarning(IList<ParameterBag> warnings, string[] labels, double[] se, int p, bool intercept)
@@ -2857,8 +2913,7 @@ namespace StatsDirect.Builtins
         private static string Mark(double figure, double critical) => figure != Constant.MISSING && Math.Abs(figure) > critical ? Formatting.ASTERISK : string.Empty;
 
         /// <summary>
-        /// Whether a logistic regression was given prior weights.  The WEIGHT of its context does not say so: it is also set when the fit
-        /// drops a record at the boundary, which it does by giving it no weight.
+        /// Whether a logistic regression was given prior weights.
         /// </summary>
         private static bool HasPriorWeights(ParameterBag parameters) =>
             parameters["weights"].AsBoolean && parameters.ContainsKey("weight") && parameters["weight"] != null;
@@ -2866,12 +2921,24 @@ namespace StatsDirect.Builtins
         /// <summary>The number of rows of the data of a logistic regression, without the blank rows below the last of them.</summary>
         private static int LogisticRows(ParameterBag parameters) => parameters.RowsWithData("total", "response", "weight", "predictors");
 
+        /// <summary>
+        /// The report of a logistic regression.
+        /// </summary>
+        /// <remarks>
+        /// The data are read grouped (a total and a number responding for each record) or individual (a response of 0 or 1, with a total of 1).  Records
+        /// with the same values of every predictor, and the same prior weight, are added together: the fit is of covariate patterns.  Records with a
+        /// missing value are left out, with a warning.  A response of nothing, or of the whole total, is moved in by the rounding unit, so that the
+        /// fit can take its logarithm.
+        /// The model with a constant only is fitted first, for the deviance and the log likelihood against which the model is judged, and then the
+        /// model itself (X_Logistic_Regression in Regress1.cs).  Reported: the deviance, with its P from chi-square on its degrees of freedom; the fall
+        /// in deviance from the model with a constant only, likewise; and each coefficient as an odds ratio, exp(b), with a confidence interval
+        /// exp(b -/+ z se) and the two-sided P of b / se.  What the later reports need is kept in the context.
+        /// </remarks>
         public static StepOutput RptLogisticRegression(IFormatting host, ParameterBag parameters)
         {
             int rows = LogisticRows(parameters);
             double[] tt; double[] tr; double[] tw;
 
-            double accuracy = GlmPrecision(parameters, 10);
             bool grouped = "grouped".Equals(parameters["grouping"].AsString);
             bool shouldCalculateIntercept = parameters["intercept"].AsBoolean;
             //  The weight frame's prompt offers "skip for none", so the option ticked and the selection skipped means no weights
@@ -2957,9 +3024,10 @@ namespace StatsDirect.Builtins
                 usableRows < PredictorDesignRank(predictorsFrame, shouldCalculateIntercept))
                 throw new TemplateOperationCancelledException("There are fewer usable observations than the rank of the predictor design.", "Logistic Regression");
             int cutrows = 0;
-            for (int i = 1; i < rows; i++)
+            Dictionary<int, int> firstWithPattern = new(new SameCovariatePattern(pt, tw));
+            for (int i = 1; i <= rows; i++)
             {
-                if (merged[i] || tt[i] == Constant.MISSING || tr[i] == Constant.MISSING || tw[i] == Constant.MISSING)
+                if (tt[i] == Constant.MISSING || tr[i] == Constant.MISSING || tw[i] == Constant.MISSING)
                     continue;
                 // nor a row that lacks a predictor: MISSING equals itself, so rows lacking the same value were stacked, and the
                 // missing-data warning then counted them as one
@@ -2969,28 +3037,15 @@ namespace StatsDirect.Builtins
                         missingPredictor = true;
                 if (missingPredictor)
                     continue;
-                for (int j = i + 1; j <= rows; j++)
+                if (firstWithPattern.TryGetValue(i, out int first))
                 {
-                    if (!merged[j] && tt[j] != Constant.MISSING && tr[j] != Constant.MISSING && tw[j] == tw[i])
-                    {
-                        bool snap = true;
-                        for (int k = 0; k < prd; k++)
-                        {
-                            if (pt[k, j] != pt[k, i])
-                            {
-                                snap = false;
-                                break;
-                            }
-                        }
-                        if (snap)
-                        {
-                            tt[i] += tt[j];
-                            tr[i] += tr[j];
-                            merged[j] = true;
-                            cutrows += 1;
-                        }
-                    }
+                    tt[first] += tt[i];
+                    tr[first] += tr[i];
+                    merged[i] = true;
+                    cutrows += 1;
                 }
+                else
+                    firstWithPattern.Add(i, i);
             }
             //  At this point we have merged rows where there are duplicate covariate patterns, and the rows merged away are flagged.  There are rows - cutrows valid rows in the arrays, but they could be anywhere!
             int newrows = rows - cutrows;
@@ -3030,7 +3085,6 @@ namespace StatsDirect.Builtins
             if (mean)
                 p++;
 
-            double tol = accuracy;
             string[] labels = new string[p + 1];
             labels[0] = responseVariable.Title.Trim();
             for (int j = 1; j <= predictors; j++)
@@ -3100,9 +3154,8 @@ namespace StatsDirect.Builtins
             double[] residual = new double[records + 1];
             double[] leverage = new double[records + 1];
             double[] offset = new double[records + 1];
-            string dropped = string.Empty;
             string errMsg = string.Empty;
-            Regress1.X_Logistic_Regression(false, false, ref useWeights, records, x2, 1, selectX, 1, y, t, wt, out double deviance, ref df, beta, ref rank, seBeta, covariance, tol, maxit, fit, residual, leverage, offset, out int fault, ref dropped, ref errMsg);
+            Regress1.X_Logistic_Regression(false, false, useWeights, records, x2, 1, selectX, 1, y, t, wt, out double deviance, ref df, beta, ref rank, seBeta, covariance, Constant.CONVERGENCE, maxit, fit, residual, leverage, offset, out int fault, ref errMsg);
             int idfx = df;
             if (mean == false)
             {
@@ -3127,22 +3180,21 @@ namespace StatsDirect.Builtins
             residual = new double[records + 1];
             leverage = new double[records + 1];
             offset = new double[records + 1];
-            dropped = string.Empty;
             errMsg = string.Empty;
-            Regress1.X_Logistic_Regression(mean, false, ref useWeights, records, x, predictors, selectX, p, y, t, wt, out deviance, ref df, beta, ref rank, seBeta, covariance, tol, maxit, fit, residual, leverage, offset, out fault, ref dropped, ref errMsg);
+            Regress1.X_Logistic_Regression(mean, false, useWeights, records, x, predictors, selectX, p, y, t, wt, out deviance, ref df, beta, ref rank, seBeta, covariance, Constant.CONVERGENCE, maxit, fit, residual, leverage, offset, out fault, ref errMsg);
             if (fault != 0 && fault != 3)
                 throw new TemplateOperationCancelledException(errMsg, "Logistic Regression");
 
             if (fault == 3 && errMsg.Length > 0)
                 warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, Formatting.WRNCOLON + errMsg)));
+            if (!AddInfiniteCoefficientWarning(warnList, Regress1.UnboundedGlmCoefficients(mean, useWeights, records, x, predictors, selectX, p, y, t, wt, fit, covariance),
+                labels, seBeta, mean, "when a predictor separates those with the outcome from those without it: for example, nobody in a group has the outcome"))
+                AddBoundaryNote(warnList, useWeights ? wt : null, records, fit, t, "a fitted probability of 0 or 1");
             if (rank != p)
                 AddGlmAliasWarning(warnList, labels, seBeta, p, mean);
             if (df <= 0)
                 warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, Formatting.WRNCOLON + "saturated model (all degrees of freedom used, can't assess goodness of fit)")));
-            if (dropped.Length > 0)
-                warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, dropped)));
             outputParameters.AddOutput("dev", deviance);
-            outputParameters.AddInput("accuracy", accuracy);  // Keep the effective precision in continued reports.
             outputParameters.AddOutput("df", df);
             double prob = df > 0 ? PDF.chivalp(deviance, df) : Constant.MISSING;
             outputParameters.AddOutput("p", prob);
@@ -3288,7 +3340,6 @@ namespace StatsDirect.Builtins
             context.WEIGHT = useWeights;
             context.RANK = rank;
             context.DF = df;
-            context.TOL = tol;
             context.M = predictors;
             context.DEV = deviance;
             context.DEVX = devx;
@@ -3898,7 +3949,6 @@ namespace StatsDirect.Builtins
             double dev = context.DEV;
             int irank = context.RANK;
             int idf = context.DF;
-            double tol = context.TOL;
             int m = context.M;
             int n = context.N;
             double[] fvl = context.FV;
@@ -3928,7 +3978,6 @@ namespace StatsDirect.Builtins
             ParameterBag outputParameters = new();
             if (DoC)
                 iq = 1;
-            outputParameters.AddOutput("acc", tol);
             outputParameters.AddOutput("ll", ll);
             outputParameters.AddOutput("dev", dev);
             outputParameters.AddOutput("df", idf);
@@ -4054,7 +4103,6 @@ namespace StatsDirect.Builtins
             double dev = context.DEV;
             int irank = context.RANK;
             int idf = context.DF;
-            double tol = context.TOL;
             int m = context.M;
             int n = context.N;
             double[] fvl = context.FV;
@@ -4086,7 +4134,6 @@ namespace StatsDirect.Builtins
             if (DoC)
                 iq = 1;
             ParameterBag outputParameters = new();
-            outputParameters.AddOutput("acc", tol);
             outputParameters.AddOutput("ll", ll);
             outputParameters.AddOutput("dev", dev);
             outputParameters.AddOutput("idf", idf);
@@ -4377,7 +4424,6 @@ namespace StatsDirect.Builtins
             double[,] x = context.X;
             int p = context.P;
             int m = context.M;
-            double tol = context.TOL;
             //intercept deviance and degrees of freedom can be used from original fit
             int dfx = context.DFX;
             double devx = context.DEVX;
@@ -4401,11 +4447,10 @@ namespace StatsDirect.Builtins
             int df = 0;
             int rank = 0;
             bool iweight = true;
-            var dropped = string.Empty;
             var errMsg = string.Empty;
             using (IProgressBar progress = host.StartProgress("Checking significance with all predictors", false))
             {
-                Regress1.X_Logistic_Regression(mean, false, ref iweight, n, x, m, selectX, p, y, t, wt, out double dev, ref df, b, ref rank, se, cov, tol, 50, fv, dr, h, offst, out int fault, ref dropped, ref errMsg);
+                Regress1.X_Logistic_Regression(mean, false, iweight, n, x, m, selectX, p, y, t, wt, out double dev, ref df, b, ref rank, se, cov, Constant.CONVERGENCE, 50, fv, dr, h, offst, out int fault, ref errMsg);
                 LR_ModelSelectionOutput(host, parametersList, fault, labels, b, se, mean, dev, devx, p, m, df, dfx, errMsg, selectX);
             }
 
@@ -4434,7 +4479,7 @@ namespace StatsDirect.Builtins
                         // Check whether it's better than our best so far this run; if so, note the fact.
                         // Lower AIC values are better - the value represents the information *lost* if this model is chosen.
                         selectX[candidate] = true;
-                        Regress1.X_Logistic_Regression(mean, false, ref iweight, n, x, m, selectX, parms, y, t, wt, out dev, ref df, b, ref rank, se, cov, tol, 50, fv, dr, h, offst, out fault, ref dropped, ref errMsg);
+                        Regress1.X_Logistic_Regression(mean, false, iweight, n, x, m, selectX, parms, y, t, wt, out dev, ref df, b, ref rank, se, cov, Constant.CONVERGENCE, 50, fv, dr, h, offst, out fault, ref errMsg);
                         if (progress.Update(++regressionsRun / estimatedRegressionsToRun))
                         {
                             abandon = true;
@@ -4455,7 +4500,7 @@ namespace StatsDirect.Builtins
 
                     // Re-do the regression with that predictor selected along with any others we may have from previous iterations
                     selectX[bestPredictorIndexSoFar] = true;
-                    Regress1.X_Logistic_Regression(mean, false, ref iweight, n, x, m, selectX, parms, y, t, wt, out dev, ref df, b, ref rank, se, cov, tol, 50, fv, dr, h, offst, out fault, ref dropped, ref errMsg);
+                    Regress1.X_Logistic_Regression(mean, false, iweight, n, x, m, selectX, parms, y, t, wt, out dev, ref df, b, ref rank, se, cov, Constant.CONVERGENCE, 50, fv, dr, h, offst, out fault, ref errMsg);
                     LR_ModelSelectionOutput(host, parametersList, fault, labels, b, se, mean, dev, devx, p, m, df, dfx, errMsg, selectX);
                     if (progress.Update(++regressionsRun / estimatedRegressionsToRun))
                         break;
@@ -4712,14 +4757,12 @@ namespace StatsDirect.Builtins
             bool useWeights = context.WEIGHT;
             int rank = context.RANK;
             int df = context.DF;
-            double tol = context.TOL;
             int predictors = context.M;
             double dev;
 
             int j; int i;
             int iq = 0;
             double[] offst;
-            string dropped;
             string errMsg;
 
             double gamma = parameters["gamma"].AsDouble;
@@ -4788,9 +4831,8 @@ namespace StatsDirect.Builtins
                 h = new double[n + 1];
                 offst = new double[n + 1];
                 bool iweight = true;
-                dropped = string.Empty;
                 errMsg = string.Empty;
-                Regress1.X_Logistic_Regression(mean, false, ref iweight, n, x, predictors, isx, p, rndy, rndt, rndwt, out dev, ref df, b, ref rank, se, cov, tol, 50, fv, dr, h, offst, out int fault, ref dropped, ref errMsg);
+                Regress1.X_Logistic_Regression(mean, false, iweight, n, x, predictors, isx, p, rndy, rndt, rndwt, out dev, ref df, b, ref rank, se, cov, Constant.CONVERGENCE, 50, fv, dr, h, offst, out int fault, ref errMsg);
                 if (fault == 0)
                 {
                     booted++;
@@ -4872,9 +4914,8 @@ namespace StatsDirect.Builtins
             dr = new double[n + 1];
             h = new double[n + 1];
             offst = new double[n + 1];
-            dropped = string.Empty;
             errMsg = string.Empty;
-            Regress1.X_Logistic_Regression(mean, false, ref useWeights, n, x, predictors, isx, p, y, t, wt, out dev, ref df, b, ref rank, se, cov, tol, 50, fv, dr, h, offst, out int _, ref dropped, ref errMsg);
+            Regress1.X_Logistic_Regression(mean, false, useWeights, n, x, predictors, isx, p, y, t, wt, out dev, ref df, b, ref rank, se, cov, Constant.CONVERGENCE, 50, fv, dr, h, offst, out int _, ref errMsg);
             return new StepOutput(outputParameters);
         }
 
@@ -5258,9 +5299,6 @@ namespace StatsDirect.Builtins
         /// </remarks>
         public static StepOutput RptPoissonRegression(IFormatting host, ParameterBag parameters)
         {
-            //  Dim PASSX(4, 1) As Double ' (1, 1) = calc intercept (1 = yes); (2, 1) = accuracy; (3, 1) = weights (1 = yes); (4, 1) = ptime (1 = yes)
-            double tol = GlmPrecision(parameters, 20);
-
             bool ptime = "true".Equals(parameters["has-exposure"].AsString);
             bool weighted = parameters["weights"].AsBoolean && parameters.ContainsKey("weight") && parameters["weight"] != null;
             bool intercept = parameters["intercept"].AsBoolean;
@@ -5347,6 +5385,9 @@ namespace StatsDirect.Builtins
                     targetRow++;
                 }
             }
+            // Without prior weights each observation has a weight of 1
+            if (!weighted)
+                Array.Fill(weight, 1.0);
             //  At this point, y, pt, wt and x contain valid data from row 1 to row targetrow - 1 inclusive
             // int ctr = 0; 
             string warn;
@@ -5403,9 +5444,8 @@ namespace StatsDirect.Builtins
                 for (int j = 1; j <= records; j++)
                     offset[j] = Math.Log(t[j]);
             }
-            string dropped = string.Empty;
             string err_msg = string.Empty;
-            Regress1.X_Poisson_Regression(false, use_offset, ref weighted, records, x2, 1, selectX, 1, y, t, weight, ref deviance, ref df, beta, ref rank, se_beta, covariance, tol, maxit, fit, residual, leverage, offset, out int fault, ref dropped, ref err_msg);
+            Regress1.X_Poisson_Regression(false, use_offset, weighted, records, x2, 1, selectX, 1, y, t, weight, ref deviance, ref df, beta, ref rank, se_beta, covariance, Constant.CONVERGENCE, maxit, fit, residual, leverage, offset, out int fault, ref err_msg);
             int idfx = df;
             if (!mean)
             {
@@ -5427,25 +5467,25 @@ namespace StatsDirect.Builtins
             fit = new double[records + 1];
             residual = new double[records + 1];
             leverage = new double[records + 1];
-            Regress1.X_Poisson_Regression(mean, use_offset, ref weighted, records, x, predictors, selectX, p, y, t, weight, ref deviance, ref df, beta, ref rank, se_beta, covariance, tol, maxit, fit, residual, leverage, offset, out fault, ref dropped, ref err_msg);
+            Regress1.X_Poisson_Regression(mean, use_offset, weighted, records, x, predictors, selectX, p, y, t, weight, ref deviance, ref df, beta, ref rank, se_beta, covariance, Constant.CONVERGENCE, maxit, fit, residual, leverage, offset, out fault, ref err_msg);
             if (fault != 0 && fault != 3)
                 throw new TemplateOperationCancelledException(err_msg, "Poisson regression");
 
             if (fault == 3 && err_msg.Length > 0)
                 warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, Formatting.WRNCOLON + err_msg)));
+            if (!AddInfiniteCoefficientWarning(warnList, Regress1.UnboundedGlmCoefficients(mean, weighted, records, x, predictors, selectX, p, y, null, weight, fit, covariance),
+                labels, se_beta, mean, "when a group has no events"))
+                AddBoundaryNote(warnList, weighted ? weight : null, records, fit, null, "a fitted count of 0");
             if (rank != p)
                 AddGlmAliasWarning(warnList, labels, se_beta, p, mean);
             if (df <= 0)
                 warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, Formatting.WRNCOLON + "saturated model (all degrees of freedom used, can't assess goodness of fit)")));
-            if (dropped.Length > 0)
-                warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, dropped)));
 
             double GAMMA = parameters["gamma"].AsDouble;
             MathDbl.civ(0, out double cit, GAMMA, out double P0);
             outputParameters.AddOutput("pc", 100 * (1.0 - P0));
 
             outputParameters.AddOutput("dev", deviance);
-            outputParameters.AddInput("accuracy", tol);
             outputParameters.AddOutput("df_dev", df);
             double prob = df > 0 ? PDF.chivalp(deviance, df) : Constant.MISSING;
             outputParameters.AddOutput("p_dev", prob);
@@ -5558,7 +5598,6 @@ namespace StatsDirect.Builtins
                 RXI = rxi,
                 Se = se_beta,
                 T = t,
-                TOL = tol,
                 WEIGHT = weighted,
                 WT = weight,
                 X = x,

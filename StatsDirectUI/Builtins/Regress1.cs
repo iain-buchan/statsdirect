@@ -2294,7 +2294,6 @@ namespace StatsDirect.Builtins
         ///  Link function: log
         ///  </summary>
         /// <param name="selectX">If the nth element is true, include the nth predictor in the regression; if false, exclude it.</param>
-        /// <param name="dropped">Message if any are dropped; unchanged if none are. Passed by ref as callers can make multiple calls in sequence then check for drops.</param>
         /// <param name="errMsg">Message if any errors; unchanged if none. Passed by ref as callers can make multiple calls in sequence then check for errors.</param>
         /// <remarks>
         /// The model is log(mu) = X b + offset, where mu is the expected count.  This routine checks the data, sets the starting values, calls the fitting
@@ -2305,10 +2304,9 @@ namespace StatsDirect.Builtins
         ///     covariance          (X'WX)^-1 for the coefficients, as the lower triangle packed by rows: element (i, k), k no more than i, is at i(i - 1)/2 + k
         ///     seBeta              the square roots of its diagonal, which is at i(i + 1)/2
         /// The coefficients in beta are the constant, if there is one, and then the selected predictors in order.
-        /// Arrays are 1-based: element 0 is unused.  An observation with a prior weight of zero is left out.  The loop is called a second time if the first
-        /// call dropped observations at the boundary, so that the fit is made without them from the start.
+        /// Arrays are 1-based: element 0 is unused.  An observation with a prior weight of zero is left out.
         /// </remarks>
-        public static void X_Poisson_Regression(bool useIntercept, bool useOffset, ref bool useWeights, int records, double[,] x, int predictors, bool[] selectX, int parameters, double[] y, double[] t, double[] weight, ref double deviance, ref int df, double[] beta, ref int rank, double[] seBeta, double[] covariance, double accuracy, int maxIterations, double[] fits, double[] devianceResidual, double[] leverage, double[] offset, out int errLevel, ref string dropped, ref string errMsg)
+        public static void X_Poisson_Regression(bool useIntercept, bool useOffset, bool useWeights, int records, double[,] x, int predictors, bool[] selectX, int parameters, double[] y, double[] t, double[] weight, ref double deviance, ref int df, double[] beta, ref int rank, double[] seBeta, double[] covariance, double accuracy, int maxIterations, double[] fits, double[] devianceResidual, double[] leverage, double[] offset, out int errLevel, ref string errMsg)
         {
             double ti = 0;
 
@@ -2413,9 +2411,9 @@ namespace StatsDirect.Builtins
             {
                 double[] compactBeta = new double[kept.Length + 1], compactSe = new double[kept.Length + 1];
                 double[] compactCovariance = new double[kept.Length * (kept.Length + 1) / 2 + 1];
-                X_Poisson_Regression(useIntercept, useOffset, ref useWeights, records, x, predictors, reduced, kept.Length, y, t, weight,
+                X_Poisson_Regression(useIntercept, useOffset, useWeights, records, x, predictors, reduced, kept.Length, y, t, weight,
                     ref deviance, ref df, compactBeta, ref rank, compactSe, compactCovariance, accuracy, maxIterations,
-                    fits, devianceResidual, leverage, offset, out errLevel, ref dropped, ref errMsg);
+                    fits, devianceResidual, leverage, offset, out errLevel, ref errMsg);
                 ExpandGlmCoefficients(kept, compactBeta, compactSe, compactCovariance, beta, seBeta, covariance);
                 return;
             }
@@ -2423,16 +2421,13 @@ namespace StatsDirect.Builtins
                 for (i = 1; i <= records; i++)
                     offset[i] = 0.0;
             double[] eta = new double[records + 1];
-            double[,] decomposition = new double[records + 1, records + 1];
+            double[,] decomposition = new double[records + 1, Math.Max(parameters, predictors) + 1];
             double[] vstd = new double[records + 1], wwt = new double[records + 1];
             double[] tmp = new double[records * 2 + 1];
             // get starting values for linear predictor (eta) and fitted values (fvl)
             X_Poisson_Starting_Values(records, y, fits, eta, weight, observations);
             // iteratively re-weighted least squares by SVD
-            XIterativeWeightedLeastSquares(2, useIntercept, ref useWeights, records, x, predictors, selectX, y, t, weight, ref observations, ref deviance, out rank, beta, parameters, fits, eta, vstd, wwt, offset, decomposition, accuracy, maxIterations, out int iter, tmp, ref errLevel, ref dropped, ref errMsg);
-            // IEB July 2009: Call again if boundaries hit so that completely determined observations have zero weight   
-            if (dropped.Length > 0)
-                XIterativeWeightedLeastSquares(2, useIntercept, ref useWeights, records, x, predictors, selectX, y, t, weight, ref observations, ref deviance, out rank, beta, parameters, fits, eta, vstd, wwt, offset, decomposition, accuracy, maxIterations, out iter, tmp, ref errLevel, ref dropped, ref errMsg);
+            XIterativeWeightedLeastSquares(2, useIntercept, useWeights, records, x, predictors, selectX, y, t, weight, observations, ref deviance, out rank, beta, parameters, fits, eta, vstd, wwt, offset, decomposition, accuracy, maxIterations, out int iter, tmp, ref errLevel, ref errMsg);
             if (errLevel == 2)
                 return;
             df = observations - rank;
@@ -2494,10 +2489,9 @@ namespace StatsDirect.Builtins
         ///      covariance    (X'WX)^-1 for the coefficients, as the lower triangle packed by rows: element (i, k), k no more than i, is at i(i - 1)/2 + k
         ///      se_beta       the square roots of its diagonal, which is at i(i + 1)/2
         ///  The coefficients in beta are the constant, if there is one, and then the selected predictors in order.
-        ///  Arrays are 1-based: element 0 is unused.  An observation with a prior weight of zero, or with y_t of zero, is left out.  The loop is called a
-        ///  second time if the first call dropped observations at the boundary, so that the fit is made without them from the start.
+        ///  Arrays are 1-based: element 0 is unused.  An observation with a prior weight of zero, or with y_t of zero, is left out.
         ///  </remarks>
-        public static void X_Logistic_Regression(bool useIntercept, bool useOffset, ref bool useWeights, int records, double[,] x, int xVariables, bool[] selectX, int parameters, double[] y_r, double[] y_t, double[] weight, out double deviance, ref int df, double[] beta, ref int rank, double[] se_beta, double[] covariance, double accuracy, int max_iterations, double[] fit, double[] residual, double[] leverage, double[] offset, out int err_level, ref string dropped, ref string err_msg)
+        public static void X_Logistic_Regression(bool useIntercept, bool useOffset, bool useWeights, int records, double[,] x, int xVariables, bool[] selectX, int parameters, double[] y_r, double[] y_t, double[] weight, out double deviance, ref int df, double[] beta, ref int rank, double[] se_beta, double[] covariance, double accuracy, int max_iterations, double[] fit, double[] residual, double[] leverage, double[] offset, out int err_level, ref string err_msg)
         {
             int observations = 0;
 
@@ -2614,9 +2608,9 @@ namespace StatsDirect.Builtins
             {
                 double[] compactBeta = new double[kept.Length + 1], compactSe = new double[kept.Length + 1];
                 double[] compactCovariance = new double[kept.Length * (kept.Length + 1) / 2 + 1];
-                X_Logistic_Regression(useIntercept, useOffset, ref useWeights, records, x, xVariables, reduced, kept.Length,
+                X_Logistic_Regression(useIntercept, useOffset, useWeights, records, x, xVariables, reduced, kept.Length,
                     y_r, y_t, weight, out deviance, ref df, compactBeta, ref rank, compactSe, compactCovariance,
-                    accuracy, max_iterations, fit, residual, leverage, offset, out err_level, ref dropped, ref err_msg);
+                    accuracy, max_iterations, fit, residual, leverage, offset, out err_level, ref err_msg);
                 ExpandGlmCoefficients(kept, compactBeta, compactSe, compactCovariance, beta, se_beta, covariance);
                 return;
             }
@@ -2634,16 +2628,13 @@ namespace StatsDirect.Builtins
 
             // get starting values for linear predictor and fitted values
             double[] eta = new double[records + 1];
-            double[,] decomposition = new double[records + 1, records + 1];
+            double[,] decomposition = new double[records + 1, Math.Max(parameters, xVariables) + 1];
             double[] vstd = new double[records + 1], wwt = new double[records + 1];
             double[] tmp = new double[records * 2 + 1];
             X_Logistic_Starting_Values(records, y_r, y_t, fit, eta, weight, observations);
 
             // iteratively re-weighted least squares by SVD
-            XIterativeWeightedLeastSquares(1, useIntercept, ref useWeights, records, x, xVariables, selectX, y_r, y_t, weight, ref observations, ref deviance, out rank, beta, parameters, fit, eta, vstd, wwt, offset, decomposition, accuracy, max_iterations, out int iter, tmp, ref err_level, ref dropped, ref err_msg);
-            // IEB July 2009: Call again if boundaries hit so that completely determined observations have zero weight   
-            if (dropped.Length > 0)
-                XIterativeWeightedLeastSquares(1, useIntercept, ref useWeights, records, x, xVariables, selectX, y_r, y_t, weight, ref observations, ref deviance, out rank, beta, parameters, fit, eta, vstd, wwt, offset, decomposition, accuracy, max_iterations, out iter, tmp, ref err_level, ref dropped, ref err_msg);
+            XIterativeWeightedLeastSquares(1, useIntercept, useWeights, records, x, xVariables, selectX, y_r, y_t, weight, observations, ref deviance, out rank, beta, parameters, fit, eta, vstd, wwt, offset, decomposition, accuracy, max_iterations, out int iter, tmp, ref err_level, ref err_msg);
             if (err_level == 2)
                 return;
 
@@ -2842,6 +2833,102 @@ namespace StatsDirect.Builtins
             return kept.ToArray();
         }
 
+        /// <summary>
+        /// Which coefficients of a logistic or Poisson regression that has converged may be infinite.
+        /// </summary>
+        /// <remarks>
+        /// When the predictors, alone or together, separate the records with the outcome from those without it, the likelihood goes on rising, by less and
+        /// less, as some coefficients grow without limit.  The fitted probabilities of the records that separate near 0 or 1, or in a Poisson regression
+        /// the fitted counts of records with a count of 0 near 0, and the likelihood nears that of the other records.  A coefficient has a finite estimate
+        /// if those tell it apart from all others (Geyer CJ. Likelihood inference in exponential families and directions of recession.  Electronic Journal
+        /// of Statistics 2009;3:259-289).
+        ///
+        /// A record is on its way out if one more step from the fit would still move it towards its response, or if it is so near that it counts for
+        /// nothing.  When the estimates are finite, a step after the fit has converged moves no record by anything like as much.  The step is
+        /// (X'WX)^-1 X'w(y - mu): the covariance matrix times the score.
+        /// </remarks>
+        /// <param name="total">The total of each record of a logistic regression, or null for a Poisson regression.</param>
+        internal static bool[] UnboundedGlmCoefficients(bool useIntercept, bool useWeights, int records, double[,] x, int predictors, bool[] selectX,
+            int parameters, double[] y, double[] total, double[] weight, double[] fit, double[] covariance)
+        {
+            // The coefficients in the model, with the predictor of each, 0 for the constant.  One that was left out has a variance of 0.
+            List<(int coefficient, int predictor)> model = new();
+            int last = 0;
+            for (int j = useIntercept ? 0 : 1; j <= predictors; j++)
+                if ((j == 0 || selectX[j]) && covariance[++last * (last + 1) / 2] > 0.0)
+                    model.Add((last, j));
+            int p = model.Count;
+            double Value(int record, int k) => model[k - 1].predictor == 0 ? 1.0 : x[record, model[k - 1].predictor];
+            double Covariance(int k, int l)
+            {
+                int i = Math.Min(model[k - 1].coefficient, model[l - 1].coefficient), j = Math.Max(model[k - 1].coefficient, model[l - 1].coefficient);
+                return covariance[j * (j - 1) / 2 + i];
+            }
+            double Weight(int record) => useWeights ? weight[record] : 1.0;
+
+            double[] score = new double[p + 1], step = new double[p + 1];
+            for (int i = 1; i <= records; i++)
+                if (Weight(i) > 0.0)
+                    for (int k = 1; k <= p; k++)
+                        score[k] += Weight(i) * (y[i] - fit[i]) * Value(i, k);
+            for (int k = 1; k <= p; k++)
+                for (int l = 1; l <= p; l++)
+                    step[k] += Covariance(k, l) * score[l];
+
+            // The records that stay.  Beside a constant the predictors are counted from their values in the first of these.
+            double[] origin = null, value = new double[p + 1];
+            double[,] sums = new double[p + 1, p + 1];
+            for (int i = 1; i <= records; i++)
+            {
+                if (!(Weight(i) > 0.0))
+                    continue;
+                // a logistic regression is given responses that were moved from 0 and from the total by a rounding error
+                bool none = y[i] <= 1E-12, every = total != null && total[i] - y[i] <= 1E-12 * total[i];
+                double predictor = Math.Log(total == null ? fit[i] : fit[i] / (total[i] - fit[i])), move = 0.0;
+                for (int k = 1; k <= p; k++)
+                    move += step[k] * Value(i, k);
+                if (none && (predictor < -OutOfTheLikelihood || move < -StillMoving) || every && (predictor > OutOfTheLikelihood || move > StillMoving))
+                    continue;
+                if (origin == null)
+                {
+                    origin = new double[p + 1];
+                    for (int k = 1; k <= p && useIntercept; k++)
+                        origin[k] = model[k - 1].predictor == 0 ? 0.0 : Value(i, k);
+                }
+                for (int k = 1; k <= p; k++)
+                {
+                    value[k] = Value(i, k) - origin[k];
+                    for (int l = 1; l <= k; l++)
+                        sums[k, l] += value[k] * value[l];
+                }
+            }
+
+            bool[] unbounded = new bool[parameters + 1];
+            foreach (double[] change in ChangesThatNothingTells(sums, p))
+            {
+                // the constant, which belongs to predictors of 0, changes with the coefficients if they were counted from elsewhere
+                double constant = 0.0, size = 0.0;
+                for (int k = 1; k <= p; k++)
+                {
+                    bool isConstant = model[k - 1].predictor == 0;
+                    double part = isConstant ? change[k] : -change[k] * (origin?[k] ?? 0.0);
+                    constant += part;
+                    size += Math.Abs(part);
+                    if (!isConstant && change[k] != 0.0)
+                        unbounded[model[k - 1].coefficient] = true;
+                }
+                if (useIntercept && Math.Abs(constant) > 1E-8 * size)
+                    unbounded[1] = true;
+            }
+            return unbounded;
+        }
+
+        // By how much a step after a fit has converged must move a linear predictor, or the difference between two, to show that it still grows
+        internal const double StillMoving = 0.1;
+
+        // The logarithm of the odds at which a record, or a pair of a matched study, counts for nothing in the likelihood
+        internal const double OutOfTheLikelihood = 22.0;
+
         // Preserve the original coefficient positions for report labels,
         // selected covariates and prediction. A dropped coefficient and its
         // covariance row/column have zeros, the existing unavailable convention.
@@ -2868,7 +2955,9 @@ namespace StatsDirect.Builtins
         /// Each pass solves the weighted least squares problem  min || W^(1/2) (z - X b) ||  where, at the current fit,
         ///     z = (eta - offset) + (y - mu) / (dmu/deta)     the working response
         ///     W = (dmu/deta)^2 / var(y)                      the working weight: n p (1 - p) for the logistic model and mu for the Poisson
-        /// then sets eta = X b + offset, and mu from eta.  It stops when the deviance changes by less than accuracy * (1 + deviance).
+        /// then sets eta = X b + offset, and mu from eta.  It stops when a whole step changes the deviance by less than accuracy * (1 + deviance).
+        /// The step from one b to the next points to where the deviance is lower, but it can go too far when next to nothing tells a coefficient any more, as
+        /// when predictors separate the records.  A step that raises the deviance is halved until it does not, so that the fit cannot run away.
         ///
         /// The equations are solved without forming X'WX, whose condition number is the square of that of W^(1/2) X:
         ///     W^(1/2) X = Q R        by Householder reflections (QRFactorization)
@@ -2891,7 +2980,7 @@ namespace StatsDirect.Builtins
         ///
         /// err_level 2 stops the fit with the message in err_msg; err_level 3 is a warning, and the fit carries on.
         /// </remarks>
-        private static void XIterativeWeightedLeastSquares(int model, bool useIntercept, ref bool useWeights, int records, double[,] x, int predictors, bool[] select_x, double[] y, double[] t, double[] weight, ref int observations, ref double deviance, out int rank, double[] beta, int parameters, double[] fit, double[] eta, double[] variance_std, double[] working_weight, double[] offset, double[,] decomposition, double accuracy, int max_iterations, out int iterations, double[] s_diagonals, ref int err_level, ref string dropped, ref string err_msg)
+        private static void XIterativeWeightedLeastSquares(int model, bool useIntercept, bool useWeights, int records, double[,] x, int predictors, bool[] select_x, double[] y, double[] t, double[] weight, int observations, ref double deviance, out int rank, double[] beta, int parameters, double[] fit, double[] eta, double[] variance_std, double[] working_weight, double[] offset, double[,] decomposition, double accuracy, int max_iterations, out int iterations, double[] s_diagonals, ref int err_level, ref string err_msg)
         {
             int i; int k;
             int j; int rank1 = 0;
@@ -2908,6 +2997,7 @@ namespace StatsDirect.Builtins
             iterations = 0;
             bool[] aliasedConstant = AliasedConstantPredictors(useIntercept, useWeights, records, x, predictors, select_x, weight);
             bool[] zeroCoefficient = new bool[parameters + 1];
+            double[] last = new double[parameters + 1];     // the coefficients of the pass before
             // setup x matrix
             // The design matrix goes into decomposition: a column of ones for the constant, then the selected predictors in order.  (With a constant, every
             // column up to the number of predictors is set to one first, and the selected predictors then overwrite from the second.)  A constant
@@ -3019,33 +3109,27 @@ namespace StatsDirect.Builtins
                 // R = U S P'.  The singular values replace s_diagonals, P' replaces the top of decomposition, and U' is applied to the right-hand side
                 // unless indqy is 0, as it is on the final pass.
                 X_SVD_Regression_Main(parameters, decomposition, records, indqy, fit, s_diagonals, ref err_level, ref err_msg);
-                if (err_level == 0)
+                if (err_level == 2)
+                    return;
+                // The rank is the number of singular values that are not negligible.  The fit is not stable if it is not at the end what it was at the start.
+                rank = IsRank(parameters, s_diagonals);
+                if (iterations == 1)
+                    rank1 = rank;
+                if (final && rank != rank1)
                 {
-                    // The rank is the number of singular values that are not negligible.  If it changes from one pass to the next the fit is not stable.
-                    rank = IsRank(parameters, s_diagonals);
-                    if (iterations == 1)
-                    {
-                        rank1 = rank;
-                    }
-                    else
-                    {
-                        if (rank != rank1)
-                        {
-                            err_msg = "Rank changed, consider dropping predictors";
-                            err_level = 3;
-                        }
-                    }
-                    // S^-1 P': each of the first rank rows of P' is divided by its singular value
-                    for (i = 1; i <= rank; i++)
-                        s_diagonals[i] = 1.0 / s_diagonals[i];
+                    err_msg = "Rank changed, consider dropping predictors";
+                    err_level = 3;
+                }
+                // S^-1 P': each of the first rank rows of P' is divided by its singular value
+                for (i = 1; i <= rank; i++)
+                    s_diagonals[i] = 1.0 / s_diagonals[i];
 
-                    for (i = 1; i <= parameters; i++)
+                for (i = 1; i <= parameters; i++)
+                {
+                    if (records > 0)
                     {
-                        if (records > 0)
-                        {
-                            for (j = 1; j <= rank; j++)
-                                decomposition[j, i] = s_diagonals[j] * decomposition[j, i];
-                        }
+                        for (j = 1; j <= rank; j++)
+                            decomposition[j, i] = s_diagonals[j] * decomposition[j, i];
                     }
                 }
                 // The final pass ends here, with S^-1 P' in decomposition for the covariance matrix and the leverages
@@ -3094,47 +3178,88 @@ namespace StatsDirect.Builtins
                             decomposition[i, k] = aliasedConstant[j] ? 0.0 : x[i, j];
                     }
                 }
-                if (records == observations)
+                bool halved = false;
+                for (int halvings = 0; ; halvings++)
                 {
-                    for (i = 1; i <= records; i++)
-                        eta[i] = X_SUMPROD(parameters, beta, decomposition, i) + offset[i];
-                }
-                else
-                {
-                    for (i = 1; i <= records; i++)
+                    if (records == observations)
                     {
-                        if (weight[i] == 0.0)
-                            eta[i] = 0.0;
-                        else
+                        for (i = 1; i <= records; i++)
                             eta[i] = X_SUMPROD(parameters, beta, decomposition, i) + offset[i];
                     }
-                }
-                //  fit response from linear predictor
-                // mu from eta, by the inverse of the link.  An observation whose eta is too large to tell from the boundary is dropped, by setting its weight
-                // to zero, and named in dropped.
-                switch (model)
-                {
-                    case 1:
-                        X_Logistic_Response(records, eta, fit, t, weight, ref observations, ref useWeights, ref dropped);
-                        break;
-                    case 2:
-                        X_Log_Poisson_Response(records, eta, fit, weight, ref observations, ref useWeights, ref dropped);
-                        break;
-                }
-
-                // The deviance at the new fit.  PoissonDeviance sets t to -1 if a fitted value is not positive, which stops the fit; LogisticDeviance leaves t as it is.
-                deviance = 0.0;
-                if (useWeights)
-                {
-                    //  calculate deviance
+                    else
+                    {
+                        for (i = 1; i <= records; i++)
+                        {
+                            if (weight[i] == 0.0)
+                                eta[i] = 0.0;
+                            else
+                                eta[i] = X_SUMPROD(parameters, beta, decomposition, i) + offset[i];
+                        }
+                    }
+                    double beyond = 0.0;
+                    for (i = 1; i <= records; i++)
+                        if (Math.Abs(eta[i]) > LinearPredictorLimit)
+                            beyond += (useWeights ? weight[i] : 1.0) * DevianceBeyondLimit(model, eta[i], y[i], t[i]);
+                    //  fit response from linear predictor
+                    // mu from eta, by the inverse of the link.  An eta beyond LinearPredictorLimit is brought back to it.
                     switch (model)
                     {
                         case 1:
-                            for (i = 1; i <= records; i++)
-                            {
-                                if (weight[i] > 0.0)
+                            X_Logistic_Response(records, eta, fit, t, weight, observations);
+                            break;
+                        case 2:
+                            X_Log_Poisson_Response(records, eta, fit, weight, observations);
+                            break;
+                    }
+
+                    // The deviance at the new fit.  PoissonDeviance sets t to -1 if a fitted value is not positive, which stops the fit; LogisticDeviance leaves t as it is.
+                    deviance = 0.0;
+                    if (useWeights)
+                    {
+                        //  calculate deviance
+                        switch (model)
+                        {
+                            case 1:
+                                for (i = 1; i <= records; i++)
                                 {
-                                    deviance += weight[i] * LogisticDeviance(fit[i], y[i], t[i]);
+                                    if (weight[i] > 0.0)
+                                    {
+                                        deviance += weight[i] * LogisticDeviance(fit[i], y[i], t[i]);
+                                        if (t[i] < 0.0)
+                                        {
+                                            err_level = 2;
+                                            err_msg = "Boundary hit, try dropping predictors";
+                                            return;
+                                        }
+                                    }
+                                }
+                                break;
+                            case 2:
+                                for (i = 1; i <= records; i++)
+                                {
+                                    if (weight[i] > 0.0)
+                                    {
+                                        deviance += weight[i] * PoissonDeviance(fit[i], y[i], ref t[i]);
+                                        if (t[i] < 0.0)
+                                        {
+                                            err_level = 2;
+                                            err_msg = "Boundary hit, try dropping predictors";
+                                            return;
+                                        }
+                                    }
+                                }
+                                break;
+                        }
+
+                    }
+                    else
+                    {
+                        switch (model)
+                        {
+                            case 1:
+                                for (i = 1; i <= records; i++)
+                                {
+                                    deviance += LogisticDeviance(fit[i], y[i], t[i]);
                                     if (t[i] < 0.0)
                                     {
                                         err_level = 2;
@@ -3142,14 +3267,11 @@ namespace StatsDirect.Builtins
                                         return;
                                     }
                                 }
-                            }
-                            break;
-                        case 2:
-                            for (i = 1; i <= records; i++)
-                            {
-                                if (weight[i] > 0.0)
+                                break;
+                            case 2:
+                                for (i = 1; i <= records; i++)
                                 {
-                                    deviance += weight[i] * PoissonDeviance(fit[i], y[i], ref t[i]);
+                                    deviance += PoissonDeviance(fit[i], y[i], ref t[i]);
                                     if (t[i] < 0.0)
                                     {
                                         err_level = 2;
@@ -3157,43 +3279,21 @@ namespace StatsDirect.Builtins
                                         return;
                                     }
                                 }
-                            }
-                            break;
-                    }
+                                break;
+                        }
 
-                }
-                else
-                {
-                    switch (model)
-                    {
-                        case 1:
-                            for (i = 1; i <= records; i++)
-                            {
-                                deviance += LogisticDeviance(fit[i], y[i], t[i]);
-                                if (t[i] < 0.0)
-                                {
-                                    err_level = 2;
-                                    err_msg = "Boundary hit, try dropping predictors";
-                                    return;
-                                }
-                            }
-                            break;
-                        case 2:
-                            for (i = 1; i <= records; i++)
-                            {
-                                deviance += PoissonDeviance(fit[i], y[i], ref t[i]);
-                                if (t[i] < 0.0)
-                                {
-                                    err_level = 2;
-                                    err_msg = "Boundary hit, try dropping predictors";
-                                    return;
-                                }
-                            }
-                            break;
                     }
-
+                    deviance += beyond;
+                    // A step that raised the deviance went too far: half of it is tried, and so on
+                    if (iterations == 1 || deviance <= dev1 + (1.0 + dev1) * accuracy || halvings == 60)
+                        break;
+                    for (i = 1; i <= parameters; i++)
+                        beta[i] = 0.5 * (beta[i] + last[i]);
+                    halved = true;
                 }
-                // Converged when the deviance has changed by less than accuracy * (1 + deviance), or is zero: one more pass follows, with final set
+                Array.Copy(beta, last, parameters + 1);
+                // Converged when a whole step has changed the deviance by less than accuracy * (1 + deviance), or the deviance is zero: one more pass
+                // follows, with final set
                 if (deviance <= 0)
                 {
                     final = true;
@@ -3205,7 +3305,7 @@ namespace StatsDirect.Builtins
                 }
                 else
                 {
-                    if (Math.Abs(deviance - dev1) < (1.0 + deviance) * accuracy)
+                    if (!halved && Math.Abs(deviance - dev1) < (1.0 + deviance) * accuracy)
                     {
                         final = true;
                         indqy = 0;
@@ -3221,6 +3321,7 @@ namespace StatsDirect.Builtins
                     err_level = 3;
                     err_msg = "Failed to converge in " + max_iterations.ToString() + " iterations";
                     final = true;
+                    indqy = 0;
                 }
             }
             while (true);
@@ -3368,6 +3469,65 @@ namespace StatsDirect.Builtins
             if (dev < 0.0)
                 dev = 0.0;
             return 2.0 * dev;
+        }
+
+        /// <summary>
+        /// The ways of changing the coefficients that make no difference to the linear predictor of any record: the coefficients that take part in one of
+        /// them are not told by the records.
+        /// </summary>
+        /// <param name="sums">The sums of squares and products of the predictors, in the lower triangle.  It is overwritten.</param>
+        /// <param name="p">The number of predictors.</param>
+        /// <returns>For each way the change of each coefficient, from element 1.  It is 0 for a coefficient that takes no part.</returns>
+        /// <remarks>
+        /// The predictors are brought to the same scale and regressed on one another, taking one more at a time, each time the one of which most is left
+        /// (Gauss-Jordan elimination).  When next to nothing is left of the rest, each of these is a sum of multiples of those that have been taken: a
+        /// change of its coefficient by 1 is made good by changes of theirs.
+        /// </remarks>
+        internal static List<double[]> ChangesThatNothingTells(double[,] sums, int p)
+        {
+            double[] size = new double[p + 1];
+            for (int i = 1; i <= p; i++)
+                size[i] = Math.Sqrt(sums[i, i]);
+            for (int i = 1; i <= p; i++)
+                for (int j = 1; j <= i; j++)
+                    sums[i, j] = sums[j, i] = size[i] > 0.0 && size[j] > 0.0 ? sums[i, j] / size[i] / size[j] : 0.0;
+            bool[] taken = new bool[p + 1];
+            while (true)
+            {
+                int next = 0;
+                for (int i = 1; i <= p; i++)
+                    if (!taken[i] && sums[i, i] > 1E-12 && (next == 0 || sums[i, i] > sums[next, next]))
+                        next = i;
+                if (next == 0)
+                    break;
+                taken[next] = true;
+                double left = sums[next, next];
+                for (int j = 1; j <= p; j++)
+                    if (!taken[j])
+                        sums[next, j] /= left;
+                for (int i = 1; i <= p; i++)
+                {
+                    if (i == next)
+                        continue;
+                    double multiple = sums[i, next];
+                    for (int j = 1; j <= p; j++)
+                        if (!taken[j])
+                            sums[i, j] -= multiple * sums[next, j];
+                }
+            }
+            List<double[]> changes = new();
+            for (int j = 1; j <= p; j++)
+            {
+                if (taken[j])
+                    continue;
+                double[] change = new double[p + 1];
+                change[j] = 1.0;
+                for (int i = 1; i <= p; i++)
+                    if (taken[i] && Math.Abs(sums[i, j]) > 1E-8)
+                        change[i] = -sums[i, j] * size[j] / size[i];
+                changes.Add(change);
+            }
+            return changes;
         }
 
         /// <summary>
@@ -4002,105 +4162,64 @@ namespace StatsDirect.Builtins
             return sum;
         }
 
-        ///  <summary>
-        ///  log Poisson response fitted from linear predictors
-        ///  </summary>
-        ///  <remarks>IEB July 2009: updated to auto-drop observations at the boundary (complete prediction of outcome)</remarks>
-        private static void X_Log_Poisson_Response(int records, double[] linear_predictor, double[] fitted_value, double[] weight, ref int observations, ref bool weighted, ref string dropped)
-        {
-            // mu = exp(eta).  An eta beyond -log(rounding unit), about 36.7, either way cannot be told from the boundary: the observation is dropped.
-            int i;
+        /// <summary>
+        /// The linear predictor of a logistic or Poisson regression is held within this distance of 0 while the model is fitted.
+        /// </summary>
+        /// <remarks>
+        /// Beyond it a probability differs from 0 or 1, or a count from 0, by less than 1e-15.  An observation held there stays in the fit with next to
+        /// no weight, as in R and Stata.  If a pass of the fit goes too far, a later one brings the observation back.
+        /// </remarks>
+        internal const double LinearPredictorLimit = 35.0;
 
-            double b = -Math.Log(Constant.EPSNEG);
-            if (records == observations)
-            {
-                for (i = 1; i <= records; i++)
-                {
-                    if (Math.Abs(linear_predictor[i]) > b)
-                        BinBound(ref dropped, i, out weighted, ref observations, weight);
-                    else
-                        fitted_value[i] = Math.Exp(linear_predictor[i]);
-                }
-            }
-            else
-            {
-                for (i = 1; i <= records; i++)
-                {
-                    if (weight[i] != 0.0)
-                    {
-                        if (Math.Abs(linear_predictor[i]) > b)
-                            BinBound(ref dropped, i, out weighted, ref observations, weight);
-                        else
-                            fitted_value[i] = Math.Exp(linear_predictor[i]);
-                    }
-                    else
-                    {
-                        fitted_value[i] = 0.0;
-                    }
-                }
-            }
+        /// <summary>
+        /// What a linear predictor further out than LinearPredictorLimit adds to the deviance of its observation.  Next to nothing on the side of the response;
+        /// on the other side the deviance goes on rising, by 2 for each unit and each response, or in a Poisson regression with the count that is fitted.
+        /// </summary>
+        private static double DevianceBeyondLimit(int model, double eta, double y, double t)
+        {
+            double excess = Math.Abs(eta) - LinearPredictorLimit;
+            if (eta < 0.0)
+                return 2.0 * y * excess;
+            return model == 1 ? 2.0 * (t - y) * excess : 2.0 * (Math.Exp(eta) - Math.Exp(LinearPredictorLimit) - y * excess);
         }
 
         ///  <summary>
-        ///  logistic binomial response fitted from linear predictors
+        ///  log Poisson response fitted from linear predictors: mu = exp(eta)
         ///  </summary>
-        ///  <remarks>IEB July 2009: updated to auto-drop observations at the boundary (complete prediction of outcome)</remarks>
-        private static void X_Logistic_Response(int records, double[] linearPredictor, double[] fittedValue, double[] y_n, double[] weight, ref int observations, ref bool weighted, ref string dropped)
+        private static void X_Log_Poisson_Response(int records, double[] linear_predictor, double[] fitted_value, double[] weight, int observations)
         {
-            // mu = t e / (1 + e) with e = exp(eta).  An eta beyond -log(rounding unit), about 36.7, either way gives a p that cannot be told from 0 or 1:
-            // the observation is dropped.
-            double b = -Math.Log(Constant.EPSNEG);
-            if (records == observations)
+            for (int i = 1; i <= records; i++)
             {
-                for (int i = 1; i <= records; i++)
+                if (records == observations || weight[i] != 0.0)
                 {
-                    if (Math.Abs(linearPredictor[i]) >= b)
-                        BinBound(ref dropped, i, out weighted, ref observations, weight);
-                    else
-                    {
-                        double e = Math.Exp(linearPredictor[i]);
-                        fittedValue[i] = y_n[i] * e / (1.0 + e);
-                    }
+                    linear_predictor[i] = Math.Clamp(linear_predictor[i], -LinearPredictorLimit, LinearPredictorLimit);
+                    fitted_value[i] = Math.Exp(linear_predictor[i]);
                 }
-            }
-            else
-            {
-                b = -Math.Log(Constant.EPSNEG);
-                for (int i = 1; i <= records; i++)
-                {
-                    if (weight[i] != 0.0 && y_n[i] != 0.0)
-                    {
-                        if (Math.Abs(linearPredictor[i]) >= b)
-                            BinBound(ref dropped, i, out weighted, ref observations, weight);
-                        else
-                        {
-                            double e = Math.Exp(linearPredictor[i]);
-                            fittedValue[i] = y_n[i] * e / (1.0 + e);
-                        }
-                    }
-                    else
-                    {
-                        fittedValue[i] = 0.0;
-                        linearPredictor[i] = 0.0;
-                    }
-                }
-            }
-        }
-
-        ///  <remarks>IEB July 2009: updated to auto-drop observations at the boundary (complete prediction of outcome)</remarks>
-        private static void BinBound(ref string dropped, int i, out bool weighted, ref int observations, double[] weights)
-        {
-            // Drops observation i: its weight becomes zero, the count of observations falls by one and it is named in the message.  The fit is treated as
-            // weighted from now on, so that the zero weight is respected.
-            weighted = true;
-            if (weights[i] != 0.0)
-            {
-                weights[i] = 0.0;
-                --observations;
-                if (dropped.Length == 0)
-                    dropped = "The following observations were dropped due to complete determination of the outcome: " + i.ToString(CultureInfo.CurrentCulture);
                 else
-                    dropped += ", " + i.ToString(CultureInfo.CurrentCulture);
+                {
+                    fitted_value[i] = 0.0;
+                }
+            }
+        }
+
+        ///  <summary>
+        ///  logistic binomial response fitted from linear predictors: mu = t e / (1 + e) with e = exp(eta)
+        ///  </summary>
+        private static void X_Logistic_Response(int records, double[] linearPredictor, double[] fittedValue, double[] y_n, double[] weight, int observations)
+        {
+            for (int i = 1; i <= records; i++)
+            {
+                if (records == observations || weight[i] != 0.0 && y_n[i] != 0.0)
+                {
+                    linearPredictor[i] = Math.Clamp(linearPredictor[i], -LinearPredictorLimit, LinearPredictorLimit);
+                    double e = Math.Exp(linearPredictor[i]);
+                    fittedValue[i] = y_n[i] * e / (1.0 + e);
+                }
+                else
+                {
+                    fittedValue[i] = 0.0;
+                    linearPredictor[i] = 0.0;
+                }
             }
         }
 

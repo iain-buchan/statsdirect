@@ -2,6 +2,23 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.29] 2026-12-26
+
+### Added
+- Logistic, conditional logistic and Poisson regression: the report names any coefficient that may be infinite, for example because nobody in a group had the outcome. Cox regression already did.
+- Logistic and Poisson regression: the report says how many observations have a fitted probability of 0 or 1, or a fitted count of 0.
+
+### Changed
+- Logistic, conditional logistic, Poisson and Cox regression no longer ask for the precision of the estimates. It is always 0.000000001, at least as strict as in R.
+- StatsDirect is built with the newest releases of KaTeX (0.19.2) and emf-converter (5.0.21).
+
+### Fixed
+- Logistic regression keeps observations whose fitted probability reaches 0 or 1. It left them out, which gave the deviance and the likelihood ratio test the wrong degrees of freedom. Please repeat an analysis whose report says that observations were dropped due to complete determination of the outcome.
+- Poisson regression: an observation with an extreme value of a predictor could end the fit too early, with wrong estimates and a deviance of 0. Please repeat an analysis whose report gives a deviance of 0.
+- Logistic and Poisson regression can take 100,000 rows, in less than a second. They ran out of memory.
+- Logistic, conditional logistic, Poisson and Cox regression give a result, with a warning, for data that they refused with messages such as SVD failed, Fault in calculation or Calculation failed to converge. This happened mostly when the predictors put the outcomes or the events in perfect order.
+- Cox regression: when several coefficients may be infinite, the warning names every one. It could miss one, or drop its predictor.
+
 ##[v5.4.28] 2026-12-26
 
 ### Added

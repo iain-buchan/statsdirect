@@ -1,18 +1,11 @@
-// Cox regression: a coefficient that may be infinite, and the accuracy of the coefficients at the default precision.
+// Cox regression: a coefficient that may be infinite, and the accuracy of the coefficients.
 using StatsDirect.Builtins;
+using StatsDirect.Numerics;
 using StatsDirect.Templates;
 
 internal static partial class Program
 {
     private const string MayBeInfinite = "may be infinite";
-
-    // the precision that the dialog box offers: the default of "accuracy" in the definition of the operation, read as the program reads it
-    private static double DialogPrecision([System.Runtime.CompilerServices.CallerFilePath] string here = "")
-    {
-        string definition = File.ReadAllText(Path.Combine(Path.GetDirectoryName(here), "..", "..", "StatsDirectUI", "Assets", "Operations", "CoxRegression.xml"));
-        var found = System.Text.RegularExpressions.Regex.Match(definition, @"<name>accuracy</name>\s*<prompt>[^<]*</prompt>\s*<default-value>([^<]+)</default-value>");
-        return double.Parse(found.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture);
-    }
 
     // When everybody with a predictor of 1 has the event before anybody else's time, the likelihood rises for as long as the coefficient of that
     // predictor grows, towards the likelihood of the model in which the predictor makes strata instead: those with 1 have left before the others
@@ -22,7 +15,6 @@ internal static partial class Program
     {
         Console.WriteLine("A coefficient that may be infinite");
         System.Random random = new(5);
-        double precision = DialogPrecision();
         int sets = 0, warned = 0;
         double worstCoefficient = 0, worstLikelihood = 0, leastSeparating = double.MaxValue;
         List<string> problems = new();
@@ -42,7 +34,7 @@ internal static partial class Program
             sets++;
             try
             {
-                ParameterBag bag = Regression(data, 3, false, precision);
+                ParameterBag bag = Regression(data, 3, false);
                 StepOutput fit = Coxreg.RptCoxRegression(bag);
                 List<string> warnings = Rows(fit, "*warn").Select(row => row["warn"].AsString).ToList();
                 if (warnings.Count == 1 && warnings[0].Contains(MayBeInfinite) && warnings[0].StartsWith("the coefficient of Z2 may")) warned++;
@@ -67,8 +59,8 @@ internal static partial class Program
         Say(leastSeparating > 10, $"the coefficient of the predictor that separates is large: {leastSeparating:F2} at the least", true);
 
         // A predictor that puts every event in order (the later the time the less the predictor, with no two times the same) predicts the events
-        // perfectly: the likelihood rises towards 1 and its logarithm towards 0, and the change in the log likelihood never becomes small beside
-        // the log likelihood itself.  The fit cannot converge, and should say so.
+        // perfectly: the likelihood rises towards 1 and its logarithm towards 0.  The steps from one time to the next are so large that the other
+        // predictor can take any value in a range beside it, and so has no estimate either: the warning names them both.
         int perfect = 0, said = 0;
         for (int set = 1; set <= 20; set++)
         {
@@ -78,19 +70,19 @@ internal static partial class Program
             for (int r = 0; r < n; r++)
                 data[order[r]] = new Subject(r + 1, random.NextDouble() < 0.7 ? 1 : 0, new[] { Math.Round(300.0 - 2.5 * r - random.NextDouble(), 2), Math.Round(random.NextDouble() * 4 - 2, 2) }, 1);
             perfect++;
-            try { Coxreg.RptCoxRegression(Regression(data.ToList(), 2, true, precision)); }
-            catch (Exception ex) { if (Message(ex).Contains("Calculation failed to converge")) said++; }
+            StepOutput fit = Coxreg.RptCoxRegression(Regression(data.ToList(), 2, true));
+            if (Rows(fit, "*warn").Any(row => row["warn"].AsString.StartsWith("the coefficients of Z1, Z2 may be infinite"))
+                && Math.Abs(((double[,])fit.ParameterBag["ARR2"].AsObject)[2, 0]) < 1e-6) said++;
         }
-        Say(said == perfect, $"{perfect} sets in which a predictor puts every event in order: {said} said not to have converged", true);
+        Say(said == perfect, $"{perfect} sets in which a predictor puts every event in order: {said} fitted, with a log likelihood of 0 and a warning that names both predictors", true);
     }
 
-    // The precision that the dialog box offers is 0.000000001, which is the default of R.  The iterations end when the log likelihood changes by
-    // no more than that much of itself, which leaves the coefficients a little short of the values that make the likelihood greatest.
+    // The iterations end when the log likelihood changes by no more than a billionth, the level that R takes by itself: the coefficients are then
+    // a little short of the values that make the likelihood greatest.
     private static void DefaultPrecision()
     {
-        Console.WriteLine("The coefficients at the default precision");
-        double precision = DialogPrecision();
-        Say(precision == 0.000000001, $"the precision that the dialog box offers is 0.000000001 ({precision:R} in the definition of the operation)", true);
+        Console.WriteLine("The coefficients at the precision that the program sets");
+        Say(Constant.CONVERGENCE == 0.000000001, $"the precision is 0.000000001 ({Constant.CONVERGENCE:R})", true);
         System.Random random = new(101);
         double worst = 0;
         int sets = 0, warned = 0;
@@ -112,7 +104,7 @@ internal static partial class Program
             }
             try
             {
-                StepOutput fit = Coxreg.RptCoxRegression(Regression(data, p, false, precision));
+                StepOutput fit = Coxreg.RptCoxRegression(Regression(data, p, false));
                 double[,,] arr3 = (double[,,])fit.ParameterBag["ARR3"].AsObject;
                 var reference = Maximise(data, p);
                 if (reference.beta.Any(v => double.IsNaN(v) || Math.Abs(v) > 50)) continue;

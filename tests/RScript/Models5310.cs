@@ -39,9 +39,14 @@ internal static partial class Program
     private static bool Models5310Marked(ParameterBag row, string ratio, params string[] unavailable) =>
         row[ratio].AsObject is string marker && marker == Models5310Dropped && unavailable.All(key => row[key].AsObject is double value && value == Constant.MISSING);
 
-    /// <summary>Figures that 5.3.10 was not to move: each is the same double as 5.3.9 gave.</summary>
-    private static void Models5310Same(string label, IEnumerable<double> actual, params double[] expected) =>
-        Check(actual.SequenceEqual(expected), label + ": every figure is the one 5.3.9 gave, to the last bit");
+    /// <summary>Figures that 5.3.10 was not to move: each is the one that 5.3.9 gave. 5.3.9 stopped when the deviance changed by less than
+    /// 0.0000001; the fit has gone on to 0.000000001 since 5.4.29, which moves the last digits.</summary>
+    private static void Models5310Same(string label, IEnumerable<double> actual, params double[] expected)
+    {
+        double[] found = actual.ToArray();
+        double apart = found.Length == expected.Length ? found.Zip(expected, (a, b) => Math.Abs(a - b) / Math.Max(1, Math.Abs(b))).Max() : double.PositiveInfinity;
+        Check(apart < 1e-8, label + $": every figure is the one 5.3.9 gave, within 1E-08 ({apart.ToString("0.0E+00", inv)})");
+    }
 
     // Item 1: a column aliased with the intercept has a coefficient of 0 with a standard error of 0. The main reports mark its row
     // "* error: drop this variable *"; the incidence rate ratios that follow a Poisson regression, and the bootstrap odds ratios that

@@ -32,7 +32,6 @@ internal static partial class Program
                     strata.Data = Enumerable.Range(0, time.Length).Select(i => i < 7 ? 0.0 : 1.0).ToArray();
                     bag.AddInput("strata", new DataFrame(strata));
                 }
-                bag.AddInput("accuracy", 1e-10);
                 bag.AddInput("centre-continuous-covariates", true);
                 StepOutput fit = Coxreg.RptCoxRegression(bag);
                 int choices = ((StringVariable)fit.ParameterBag["subgroups"].AsDataFrame.Variables[0]).Length;

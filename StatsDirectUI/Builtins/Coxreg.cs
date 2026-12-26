@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics;
 using StatsDirect.Charting;
 using StatsDirect.Data;
@@ -389,11 +390,12 @@ namespace StatsDirect.Builtins
                 nvef[r] = 1;
 
             // ifix would be the column of a term with a fixed coefficient of 1 and itie = 1 would say that the records are already in order;
-            // neither is used.  No more than maxit iterations are made.
-            double eps = parameters["accuracy"].AsDouble;
+            // neither is used.  No more than maxit iterations are made: most fits take fewer than 10, and one with a coefficient that grows without
+            // limit about 20.
+            double eps = Constant.CONVERGENCE;
             int ifix = 0;
             int itie = 0;
-            int maxit = 30;
+            int maxit = 50;
             bool centre = parameters["centre-continuous-covariates"].AsBoolean;
             int nobs = rows;
             int ldcoef = nef;
@@ -431,16 +433,17 @@ namespace StatsDirect.Builtins
             double[,] cov = new double[ldcoef + 1, ldcoef + 1];
             double[] GR = new double[ldcoef + 1];
             double[] xmean = new double[ldcoef + 1];
+            bool[] unbounded = new bool[ldcoef + 1];
             int ifault = 0; int ncoef = 0;
             int nrmiss = 0;
             double algl = 0;
-            coxreg(nobs, nCol, ref x, ref nobs, ref irt, ref ifrq, ref ifix, ref icen, ref istrat, ref maxit, ref eps, ref nef, ref nvef, ref indef, ref itie, ref ncoef, ref coef, ref ldcoef, ref algl, ref cov, ref ldcoef, ref xmean, ref ccase, ref nobs, ref GR, ref igrp, ref nrmiss, ref ifault);
+            coxreg(nobs, nCol, ref x, ref nobs, ref irt, ref ifrq, ref ifix, ref icen, ref istrat, ref maxit, ref eps, ref nef, ref nvef, ref indef, ref itie, ref ncoef, ref coef, ref ldcoef, ref algl, ref cov, ref ldcoef, ref xmean, ref ccase, ref nobs, ref GR, unbounded, ref igrp, ref nrmiss, ref ifault);
             if (ifault != 0)
             {
                 // faults 3 and 5 are a fit that has not converged: the log likelihood still fell when no more than 1/512 of the step was taken, or
                 // the iterations ran out.  Faults above 100 name a predictor; fault 100 is a matrix that could not be factorised, with none to name.
                 if (ifault == 3 || ifault == 5)
-                    throw new TemplateOperationCancelledException("Calculation failed to converge, try again with a lower precision or fewer predictors.", "Cox Regression");
+                    throw new TemplateOperationCancelledException("The calculation did not converge. Try again with fewer predictors.", "Cox Regression");
                 else if (ifault == 100)
                     throw new TemplateOperationCancelledException("Singularity in Hessian: try again with fewer predictors.", "Cox Regression");
                 else if (ifault > 99)
@@ -493,41 +496,8 @@ namespace StatsDirect.Builtins
                 if (coef[i, 2] == 0.0)
                     droppedPredictors.Add(xd[i - 1].Title);
             ARR2[5, 0] = ncoef - droppedPredictors.Count;
-            // A coefficient may be infinite: the log likelihood has stopped rising, and yet one more iteration would have moved the coefficient by
-            // an amount that is not small, neither beside the precision nor beside the coefficient itself.  That is what happens when a predictor,
-            // or several predictors between them, separate the subjects who had the event early from the rest: the likelihood goes on rising, by
-            // less and less, as the coefficients grow without limit, and every iteration adds about as much to them as the one before.
-            // At a coarse precision a coefficient can still be moving by that much when nothing is wrong, so the warning is given only if the
-            // steps of all the coefficients together would move the logarithm of the relative hazard of one record beside another by a half or
-            // more; and of the predictors whose coefficients are still moving, those are named whose own part in that movement (the step times
-            // the range of the predictor) is at least half of an equal share of it.
-            List<string> unboundedPredictors = new();
-            double leastMove = double.MaxValue;
-            double greatestMove = double.MinValue;
-            for (int r = 1; r <= rows; r++)
-            {
-                double move = 0.0;
-                for (int i = 1; i <= ncoef; i++)
-                    if (coef[i, 2] != 0.0)
-                        move += GR[i] * holdx[r, i];
-                leastMove = Math.Min(leastMove, move);
-                greatestMove = Math.Max(greatestMove, move);
-            }
-            double movement = greatestMove - leastMove;
-            int fitted = ncoef - droppedPredictors.Count;
-            for (int i = 1; i <= ncoef; i++)
-            {
-                double least = double.MaxValue;
-                double greatest = double.MinValue;
-                for (int r = 1; r <= rows; r++)
-                {
-                    least = Math.Min(least, holdx[r, i]);
-                    greatest = Math.Max(greatest, holdx[r, i]);
-                }
-                double step = Math.Abs(GR[i]);
-                if (coef[i, 2] != 0.0 && step > eps && step > Math.Sqrt(eps) * Math.Abs(coef[i, 1]) && movement > 0.5 && step * (greatest - least) >= movement / (2.0 * fitted))
-                    unboundedPredictors.Add(xd[i - 1].Title);
-            }
+            string infinite = Regress.InfiniteCoefficientWarning(unbounded, xd.Select(d => d.Title).Prepend(string.Empty).ToArray(), i => coef[i, 2] != 0.0,
+                "when a predictor separates those who had the event early from the rest: for example, nobody in a group had the event");
 
             // run a second time with a dummy var = 1 to get LL(0)
             nef = 1;
@@ -545,7 +515,7 @@ namespace StatsDirect.Builtins
             cov = new double[ldcoef + 1, ldcoef + 1];
             GR = new double[ldcoef + 1];
             xmean = new double[ldcoef + 1];
-            coxreg(nobs, nCol, ref x, ref nobs, ref irt, ref ifrq, ref ifix, ref icen, ref istrat, ref maxit, ref eps, ref nef, ref nvef, ref indef, ref itie, ref ncoef, ref coef, ref ldcoef, ref algl, ref cov, ref ldcoef, ref xmean, ref ccase, ref nobs, ref GR, ref igrp, ref nrmiss, ref ifault);
+            coxreg(nobs, nCol, ref x, ref nobs, ref irt, ref ifrq, ref ifix, ref icen, ref istrat, ref maxit, ref eps, ref nef, ref nvef, ref indef, ref itie, ref ncoef, ref coef, ref ldcoef, ref algl, ref cov, ref ldcoef, ref xmean, ref ccase, ref nobs, ref GR, unbounded, ref igrp, ref nrmiss, ref ifault);
             ARR2[3, 0] = algl;
 
             // What the plots can be split by: the strata if there are any, otherwise any one of the binary predictors, or nothing
@@ -583,8 +553,8 @@ namespace StatsDirect.Builtins
                 warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, (records - rows).ToString() + " observations dropped due to missing data. Make sure that observations with missing data are not a subgroup.")));
             if (droppedPredictors.Count > 0)
                 warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, string.Join(", ", droppedPredictors) + " dropped from the model because " + (droppedPredictors.Count > 1 ? "they do" : "it does") + " not vary or " + (droppedPredictors.Count > 1 ? "are" : "is") + " determined by other variable(s) included.")));
-            if (unboundedPredictors.Count > 0)
-                warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, "the coefficient of " + string.Join(", ", unboundedPredictors) + " may be infinite: the log likelihood converged while the coefficient was still growing, as it does when a predictor separates the subjects who had the event early from the rest. The coefficient, its standard error and its P value should not be relied upon; the other coefficients and the likelihood ratio test stand.")));
+            if (infinite != null)
+                warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, infinite)));
             IList<ParameterBag> predList = new List<ParameterBag>();
             outputParameters.AddOutput("*pred", predList);
             for (int i = 1; i <= Convert.ToInt32(ARR2[1, 0]); i++)
@@ -706,7 +676,7 @@ namespace StatsDirect.Builtins
         /// The arguments are those of coxest.  Faults: 1 and 2 if x or caze has too few rows; 5 if an effect has no columns; 6 if a column of an
         /// effect is out of range; 10 if there are no coefficients; 11 and 12 if cov or coef is too small; otherwise those of coxest.
         /// </remarks>
-        private static void coxreg(int nRow, int nCol, ref double[] x, ref int ldx, ref int irt, ref int IFRQ, ref int ifix, ref int icen, ref int istrat, ref int maxit, ref double eps, ref int nef, ref int[] nvef, ref int[] indef, ref int itie, ref int ncoef, ref double[,] coef, ref int ldcoef, ref double algl, ref double[,] cov, ref int ldcov, ref double[] xmean, ref double[,] caze, ref int ldcase, ref double[] GR, ref int[] igrp, ref int nrmiss, ref int ifault)
+        private static void coxreg(int nRow, int nCol, ref double[] x, ref int ldx, ref int irt, ref int IFRQ, ref int ifix, ref int icen, ref int istrat, ref int maxit, ref double eps, ref int nef, ref int[] nvef, ref int[] indef, ref int itie, ref int ncoef, ref double[,] coef, ref int ldcoef, ref double algl, ref double[,] cov, ref int ldcov, ref double[] xmean, ref double[,] caze, ref int ldcase, ref double[] GR, bool[] unbounded, ref int[] igrp, ref int nrmiss, ref int ifault)
         {
             int i;
             double[] obz = new double[1 + 1];
@@ -761,7 +731,7 @@ namespace StatsDirect.Builtins
             double[] smh = new double[2 * Math.Max(ncoef * ncoef, 2) + 1];
             int[] iptr = new int[nRow + ncoef + 1];
             int[] idt = new int[nRow + 1];
-            coxest(nRow, nCol, ref x, ldx, irt, IFRQ, ifix, icen, ref istrat, ref maxit, ref eps, ref nef, ref nvef, ref indef, ref itie, ref ncoef, ref coef, ref ldcoef, ref algl, ref cov, ref ldcov, ref xmean, ref caze, ref ldcase, ref GR, ref igrp, ref nrmiss, ref OBS, ref smg, ref smh, ref iptr, ref idt, ref ifault);
+            coxest(nRow, nCol, ref x, ldx, irt, IFRQ, ifix, icen, ref istrat, ref maxit, ref eps, ref nef, ref nvef, ref indef, ref itie, ref ncoef, ref coef, ref ldcoef, ref algl, ref cov, ref ldcov, ref xmean, ref caze, ref ldcase, ref GR, unbounded, ref igrp, ref nrmiss, ref OBS, ref smg, ref smh, ref iptr, ref idt, ref ifault);
         }
 
         /// <summary>
@@ -801,7 +771,7 @@ namespace StatsDirect.Builtins
         /// the latest time to the earliest, a censored record before an event of the same time.  Taken in that order, the records met so far in a
         /// stratum are at every step the ones that are at risk at the time that has been reached.
         /// </remarks>
-        private static void coxest(int nRow, int nCol, ref double[] x, int ldx, int irt, int IFRQ, int ifix, int icen, ref int istrat, ref int maxit, ref double eps, ref int nef, ref int[] nvef, ref int[] indef, ref int itie, ref int ncoef, ref double[,] coef, ref int ldcoef, ref double algl, ref double[,] cov, ref int ldcov, ref double[] xmean, ref double[,] caze, ref int ldcase, ref double[] GR, ref int[] igrp, ref int nrmiss, ref double[] OBS, ref double[]
+        private static void coxest(int nRow, int nCol, ref double[] x, int ldx, int irt, int IFRQ, int ifix, int icen, ref int istrat, ref int maxit, ref double eps, ref int nef, ref int[] nvef, ref int[] indef, ref int itie, ref int ncoef, ref double[,] coef, ref int ldcoef, ref double algl, ref double[,] cov, ref int ldcov, ref double[] xmean, ref double[,] caze, ref int ldcase, ref double[] GR, bool[] unbounded, ref int[] igrp, ref int nrmiss, ref double[] OBS, ref double[]
         smg, ref double[] smh, ref int[] iptr, ref int[] idt, ref int ifault)
         {
             int nidt = 0; int ik;
@@ -1019,7 +989,7 @@ namespace StatsDirect.Builtins
             if (ncoef > 0)
                 for (ik = 1; ik <= ncoef; ik++)
                     coef[ik, 1] = 0.0;
-            coxiter(nRow, nCol, x, irt, IFRQ, ifix, icen, istrat, maxit, eps, nef, nvef, indef, itie, ref ncoef, coef, ref algl, cov, ldcov, xmean, caze, ldcase, GR, igrp, ref nrmiss, OBS, smg, smh, iptr, idt, ref ifault);
+            coxiter(nRow, nCol, x, irt, IFRQ, ifix, icen, istrat, maxit, eps, nef, nvef, indef, itie, ref ncoef, coef, ref algl, cov, ldcov, xmean, caze, ldcase, GR, unbounded, igrp, ref nrmiss, OBS, smg, smh, iptr, idt, ref ifault);
             if (ifault != 0)
                 return;
 
@@ -1027,23 +997,43 @@ namespace StatsDirect.Builtins
             // x is a column at a time again, as it was given
         }
 
+        // The part of what the records tell on a regressor that is its own, and not shared with the regressors before it.  With less than AliasedShare at the
+        // start it is determined by them.  Later the share falls when its coefficient grows without limit, and with less than LostShare next to nothing is
+        // left to tell the coefficient by.
+        private const double AliasedShare = 1E-12, LostShare = 1E-14;
+
+        // A rise of the log likelihood that is too small to show in a report
+        private const double TooSmallToShow = 1E-4;
+
+        /// <summary>Whether CoxHessian, which has returned a fault, found something to tell every coefficient by, but for those left out at the start.</summary>
+        private static bool AllTold(int ncoef, double[,] factor, int[] iptr, int nobs, int fault)
+        {
+            for (int i = 1; i <= ncoef; i++)
+                if (factor[i, i] == 0.0 && iptr[nobs + i] == 1)
+                    return false;
+            return fault == 0;
+        }
+
         /// <summary>
         /// The iterations of the fit, and the figures that are worked out for each record once it has converged.
         /// </summary>
         /// <remarks>
         /// The arguments are those of coxest, with its working arrays.  x is a record at a time here.  iptr is the order in which the records are
-        /// taken (see coxest); its elements nobs + 1 to nobs + ncoef are set here, to 1 for a regressor that varies within a stratum and to 0 for
-        /// one that does not.  idt is set here: the last of the records that have events at one time in one stratum is given their number, and
+        /// taken (see coxest); its elements nobs + 1 to nobs + ncoef are set here, to 1 for a regressor that varies within a stratum and is not
+        /// determined by those before it, and to 0 for any other.  idt is set here: the last of the records that have events at one time in one stratum is given their number, and
         /// every other record 0.
         ///
         /// Faults: 1 if the frequencies add up to nothing; 2 if fewer than two records can be used; 3 if the log likelihood still falls when no
         /// more than 1/512 of the step is taken; 5 if the iterations run out; 100 and above from CoxHessian.
         ///
         /// The iteration is Newton's.  CoxHessian gives, at the coefficients of the moment, the log likelihood and the step to take from them.
-        /// The step is tried whole.  If the log likelihood falls by more than eps of itself the step is halved, and halved again, until it does
-        /// not.  The fit has converged when the log likelihood changes by no more than eps of itself.  The coefficients start at 0.
+        /// The step is tried whole.  If the log likelihood falls by more than eps (1 + |log likelihood|) the step is halved, and halved again, until
+        /// it does not.  The fit has converged when the log likelihood changes by no more than that.  The coefficients start at 0.
+        /// A coefficient that grows without limit takes with it what the records tell on it.  It is left where it is before that is lost to rounding
+        /// error (settle, in CoxHessian), and a step that would lose it at once is halved too, so that the covariance matrix at the end is that of
+        /// every coefficient.
         ///
-        /// On return, for record k:
+        /// On return unbounded says of each coefficient whether it may be infinite, and for record k:
         ///     caze[k, 1]  exp(-caze[k, 4]): the survival, at the time of the record, of a subject whose predictors are at their means
         ///     caze[k, 2]  for a record with an event its leverage, d'Vd, where d is what its regressors differ by from their mean over those at
         ///                 risk at its time, each of them weighted by its hazard, and V is the covariance matrix of the coefficients; for a
@@ -1055,7 +1045,7 @@ namespace StatsDirect.Builtins
         ///     caze[k, 6]  exp(z'b): its hazard relative to that of a subject whose predictors are all 0
         /// While the work is going on the columns of caze hold other things, which are said where they are used.
         /// </remarks>
-        private static void coxiter(int nobs, int nCol, double[] x, int irt, int IFRQ, int ifix, int icen, int istrat, int maxit, double eps, int nef, int[] nvef, int[] indef, int itie, ref /* yes, really */ int ncoef, double[,] coef, ref double algl, double[,] cov, int ldcov, double[] xmean, double[,] caze, int ldcase, double[] GR, int[] igrp, ref int nrmiss, double[] OBS, double[] smg, double[] smh, int[] iptr, int[] idt, ref int ifault)
+        private static void coxiter(int nobs, int nCol, double[] x, int irt, int IFRQ, int ifix, int icen, int istrat, int maxit, double eps, int nef, int[] nvef, int[] indef, int itie, ref /* yes, really */ int ncoef, double[,] coef, ref double algl, double[,] cov, int ldcov, double[] xmean, double[,] caze, int ldcase, double[] GR, bool[] unbounded, int[] igrp, ref int nrmiss, double[] OBS, double[] smg, double[] smh, int[] iptr, int[] idt, ref int ifault)
         {
             //   NEWTON-RAPHSON ITERATIONS
             double[] smd = new double[1 + 1];
@@ -1217,9 +1207,15 @@ namespace StatsDirect.Builtins
             }
             icncd = icnn;
             // The log likelihood at the starting values, and the first step
-            CoxHessian(nobs, nCol, x, irt, IFRQ, ifix, icen, nef, nvef, indef, ncoef, coef, 1, out double alglo, cov, ldcov, xmean, caze, ldcase, GR, OBS, smg, smh, iptr, idt, igrp, ref ifault);
+            CoxHessian(nobs, nCol, x, irt, IFRQ, ifix, icen, nef, nvef, indef, ncoef, coef, 1, out double alglo, cov, ldcov, xmean, caze, ldcase, GR, OBS, smg, smh, iptr, idt, igrp, AliasedShare, false, ref ifault);
             if (ifault != 0)
                 return;
+            // Every record counts alike here.  A regressor that is determined by those before it is found now, and left out for good.
+            for (int i = 1; i <= ncoef; i++)
+                if (cov[i, i] == 0.0)
+                    iptr[nobs + i] = 0;
+            // what one whole step would add to the log likelihood, as a proportion
+            double rise = double.PositiveInfinity;
             double div;
             int iter; for (iter = 1; iter <= maxit; iter++)
             {
@@ -1234,22 +1230,25 @@ namespace StatsDirect.Builtins
                     crit1 = Math.Max(crit1, t > 1.0 ? Math.Abs(coef[i, 3] / coef[i, 1]) : Math.Abs(coef[i, 3]));
                 }
                 // div is the part of the step that is taken: all of it, then a half, a quarter and so on for as long as the log likelihood at the
-                // coefficients tried is lower than it was by more than eps of itself.  crit is the change in the log likelihood as a proportion
-                // of the log likelihood.
+                // coefficients tried is lower than it was by more than eps (1 + |log likelihood|).  crit is the change as a proportion of the last.
+                // The step may also go so far that next to nothing is left to tell a coefficient by, when it grows without limit: a shorter one is taken then too.
                 div = 1.0;
+                bool shortened = false;
                 double crit;
                 do
                 {
                     for (int i = 1; i <= ncoef; i++)
                         coef[i, 2] = coef[i, 1] + div * coef[i, 3];
-                    CoxHessian(nobs, nCol, x, irt, IFRQ, ifix, icen, nef, nvef, indef, ncoef, coef, 2, out algl, cov, ldcov, xmean, caze, ldcase, GR, OBS, smg, smh, iptr, idt, igrp, ref ifault);
+                    CoxHessian(nobs, nCol, x, irt, IFRQ, ifix, icen, nef, nvef, indef, ncoef, coef, 2, out algl, cov, ldcov, xmean, caze, ldcase, GR, OBS, smg, smh, iptr, idt, igrp, LostShare, true, ref ifault);
+                    bool told = AllTold(ncoef, cov, iptr, nobs, ifault);
+                    if (ifault >= 100)
+                        ifault = 0;
                     if (ifault != 0)
                         return;
-                    crit = algl - alglo;
-                    if (crit < 1.0E+20 * Math.Abs(alglo) && crit != 0.0)
-                        crit /= Math.Abs(algl);
-                    if (crit < -eps)
+                    crit = (algl - alglo) / (1.0 + Math.Abs(algl));
+                    if (!told || !(crit >= -eps))
                     {
+                        shortened |= !told;
                         div /= 2.0;
                         if (div <= 0.001)
                         {
@@ -1272,9 +1271,13 @@ namespace StatsDirect.Builtins
                 for (ii = 1; ii <= ncoef; ii++)
                     coef[ii, 1] = coef[ii, 2];
                 alglo = algl;
-                if (Math.Abs(crit) <= eps)
+                rise = Math.Abs(crit) / div;
+                if (Math.Abs(crit) <= eps && (div == 1.0 || shortened && rise <= 0.01 * TooSmallToShow))
                     break;
             }
+            // no step can be taken without losing sight of a coefficient, but none would make a difference
+            if (ifault == 3 && rise <= 0.01 * TooSmallToShow)
+                ifault = 0;
             // the loop has run out, without convergence, only if the count has passed the limit
             if (iter > maxit)
                 ifault = 5;
@@ -1285,7 +1288,7 @@ namespace StatsDirect.Builtins
             int irank; int kk;
             // The last pass, at the coefficients that were found.  It leaves in cov the triangular factor R of the matrix of second derivatives,
             // in column 1 of caze the proportionality constant of each record, and in GR the step that one more iteration would have taken.
-            CoxHessian(nobs, nCol, x, irt, IFRQ, ifix, icen, nef, nvef, indef, ncoef, coef, 1, out algl, cov, ldcov, xmean, caze, ldcase, GR, OBS, smg, smh, iptr, idt, igrp, ref ifault);
+            CoxHessian(nobs, nCol, x, irt, IFRQ, ifix, icen, nef, nvef, indef, ncoef, coef, 1, out algl, cov, ldcov, xmean, caze, ldcase, GR, OBS, smg, smh, iptr, idt, igrp, LostShare, false, ref ifault);
             if (ifault != 0)
                 return;
             // The proportionality constants are moved to column 5, and columns 1 to 4 are made ready for the figures of each record
@@ -1427,6 +1430,47 @@ namespace StatsDirect.Builtins
                 coef[i, 2] = Math.Sqrt(cov[i, i]);
                 coef[i, 3] = UOverD(coef[i, 1], coef[i, 2]);
             }
+            // The likelihood has stopped rising, or nearly so, and yet one more iteration would not be small beside a relative hazard of 1: some
+            // coefficients grow without limit (see UnboundedGlmCoefficients in Regress1.cs).  They are those whose variance grows as well: that of
+            // the others rests on the records whose hazards do not fall away from one another.
+            double least = 0.0, greatest = 0.0, movement = 0.0;
+            igr = 0;
+            for (int i = 1; i <= nobs; i++)
+            {
+                k = iptr[i];
+                if (igrp[k] < 0)
+                    continue;
+                genregs(nCol, x, 1 + (k - 1) * nCol, nef, nvef, indef, 2, ref ncoef, OBS, ref imiss, ref ifault);
+                double move = 0.0;
+                for (j = 1; j <= ncoef; j++)
+                    move += GR[j] * (OBS[j] - xmean[j]);
+                if (igrp[k] != igr)
+                {
+                    igr = igrp[k];
+                    least = greatest = move;
+                }
+                least = Math.Min(least, move);
+                greatest = Math.Max(greatest, move);
+                movement = Math.Max(movement, greatest - least);
+            }
+            if (movement > 0.5)
+            {
+                // one step on is compared with here, or here with one step back if one step on would leave nothing to tell a coefficient by
+                foreach (double part in new[] { 1.0, -1.0 })
+                {
+                    double[,] next = new double[ncoef + 1, 1 + 1], nextCov = new double[ncoef + 1, ncoef + 1];
+                    for (int i = 1; i <= ncoef; i++)
+                        next[i, 1] = coef[i, 1] + part * GR[i];
+                    int nextFault = 0;
+                    CoxHessian(nobs, nCol, x, irt, IFRQ, ifix, icen, nef, nvef, indef, ncoef, next, 1, out _, nextCov, ldcov, xmean, new double[nobs + 1, 6 + 1], ldcase, new double[ncoef + 1], OBS, smg, smh, iptr, idt, igrp, LostShare, false, ref nextFault);
+                    if (!AllTold(ncoef, nextCov, iptr, nobs, nextFault))
+                        continue;
+                    Regress1.rcovarb(ncoef, nextCov, 1.0, nextCov, ref nextFault);
+                    for (int i = 1; i <= ncoef; i++)
+                        unbounded[i] = part > 0.0 ? nextCov[i, i] > 1.1 * cov[i, i] : cov[i, i] > 1.1 * nextCov[i, i];
+                    break;
+                }
+            }
         }
 
         ///  <summary>
@@ -1453,11 +1497,18 @@ namespace StatsDirect.Builtins
         ///  <param name="ldcase">Not used.</param>
         ///  <param name="GR">On return, the step: the solution s of R'R s = g, where g is the gradient.</param>
         ///  <param name="OBS">Working space: the regressors of a record.</param>
-        ///  <param name="smg">Working space: the sum of u (z - m) over those at risk.</param>
-        ///  <param name="smh">Working space: the sum of u (z - m)(z - m)' over those at risk, its upper triangle, a column at a time.</param>
+        ///  <param name="smg">Working space: the mean of z over those at risk, weighted by u and counted from the one with the greatest u.</param>
+        ///  <param name="smh">
+        ///  Working space: the sum over those at risk of u times the products of what z differs by from that mean, its upper triangle, a column at a time.
+        ///  </param>
         ///  <param name="iptr">The order in which the records are taken, and then for each regressor 1 if it varies (see coxiter).</param>
         ///  <param name="idt">The marks of the times with events (see coxiter).</param>
         ///  <param name="igrp">The stratum of each record, or -1 for a record that is left out.</param>
+        ///  <param name="tol">A regressor is taken as determined by those before it if no more than this part of what the records tell on it is its own.</param>
+        ///  <param name="settle">
+        ///  Whether a coefficient that grows without limit is to stay where it is, once next to nothing is left to tell it by and moving it would add nothing
+        ///  to the log likelihood that a report could show.  The others go on without it.
+        ///  </param>
         ///  <param name="ifault">
         ///  On return 100 if the matrix cannot be factorised, with the number of the first regressor whose row of it adds up to nothing added to
         ///  the 100 if there is one; the faults of mxinv2; otherwise as it was.  If it is not 0 on entry, nothing is factorised and 100 is returned.
@@ -1465,27 +1516,31 @@ namespace StatsDirect.Builtins
         ///  <remarks>
         ///  One pass over the data, at the coefficients b in column icoef of coef.  For each record u = exp((z - m)'b), where m holds the means of
         ///  the regressors: to take the means away changes nothing in the log likelihood, the gradient or the matrix, and keeps the numbers
-        ///  small.  (z - m)'b is held between -30 and 30 before its exponential is taken.  The records are taken in the order of iptr, in which
-        ///  the records met so far in a stratum are the ones at risk, and three sums are kept over them, each record counting as many times as
-        ///  its frequency: smu, of u; smg, of u (z - m); and smh, of u (z - m)(z - m)'.  At a time with d events, in records with regressors
-        ///  z1 to zd,
+        ///  small.  The records are taken in the order of iptr, in which the records met so far in a stratum are the ones at risk.  Over them are
+        ///  kept, each record counting as many times as its frequency, smu, the sum of u; smg, the mean of z weighted by u; and smh, the sum of u
+        ///  times the products of what z differs by from that mean.  A record with weight u that joins those of weight w before it moves the mean
+        ///  by d u / (w + u), where d is what it differs by from the mean before, and adds d d' u w / (w + u) to smh (West 1979).  At a time with
+        ///  d events, in records with regressors z1 to zd,
         ///      the log likelihood gains   (z1 - m)'b + ... + (zd - m)'b  -  d ln(smu)
-        ///      the gradient gains         (z1 - m) + ... + (zd - m)  -  d smg / smu
-        ///      the matrix gains           d (smh / smu  -  (smg / smu)(smg / smu)')
+        ///      the gradient gains         (z1 - smg) + ... + (zd - smg)
+        ///      the matrix gains           d smh / smu
+        ///  The sums are kept as multiples of the greatest u so far, whose logarithm is top, so that they cannot overflow, and the mean is counted
+        ///  from the record that has it, whose regressors are first: when that record has the event the others may weigh next to nothing beside it,
+        ///  and what the gradient gains is then exact, however little it is.
         ///  The matrix is that of the second derivatives of the log likelihood with its sign changed.
         ///
         ///  The matrix is then factorised as R'R (CholeskiFactor) and R'R s = g is solved for the step s, in two stages (mxinv2).  A regressor
         ///  that does not vary within any stratum, or that the factorisation finds to be determined by the regressors before it, is left out:
         ///  its element of the gradient and its row and column of the matrix are cleared, and its element of the step is 0.
         ///  </remarks>
-        private static void CoxHessian(int nobs, int nCol, double[] x, int irt, int IFRQ, int ifix, int icen, int nef, int[] nvef, int[] indef, int ncoef, double[,] coef, int icoef, out double algl, double[,] cov, int ldcov, double[] xmean, double[,] caze, int ldcase, double[] GR, double[] OBS, double[] smg, double[] smh, int[] iptr, int[] idt, int[] igrp, ref int ifault)
+        private static void CoxHessian(int nobs, int nCol, double[] x, int irt, int IFRQ, int ifix, int icen, int nef, int[] nvef, int[] indef, int ncoef, double[,] coef, int icoef, out double algl, double[,] cov, int ldcov, double[] xmean, double[,] caze, int ldcase, double[] GR, double[] OBS, double[] smg, double[] smh, int[] iptr, int[] idt, int[] igrp, double tol, bool settle, ref int ifault)
         {
             int irank = 0;
             int ncoef1 = 0;
-            double smu = 0;
+            double smu = 0, top = 0;
+            double[] first = new double[ncoef + 1], d = new double[ncoef + 1];
 
             // tolerance
-            const double tol = 0.000000000001;
             // the matrix, of which only the upper triangle is formed, the gradient and the log likelihood start at nothing
             int igr = 0;
             for (int i = 1; i <= ncoef; i++)
@@ -1524,17 +1579,9 @@ namespace StatsDirect.Builtins
                         }
                         double xx = xfix + zdot;
                         double xx_base = xfix + zdot_base;
-                        // a record with an event: its own part of the gradient and of the log likelihood
-                        if (icnn == 0)
-                        {
-                            for (int iq = 1; iq <= ncoef; iq++)
-                                GR[iq] = GR[iq] + xfrq * OBS[iq];
-                            algl += xfrq * Math.Min(xx, 30.0);
-                        }
-                        xx = Math.Max(-30.0, Math.Min(xx, 30.0));
-                        xx_base = Math.Max(-30.0, Math.Min(xx_base, 30.0));
-                        double u = Math.Exp(xx);
-                        caze[k, 1] = u;
+                        // the relative hazards that are reported are held between exp(-30) and exp(30); those of the fit are not
+                        caze[k, 1] = Math.Exp(Math.Clamp(xx, -30.0, 30.0));
+                        xx_base = Math.Clamp(xx_base, -30.0, 30.0);
                         caze[k, 4] = xcen;
                         if (ifix > 0)
                         {
@@ -1545,40 +1592,54 @@ namespace StatsDirect.Builtins
                         {
                             caze[k, 6] = Math.Exp(xx_base);
                         }
-                        // the record joins those at risk
-                        smu += xfrq * u;
-                        for (int iq = 1; iq <= ncoef; iq++)
-                            smg[iq] = smg[iq] + xfrq * u * OBS[iq];
-                        double xtmp;
-                        for (int j = 1; j <= ncoef; j++)
+                        // The record joins those at risk.  If its linear predictor is the greatest so far, the sums are brought down to it and the
+                        // mean is counted from it.
+                        if (smu == 0.0 || xx > top)
                         {
-                            xtmp = xfrq * u * OBS[j];
-                            for (int ii = 1; ii <= j; ii++)
-                                smh[ii + (j - 1) * ncoef] = smh[ii + (j - 1) * ncoef] + OBS[ii] * xtmp;
+                            double shrink = smu == 0.0 ? 0.0 : Math.Exp(top - xx);
+                            top = xx;
+                            smu *= shrink;
+                            for (int iq = 1; iq <= ncoef; iq++)
+                            {
+                                smg[iq] += first[iq] - OBS[iq];
+                                first[iq] = OBS[iq];
+                            }
+                            for (int iq = 1; iq <= ncoef * ncoef; iq++)
+                                smh[iq] *= shrink;
+                        }
+                        double u = xfrq * Math.Exp(xx - top);
+                        if (u > 0.0)
+                        {
+                            double before = smu / (smu + u);
+                            smu += u;
+                            for (int iq = 1; iq <= ncoef; iq++)
+                            {
+                                double from = OBS[iq] - first[iq];
+                                d[iq] = from - smg[iq];
+                                smg[iq] = before * smg[iq] + u / smu * from;
+                            }
+                            for (int j = 1; j <= ncoef; j++)
+                                for (int ii = 1; ii <= j; ii++)
+                                    smh[ii + (j - 1) * ncoef] += u * before * d[ii] * d[j];
                         }
                         // The last of the records with events at this time: everybody who is at risk at this time has now been met.  Each of
-                        // the jj records with events is taken in turn, this one first and then those before it in the order, for the part
-                        // that the sums over those at risk play in the log likelihood, the gradient and the matrix.
+                        // the jj records with events is taken in turn, this one first and then those before it in the order.
                         if (idt[k] > 0)
                         {
                             int M = i;
                             int jj = idt[k];
                             for (int j = 1; j <= jj; j++)
                             {
-                                algl -= xfrq * Math.Log(smu);
-                                for (int iq = 1; iq <= ncoef; iq++)
-                                    GR[iq] = GR[iq] + -xfrq / smu * smg[iq];
-                                double tmp = xfrq / smu;
-                                for (int L = 1; L <= ncoef; L++)
+                                if (xfrq > 0.0)
                                 {
-                                    xtmp = -tmp * smg[L] / smu;
-                                    for (int ii = 1; ii <= L; ii++)
-                                    {
-                                        cov[ii, L] = cov[ii, L] + smh[ii + (L - 1) * ncoef] * tmp;
-                                        cov[ii, L] = cov[ii, L] + smg[ii] * xtmp;
-                                    }
+                                    algl += xfrq * (xx - top - Math.Log(smu));
+                                    for (int iq = 1; iq <= ncoef; iq++)
+                                        GR[iq] += xfrq * (OBS[iq] - first[iq] - smg[iq]);
+                                    for (int L = 1; L <= ncoef; L++)
+                                        for (int ii = 1; ii <= L; ii++)
+                                            cov[ii, L] += xfrq * smh[ii + (L - 1) * ncoef] / smu;
                                 }
-                                // the next of the records with events at this time, of which the frequency is wanted
+                                // the next of the records with events at this time
                                 if (j != jj)
                                 {
                                     do
@@ -1587,11 +1648,13 @@ namespace StatsDirect.Builtins
                                         k = iptr[M];
                                     }
                                     while (igrp[k] < 0);
-                                    if (IFRQ > 0)
-                                        xfrq = x[IFRQ + (k - 1) * nCol];
+                                    coxvars(x, (k - 1) * nCol, irt, 0, IFRQ, ifix, 0, icen, out _, out _, out xfrq, out xx, out _, out _, out nrmiss);
                                     genregs(nCol, x, 1 + (k - 1) * nCol, nef, nvef, indef, 2, ref ncoef1, OBS, ref nrmiss, ref ifault);
                                     for (int iq = 1; iq <= ncoef; iq++)
+                                    {
                                         OBS[iq] = OBS[iq] - xmean[iq];
+                                        xx += coef[iq, icoef] * OBS[iq];
+                                    }
                                 }
                             }
                         }
@@ -1610,6 +1673,9 @@ namespace StatsDirect.Builtins
                         cov[i, ii] = 0.0;
                 }
             }
+            double[] whole = new double[ncoef + 1];
+            for (int i = 1; i <= ncoef; i++)
+                whole[i] = cov[i, i];
             // Call MXFAC(ncoef, cov(1, 1), ldcov, 100# * 0.000000119237, irank, cov(1, 1), ldcov, ifault)
             CholeskiFactor(ncoef, cov, cov, tol, ref irank, ref ifault);
             if (ifault != 0)
@@ -1642,10 +1708,14 @@ namespace StatsDirect.Builtins
                         cov[i, ii] = 0.0;
                 }
             }
-            // R'y = g is solved for y, and then R s = y for the step s
+            // R'y = g is solved for y, and then R s = y for the step s.  Half the square of an element of y is what its regressor would add to the log
+            // likelihood, when those before it have been dealt with.
             Regress1.mxinv2(ncoef, cov, GR, true, true, false, cov, out irank, ref ifault);
             if (ifault != 0)
                 return;
+            for (int i = 1; settle && i <= ncoef; i++)
+                if (cov[i, i] * cov[i, i] <= AliasedShare * whole[i] && GR[i] * GR[i] <= 2.0 * TooSmallToShow)
+                    GR[i] = 0.0;
             Regress1.mxinv2(ncoef, cov, GR, true, false, false, cov, out irank, ref ifault);
         }
 
