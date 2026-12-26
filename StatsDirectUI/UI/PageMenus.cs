@@ -50,6 +50,13 @@ internal static class PageMenus
         menu.Disposed += (_, _) => active.Remove(menu);
     }
 
+    /// <summary>
+    /// For the loops in which an operation waits for the user (see frmMain). They handle messages but never become idle, so a menu
+    /// opened over a report meanwhile (that of a chart, say, while the plot's choices were offered again) stayed open through Escape
+    /// and through a click in the report (StatsDirect 5.4.29).
+    /// </summary>
+    internal static void ReviewWhileWaiting() => Review();
+
     private static void ReviewSoon() => (thread ??= SynchronizationContext.Current)?.Post(_ => Review(), null);
 
     // A menu has closed. The page gets the keyboard back at once, so that a command chosen from the menu runs, as it did

@@ -11,6 +11,9 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Links to the StatsDirect and R websites use secure addresses.
 
 ### Fixed
+- The funnel plot after logistic regression shows every unit. A unit whose risk-adjusted proportion is above 1 was in the table but not on the plot.
+- The names of the 95% and 99.8% limits no longer lie on one another on a funnel plot.
+- The right-click menu of a report closes with Escape or a click in the report while an analysis waits for your choices.
 - Installing or updating StatsDirect no longer shows a black command window for a moment, and a silent installation shows no window.
 
 ##[v5.4.29] 2026-12-26

@@ -58,16 +58,20 @@ internal sealed class PageMenuChecks(Form main, MenuStrip menu, ToolStripMenuIte
 
     private async Task ClickInPage()
     {
-        IntPtr window = IntPtr.Zero;
-        EnumChildWindows(browser.Handle, (child, _) =>
-        {
-            var name = new StringBuilder(64);
-            GetClassName(child, name, name.Capacity);
-            if (name.ToString() != "Chrome_RenderWidgetHostHWND") return true;
-            window = child;
-            return false;
-        }, IntPtr.Zero);
-        if (window == IntPtr.Zero) throw new InvalidOperationException(page + " has no window of its own to click.");
+        // Chromium gives a page a window of its own a little after the page has come into view, and not always: without one the
+        // click goes to the browser's window, as the user's does.
+        IntPtr window = IntPtr.Zero, around = IntPtr.Zero;
+        for (var watch = Stopwatch.StartNew(); window == IntPtr.Zero && watch.ElapsedMilliseconds < 1500; await Task.Delay(30))
+            EnumChildWindows(browser.Handle, (child, _) =>
+            {
+                var name = new StringBuilder(64);
+                GetClassName(child, name, name.Capacity);
+                if (name.ToString() == "Chrome_WidgetWin_1") around = child;
+                if (name.ToString() == "Chrome_RenderWidgetHostHWND") window = child;
+                return window == IntPtr.Zero;
+            }, IntPtr.Zero);
+        if (window == IntPtr.Zero) window = around;
+        if (window == IntPtr.Zero) throw new InvalidOperationException(page + " has no window to click.");
         string pointJson = await browser.CoreWebView2.ExecuteScriptAsync($"(()=>{{const p={clickPoint};return [p[0]*devicePixelRatio,p[1]*devicePixelRatio];}})()")
             .WaitAsync(TimeSpan.FromSeconds(5));
         var at = JsonSerializer.Deserialize<double[]>(pointJson)!;

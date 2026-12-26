@@ -124,6 +124,12 @@ internal static partial class Program
             main.Location = new Point(area.Left + 40, area.Top + 40);
             main.Activate();
         }
+        if (selectedCheck == "chart-menu")
+        {
+            // As menus-over-report, on a hidden desktop too: without Alt on the main menu, which needs the window in front.
+            await CheckMenusOverReport(main, requireAlt: false);
+            return;
+        }
         if (selectedCheck == "menus-over-report")
         {
             await CheckMenusOverReport(main);

@@ -1622,6 +1622,7 @@ namespace StatsDirect.UI
                 do
                 {
                     Application.DoEvents(); // HACK: Force an inner event loop
+                    PageMenus.ReviewWhileWaiting();
                     Thread.Sleep(5);
                 } while (selectingData);
                 if (null != puntedException)
@@ -3488,6 +3489,7 @@ namespace StatsDirect.UI
             do
             {
                 Application.DoEvents(); // HACK: Force an inner event loop
+                PageMenus.ReviewWhileWaiting();
                 Thread.Sleep(5);
             } while (inputtingData);
             if (null != puntedException)
@@ -4651,6 +4653,7 @@ namespace StatsDirect.UI
             do
             {
                 Application.DoEvents(); // HACK: Force an inner event loop
+                PageMenus.ReviewWhileWaiting();
                 Thread.Sleep(5);
             } while (waitingForModalMessage);
 
