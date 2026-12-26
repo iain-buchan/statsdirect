@@ -33,7 +33,7 @@ public static class NewWindows
     public static void Start()
     {
         seen.Clear(); before = new HashSet<IntPtr>(Now().Keys); Looks = 0; on = true;
-        thread = new Thread(() => { while (on) { foreach (var w in Now()) if (!before.Contains(w.Key)) seen.Add(w.Value); Looks++; Thread.Sleep(30); } });
+        thread = new Thread(() => { while (on) { foreach (var w in Now()) if (!before.Contains(w.Key)) seen.Add(w.Value); Looks++; Thread.Sleep(30); } }) { IsBackground = true };
         thread.Start();
     }
     public static string[] Stop() { on = false; thread.Join(); return seen.ToArray(); }
