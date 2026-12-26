@@ -23,6 +23,7 @@ internal static partial class Program
         IntPtr Keyboard() { var state = new ThreadInput { Size = Marshal.SizeOf<ThreadInput>() }; return ThreadInputState(ThisThread(), ref state) ? state.Focus : IntPtr.Zero; }
         async Task Press(string letters)
         {
+            SetKeyboardState(new byte[256]);   // no Ctrl or Shift from somebody who types on the computer meanwhile
             foreach (char letter in letters)
             {
                 var window = Keyboard();
@@ -127,7 +128,7 @@ internal static partial class Program
         await Key(0x0D);
         Check(cells.ContainsFocus, "Enter in the row goes into the worksheet");
         tabs.Focus(); await Task.Delay(200);
-        PostMessage(tabs.Handle, 0x100, step, 0x01000001); PostMessage(tabs.Handle, 0x100, 0x0D, 1); await Until(() => main.ActiveMdiChild == report); await Task.Delay(350);
+        SetKeyboardState(new byte[256]); PostMessage(tabs.Handle, 0x100, step, 0x01000001); PostMessage(tabs.Handle, 0x100, 0x0D, 1); await Until(() => main.ActiveMdiChild == report); await Task.Delay(350);
         await Letter("an arrow key and Enter at once in the row of tabs");
 
         // The Tab key itself goes on to the first button of the page; a window chosen with Ctrl+Tab has its caret.
@@ -264,7 +265,7 @@ internal static partial class Program
         await Open(chart + chart.Replace("#4753a4", "#ef8e15"));
         await Click("(()=>{const c=document.querySelectorAll('#results svg')[1];c.scrollIntoView({block:'center'});const b=c.getBoundingClientRect();return [b.left+20,b.top+20]})()");
         await Go(ClickTab, grid); await Go(ClickTab, report);
-        PostMessage(Keyboard(), 0x100, 0x2E, 0x01000001); PostMessage(Keyboard(), 0x101, 0x2E, unchecked((nint)0xC1000001)); await Task.Delay(250);
+        SetKeyboardState(new byte[256]); PostMessage(Keyboard(), 0x100, 0x2E, 0x01000001); PostMessage(Keyboard(), 0x101, 0x2E, unchecked((nint)0xC1000001)); await Task.Delay(250);
         Check((await Page("[...document.querySelectorAll('#results svg rect')].map(r=>r.getAttribute('fill')).join()")).GetString() == "#4753a4", "back from the worksheet, Delete removes the chart that was selected and leaves the other");
         await CloseReportForTest(report);
 

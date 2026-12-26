@@ -189,6 +189,7 @@ internal static partial class Program
         }
         bool byClick = await Clicked();
         if (!byClick) { main.Activate(); await Task.Delay(100); byClick = await Clicked(); }   // the click opens the list only while the window is active, which another application may have taken
+        SetKeyboardState(new byte[256]);   // F4 alone, whatever is typed on the computer meanwhile
         PostMessage(combo.Handle, WM_KEYDOWN, (IntPtr)VK_F4, IntPtr.Zero); PostMessage(combo.Handle, WM_KEYUP, (IntPtr)VK_F4, IntPtr.Zero);
         await Task.Delay(200);
         bool byKey = combo.DroppedDown;

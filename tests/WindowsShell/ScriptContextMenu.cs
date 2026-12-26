@@ -76,6 +76,7 @@ internal static partial class Program
 
             Reset("abc"); editor.Select(0, 2);
             await Open(true); menu.Close(); editor.Select(0, 0);
+            SetKeyboardState(new byte[256]);   // Delete alone, whatever is typed on the computer meanwhile
             ScriptMenuMessage(editor.Handle, 0x0100, new IntPtr((int)Keys.Delete), IntPtr.Zero);
             ScriptMenuMessage(editor.Handle, 0x0101, new IntPtr((int)Keys.Delete), IntPtr.Zero);
             Check(Item("Delete").ShortcutKeys == Keys.None && editor.Text == "bc",
