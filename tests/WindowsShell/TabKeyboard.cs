@@ -23,6 +23,7 @@ internal static partial class Program
         IntPtr Keyboard() { var state = new ThreadInput { Size = Marshal.SizeOf<ThreadInput>() }; return ThreadInputState(ThisThread(), ref state) ? state.Focus : IntPtr.Zero; }
         async Task Press(string letters)
         {
+            SetKeyboardState(new byte[256]);   // no Ctrl or Shift from somebody who types on the computer meanwhile
             foreach (char letter in letters)
             {
                 var window = Keyboard();
@@ -127,7 +128,7 @@ internal static partial class Program
         await Key(0x0D);
         Check(cells.ContainsFocus, "Enter in the row goes into the worksheet");
         tabs.Focus(); await Task.Delay(200);
-        PostMessage(tabs.Handle, 0x100, step, 0x01000001); PostMessage(tabs.Handle, 0x100, 0x0D, 1); await Until(() => main.ActiveMdiChild == report); await Task.Delay(350);
+        SetKeyboardState(new byte[256]); PostMessage(tabs.Handle, 0x100, step, 0x01000001); PostMessage(tabs.Handle, 0x100, 0x0D, 1); await Until(() => main.ActiveMdiChild == report); await Task.Delay(350);
         await Letter("an arrow key and Enter at once in the row of tabs");
 
         // The Tab key itself goes on to the first button of the page; a window chosen with Ctrl+Tab has its caret.
@@ -264,14 +265,25 @@ internal static partial class Program
         await Open(chart + chart.Replace("#4753a4", "#ef8e15"));
         await Click("(()=>{const c=document.querySelectorAll('#results svg')[1];c.scrollIntoView({block:'center'});const b=c.getBoundingClientRect();return [b.left+20,b.top+20]})()");
         await Go(ClickTab, grid); await Go(ClickTab, report);
-        PostMessage(Keyboard(), 0x100, 0x2E, 0x01000001); PostMessage(Keyboard(), 0x101, 0x2E, unchecked((nint)0xC1000001)); await Task.Delay(250);
+        SetKeyboardState(new byte[256]); PostMessage(Keyboard(), 0x100, 0x2E, 0x01000001); PostMessage(Keyboard(), 0x101, 0x2E, unchecked((nint)0xC1000001)); await Task.Delay(250);
         Check((await Page("[...document.querySelectorAll('#results svg rect')].map(r=>r.getAttribute('fill')).join()")).GetString() == "#4753a4", "back from the worksheet, Delete removes the chart that was selected and leaves the other");
         await CloseReportForTest(report);
+
+        // The row of tabs, and the document below it, stay where they are whatever comes to the front. At 250% a report had a larger picture at the
+        // left of the menus than a worksheet, and that row grew by 7 pixels for it.
+        await Go(ClickTab, grid); int Row() => main.PointToClient(tabs.PointToScreen(Point.Empty)).Y; int row = Row();
+        void RowStays(string what)
+        {
+            var picture = main.MainMenuStrip!.Items[0].Image?.Size ?? Size.Empty;
+            Check(Row() == row && picture == SystemInformation.SmallIconSize, $"{what} in front: the row of tabs is where it is for a worksheet, {Row()} and {row} pixels down, with a picture of {picture.Width} by {picture.Height} beside the menus");
+        }
+        RowStays("a worksheet");
 
         // A new report takes its first letters, also after a visit to a worksheet.
         report = (Form)Call(main, "CreateReport"); view = Field(report, "view"); browser = (WebView2)Field(view, "Browser");
         await ((Task)Get(view, "Ready")).WaitAsync(TimeSpan.FromSeconds(45)); await Task.Delay(200);
-        await Go(ClickTab, grid); await Go(ClickTab, report); await Press("new");
+        RowStays("a new report");
+        await Go(ClickTab, grid); await Go(ClickTab, report); RowStays("a report after a worksheet"); await Press("new");
         Check(await Text() == "new", "a new report takes the first letters after a visit to a worksheet");
         await CloseReportForTest(report);
 
@@ -279,7 +291,7 @@ internal static partial class Program
         var code = (Control)Field(script, "rtbDoc");
         foreach (var (name, go) in ways)
         {
-            code.Focus(); await Go(go, grid); await Go(go, script);
+            code.Focus(); await Go(go, grid); await Go(go, script); RowStays("a script by " + name);
             Check(code.Focused, $"back to a script by {name}: its text has the keyboard");
         }
         script.Close();
@@ -293,6 +305,7 @@ internal static partial class Program
         Check(early && tool.ContainsFocus, "the calculator keeps the keyboard when the diagram editor has loaded" + (early ? "" : " (the editor had loaded before)"));
         Call(Get(calculator, "Session"), "Hide"); await Task.Delay(300);
         Check(((Control)Field(editor, "browser")).ContainsFocus, "and the diagram editor has it when the calculator is closed");
+        RowStays("the diagram editor");
         ((Form)Get(editor, "Window")).Close(); await Task.Delay(300);
 
         // The other pages among the documents: what had the keyboard in the page has it again.
@@ -304,7 +317,7 @@ internal static partial class Program
                 string now = await Js("document.hasFocus()&&document.activeElement===window.placeKept?'there':document.activeElement.outerHTML.slice(0,90)");
                 Check(now == "there" && page.ContainsFocus, $"{what}, {way}: its page has the keyboard where it was (now {now})");
             }
-            await Go(ClickTab, child); page.Focus();
+            await Go(ClickTab, child); RowStays(what); page.Focus();
             string place = await Js("(()=>{const all=[...document.querySelectorAll('textarea,input,select,button,a[href]')].filter(n=>!n.disabled&&n.getClientRects().length);" +
                 "window.placeKept=all.find(n=>n.matches('textarea,input'))||all.at(-1);placeKept.focus();return placeKept.outerHTML.slice(0,90)+' of '+all.length})()");
             await Still("at first (" + place + ")");

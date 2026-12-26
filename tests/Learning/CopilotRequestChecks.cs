@@ -204,6 +204,7 @@ internal static partial class Program
                         if (!asked) Console.WriteLine($"form {form.Bounds} of {screen}, body {body.Bounds} scrolling {body.VerticalScroll.Visible} at {body.AutoScrollPosition}, picker {Seen(combo)}, Close {Inside(shut)} focused {shut.Focused}");
                         Check(asked, $"with {name} the whole request for Microsoft Copilot is in view, with Close");
                         SaveForm(form, "ai-options-ask-chosen-" + name.Replace(' ', '-'));
+                        if (scale == 1) { var held = new byte[256]; held[(int)Keys.ControlKey] = 0x80; SetKeyboardState(held); }   // SendKey takes it off
                         foreach (string part in new[] { "aiProvider", "aiCopilotEmail", "aiCopilotCopy", "aiCopilotGuide" })
                         {
                             SendKey(form, Keys.Tab);
@@ -275,9 +276,11 @@ internal static partial class Program
         return from;
     }
 
-    /// <summary>A key as the window's own message loop receives it.</summary>
+    /// <summary>A key as the window's own message loop receives it, with no other key held: somebody who types on the computer
+    /// meanwhile can leave Ctrl or Shift held in this thread too, and Ctrl+Tab or Shift+Tab goes elsewhere.</summary>
     private static void SendKey(Form form, Keys key)
     {
+        SetKeyboardState(new byte[256]);
         IntPtr focus = form.ActiveControl is { } active ? Innermost(active).Handle : form.Handle;
         PostMessage(focus, 0x100, (IntPtr)(int)key, IntPtr.Zero);
         PostMessage(focus, 0x101, (IntPtr)(int)key, IntPtr.Zero);

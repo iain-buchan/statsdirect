@@ -53,8 +53,10 @@ internal static class Program
         await help.Browser.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":\"Escape\",\"windowsVirtualKeyCode\":27}");
         await Until("document.activeElement === document.getElementById('topic') && !document.body.classList.contains('navigation-open')");
     }
+    [DllImport("user32.dll")] private static extern bool SetKeyboardState(byte[] keys);
     private static void NativeKey(Control target, Keys key)
     {
+        SetKeyboardState(new byte[256]);   // no Ctrl or Shift from somebody who types on the computer meanwhile
         var message=Message.Create(target.Handle,0x0100,(IntPtr)(int)key,IntPtr.Zero);
         if(!target.PreProcessMessage(ref message)) typeof(Control).GetMethod("WndProc",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(target,[message]);
     }

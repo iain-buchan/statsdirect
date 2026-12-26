@@ -97,6 +97,7 @@ internal static partial class Program
                     await TestCopilotPaneContinuation(main); await TestCopilotEconomy(main); await TestCopilotReplay(main, true);
                 }
                 else if (mode == "copilot-replay") await TestCopilotReplay(main, true);
+                else if (mode == "copilot-request") await TestCopilotRequest(main);
                 else if (mode == "copilot")
                 {
                     TestCopilotLivePolicy(); CheckCopilotLocalResult(); CheckCopilotLocalSummary(); CheckCopilotPrompt(main);

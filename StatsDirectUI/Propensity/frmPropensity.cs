@@ -53,7 +53,6 @@ public partial class frmMain
         if (MdiChildren.OfType<frmPropensity>().Any())
             guide.Text += " · " + grid.Text + " / " + grid.workbookView.WithLock(() => sheet.Name);
         SetUpForm(guide);
-        guide.Icon = Icon;
     }
 
     // Use the ordinary selection bar. Unlike the fast path in GetSelection,

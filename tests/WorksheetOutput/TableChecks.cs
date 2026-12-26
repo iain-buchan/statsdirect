@@ -36,6 +36,7 @@ internal static class TableChecks
         var tables = (IDictionary)Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(typeof(string), record), StringComparer.OrdinalIgnoreCase)!;
         tables["Sales"] = Table("Data", 3, 2, 8, 1, 1, new[] { "Name", "Value", "Unit price ($)", "Line\nbreak", "It's [odd] #1", "Double" });
         tables["Tab_2.x"] = Table("It's other", 5, 27, 9, 0, 0, new[] { "A", "B" });
+        tables["Trial"] = Table("Data", 20, 2, 23, 1, 0, new[] { "Patients'", "Time (hh:mm)", "Group", "hh:mm:ss" });
         string? Turn(string formula, string? sheet, int row) => (string?)Reader.GetMethod("Turn", Members)!.Invoke(null, new object?[] { formula, sheet, row, tables });
         var wrong = new List<string>();
         int cases = 0;
@@ -51,6 +52,15 @@ internal static class TableChecks
         Case("SUM(Sales[[#This Row],[Value]:[Unit price ($)]])+Sales[[#This Row],[It''s '[odd'] '#1]]", "SUM($C5:$D5)+$F5");
         Case("SUM(Sales[@Value],Sales[@[Unit price ($)]],Sales[@])", "SUM($C5,$D5,$B5:$G5)");
         Case("Sales[[#This Row],[Value]]", null, "Data", 3); Case("Sales[[#This Row],[Value]]", null, "Data", 8); Case("Sales[[#This Row],[Value]]", null, null, 0);
+        // Headings as StatsDirect for Mac up to 1.3.1 saved them: without the apostrophes before their marks, and cut at a colon
+        Case("SUM(Sales[It's [odd] #1])*Sales[[#This Row],[It's [odd] #1]]", "SUM($F$4:$F$7)*$F5");
+        Case("SUM(Sales[Its [odd] #1])", null); Case("SUM(Sales[It's [odd] #1)", null);
+        Case("SUM(Trial[Patients''])/COUNT(Trial[Time (hh:mm)])", "SUM($B$21:$B$23)/COUNT($C$21:$C$23)");
+        Case("SUM(Trial[Patients'])/COUNT(Trial[[Time (hh]:[mm)]])+Sales[[#This Row],[Value]]", "SUM($B$21:$B$23)/COUNT($C$21:$C$23)+$C5");
+        Case("SUM(Trial[[Time (hh]:[mm)]:[Group]])-Trial[[#This Row],[Time (hh]:[mm)]]", "SUM($C$21:$D$23)-$C22", "Data", 22);
+        Case("SUM(Trial[[hh]:[mm]:[ss]])", "SUM($E$21:$E$23)"); Case("SUM(Trial[[Time (hh]:[Group]])", null);
+        // A table of another workbook that bears the name of one here, as Excel and as those versions saved it
+        Case("SUM([1]!Sales[Value])", null); Case("SUM([1]Sales[Value])", null);
         // Whole columns and parts of the table
         Case("Sales[[#This Row],[Value]]/SUM(Sales[Value])", "$C5/SUM($C$4:$C$7)");
         Case("SUM(Sales[Value])", "SUM('Data'!$C$4:$C$7)", null, 0);

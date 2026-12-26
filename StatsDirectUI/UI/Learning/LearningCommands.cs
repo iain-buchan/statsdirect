@@ -48,8 +48,6 @@ public partial class frmMain
     internal void AddLearningDocument(LearningView child)
     {
         SetUpForm(child);
-        // As for reports: Windows Forms asks for this icon once more while the last document closes.
-        child.Icon = Icon;
     }
     internal bool OpenLearningAnalysis(string operationName, StatsDirectForm source = null)
     {
