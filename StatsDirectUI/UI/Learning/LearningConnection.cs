@@ -21,12 +21,19 @@ internal sealed partial class LearningService
     internal int RecipientRevision { get; private set; }
     /// <summary>Whether another account has taken over from this one since StatsDirect started.</summary>
     internal bool Superseded(string recipient) => lastRecipient != recipient;
-    /// <summary>Opens the provider's sign-in page in the user's browser. Nothing else in StatsDirect does.</summary>
     /// <summary>Hands an email draft to the computer's own email program. Nothing is sent by StatsDirect.</summary>
     internal Action<string> OpenMailDraft { get; set; } = draft => Process.Start(new ProcessStartInfo(draft) { UseShellExecute = true })?.Dispose();
     internal Action<string> CopyRequest { get; set; } = System.Windows.Forms.Clipboard.SetText;
     internal Action<System.Windows.Forms.Form, string> OpenGuide { get; set; } = (owner, topic) => SdApplication.SoleInstance.ShowHelp(owner, topic);
+    /// <summary>Opens the provider's sign-in page in the user's browser. Nothing else in StatsDirect does.</summary>
     internal Action<Uri> OpenSignInPage { get; set; } = page => Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true });
+
+    /// <summary>Opens a draft to StatsDirect about an AI answer. False: no email program could open it.</summary>
+    internal bool ReportAnswer()
+    {
+        try { OpenMailDraft(AnswerReport.Draft(Tutor.Provider)); return true; }
+        catch (Exception) { return false; }
+    }
 
     private void UpdateConnection()
     {

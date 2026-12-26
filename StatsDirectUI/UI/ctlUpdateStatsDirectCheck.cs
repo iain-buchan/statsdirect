@@ -63,7 +63,7 @@ namespace StatsDirect.UI
         {
             try
             {
-                Process.Start(new ProcessStartInfo("http://www.statsdirect.com/Revisions.aspx") { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo("https://www.statsdirect.com/Revisions.aspx") { UseShellExecute = true });
             }
             catch (Exception ex)
             {

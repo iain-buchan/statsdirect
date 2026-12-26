@@ -653,5 +653,6 @@ internal static partial class Program
         await TestGeminiOptionsAndLearning(main);
         await TestGeminiPanes(main);
         await TestLocalAnswers(main, AIProvider.Gemini);
+        await TestAnswerReport(main);
     }
 }

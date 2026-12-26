@@ -194,6 +194,10 @@ internal sealed partial class ScriptAIPane : IDisposable
         more.DropDownItems.AddRange([new ToolStripMenuItem("New conversation", null, (_, _) => NewConversation()), browseMethods, pop,
             new ToolStripSeparator(), connection]);
         AddCopilotMenu(more);
+        var report = new ToolStripMenuItem(AnswerReport.Command, null, (_, _) => ReportAnswer()) { Name = "reportAnswer", Available = false };
+        more.DropDownItems.Add(report);
+        more.DropDownOpening += (_, _) => report.Available = HasAIAnswer;
+        Transcript.MenuCommand = () => HasAIAnswer ? (AnswerReport.Command, ReportAnswer) : null;
         var close = new ToolStripButton("Close") { Alignment = ToolStripItemAlignment.Right, Overflow = ToolStripItemOverflow.Never };
         heading.Items.AddRange([title, close, more]);
 
@@ -1652,6 +1656,9 @@ internal sealed partial class ScriptAIPane : IDisposable
         catch (Exception ex) { if (!disposed) status.Text = ex.Message; }
     }
     internal void Hide() { nextWorksheet = null; SaveDraft(); Stop(); ClearWorksheetAnalysis(); session.Hide(); }
+    /// <summary>Whether the conversation holds an answer from the provider. What StatsDirect answered on this computer does not count.</summary>
+    private bool HasAIAnswer => chat?.Messages.Any(message => message.S("role") == "assistant" && !message.B(LocalTurn)) == true;
+    private void ReportAnswer() { if (!disposed && !service.ReportAnswer()) status.Text = AnswerReport.NoMail; }
     internal void NewConversation()
     {
         Stop(); ClearWorksheetAnalysis();

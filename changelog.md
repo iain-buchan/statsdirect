@@ -2,6 +2,14 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.30] 2026-12-26
+
+### Added
+- AI Assist and Learning: an unsuitable AI answer can be reported to StatsDirect. Right-click the answer, or open More in AI Assist, and choose Report an AI answer…. It opens an email in your own email program with nothing from the conversation in it.
+
+### Changed
+- Links to the StatsDirect and R websites use secure addresses.
+
 ##[v5.4.29] 2026-12-26
 
 ### Added

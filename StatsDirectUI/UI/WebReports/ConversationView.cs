@@ -37,6 +37,9 @@ internal sealed class ConversationView : UserControl
     /// <summary>Opens a link the reader clicked, in the system browser unless a host says otherwise.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal Action<string> OpenLink { get; set; }
+    /// <summary>One line more for the right-click menu, asked for each time it opens: its words and what it does, or null for none.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Func<(string Text, Action Run)?> MenuCommand { get; set; }
 
     internal ConversationView(string assetDirectory, string userDataDirectory)
     {
@@ -76,6 +79,10 @@ internal sealed class ConversationView : UserControl
             {
                 for (int i = e.MenuItems.Count - 1; i >= 0; i--)
                     if (e.MenuItems[i].Name is not ("copy" or "selectAll")) e.MenuItems.RemoveAt(i);
+                if (!Current(browser) || MenuCommand?.Invoke() is not { } command) return;
+                var item = environment.CreateContextMenuItem(command.Text, null, CoreWebView2ContextMenuItemKind.Command);
+                item.CustomItemSelected += (_, _) => { if (Current(browser)) BeginInvoke(command.Run); };
+                e.MenuItems.Add(item);
             };
             bool first = true;
             core.NavigationStarting += (_, e) =>
