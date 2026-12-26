@@ -76,6 +76,7 @@ internal static partial class Program
     {
         TestAllowanceWindows();
         await TestOptionsBoundaries();
+        await TestThreadsForHelpers();
         await TestModelSignOut(main);
         var provider = new MockProvider("model-choice") { Saved = Ada };
         static object Model(string id, string displayName, bool isDefault = false, bool hidden = false) =>
@@ -224,14 +225,33 @@ internal static partial class Program
     }
 
 
+    /// <summary>
+    /// The output of each program that works for StatsDirect is read by two threads of the pool that only wait. With as many of them as
+    /// the pool kept ready, every further step waited for a new thread: on GitHub's busy computer AI Options once went on only as the
+    /// provider's answers came. Here four readers more wait than there are processors, as with a few programs on a small computer.
+    /// </summary>
+    private static async Task TestThreadsForHelpers()
+    {
+        using var written = new ManualResetEventSlim();
+        Task[] readers = Enumerable.Range(0, Environment.ProcessorCount + 4).Select(_ => Task.Run(() => written.Wait())).ToArray();
+        try
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            for (int step = 0; step < 3; step++) await Task.Delay(30);
+            Console.WriteLine($"      {readers.Length} readers wait, {Environment.ProcessorCount} processors: three steps of 30 ms took {watch.ElapsedMilliseconds} ms");
+            Check(watch.ElapsedMilliseconds < 1500, "the programs that work for StatsDirect leave threads for its own next steps, on a computer with few processors too");
+        }
+        finally { written.Set(); await Task.WhenAll(readers); }
+    }
+
     private static async Task TestModelSignOut(frmMain main)
     {
         var provider = new MockProvider("options-log-out") { Saved = Ada };
-        // Both answers are held for five seconds, inside the reads' own time limits (10 and 8 seconds), so that a slow
-        // machine still finds both reads in flight when the window has opened: with one second a busy runner once missed
-        // them (CI run 50695251374, 20 December 2026). The sign-out cancels the reads, so the check does not wait for them.
-        provider.Set("models", new { first = new { data = Array.Empty<object>(), delay = 5000, nextCursor = "must-not-load" } });
-        provider.Set("allowance", new { delay = 5000, rateLimits = new { primary = new { usedPercent = 94 } } });
+        // Both answers are held until the sign-out has gone through, so that nothing here depends on how soon the window opens.
+        // With answers after one second and after five, GitHub's computer twice opened the window only once they had come (runs
+        // 50695251374 and 52008969512): see TestThreadsForHelpers.
+        provider.Set("models", new { first = "hold" });
+        provider.Set("allowance", "hold");
         using (var tutor = provider.Start())
         using (var service = UseService(main, "Options sign-out", tutor, new List<Uri>()))
         {
@@ -248,6 +268,9 @@ internal static partial class Program
                 }
                 Part<Button>(form, "aiSecondary").PerformClick();
                 await Wait(() => !tutor.Connected && provider.Requests("account/logout") == 1, "Sign out remains available while the list is loading");
+                provider.Set("models", new { first = new { data = Array.Empty<object>(), nextCursor = "must-not-load" } });
+                provider.Set("allowance", new { rateLimits = new { primary = new { usedPercent = 94 } } });
+                await Task.Delay(300);   // both answers come now, too late
                 Check(!Part<ProgressBar>(form, "aiProgress").Visible && !Part<Button>(form, "aiModel").Visible && !Part<Label>(form, "aiAllowance").Visible &&
                     provider.Requests("model/list") == 1 && tutor.AllowanceText == "", "sign-out hides both rows and never asks for the next page");
             });
