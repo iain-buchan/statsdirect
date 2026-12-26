@@ -51,6 +51,9 @@ internal static class TableChecks
         Case("SUM(Sales[[#This Row],[Value]:[Unit price ($)]])+Sales[[#This Row],[It''s '[odd'] '#1]]", "SUM($C5:$D5)+$F5");
         Case("SUM(Sales[@Value],Sales[@[Unit price ($)]],Sales[@])", "SUM($C5,$D5,$B5:$G5)");
         Case("Sales[[#This Row],[Value]]", null, "Data", 3); Case("Sales[[#This Row],[Value]]", null, "Data", 8); Case("Sales[[#This Row],[Value]]", null, null, 0);
+        // The same heading as StatsDirect for Mac 1.1.6 to 1.3.1 saved it, without the apostrophes before its marks
+        Case("SUM(Sales[It's [odd] #1])*Sales[[#This Row],[It's [odd] #1]]", "SUM($F$4:$F$7)*$F5");
+        Case("SUM(Sales[Its [odd] #1])", null); Case("SUM(Sales[It's [odd] #1)", null);
         // Whole columns and parts of the table
         Case("Sales[[#This Row],[Value]]/SUM(Sales[Value])", "$C5/SUM($C$4:$C$7)");
         Case("SUM(Sales[Value])", "SUM('Data'!$C$4:$C$7)", null, 0);

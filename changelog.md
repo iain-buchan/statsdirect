@@ -6,6 +6,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
 ### Fixed
 - The tabs and the document stay in place when you change between a worksheet and a report. On displays with large text, such as 250%, they moved up or down by a few pixels.
+- Workbooks from StatsDirect for Mac 1.1.6 to 1.3.1: a formula that names a table column with an apostrophe in its heading, such as It's double, keeps calculating. It became its last value.
 
 ##[v5.4.26] 2026-12-26
 

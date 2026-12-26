@@ -311,7 +311,10 @@ internal static class TableFormulas
             }
             else
             {
-                int column = Array.FindIndex(table.Columns, Same(Decoded(Regex.Replace(item, "'(.)", "$1", RegexOptions.Singleline))));
+                int Named(string heading) => Array.FindIndex(table.Columns, Same(Decoded(heading)));
+                int column = Named(Regex.Replace(item, "'(.)", "$1", RegexOptions.Singleline));
+                // StatsDirect for Mac 1.1.6 to 1.3.1 saved a heading such as It's double without the apostrophe that belongs before its own
+                if (column < 0) column = Named(item);
                 if (column < 0 || first >= 0 && !range) return null;
                 if (first < 0) first = column;
                 last = column;
