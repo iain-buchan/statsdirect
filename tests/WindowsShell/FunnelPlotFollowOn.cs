@@ -63,12 +63,12 @@ internal static partial class Program
                 null,
                 user =>
                 {
-                    Radio(user, "Observed/expected against expected events").Checked = true;
+                    Radio(user, "Observed/expected against expected events (Poisson limits)").Checked = true;
                     OverDispersion(user).Checked = true;
                 },
                 user =>
                 {
-                    Radio(user, "Risk-adjusted proportion against number of cases").Checked = true;
+                    Radio(user, "Risk-adjusted proportion against number of cases (binomial limits)").Checked = true;
                     Radio(user, "A proportion that I enter").Checked = true;
                     OverDispersion(user).Checked = false;
                     var box = (TextBox)Find(user, c => c is TextBox && c.Visible);
@@ -78,14 +78,14 @@ internal static partial class Program
             Check(asked.failure == null && asked.ended && finished.Count(f => f == "LogisticRegressionFunnelPlot") == 3
                 && asked.requests.SequenceEqual(new[] { "selection", "choices", "choices", "choices", "choices offered again" }),
                   "Funnel plot runs from the Further analysis drop-down: it asks once for the unit column, Run takes its choices, and each run offers the plot again for other choices");
-            Check(asked.offered.Count == 4 && asked.offered[0].Contains("(o) Risk-adjusted proportion against number of cases", StringComparison.Ordinal)
+            Check(asked.offered.Count == 4 && asked.offered[0].Contains("(o) Risk-adjusted proportion against number of cases (binomial limits)", StringComparison.Ordinal)
                 && asked.offered[0].Contains("(o) Overall proportion of events in these data", StringComparison.Ordinal) && asked.offered[0].Contains("[ ] Allow for over-dispersion between units?", StringComparison.Ordinal)
                 && !asked.offered[0].Contains("TextBox", StringComparison.Ordinal),
                   "its choices open on the risk-adjusted proportion about the overall proportion, without over-dispersion, and the box for a typed target is out of sight until that is chosen");
             Check(asked.atRun.Count == 3 && !asked.atRun[1].Contains("Target proportion", StringComparison.Ordinal) && !asked.atRun[1].Contains("TextBox", StringComparison.Ordinal)
-                && asked.atRun[1].Contains("(o) Observed/expected against expected events", StringComparison.Ordinal) && asked.atRun[1].Contains("[x] Allow for over-dispersion", StringComparison.Ordinal),
+                && asked.atRun[1].Contains("(o) Observed/expected against expected events (Poisson limits)", StringComparison.Ordinal) && asked.atRun[1].Contains("[x] Allow for over-dispersion", StringComparison.Ordinal),
                   "with observed/expected chosen the questions about a target proportion leave the top bar");
-            Check(asked.offered[2].Contains("(o) Observed/expected against expected events", StringComparison.Ordinal) && asked.offered[2].Contains("[x] Allow for over-dispersion", StringComparison.Ordinal)
+            Check(asked.offered[2].Contains("(o) Observed/expected against expected events (Poisson limits)", StringComparison.Ordinal) && asked.offered[2].Contains("[x] Allow for over-dispersion", StringComparison.Ordinal)
                 && !asked.offered[2].Contains("Target proportion", StringComparison.Ordinal),
                   "the plot is offered again with the choices of the run before");
             Check(offeredTarget == "0.1011" && asked.atRun[2].Contains("(o) A proportion that I enter", StringComparison.Ordinal) && asked.atRun[2].Contains("TextBox '0.08'", StringComparison.Ordinal),

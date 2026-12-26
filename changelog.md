@@ -2,7 +2,11 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.4.27] unreleased
+##[v5.4.27] 2026-12-26
+
+### Changed
+- Funnel Plot after Logistic Regression: the two plots to choose from name their limits, binomial for the risk-adjusted proportion and Poisson for observed/expected.
+- StatsDirect is built with the newest releases of docx (9.21.0) and emf-converter (5.0.20).
 
 ### Fixed
 - The tabs and the document stay in place when you change between a worksheet and a report. On displays with large text, such as 250%, they moved up or down by a few pixels.
