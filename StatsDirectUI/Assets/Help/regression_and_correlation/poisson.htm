@@ -166,8 +166,8 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p>For each unit StatsDirect gives the observed number of events, the number of events expected from the model (the sum of the fitted values of the unit's rows) and the ratio of observed to expected events. A unit whose patients are at higher risk has more expected events, so each unit is judged against its own mix of patients. You can plot either of these against the expected number of events:</p>
         <ul>
-            <li><b>Observed/expected</b>: the target is 1.</li>
             <li><b>Risk-adjusted rate</b>: the ratio of observed to expected events multiplied by the overall rate of events. The target is the overall rate, or a rate that you enter, such as a national figure. An entered target moves the limits, not the units. This plot needs a model with an exposure (person-time). The rate is given for 1, 100, 1,000 or more units of exposure, whichever first makes the overall rate at least 1.</li>
+            <li><b>Observed/expected</b>: the target is 1. A model without an exposure gives only this plot.</li>
         </ul>
         <p>The horizontal axis is the expected number of events, not the exposure, because the expected number decides how far a rate can stray by chance. A small intensive care unit can expect as many infections as a much larger general ward.</p>
         <p> </p>
@@ -768,7 +768,7 @@ for (i in 1:12) {
             <li>Select Poisson from the Regression and Correlation section of the Analysis menu. Choose "Counts of events and exposure (person-time)", leave the other options as they are and click Run.</li>
             <li>Select the column marked "Infections" when you are prompted for the response, the column marked "Bed-days" when prompted for the exposure, and the columns marked "Surgical" and "Intensive care" together when prompted for the predictors.</li>
             <li>Choose Funnel plot from the further analyses offered with the results, and select the column marked "Hospital" when you are prompted for the unit.</li>
-            <li>Choose "Risk-adjusted rate against expected events (Poisson limits)", leave the other options as they are (the overall rate as the target and no allowance for over-dispersion) and click Run.</li>
+            <li>Leave the options as they are (the risk-adjusted rate, the overall rate as the target and no allowance for over-dispersion) and click Run.</li>
         </ol>
         <p>In the Poisson regression, the incidence rate ratio against medical wards is 1.595175 for surgical wards and 5.391644 for intensive care.</p>
         <p> </p>

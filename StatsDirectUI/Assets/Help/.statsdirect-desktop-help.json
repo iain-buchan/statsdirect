@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-12-26T09:16:22.504963+00:00",
-  "sourceSha256": "4f829fd443b2889a73e4f953575fa336316208a5ca7ec29b479656f0252818be",
+  "publishedAtUtc": "2026-12-26T09:30:58.2849162+00:00",
+  "sourceSha256": "72dd1e8149a90d4f18726583a191e7ca3ef5a0d3ed88c2fc60bca2d46569c3c8",
   "entryPage": "index.html",
   "topicCount": 409,
   "searchDocumentCount": 408,
@@ -2337,7 +2337,7 @@
     {
       "path": "build-info.json",
       "bytes": 219,
-      "sha256": "c07c96e81a5565c2d8cc6b080f801d4233a4e21e91bdfea95ddf46a082e1c261"
+      "sha256": "56e0d3614f92053e37ff398f720796f32228184633c04744394147e679df3a9b"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -3641,8 +3641,8 @@
     },
     {
       "path": "regression_and_correlation/poisson.htm",
-      "bytes": 63902,
-      "sha256": "f017209b9c32dcfc6c4e5e579b9f5120823f2e190f75dd056658c78ad0edb59c"
+      "bytes": 63900,
+      "sha256": "1307e2a01440dc4b9a24e5bfa1862b4fb12e78a01daa6e49e307d3cbfbf8f539"
     },
     {
       "path": "regression_and_correlation/polynomial.htm",
@@ -5547,7 +5547,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "74aa6c3828d8bd30576104317e8a0bdde45b25a24c4761bc98260c22407e68d1"
+      "sha256": "b8763703f7053c288ac4c1e90332b970f96aef93502b17df3c071580a49ca3b1"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6495,5 +6495,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "ede19522665b87eacab87f21c2ddba02ab3815c3044c2aa92e7a32ad1183a8cc"
+  "publicationSnapshotSha256": "3613ae27e63da3517607538e34bd5e0aceb45e7ffd40e214f0326e8c61d5df58"
 }
