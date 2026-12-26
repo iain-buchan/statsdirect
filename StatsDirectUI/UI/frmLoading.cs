@@ -23,14 +23,33 @@ namespace StatsDirect.UI
             BackgroundImageLayout = ImageLayout.Zoom;
         }
 
+        /// <summary>
+        /// Keeps the logo on the screen until the main window is finished, with its menus and first document painted, and only then shows
+        /// the window. It used to be drawn while it was put together: the first worksheet's boxes and scroll bars flashed in its top left
+        /// corner, where they are made, and were drawn again at each step on the way to their places.
+        /// </summary>
         internal void CloseWhenShown(Form mainWindow)
         {
+            var curtain = WindowCurtain.Hold(mainWindow);
             void MainWindowShown(object sender, EventArgs e)
             {
                 mainWindow.Shown -= MainWindowShown;
-                // Paint the ready workspace before removing the startup logo.
-                mainWindow.Update();
-                Close();
+                // After what the start has still to open, such as the calculator for a shortcut that asks for it
+                mainWindow.BeginInvoke(new Action(ShowFinishedWindow));
+            }
+            void ShowFinishedWindow()
+            {
+                try
+                {
+                    // The toolbar's buttons take the state that fits the document when the program is next idle: for the first picture, now.
+                    Application.RaiseIdle(EventArgs.Empty);
+                }
+                finally
+                {
+                    curtain.Dispose();
+                    mainWindow.Update();   // where a message has shown the window before now
+                    Close();
+                }
             }
             mainWindow.Shown += MainWindowShown;
         }

@@ -24,6 +24,14 @@ internal static partial class Program
         Assembly.Load("SpreadsheetGear").GetType("SpreadsheetGear.Factory")!.GetMethod("SetSignedLicense")!.Invoke(null, new[] { Get(license, "LicenseString") });
         var appType = assembly.GetType("StatsDirect.UI.SdApplication")!;
         var app = appType.GetProperty("SoleInstance", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        if (Environment.GetEnvironmentVariable("STATSDIRECT_SHELL_CHECK") == "opening")
+        {
+            loader.Close();
+            try { CheckOpening(app, appType); }
+            catch (Exception ex) { Console.WriteLine("FAIL " + ex); return 1; }
+            Console.WriteLine($"PASS {checks} checks of the program's start");
+            return unhandled == 0 ? 0 : 1;
+        }
         using var main = new frmMain();
         appType.GetProperty("MainWindow", Internal)!.SetValue(app, main);
         // Use the actual main form and commands, but exclude normal startup,
@@ -44,6 +52,7 @@ internal static partial class Program
             {
                 Check(logoVisibleBeforeMain && logoVisibleDuringLoad, "startup logo remains visible through main-window construction and Load");
                 Check(logoVisibleDuringShown, "startup logo remains visible while earlier main-window Shown handlers run");
+                for (int i = 0; i < 200 && !loader.IsDisposed; i++) await Task.Delay(20);
                 Check(loader.IsDisposed && mainVisibleWhenLogoClosed && main.Visible, "startup logo closes only after the main window is visible, without closing the application");
                 await Run(main, app); Console.WriteLine($"PASS {checks} production Windows shell checks"); exit = 0;
             }

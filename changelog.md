@@ -2,6 +2,11 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.26] 2026-12-26
+
+### Fixed
+- When StatsDirect starts, its window appears finished, with the menus and the first worksheet in place. Lines and boxes flashed in the top left corner of the window while the worksheet was being made.
+
 ##[v5.4.25] 2026-12-26
 
 ### Added
