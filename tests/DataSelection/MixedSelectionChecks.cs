@@ -307,7 +307,7 @@ internal static class MixedSelectionChecks
     static string Root() => (string)typeof(SequentialSelectionChecks).GetMethod("Root", Flags).Invoke(null, null);
     // By the templates of 5.4.16: 145 selections of 68 analyses must have the length of an earlier selection (144 of 67 from
     // 5.3.36, and the unit column of the funnel plot that follows a logistic regression, matched to the regression's outcome).
-    const int MatchedSelections = 148, MatchedAnalyses = 69;
+    const int MatchedSelections = 149, MatchedAnalyses = 70;
 
     // A selection that a template matches to an earlier one (it must have that selection's length) must come from the worksheet
     // rows of that selection: x for y, weights, exposure, events or deaths for times, totals, strata, groups, case-control

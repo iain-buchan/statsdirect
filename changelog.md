@@ -2,6 +2,18 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.28] 2026-12-26
+
+### Added
+- Poisson regression: a funnel plot that compares the rates of hospitals, wards or other units, such as infections per 1,000 bed-days, after allowing for the predictors in the model. It plots observed/expected events or risk-adjusted rates with exact 95% and 99.8% Poisson limits, and can allow for over-dispersion. The Example workbook (Regression worksheet) and Help have a worked example.
+- Funnel plot after logistic regression, risk-adjusted proportion: the report names any unit that limits following the risk of its cases would place differently.
+
+### Changed
+- Funnel plot after logistic regression, observed/expected: the limits are exact binomial limits, because each case either has the event or does not. They were Poisson limits, which are wider, and much wider where events are common. Please draw this plot again if a unit was only just inside a limit.
+
+### Fixed
+- The window no longer flashes when a result is written into a report.
+
 ##[v5.4.27] 2026-12-26
 
 ### Changed
