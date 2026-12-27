@@ -128,7 +128,9 @@ namespace StatsDirect.Charting.Renderer
                         names.Add(line < 2 ? innerLabel : outerLabel);
                         places.Add(ToCanvasY(previous[line]));
                     }
-                double[] apart = Apart(places, LabelHeightInCanvasCoordinates(outerLabel), ToCanvasY(yMinimum));
+                // A name on the axis itself would reach down to the numbers under the axis, so the lowest stands a quarter of a line higher.
+                double lineHeight = LabelHeightInCanvasCoordinates(outerLabel);
+                double[] apart = Apart(places, lineHeight, ToCanvasY(yMinimum) + lineHeight / 4);
                 for (int name = 0; name < names.Count; name++)
                     DrawStringLegendLC(names[name], labelX, apart[name]);
             }
@@ -175,7 +177,7 @@ namespace StatsDirect.Charting.Renderer
 
         /// <summary>
         /// Places for names that are wanted at the given heights on the canvas (which counts upwards), the lowest first: each at least
-        /// one line above the one before, together as near to where they are wanted as that allows, and none below the bottom of the plot.
+        /// one line above the one before, together as near to where they are wanted as that allows, and none below the given bottom.
         /// </summary>
         internal static double[] Apart(IReadOnlyList<double> wanted, double line, double bottom)
         {
