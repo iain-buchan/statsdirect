@@ -167,6 +167,7 @@ internal static partial class Program
 
         CheckLimitsByRisk(folder);
         CheckProportionAboveOne(answers, hospitals, folder);
+        CheckHeightOfRatioPlot();
 
         // The target that the dialog offers for entry is worked out by the definition's own expression, through the script engine
         // as the dialog works it out; and the report as the program lays it out from the definition's template.
@@ -308,20 +309,28 @@ internal static partial class Program
     // ended at 1 up to StatsDirect 5.4.29: such a unit was in the table, flagged, and not on the plot, while R's plot showed it.
     private static void CheckProportionAboveOne(Dictionary<string, object> worked, string[] hospitals, string folder)
     {
-        Dictionary<string, object> answers = new(worked);
-        // the worked example with a ninth hospital: two patients of the lowest risk, both of whom died
-        Dictionary<string, double> ninth = new() { ["deaths"] = 2, ["operations"] = 2 };
-        foreach (string input in worked.Keys.Where(k => worked[k] is DataFrame).ToArray())
+        // the worked example with a ninth hospital: two patients of the lowest risk, of whom so many died
+        (OperationRun Run, ParameterBag Native) WithNinth(double deaths, string plot)
         {
-            DataFrame longer = new();
-            foreach (DoubleVariable variable in ((DataFrame)worked[input]).Variables.Cast<DoubleVariable>())
-                longer.Variables.Add(Column(variable.Title, variable.Data.Append(ninth.TryGetValue(variable.Title, out double value) ? value : 0.0).ToArray()));
-            answers[input] = longer;
+            Dictionary<string, object> answers = new(worked);
+            Dictionary<string, double> ninth = new() { ["deaths"] = deaths, ["operations"] = 2 };
+            foreach (string input in worked.Keys.Where(k => worked[k] is DataFrame).ToArray())
+            {
+                DataFrame longer = new();
+                foreach (DoubleVariable variable in ((DataFrame)worked[input]).Variables.Cast<DoubleVariable>())
+                    longer.Variables.Add(Column(variable.Title, variable.Data.Append(ninth.TryGetValue(variable.Title, out double value) ? value : 0.0).ToArray()));
+                answers[input] = longer;
+            }
+            var (_, regression) = Run("LogisticRegression", answers);
+            var (run, output) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = FunnelUnits("hospital", hospitals.Append("Juno").ToArray()), ["plot"] = plot, ["targetkind"] = "overall", ["overdispersion"] = false }, regression.ParameterBag);
+            return (run, output.ParameterBag);
         }
-        var (_, regression) = Run("LogisticRegression", answers);
-        var (run, output) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = FunnelUnits("hospital", hospitals.Append("Juno").ToArray()), ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, regression.ParameterBag);
-        ParameterBag native = output.ParameterBag;
+        var (run, native) = WithNinth(2, "proportion");
         FunnelAgainstR("a risk-adjusted proportion above 1", run, native, 9, folder);
+        // when both live, the upper limit of the ninth is far above every unit, for next to no death was expected of it: the plot leaves that out
+        var (livingRun, living) = WithNinth(0, "ratio");
+        FunnelAgainstR("a small unit without an event", livingRun, living, 9, folder);
+        Check(LimitsLeavePlot(living), "after a logistic regression the limits of the smallest unit leave the plot where they would press the units together, as in R");
         ParameterBag juno = ((IList<ParameterBag>)native["*unit"].AsObject).Single(b => b["label"].AsString == "Juno");
         double proportion = juno["rap"].AsDouble;
         var (svg, _) = RenderNativeChartD((ChartDefinition)native["chart"].AsObject);
@@ -360,7 +369,7 @@ internal static partial class Program
             && record.GetProperty("inputs").EnumerateArray().Any(i => i.GetProperty("name").GetString() == "predictors"),
               title + ": the funnel plot's record carries its unit column and the regression's data, and its script is the funnel plot's own recipe");
         string slug = Regex.Replace(title.ToLowerInvariant(), "[^a-z0-9]+", "-");
-        string r = RunR(script.Text, Path.Combine(folder, slug));
+        string r = RunR(script.Text + "\ncat(\"the plot ends at\", format(par(\"usr\")[4], digits = 15), \"\\n\")\n", Path.Combine(folder, slug));
         // for a look at the drawings while developing: each chart is kept in the folder that STATSDIRECT_FUNNEL_SVG names
         string keep = Environment.GetEnvironmentVariable("STATSDIRECT_FUNNEL_SVG");
         if (!string.IsNullOrEmpty(keep)) RenderNativeChartD((ChartDefinition)native["chart"].AsObject).svg.Save(Path.Combine(keep, slug + ".svg"));
@@ -391,7 +400,86 @@ internal static partial class Program
         Console.WriteLine($"      {title}: {units.Count} units, {compared} figures, worst difference from R {worst:E2}; outside 95% {native["outside95"].AsInt32}, outside 99.8% {native["outside998"].AsInt32}");
         Check(units.Count == expectedUnits && same && compared == fields.Length * expectedUnits && worst < 2e-6,
               title + ": every figure of the report's table, the target, the units' order and each unit's place about the limits are those of the recipe run in R");
+        // the two plots end at the same height; R's proportions have their usual room above 1, where StatsDirect ends the axis unless a unit lies there
+        ChartDefinition chart = (ChartDefinition)native["chart"].AsObject;
+        FunnelOptions plot = (FunnelOptions)chart.ChartOptions;
+        double topInR = Figure(r, @"the plot ends at ([-0-9.eE+]+)");
+        if (plot.Kind == FunnelKind.Proportion && plot.Y.Max() <= 1) topInR = Math.Min(1, topInR);
+        bool asInR = EndsAt(RenderNativeChartD(chart).svg, topInR, out double top);
+        plot.Limits(plot.X.Min(), FunnelLimits.OuterTail, out _, out double widest);
+        Console.WriteLine($"      the plot ends at {top:F4}, R's at {topInR:F4}, {(widest > top ? "below" : "above")} the upper limit of the smallest unit, {widest:F4}");
+        Check(asInR, title + ": the plot ends at the height at which R's does");
         return r;
+    }
+
+    private static bool LimitsLeavePlot(ParameterBag native)
+    {
+        ChartDefinition chart = (ChartDefinition)native["chart"].AsObject;
+        FunnelOptions plot = (FunnelOptions)chart.ChartOptions;
+        plot.Limits(plot.X.Min(), FunnelLimits.OuterTail, out _, out double widest);
+        EndsAt(RenderNativeChartD(chart).svg, 0, out double top);
+        return widest > 1.5 * top;
+    }
+
+    // Whether the vertical axis of a plot ends at the height that is wanted, read from its drawing: the numbers at the left of the axis give the
+    // scale, the axis' own line the end. The program may take an axis a little further, to its next number, but never less far.
+    private static bool EndsAt(XElement svg, double wanted, out double top)
+    {
+        static double Number(XElement e, string name) => double.Parse(e.Attribute(name)!.Value, inv);
+        XElement up = svg.Descendants().First(e => e.Name.LocalName == "line" && e.Attribute("x1")!.Value == e.Attribute("x2")!.Value);
+        (double At, double Value)[] numbers = svg.Descendants().Where(e => e.Name.LocalName == "g").Select(g => (Place: Regex.Match(g.Attribute("transform")?.Value ?? "", @"^translate\(([-\d.]+),([-\d.]+)\)$"), Text: g.Value.Trim()))
+            .Where(g => g.Place.Success && double.Parse(g.Place.Groups[1].Value, inv) < Number(up, "x1") && double.TryParse(g.Text, out _))
+            .Select(g => (double.Parse(g.Place.Groups[2].Value, inv), double.Parse(g.Text))).OrderBy(n => n.Item2).ToArray();
+        top = numbers[0].Value + (numbers[^1].Value - numbers[0].Value) * (Math.Min(Number(up, "y1"), Number(up, "y2")) - numbers[0].At) / (numbers[^1].At - numbers[0].At);
+        double tiny = 1e-6 * Math.Abs(wanted), highest = numbers[^1].Value;
+        return Math.Abs(top - wanted) < tiny || Math.Abs(top - highest) < tiny && top > wanted && numbers[^2].Value < wanted;
+    }
+
+    // The limits of observed / expected, and of a rate, rise without end as the expected events go to none. Up to StatsDirect 5.4.30 those of
+    // the smallest unit set the height of the plot, so that many small units were pressed together at the bottom. All units are invented.
+    private static void CheckHeightOfRatioPlot()
+    {
+        static double Number(XElement e, string name) => double.Parse(e.Attribute(name)!.Value, inv);
+        void Height(string what, FunnelKind kind, double[] along, double[] up, double target, Func<double, double, double, double> expectedTop)
+        {
+            FunnelOptions options = new(kind, target, 0.0, along, up, along.Select((_, i) => "Unit " + (i + 1)).ToArray(), null)
+                { Proportion = kind == FunnelKind.Proportion ? 0 : 0.1, Title = "Funnel plot", XAxisTitle = "Expected events", YAxisTitle = "Observed / expected" };
+            options.Flags = along.Select((x, i) =>
+            {
+                options.Limits(x, FunnelLimits.InnerTail, out double lowerInner, out double upperInner);
+                options.Limits(x, FunnelLimits.OuterTail, out double lowerOuter, out double upperOuter);
+                return options.Place(x, up[i], FunnelLimits.Flag(up[i], lowerInner, upperInner, lowerOuter, upperOuter));
+            }).ToArray();
+            double[] sorted = along.OrderBy(x => x).ToArray();
+            options.Limits(sorted[0], FunnelLimits.OuterTail, out double lowestLimit, out double atSmallest);
+            options.Limits((sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2, FunnelLimits.OuterTail, out _, out double atMiddle);
+            double lowest = Math.Min(Math.Min(target, up.Min()), lowestLimit), wanted = expectedTop(up.Max(), atMiddle, atSmallest);
+            wanted = kind == FunnelKind.Proportion ? Math.Min(1, wanted + 0.04 * (wanted - lowest)) : wanted + 0.04 * (wanted - lowest);
+            var (svg, _) = RenderNativeChartD(ChartRendererFactory.PrepForLater(ChartType.Funnel, options));
+            bool asWanted = EndsAt(svg, wanted, out double top);
+            XElement[] Drawn(params string[] names) => svg.Descendants().Where(e => names.Contains(e.Name.LocalName)).ToArray();
+            XElement axis = Drawn("line").First(e => e.Attribute("x1")!.Value == e.Attribute("x2")!.Value);
+            double end = Math.Min(Number(axis, "y1"), Number(axis, "y2")), bottom = Math.Max(Number(axis, "y1"), Number(axis, "y2"));
+            double[] markers = Drawn("ellipse", "circle").Select(e => Number(e, "cy")).ToArray();
+            string[] named = Drawn("text").Select(e => e.Value).Where(t => t.StartsWith("Unit ", StringComparison.Ordinal)).ToArray(), flagged = options.Labels.Where((_, i) => Math.Abs(options.Flags[i]) == 2).ToArray();
+            Console.WriteLine($"      {what}: the highest unit {up.Max():F2}, the upper 99.8% limit of the middle unit {atMiddle:F2} and of the smallest {atSmallest:F2}; the plot ends at {top:F2}; named: {string.Join(", ", named)}");
+            Check(asWanted && markers.Length == along.Length && markers.All(y => y > end && y <= bottom + 0.01)
+                && Drawn("line").All(l => Math.Min(Number(l, "y1"), Number(l, "y2")) >= end - 0.01) && named.SequenceEqual(flagged),
+                  "the height of a funnel plot: " + what);
+        }
+        double[] small = Enumerable.Range(0, 30).Select(i => 0.15 + 9 * Math.Pow(i / 29.0, 2)).ToArray(), large = { 14, 18, 25, 33, 47, 60 };
+        double[] about = small.Select((_, i) => i % 5 == 0 ? 0 : 0.6 + 0.2 * (i % 7)).ToArray(), one = about.Select((y, i) => i == 24 ? 4.5 : y).ToArray();
+        Height("among many small units it ends at the highest one, which is beyond its limit and named", FunnelKind.Ratio, small, one, 1, (unit, middle, smallest) => unit);
+        Height("without such a unit it ends at the upper limit of the middle unit", FunnelKind.Ratio, small, about, 1, (unit, middle, smallest) => middle);
+        Height("among large units the whole funnel is shown", FunnelKind.Ratio, large, new[] { 0.9, 1.2, 1.1, 0.8, 1.3, 1 }, 1, (unit, middle, smallest) => smallest);
+        Height("the limits of a proportion are always shown whole", FunnelKind.Proportion, new double[] { 2, 40, 55, 80, 120, 200, 260 }, new[] { 0, 0.05, 0.02, 0.05, 0.05, 0.04, 0.06 }, 0.05, (unit, middle, smallest) => smallest);
+        // the limits of the smallest unit are shown as long as they take no more than half as much height again as the units need
+        double needed = 0, low = 0.05, high = 20;
+        FunnelOptions limit = new(FunnelKind.Ratio, 1, 0, new[] { 20.0 }, new[] { 1.0 }, new[] { "" }, null) { Proportion = 0.1 };
+        limit.Limits(20, FunnelLimits.OuterTail, out _, out needed);
+        double Smallest(double times) { double a = low, b = high; for (int k = 0; k < 60; k++) { double m = (a + b) / 2; limit.Limits(m, FunnelLimits.OuterTail, out _, out double u); if (u > times * needed) a = m; else b = m; } return b; }
+        foreach ((double times, bool whole) in new[] { (1.45, true), (1.55, false) })
+            Height($"limits of {times} times the height that the units need {(whole ? "are shown whole" : "leave the plot")}", FunnelKind.Ratio, new[] { Smallest(times), 20, 20, 20, 20 }, new[] { 1, 0.8, 1.1, 1.2, 0.9 }, 1, (unit, middle, smallest) => whole ? smallest : middle);
     }
 
     private static string FunnelRefusal(Dictionary<string, object> choices, ParameterBag context, string operation = "LogisticRegressionFunnelPlot")

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Xml.Linq;
 using StatsDirect.Charting;
+using StatsDirect.Numerics;
 using StatsDirect.Templates;
 
 internal static partial class Program
@@ -59,6 +60,25 @@ internal static partial class Program
             string[] text = svg.Descendants().Where(e => e.Name.LocalName == "text").Select(e => e.Value).ToArray();
             Check(text.Contains("200") && text.Contains("400") && !text.Contains("200.0") && !text.Contains("400.0"),
                 "the rendered example-workbook PEFR box plot labels whole ticks as 200 through 400");
+
+            // The title of the vertical axis stands clear of the numbers beside it. Its letters stood 3 units from the widest number up to 5.4.30,
+            // and the tails of letters such as p, about 4 units long, reached the numbers.
+            foreach (double scaleOfValues in new[] { 1.0, 1000.0, 0.001 })
+            {
+                FunnelOptions plot = new(FunnelKind.Ratio, scaleOfValues, 0, new double[] { 20, 30, 45 }, new[] { 0.9 * scaleOfValues, scaleOfValues, 1.2 * scaleOfValues }, new[] { "A", "B", "C" }, null)
+                    { Scale = scaleOfValues, Title = "Funnel plot", XAxisTitle = "Expected events", YAxisTitle = "Age-adjusted rate by group" };
+                XElement picture = RenderNativeChartD(ChartRendererFactory.PrepForLater(ChartType.Funnel, plot)).svg;
+                using System.Drawing.Bitmap page = new(1, 1);
+                using System.Drawing.Graphics graphics = System.Drawing.Graphics.FromImage(page);
+                using System.Drawing.Font font = new("Arial", 20, System.Drawing.GraphicsUnit.Pixel);   // the size that the drawing states for both
+                (double X, string Text)[] placed = picture.Descendants().Where(e => e.Name.LocalName == "g").Select(g => (double.Parse(g.Attribute("transform")!.Value.Split('(', ',')[1], CultureInfo.InvariantCulture), g.Value.Trim())).ToArray();
+                double axis = picture.Descendants().Where(e => e.Name.LocalName == "line" && e.Attribute("x1")!.Value == e.Attribute("x2")!.Value).Select(e => double.Parse(e.Attribute("x1")!.Value, CultureInfo.InvariantCulture)).First();
+                double numbers = placed.Where(p => p.X < axis && double.TryParse(p.Text, out _)).Min(p => p.X - graphics.MeasureString(p.Text, font, System.Drawing.PointF.Empty, System.Drawing.StringFormat.GenericTypographic).Width);
+                double tails = font.FontFamily.GetCellDescent(System.Drawing.FontStyle.Regular) * font.Size / font.FontFamily.GetEmHeight(System.Drawing.FontStyle.Regular);
+                double title = placed.Single(p => p.Text == plot.YAxisTitle).X, clear = numbers - title - tails;
+                Console.WriteLine($"      the axis title ends at {title + tails:F1}, tails included; the numbers begin at {numbers:F1}: {clear:F1} between them");
+                Check(picture.ToString().Contains("font-size:20px", StringComparison.Ordinal) && clear >= 6 && clear <= 16 && title > 40, "the vertical axis title stands clear of the numbers of the axis, tails included, and near them");
+            }
         }
         finally { CultureInfo.CurrentCulture = previous; }
     }
