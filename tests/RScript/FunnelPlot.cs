@@ -350,6 +350,8 @@ internal static partial class Program
         Console.WriteLine("      the names of the limits: " + order + " at " + string.Join(", ", limits.Select(y => y.ToString("F1", inv))));
         Check(order == "99.8% 95% 95% 99.8%" && limits.Zip(limits.Skip(1), (a, b) => b - a).All(gap => gap > 14) && limits.All(y => y >= top && y <= bottom + 0.01),
               "the names of the 95% and 99.8% limits stand apart where their lines end close together");
+        // the lower 99.8% limit ends close to 0 here: a name on the axis itself (y = bottom) would touch the numbers under it
+        Check(limits[^1] <= bottom - 5 && limits[^1] > bottom - 12, "the lowest name of a limit stands clear of the numbers under the axis, and still at the end of its line");
         // where they are wanted well apart they stay; two on the axis stand on it, one above the other; a close pair opens about its middle
         Type drawing = typeof(FunnelLimits).Assembly.GetType("StatsDirect.Charting.Renderer.FunnelChartRenderer", true);
         double[] Apart(params double[] wanted) => (double[])drawing.GetMethod("Apart", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.Invoke(null, new object[] { wanted, 20.0, 100.0 });

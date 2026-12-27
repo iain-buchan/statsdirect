@@ -2,6 +2,11 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.32] 2026-12-27
+
+### Changed
+- The names of the limits at the right of a funnel plot stand clear of the numbers under the horizontal axis.
+
 ##[v5.4.31] 2026-12-27
 
 ### Changed
