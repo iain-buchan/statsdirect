@@ -59,7 +59,12 @@ internal static partial class Program
             // another plot of the same model is one Run away.  Three runs: as offered; observed/expected with over-dispersion; and the
             // risk-adjusted proportion about a typed target.  The fourth offer is left with Return.
             string offeredTarget = null;
+            // A user of 5.4.29 found the menu of the new chart hard to get rid of: the plot's choices were offered again meanwhile.
+            int faultsBefore = unhandled;
+            var pages = new PageMenuChecks(main, (MenuStrip)Field(main, "mnuMain"), (ToolStripMenuItem)Field(main, "fileToolStripMenuItem"), browser, "a report",
+                "(()=>{const r=document.querySelector('.report-body').getBoundingClientRect();return [Math.max(r.left+4,4),Math.max(r.top,0)+6];})()", Check, () => unhandled - faultsBefore);
             var asked = await RunFunnelPlot(main, mine, workbook, finished, "LogisticRegressionFunnelPlot", "E1:E33",
+                () => { report.Activate(); return ChartMenuCloses(pages, view, "the menu of a chart, while the plot's choices are offered again"); }, new Action<Control>[] {
                 null,
                 user =>
                 {
@@ -74,7 +79,7 @@ internal static partial class Program
                     var box = (TextBox)Find(user, c => c is TextBox && c.Visible);
                     offeredTarget = box?.Text;
                     if (box != null) box.Text = "0.08";
-                });
+                } });
             Check(asked.failure == null && asked.ended && finished.Count(f => f == "LogisticRegressionFunnelPlot") == 3
                 && asked.requests.SequenceEqual(new[] { "selection", "choices", "choices", "choices", "choices offered again" }),
                   "Funnel plot runs from the Further analysis drop-down: it asks once for the unit column, Run takes its choices, and each run offers the plot again for other choices");
@@ -133,7 +138,12 @@ internal static partial class Program
     /// given, with Run.  The offer after the last action is left with Return.  A second asking for the column, or choices that Run did
     /// not take (no run finished since), are recorded and left, so that a fault cannot hang the suite.</summary>
     static async Task<(bool ended, Exception failure, List<string> requests, List<string> offered, List<string> atRun)> RunFunnelPlot(
-        frmMain main, Form sheet, SpreadsheetGear.Windows.Forms.WorkbookView workbook, List<string> finished, string operation, string unitColumn, params Action<Control>[] choose)
+        frmMain main, Form sheet, SpreadsheetGear.Windows.Forms.WorkbookView workbook, List<string> finished, string operation, string unitColumn, params Action<Control>[] choose) =>
+        await RunFunnelPlot(main, sheet, workbook, finished, operation, unitColumn, null, choose);
+
+    /// <param name="asTheyWait">What the user does while the choices are offered again, before Return.</param>
+    static async Task<(bool ended, Exception failure, List<string> requests, List<string> offered, List<string> atRun)> RunFunnelPlot(
+        frmMain main, Form sheet, SpreadsheetGear.Windows.Forms.WorkbookView workbook, List<string> finished, string operation, string unitColumn, Func<Task> asTheyWait, Action<Control>[] choose)
     {
         var combo = (ComboBox)Field(main, "cboOperation");
         bool done = false; Exception failure = null; var requests = new List<string>(); var offered = new List<string>(); var atRun = new List<string>();
@@ -192,6 +202,7 @@ internal static partial class Program
                 if (runs >= choose.Length)
                 {
                     requests.Add("choices offered again");
+                    if (asTheyWait != null) try { await asTheyWait(); } catch (Exception ex) { failure = ex; }
                     close.PerformClick(); await Task.Delay(100); continue;   // Return
                 }
                 requests.Add("choices");

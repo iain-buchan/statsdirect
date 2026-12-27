@@ -56,6 +56,7 @@ internal sealed class LearningView : StatsDirectForm
             core.NewWindowRequested += (_, e) => { e.Handled = true; OpenWeb(e.Uri); };
             core.NavigationStarting += (_, e) => { if (e.Uri != Page) { e.Cancel = true; OpenWeb(e.Uri); } };
             core.DownloadStarting += (_, e) => e.Cancel = true;
+            core.ContextMenuRequested += (_, e) => OfferReport(browser, env, e);
             core.ProcessFailed += (_, e) =>
             {
                 if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
@@ -102,6 +103,27 @@ internal sealed class LearningView : StatsDirectForm
         if (ReplyEvent == null || ReplyEvent.S("action") == "partial") return;
         string id = ReplyEvent["value"].S("id");
         if (state.A("conversation").Any(c => c.S("id") == id) || state?["diagnostics"].S("requestID") == id) ReplyEvent = null;
+    }
+    /// <summary>The tutor's conversation is under the pointer, or holds the keyboard, and an answer stands in it. A lesson's study guide is none.</summary>
+    private const string OverTheTutor = "[...document.querySelectorAll('#messages .message:not(.user) .message-label')].some(x=>!x.textContent.startsWith('STUDY GUIDE'))"
+        + "&&(!!document.querySelector('.chat:hover')||!!document.activeElement?.closest('.chat'))";
+    /// <summary>Adds the report of an AI answer to the browser's own menu, over the tutor's conversation only.</summary>
+    private async void OfferReport(WebView2 browser, CoreWebView2Environment env, CoreWebView2ContextMenuRequestedEventArgs e)
+    {
+        var menu = e.GetDeferral();
+        try
+        {
+            if (await browser.CoreWebView2.ExecuteScriptAsync(OverTheTutor) != "true" || IsDisposed || browser != Browser) return;
+            var item = env.CreateContextMenuItem(AnswerReport.Command, null, CoreWebView2ContextMenuItemKind.Command);
+            item.CustomItemSelected += (_, _) => { if (!IsDisposed) BeginInvoke(ReportAnswer); };
+            e.MenuItems.Add(item);
+        }
+        catch (Exception) { }   // the browser's own menu opens without the line
+        finally { try { menu.Complete(); } catch (Exception) { } }   // Learning may have closed meanwhile
+    }
+    private async void ReportAnswer()
+    {
+        if (!service.ReportAnswer()) await CallAsync("notice", JsonValue.Create(AnswerReport.NoMail));
     }
     private static void OpenWeb(string text)
     {

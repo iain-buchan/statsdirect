@@ -8,7 +8,7 @@ namespace StatsDirect.UI
     {
         public void StartCheck(StatusChangedEventHandler handler)
         {
-            base.StartCheck(new Uri("http://cran.r-project.org/bin/windows/base/release.htm"), handler);
+            base.StartCheck(new Uri("https://cran.r-project.org/bin/windows/base/release.htm"), handler);
         }
 
         protected override void PageDownloaded(string downloadedPage, Exception error, bool cancelled)
@@ -25,14 +25,14 @@ namespace StatsDirect.UI
             int latestVersionPos = downloadedPage.IndexOf(prefix, StringComparison.Ordinal);
             if (latestVersionPos < 0)
             {
-                UpdateStatus(true, false, false, "Could not locate R version on download page. Please check manually at http://cran.r-project.org");
+                UpdateStatus(true, false, false, "Could not locate R version on download page. Please check manually at https://cran.r-project.org");
                 return;
             }
             string latestVersionLine = downloadedPage.Substring(latestVersionPos + prefix.Length);
             int versionsEndPos = latestVersionLine.IndexOf("-win", StringComparison.InvariantCulture);
             if (versionsEndPos < 0)
             {
-                UpdateStatus(true, false, false, "Could not locate R version on download page. Please check manually at http://cran.r-project.org");
+                UpdateStatus(true, false, false, "Could not locate R version on download page. Please check manually at https://cran.r-project.org");
                 return;
             }
             latestVersionLine = latestVersionLine.Substring(0, versionsEndPos);

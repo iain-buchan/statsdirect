@@ -56,7 +56,9 @@ namespace StatsDirect.Charting.Renderer
             // a little room above and below, so that neither a unit nor the limits of the smallest unit lie on the edge of the plot
             double room = 0.04 * (highest - lowest);
             lowest = Math.Max(0.0, lowest - room);
-            highest = options.Kind == FunnelKind.Proportion ? Math.Min(1.0, highest + room) : highest + room;
+            // A plain proportion ends at 1. A risk-adjusted one, observed / expected times the overall proportion, can lie above 1
+            // in a small unit, and is shown there.
+            highest = options.Kind == FunnelKind.Proportion && highest <= 1.0 ? Math.Min(1.0, highest + room) : highest + room;
             DataMinX = 0.0;
             DataMaxX = largest > 0.0 ? largest : 1.0;
             DataMinY = lowest;
@@ -114,13 +116,21 @@ namespace StatsDirect.Charting.Renderer
                 previousX = x;
             }
 
-            // each pair of limits is named where it ends, at the right of the plot
+            // each pair of limits is named where it ends, at the right of the plot; names that would lie on one another are moved apart
             if (previous != null)
             {
                 double labelX = ToCanvasX(xMaximum) + LabelGap;
-                for (int line = 0; line < 4; line++)
+                List<string> names = new();
+                List<double> places = new();
+                foreach (int line in new[] { 2, 0, 1, 3 })   // from the lowest to the highest: 99.8%, 95%, 95%, 99.8%
                     if (previous[line] >= yMinimum && previous[line] <= yMaximum)
-                        DrawStringLegendLC(line < 2 ? innerLabel : outerLabel, labelX, ToCanvasY(previous[line]));
+                    {
+                        names.Add(line < 2 ? innerLabel : outerLabel);
+                        places.Add(ToCanvasY(previous[line]));
+                    }
+                double[] apart = Apart(places, LabelHeightInCanvasCoordinates(outerLabel), ToCanvasY(yMinimum));
+                for (int name = 0; name < names.Count; name++)
+                    DrawStringLegendLC(names[name], labelX, apart[name]);
             }
 
             // the units, and the names of those beyond the outer limits
@@ -138,6 +148,32 @@ namespace StatsDirect.Charting.Renderer
 
             EndVectorPlot();
             return new ParameterBag();
+        }
+
+        /// <summary>
+        /// Places for names that are wanted at the given heights on the canvas (which counts upwards), the lowest first: each at least
+        /// one line above the one before, together as near to where they are wanted as that allows, and none below the bottom of the plot.
+        /// </summary>
+        internal static double[] Apart(IReadOnlyList<double> wanted, double line, double bottom)
+        {
+            // Names that would touch form a group, which stands about the middle of the heights wanted for it.
+            List<(double Sum, int Count)> groups = new();
+            for (int i = 0; i < wanted.Count; i++)
+            {
+                (double Sum, int Count) group = (wanted[i] - i * line, 1);
+                while (groups.Count > 0 && groups[^1].Sum / groups[^1].Count > group.Sum / group.Count)
+                {
+                    group = (group.Sum + groups[^1].Sum, group.Count + groups[^1].Count);
+                    groups.RemoveAt(groups.Count - 1);
+                }
+                groups.Add(group);
+            }
+            double[] places = new double[wanted.Count];
+            int next = 0;
+            foreach ((double sum, int count) in groups)
+                for (int i = 0; i < count; i++, next++)
+                    places[next] = Math.Max(sum / count + next * line, next == 0 ? bottom : places[next - 1] + line);
+            return places;
         }
 
         /// <summary>

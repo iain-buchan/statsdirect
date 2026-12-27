@@ -247,6 +247,16 @@ jobs:
           for p in Calculator Crosstabs Distributions HtmlHelp ReportRendering TutorRuntime WorksheetOutput WebReports InteractiveRWindows UpdateDownloadRegression; do
             dotnet build "tests/$p" -c Release -nologo -v q -p:StatsDirectBin="$BIN_WIN"
           done
+      - name: Silent installation and removal (blocking)
+        # The last step of the job: it installs what the job has built on this computer and removes it again.
+        if: steps.profile.outputs.licensed == 'true'
+        shell: pwsh
+        env:
+          SPREADSHEETGEAR_LICENSE_STRING: ${{ secrets.SPREADSHEETGEAR_LICENSE_STRING }}
+        run: |
+          dotnet build SDInstaller/SDInstaller-standalone-x64.wixproj -c Release -nologo -v q -p:AcceptEula=wix7
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tests/ci/silent-install.ps1 -Msi ReleaseBuild/StatsDirect-x64.msi
       - name: Keep the check results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -166,6 +166,7 @@ internal static partial class Program
         }
 
         CheckLimitsByRisk(folder);
+        CheckProportionAboveOne(answers, hospitals, folder);
 
         // The target that the dialog offers for entry is worked out by the definition's own expression, through the script engine
         // as the dialog works it out; and the report as the program lays it out from the definition's template.
@@ -303,6 +304,51 @@ internal static partial class Program
 
     // The funnel plot's record and script, the script run in R, and R's table of units against the report's: every figure, each
     // unit's name in the same order, and each unit's place about the limits.
+    // A risk-adjusted proportion is observed / expected times the overall proportion, so in a small unit it can lie above 1. The axis
+    // ended at 1 up to StatsDirect 5.4.29: such a unit was in the table, flagged, and not on the plot, while R's plot showed it.
+    private static void CheckProportionAboveOne(Dictionary<string, object> worked, string[] hospitals, string folder)
+    {
+        Dictionary<string, object> answers = new(worked);
+        // the worked example with a ninth hospital: two patients of the lowest risk, both of whom died
+        Dictionary<string, double> ninth = new() { ["deaths"] = 2, ["operations"] = 2 };
+        foreach (string input in worked.Keys.Where(k => worked[k] is DataFrame).ToArray())
+        {
+            DataFrame longer = new();
+            foreach (DoubleVariable variable in ((DataFrame)worked[input]).Variables.Cast<DoubleVariable>())
+                longer.Variables.Add(Column(variable.Title, variable.Data.Append(ninth.TryGetValue(variable.Title, out double value) ? value : 0.0).ToArray()));
+            answers[input] = longer;
+        }
+        var (_, regression) = Run("LogisticRegression", answers);
+        var (run, output) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = FunnelUnits("hospital", hospitals.Append("Juno").ToArray()), ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, regression.ParameterBag);
+        ParameterBag native = output.ParameterBag;
+        FunnelAgainstR("a risk-adjusted proportion above 1", run, native, 9, folder);
+        ParameterBag juno = ((IList<ParameterBag>)native["*unit"].AsObject).Single(b => b["label"].AsString == "Juno");
+        double proportion = juno["rap"].AsDouble;
+        var (svg, _) = RenderNativeChartD((ChartDefinition)native["chart"].AsObject);
+        // the plot: its frame is the two axes' lines; every unit's marker, and the names of those beyond the outer limits, lie within it
+        static double Number(XElement e, string name) => double.Parse(e.Attribute(name)!.Value, inv);
+        XElement[] Drawn(params string[] names) => svg.Descendants().Where(e => names.Contains(e.Name.LocalName)).ToArray();
+        XElement across = Drawn("line").First(e => e.Attribute("y1")!.Value == e.Attribute("y2")!.Value), up = Drawn("line").First(e => e.Attribute("x1")!.Value == e.Attribute("x2")!.Value);
+        double top = Math.Min(Number(up, "y1"), Number(up, "y2")), bottom = Number(across, "y1");
+        double[] markers = Drawn("ellipse", "circle").Select(e => Number(e, "cy")).ToArray();
+        double Named(string text) => Number(Drawn("text").Single(e => e.Value == text), "y");
+        Console.WriteLine($"      a risk-adjusted proportion of {proportion:F3}: the axis from {bottom} up to {top}, the markers from {markers.Max():F1} up to {markers.Min():F1}, Juno's name at {Named("Juno"):F1}");
+        Check(proportion > 1 && juno["flag"].AsString == "above 99.8% limit" && markers.Length == 9 && markers.All(y => y >= top - 0.01 && y <= bottom + 0.01) && Math.Abs(Named("Juno") - markers.Min()) < 1,
+              "a unit whose risk-adjusted proportion is above 1 is on the plot, within its axis, with its name");
+        // the names of the limits at the right of the plot, from the top: none lies on another, and each is near the end of its line
+        double[] limits = Drawn("text").Where(e => e.Value is "95%" or "99.8%").OrderBy(e => Number(e, "y")).Select(e => Number(e, "y")).ToArray();
+        string order = string.Join(" ", Drawn("text").Where(e => e.Value is "95%" or "99.8%").OrderBy(e => Number(e, "y")).Select(e => e.Value));
+        Console.WriteLine("      the names of the limits: " + order + " at " + string.Join(", ", limits.Select(y => y.ToString("F1", inv))));
+        Check(order == "99.8% 95% 95% 99.8%" && limits.Zip(limits.Skip(1), (a, b) => b - a).All(gap => gap > 14) && limits.All(y => y >= top && y <= bottom + 0.01),
+              "the names of the 95% and 99.8% limits stand apart where their lines end close together");
+        // where they are wanted well apart they stay; two on the axis stand on it, one above the other; a close pair opens about its middle
+        Type drawing = typeof(FunnelLimits).Assembly.GetType("StatsDirect.Charting.Renderer.FunnelChartRenderer", true);
+        double[] Apart(params double[] wanted) => (double[])drawing.GetMethod("Apart", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.Invoke(null, new object[] { wanted, 20.0, 100.0 });
+        Check(Apart(110, 150, 300, 400).SequenceEqual(new[] { 110.0, 150, 300, 400 }) && Apart(100, 100, 300, 400).SequenceEqual(new[] { 100.0, 120, 300, 400 })
+            && Apart(200, 210, 300, 400).SequenceEqual(new[] { 195.0, 215, 300, 400 }) && Apart(200, 201, 202, 203).SequenceEqual(new[] { 171.5, 191.5, 211.5, 231.5 }) && Apart().Length == 0,
+              "names that would lie on one another are moved apart, and the others stay where they are");
+    }
+
     private static string FunnelAgainstR(string title, OperationRun run, ParameterBag native, int expectedUnits, string folder, string[] fields = null)
     {
         fields ??= new[] { "n", "o", "e", "oe", "rap", "l95", "u95", "l998", "u998" };
