@@ -6,6 +6,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
 ### Changed
 - The names of the limits at the right of a funnel plot stand clear of the numbers under the horizontal axis.
+- StatsDirect is built with the newest releases of KaTeX (0.19.4) and emf-converter (5.1.1).
 
 ##[v5.4.31] 2026-12-27
 
