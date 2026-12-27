@@ -36,8 +36,8 @@ namespace StatsDirect.Charting.Renderer
             int points = options.X.Length;
             StartVectorPlot();
 
-            // Along: from nothing to the largest unit. Up: the units, the target, and the outer limits at the smallest unit,
-            // where the funnel is at its widest among the units.
+            // Along: from nothing to the largest unit. Up: the units, the target, and the outer limits, as far as they leave the units
+            // room (see HeightOfLimits).
             double smallest = double.MaxValue, largest = 0.0;
             double lowest = options.Target, highest = options.Target;
             for (int i = 0; i < points; i++)
@@ -51,7 +51,7 @@ namespace StatsDirect.Charting.Renderer
             {
                 options.Limits(smallest, FunnelLimits.OuterTail, out double lowerAtSmallest, out double upperAtSmallest);
                 lowest = Math.Min(lowest, lowerAtSmallest);
-                highest = Math.Max(highest, upperAtSmallest);
+                highest = Math.Max(highest, HeightOfLimits(options, upperAtSmallest, highest));
             }
             // a little room above and below, so that neither a unit nor the limits of the smallest unit lie on the edge of the plot
             double room = 0.04 * (highest - lowest);
@@ -148,6 +148,29 @@ namespace StatsDirect.Charting.Renderer
 
             EndVectorPlot();
             return new ParameterBag();
+        }
+
+        /// <summary>
+        /// How far up the plot has to go for the outer limits: to that of the smallest unit, where the funnel is at its widest, unless the
+        /// units would then be pressed together at the bottom.
+        /// </summary>
+        /// <remarks>
+        /// The limits of observed / expected, and of a rate, rise without end as the expected events go to none, so among many small units
+        /// the smallest alone would set the scale. The plot then ends at its highest unit, or at the outer limit of the middle unit where
+        /// that is higher, and the limits leave it at the top. A unit beyond a limit still has that limit below it on the plot. The limits
+        /// of a proportion end at 1 and are shown whole. The R recipes of the funnel plots set their axis in the same way.
+        /// </remarks>
+        private static double HeightOfLimits(FunnelOptions options, double upperAtSmallest, double highestShown)
+        {
+            const double Pressed = 1.5;   // the limits may take up to this many times the height that the units need
+            if (options.Kind == FunnelKind.Proportion)
+                return upperAtSmallest;
+            double[] along = (double[])options.X.Clone();
+            Array.Sort(along);
+            int middle = along.Length / 2;
+            options.Limits(along.Length % 2 == 1 ? along[middle] : (along[middle - 1] + along[middle]) / 2.0, FunnelLimits.OuterTail, out _, out double upperAtMiddle);
+            double needed = Math.Max(highestShown, upperAtMiddle);
+            return upperAtSmallest > Pressed * needed ? needed : upperAtSmallest;
         }
 
         /// <summary>

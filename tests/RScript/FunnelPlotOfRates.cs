@@ -190,6 +190,13 @@ internal static partial class Program
             Console.WriteLine("      " + string.Join("; ", Units(output).Select(u => $"{u["label"].AsString} {u["o"].AsObject} of {u["e"].AsDouble:F3} expected {u["flag"].AsString}")));
             Check(Place(output, "None") == "below 95% limit" && Place(output, "Few") == "" && Place(output, "Tiny") == "above 95% limit" && Units(output).All(u => u["l998"].AsDouble >= 0 && u["l95"].AsDouble >= u["l998"].AsDouble && u["u998"].AsDouble >= u["u95"].AsDouble),
                   "no event where 6 were expected is below the 95% limit, one where 0.006 were expected above it, and none where 0.05 were expected within");
+            // without an event there, the smallest unit's own limit, of more than 100, would press the others together
+            foreach (string kind in new[] { "ratio", "rate" })
+            {
+                var (quietRun, quiet) = Plot(Regression(new double[] { 0, 40, 25, 0, 0, 60 }, new double[] { 5000, 20000, 15000, 3, 40, 30000 }, new double[] { 0, 1, 0, 1, 0, 1 }), Choices(kind, null, false, new[] { "None", "B", "C", "Tiny", "Few", "D" }));
+                FunnelAgainstR("small units without an event, " + kind, quietRun, quiet, 6, folder, RateFields);
+                Check(LimitsLeavePlot(quiet), $"after a Poisson regression ({kind}) the limits of the smallest unit leave the plot where they would press the units together, as in R");
+            }
         }
 
         // what the plot refuses, and why

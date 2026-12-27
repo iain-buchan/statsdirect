@@ -227,10 +227,13 @@ namespace StatsDirect.Charting.Renderer
 
         private void DrawYAxisTitle(string title, double axisWidth)
         {
-            double rightOfYAxisTitle = XAxisCanvas - axisWidth - LabelToAxisLabelGap;
-
             if (!string.IsNullOrEmpty(title))
             {
+                // The letters stand on the line at the title's right. The tails of g, j, p, q and y reach beyond it towards the numbers,
+                // by about a fifth of the font's height, so that much is left as well as the gap.
+                const int numbersToTitleGap = 8;
+                double tails = 0.2 * Canvas.MeasureString(title, AxisTitleFontDescriptor).Height;
+                double rightOfYAxisTitle = XAxisCanvas - axisWidth - numbersToTitleGap - tails;
                 using StringFormat txtFormat = new();
                 txtFormat.Alignment = StringAlignment.Center;
                 txtFormat.LineAlignment = StringAlignment.Far;

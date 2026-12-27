@@ -2,6 +2,12 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.31] 2026-12-27
+
+### Changed
+- Funnel plots of observed/expected and of rates no longer press the units together at the bottom when some units are very small. The upper limits then leave the plot at the top, and every unit stays on it. The R code from Continue in R does the same.
+- The title of the vertical axis stands clear of the numbers of the axis in every chart.
+
 ##[v5.4.30] 2026-12-26
 
 ### Added
