@@ -2,6 +2,15 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.34] 2026-12-29
+
+### Fixed
+- Reports: letters typed after a click beside a chart in a line of text, a list or a quotation stay where the click was.
+- Reports: letters are no longer lost when they are typed with a chart selected that shares its line with other charts, after a double click beside a chart or in the margin, or over a selection that ends on a chart.
+- Reports: two clicks after the last line of a result, then typing, no longer pull the next result's heading into that line.
+- Reports: what is typed after deleting a selected word keeps the spaces around it. After deleting a whole line it stays in that line.
+- Reports: text can be selected by dragging from the margin.
+
 ##[v5.4.33] 2026-12-28
 
 ### Changed
