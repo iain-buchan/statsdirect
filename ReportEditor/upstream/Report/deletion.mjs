@@ -93,7 +93,7 @@ export function selectResult(id) {
 export function installDeletion(options) {
   host=options;
   document.addEventListener('click',event=>{
-    if(!host.isEditing()||field(event.target)||event.target.closest('.report-controls'))return;
+    if(!host.isEditing()||field(event.target)||event.target.closest('.report-controls,.report-media'))return;
     const heading=event.target.closest('h1,h2,h3,h4,h5,h6'),entry=entryOf(heading);
     if(!entry||heading!==entry.querySelector('h1,h2,h3,h4,h5,h6'))return;
     const list=entries(),start=event.shiftKey?list.find(e=>e.dataset.resultId===anchor):null;

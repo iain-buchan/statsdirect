@@ -75,6 +75,12 @@ Since 5.4.33 a click beside a chart lets go of it, in `editor.mjs`, `transfer.mj
 - Assistive technology clicks the frame when it means the chart. Such a click has no count (`event.detail`) and still selects it. A larger selection is still dragged from beside a chart in it.
 - The hand shows over the picture alone.
 
+Since 5.4.34 the letters typed after such a click stay together there. All of this is in `editor.mjs`, apart from the heading rule in `deletion.mjs`:
+
+- The browser has no place for letters beside a chart at the edge of a line of text: it put them at the other end of the line, or dropped them. `besidePicture` now looks past other charts in the line and out of bold words. At the edge of the line it goes on to the text beside the whole line, or opens a line there (`openLine`). A click above or below a result that begins or ends with such a line does the same (`lineAtEdge`).
+- Beside a chart in a list, a cell or a quotation, as on its bullet, the browser put its caret into the chart, into another item or out of the report. Such a click now counts for the chart at its height (`pictureAt` in the page's `click` listener).
+- A click on a chart, or beside it, in the first heading of a result is not a click on the heading, which selects the whole result.
+
 - `upstream/Report` contains the baseline plus the recorded shared changes, locked dependency manifest and JavaScript tests; `upstream/Tests/Fixtures/Reports` contains their fixtures.
 - `upstream/LICENSE` retains the Mac repository licence.
 - `StatsDirectUI/Assets/ReportEditor/vendor` contains offline browser bundles and their third-party notices. `workspace.css` is based on the same Mac commit, with two chart-default selectors excluding the Windows importer's temporary container.

@@ -20,6 +20,7 @@ const toggles=['bold','italic','underline','strikeThrough','subscript','superscr
 const pictureAlignments={justifyLeft:'left',justifyCenter:'center',justifyRight:'right'};
 const allowed=new Set([...toggles,'fontName','fontSize','formatBlock','foreColor','hiliteColor','indent','outdent','lineSpacing','removeFormat','pictureWidth','pictureFit']);
 const blockSelector='p,h1,h2,h3,h4,h5,h6,li,div,blockquote,td,th,pre';
+const lineSelector='p,h1,h2,h3,h4,h5,h6,pre';
 const inlineStyled='font,b,strong,i,em,u,s,strike,del,sub,sup,span,mark,code,small,big';
 // What a caret can go into on its way to the edge of a text.
 const textSelector='p,div,h1,h2,h3,h4,h5,h6,pre,blockquote,ul,ol,li,a,b,em,font,i,s,small,span,strong,u';
@@ -135,7 +136,7 @@ function edgePicture(node,last,tables=false) {
 // `picture` is the outermost element with nothing but the picture in it, such as a span around it.
 function selectedInlinePicture() {
   const media=selectedPicture()?.closest('.report-media');
-  const line=media?.closest('p,h1,h2,h3,h4,h5,h6,pre');
+  const line=media?.closest(lineSelector);
   if(!line||!entryOf(line))return;
   const picture=media.parentElement.closest('[contenteditable="false"]')||media;
   if(!line.contains(picture))return;
@@ -251,7 +252,7 @@ function downToLastPicture() {
   if(selected)return selected===picture&&insertTextAfterPicture(picture,'end');
   const sel=window.getSelection();
   if(!sel.rangeCount||!sel.isCollapsed||!inRegion(sel.anchorNode))return false;
-  const line=elementOf(sel.anchorNode)?.closest('p,h1,h2,h3,h4,h5,h6,pre');
+  const line=elementOf(sel.anchorNode)?.closest(lineSelector);
   if(!line)return false;
   for(let at=entry,block=pictureBlock(picture,at);;) {
     let above=block.previousSibling;while(sourceSpace(above))above=above.previousSibling;
@@ -298,12 +299,22 @@ function lineBesidePicture(letters=true) {
 function besidePicture(media,event) {
   const box=media.querySelector('svg,img').getBoundingClientRect(),y=event.clientY;
   const after=y>=box.bottom||y>=box.top&&event.clientX>=box.left+box.width/2,step=after?'nextSibling':'previousSibling';
-  const block=pictureBlock(media,entryOf(media));
-  let next=block[step];while(sourceSpace(next))next=next[step];
+  const entry=entryOf(media),line=media.closest(lineSelector);
+  let block=pictureBlock(media,entry),next;
+  // A picture in a line of text: the text beside it may be beyond another picture, or outside the bold words that end with the picture.
+  // At the edge of the line the browser has no place for letters: it puts them at the other end of the line, or drops them. The caret
+  // then goes to the text beside the whole line.
+  for(;;) {
+    next=block[step];while(sourceSpace(next))next=next[step];
+    const other=line?.contains(next)&&edgePicture(next,!after);
+    if(other)block=pictureBlock(other,entry);
+    else if(!next&&line?.contains(block.parentElement))block=block.parentElement;
+    else break;
+  }
   const words=next?.nodeType===Node.TEXT_NODE;
   if(!words&&(!next?.matches?.(textSelector)||next.contentEditable==='false'||edgePicture(next,!after,true))) {
-    if(insertTextAfterPicture(media,after?'end':'start'))return;
-    next=null; // The picture is at the edge of a line of text.
+    if(openLine(block,after?'end':'start'))return;
+    next=null; // A line break in the line of text, which holds an empty row open.
   }
   const caret=document.createRange();
   if(words)caret.setStart(next,after?0:next.length);else if(after)caret.setStartAfter(block);else caret.setStartBefore(block);
@@ -322,10 +333,17 @@ function pictureBlock(media,entry) {
 export function insertTextAfterPicture(media,edge='') {
   const entry=entryOf(media);
   if(!editing||!media?.matches('.report-media,table')||media.hidden||!entry||!inRegion(entry))return false;
-  const after=pictureBlock(media,entry);
-  if(after.parentElement.closest('p,h1,h2,h3,h4,h5,h6,pre'))return false;
+  return openLine(pictureBlock(media,entry),edge);
+}
+// The same at the edge of a result, whose first or last line of text may begin or end with the picture: the line opens beside that line.
+function lineAtEdge(media,edge) {
+  const line=media.closest(lineSelector);
+  return insertTextAfterPicture(media,edge)||!!line&&inRegion(line)&&openLine(line,edge);
+}
+function openLine(block,edge) {
+  if(block.parentElement.closest(lineSelector))return false;
   const paragraph=document.createElement('p');paragraph.append(document.createElement('br'));
-  if(edge==='start')after.before(paragraph);else after.after(paragraph);
+  if(edge==='start')block.before(paragraph);else block.after(paragraph);
   const caret=document.createRange();caret.selectNodeContents(paragraph);caret.collapse(true);selectRange(caret);
   if(edge){finishEdgeLine();edgeLine=paragraph;paragraph.dataset.reportCaret='';return true;}
   pendingSize=null;remember();changed('insertParagraph');updateControls();return true;
@@ -796,21 +814,41 @@ export function start({editing:initial=false,undo=false,redo=false,post:bridge=n
   // which ends part of the way down the page, and has no place below a result that ends with a picture or a table, nor above one that
   // begins with it: a line is opened there.
   document.addEventListener('click',event=>{
-    const root=region(),list=entries(),own=list.find(entry=>entry===event.target);
-    if(!editing||!list.length||event.button||!own&&!event.target.contains(root)||!window.getSelection().isCollapsed)return;
+    const root=region(),list=entries(),own=list.find(entry=>entry===event.target),y0=event.clientY,selection=window.getSelection();
+    if(!editing||!list.length||event.button||!selection.isCollapsed)return;
+    // The browser has no place for letters beside some pictures, as on the bullet of one in a list: it puts its caret into the picture, into
+    // another item or out of the report. So such a click counts for the picture at its height in the list, item or cell at that point (`at`),
+    // or for the nearest one there if the browser's caret is out of the report, else for the picture that the caret is in. A caret in text at
+    // the height of the click is where it was meant.
+    const off=box=>Math.max(box.top-y0,y0-box.bottom,0);
+    const pictureAt=(at,caret)=>{
+      const node=caret?.startContainer,inside=elementOf(node)?.closest('.report-media');
+      if(!inside&&inRegion(node)&&node.nodeType===Node.TEXT_NODE&&!off(caret.getBoundingClientRect()))return null;
+      let media=inside;
+      if(entryOf(at)&&!at.matches(entrySelector)) {
+        const boxes=[...at.querySelectorAll('.report-media:not([hidden])')].map(picture=>[off(picture.getBoundingClientRect()),picture]).sort((a,b)=>a[0]-b[0]);
+        const near=at.closest('.report-media')||(boxes[0]&&(!boxes[0][0]||!inRegion(node))?boxes[0][1]:null);
+        if(near)media=near;
+      }
+      return media&&inRegion(media)?media:null;
+    };
+    const beside=entryOf(event.target)&&!event.target.closest('.report-media,.report-controls')&&
+      pictureAt(event.target,selection.rangeCount?selection.getRangeAt(0):null);
+    if(beside){besidePicture(beside,event);return;}
+    if(!own&&!event.target.contains(root))return;
     // The result at the height of the click (it may be in the margin beside it), else the one above.
-    const y0=event.clientY,at=own||list.find(entry=>{const box=entry.getBoundingClientRect();return box.top<=y0&&y0<box.bottom;});
+    const at=own||list.find(entry=>{const box=entry.getBoundingClientRect();return box.top<=y0&&y0<box.bottom;});
     const above=at?null:list.filter(entry=>entry.getBoundingClientRect().bottom<=y0).at(-1);
     const end=above&&edgePicture(above.lastChild,true,true),start=above?null:edgePicture((at||list[0]).firstChild,false,true);
-    if(end&&insertTextAfterPicture(end,'end'))return;
-    if(start&&y0<start.getBoundingClientRect().top&&insertTextAfterPicture(start,'start'))return;
+    if(end&&lineAtEdge(end,'end'))return;
+    if(start&&y0<start.getBoundingClientRect().top&&lineAtEdge(start,'start'))return;
     // Below everything the report goes on at its end, not in the middle of its last line.
     if(above&&above===list.at(-1)){root.focus({preventScroll:true});caretAtEdge(above,true);return;}
     if(own||event.target===root)return;
     const box=root.getBoundingClientRect(),near=(place,low,high)=>Math.max(low+1,Math.min(place,high-1));
     const x=near(event.clientX,box.left,box.right),y=near(y0,box.top,box.bottom);
-    const media=document.elementFromPoint(x,y)?.closest('.report-media'),range=document.caretRangeFromPoint(x,y);
-    if(media&&inRegion(media))besidePicture(media,event);
+    const range=document.caretRangeFromPoint(x,y),media=pictureAt(document.elementFromPoint(x,y),range);
+    if(media)besidePicture(media,event);
     else if(range&&inRegion(range.startContainer))selectRange(range);
   });
   document.addEventListener('compositionstart',event=>{

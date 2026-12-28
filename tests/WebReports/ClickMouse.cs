@@ -33,6 +33,7 @@ internal static partial class Program
                 case 'top':y=entry.getBoundingClientRect().top+2;break;
                 case 'before':x=box.left-60;break;
                 case 'after':x=box.right+60;break;
+                case 'bullet':x=box.left-12;break;
               }
               if(x<0||x>=innerWidth||y<0||y>=innerHeight)throw Error('offscreen '+x+' '+y);
               return [x,y];
@@ -151,6 +152,20 @@ internal static partial class Program
                 ("a click in the margin beside the text above",new[]{first+chart},0,"p",19,"right","alpha bravo charliex/#"),
                 ("a click at the start of the text below",new[]{first+chart+second},0,"p:last-child",0,"","alpha bravo charlie/#/xdelta echo foxtrot"),
                 ("a click in the margin beside the text below",new[]{chart+second},0,"p",0,"left","#/xdelta echo foxtrot"),
+                // Until 5.4.34 the letters went to the other end of the line, or nowhere, when the chart was at the edge of a line of text.
+                ("a click right of the chart that ends a line of text",new[]{"<p>alpha"+chart+"</p>"+second},0,"svg",-1,"after","alpha#/xdelta echo foxtrot"),
+                ("a click right of the chart that ends the only line",new[]{"<p>alpha"+chart+"</p>"},0,"svg",-1,"after","alpha#/x"),
+                ("a click left of the chart that begins a line of text",new[]{first+"<p>"+middle+"bravo</p>"},0,"svg",-1,"before","alpha bravo charliex/#bravo"),
+                ("a click left of the chart that begins the only line",new[]{"<p>"+middle+"bravo</p>"},0,"svg",-1,"before","x/#bravo"),
+                ("a click right of the chart that ends the bold words of a line",new[]{"<p><b>alpha"+chart+"</b>bravo</p>"},0,"svg",-1,"after","alpha#xbravo"),
+                ("a click right of the first of two charts in a line of text",new[]{"<p>alpha"+chart+chart+"</p>"},0,"svg",-1,"after","alpha##/x"),
+                ("a click right of the chart that ends the heading",new[]{"<h2>alpha"+chart+"</h2>"+second},0,"svg",-1,"after","alpha#/xdelta echo foxtrot"),
+                ("a click below the chart that ends the last line of text",new[]{"<p>alpha"+chart+"</p>"},0,"",-1,"below","alpha#/x"),
+                ("a click above the chart that begins the first line of text",new[]{"<p>"+chart+"bravo</p>"},0,"",-1,"top","x/#bravo"),
+                ("a click on the bullet of a chart",new[]{"<ul><li>"+chart+"alpha</li></ul>"},0,"li",-1,"bullet","x#alpha"),
+                // Text beside a chart, as in the columns of an imported report: the caret stays where it was put.
+                ("a click on text at the height of a chart",new[]{"<div>alpha bravo<div style='float:right;width:200px'>"+chart+"</div></div>"},0,"div",6,"","alpha xbravo#"),
+                ("a click in the margin beside the bullet of a chart",new[]{"<ul><li>"+chart+"alpha</li></ul>"},0,"li",-1,"left","x#alpha"),
             };
             foreach(bool resized in new[]{false,true})
                 foreach(var c in cases)
@@ -189,6 +204,9 @@ internal static partial class Program
             // A click on the chart itself, also one from assistive technology on its frame, selects it.
             await Load(first+chart+second);await Js("cm.root.querySelector('.report-media').click()");await Task.Delay(28);
             await Expect("an assistive click on the frame selects the chart",await True("cm.chosen()"));
+            await Load("<h2>alpha"+chart+"</h2>"+second);await Js("cm.root.querySelector('.report-media').click()");await Task.Delay(28);
+            await Expect("an assistive click on the frame of a chart in the heading selects the chart, not the result",await True("cm.chosen()"));
+            await Load(first+chart+second);await Js("cm.root.querySelector('.report-media').click()");await Task.Delay(28);
             await Click(await At(0,"svg",-1,"after"));await Click(await At(0,"svg"));await Expect("a click on the chart selects it again",await True("cm.chosen()"));
             // The toolbar works on the selected chart, so a press there keeps it.
             async Task<(double x,double y)> Tool(string selector)
