@@ -159,6 +159,8 @@ internal static partial class Program
                 ("a click left of the chart that begins the only line",new[]{"<p>"+middle+"bravo</p>"},0,"svg",-1,"before","x/#bravo"),
                 ("a click right of the chart that ends the bold words of a line",new[]{"<p><b>alpha"+chart+"</b>bravo</p>"},0,"svg",-1,"after","alpha#xbravo"),
                 ("a click right of the first of two charts in a line of text",new[]{"<p>alpha"+chart+chart+"</p>"},0,"svg",-1,"after","alpha##/x"),
+                ("a click right of two charts alone in a line",new[]{"<p>"+chart+chart+"</p>"},0,"svg",-1,"after","##/x"),
+                ("a click left of two charts alone in a line",new[]{"<p>"+middle+middle+"</p>"},0,"svg",-1,"before","x/##"),
                 ("a click right of the chart that ends the heading",new[]{"<h2>alpha"+chart+"</h2>"+second},0,"svg",-1,"after","alpha#/xdelta echo foxtrot"),
                 ("a click below the chart that ends the last line of text",new[]{"<p>alpha"+chart+"</p>"},0,"",-1,"below","alpha#/x"),
                 ("a click above the chart that begins the first line of text",new[]{"<p>"+chart+"bravo</p>"},0,"",-1,"top","x/#bravo"),
@@ -308,6 +310,15 @@ internal static partial class Program
             await Drag(((outer+inner)/2,16+thumb/2),((outer+inner)/2,high*0.68));await Task.Delay(250);
             await Expect("drag scrollbar thumb",await True("scrollY>0"),(await Js("scrollY")).GetRawText());
             await Unchanged("scrollbar drag");
+            // The scroll bar is not the page: a selected chart stays selected.
+            await Load(Enumerable.Range(1,70).Select(i=>i==1?chart:"<p>Row "+i+" more</p>").ToArray());
+            await Click(await At(0,"svg"));await Expect("before the scroll bar the chart is selected",await True("cm.chosen()"));
+            await Click(((outer+inner)/2,high*0.76));await Task.Delay(325);
+            await Expect("a click on the scroll bar keeps the chart selected",await True("scrollY>0&&cm.chosen()"));
+            await Js("window.scrollTo(0,0)");await Task.Delay(50);
+            await Drag(((outer+inner)/2,16+thumb/2),((outer+inner)/2,high*0.68));await Task.Delay(250);
+            await Expect("a drag of the scroll bar keeps the chart selected",await True("scrollY>0&&cm.chosen()"));
+            await Unchanged("scrollbar with a chart selected");
         }
         await Js("window.scrollTo(0,0)");await Task.Delay(70);
         await Input("dispatchMouseEvent",new{type="mouseWheel",x=150,y=170,deltaX=0,deltaY=460});
