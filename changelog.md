@@ -2,6 +2,14 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.33] 2026-12-28
+
+### Changed
+- StatsDirect is built with the newest release of emf-converter (5.1.3), which reads the pictures of older reports. It limits the memory that a damaged picture can use.
+
+### Fixed
+- Reports: a chart no longer stays selected after it has been resized or clicked. A click beside it, or anywhere else in the report, lets go of it and puts the cursor there.
+
 ##[v5.4.32] 2026-12-27
 
 ### Changed

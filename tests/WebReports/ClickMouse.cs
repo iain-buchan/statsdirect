@@ -31,12 +31,18 @@ internal static partial class Program
                 case 'below':y=innerHeight-15;if(y<=entry.getBoundingClientRect().bottom)throw Error('report bottom offscreen');break;
                 case 'between':y=entry.getBoundingClientRect().bottom+8;break;
                 case 'top':y=entry.getBoundingClientRect().top+2;break;
+                case 'before':x=box.left-60;break;
+                case 'after':x=box.right+60;break;
               }
               if(x<0||x>=innerWidth||y<0||y>=innerHeight)throw Error('offscreen '+x+' '+y);
               return [x,y];
             },
             text(){return getSelection().toString().replace(/\s+/g,' ').trim()},
             body(){return this.entries().map(el=>el.textContent.replaceAll('\u00a0',' ')).join('|')},
+            lines(){return this.entries().map(el=>{const c=el.cloneNode(true);c.querySelectorAll('.report-media').forEach(m=>m.replaceWith('#'));
+              return [...c.childNodes].map(n=>n.textContent.replaceAll('\u00a0',' ')).join('/')}).join('|')},
+            chosen(){return !!this.root.querySelector('.report-media-selected')&&!document.querySelector('.report-picture-tools').hidden},
+            free(){return !this.root.querySelector('.report-media-selected')&&document.querySelector('.report-picture-tools').hidden&&getSelection().isCollapsed},
             caret(){const s=getSelection();return [s.rangeCount,s.anchorNode?.nodeName,s.anchorOffset,s.focusNode?.nodeName,s.focusOffset,document.activeElement?.id,this.text()]},
             observer(e){cm.last=[e.clientX,e.clientY,e.isTrusted]},
             link(e){if(e.target.closest('a')){cm.hit=[e.isTrusted,e.defaultPrevented,e.target.textContent]; e.preventDefault()}}
@@ -109,6 +115,98 @@ internal static partial class Program
             using var before=JsonDocument.Parse(baseline);
             await Expect(name+" Undo",snapshot.GetProperty("entries").GetRawText()==before.RootElement.GetProperty("entries").GetRawText());
         }
+        // Until 5.4.33 a chart stayed selected after a click beside it, because its frame goes across the page, and after a click at the end of the
+        // text next to it, because Chromium takes a selected chart for a caret there.
+        async Task BesideCharts()
+        {
+            async Task Free(string name,(double x,double y) p,string typed)
+            {
+                await Expect("before "+name+" the chart is selected",await True("cm.chosen()"));
+                await Click(p);
+                await Expect(name+" lets go of the chart",await True("cm.free()"));
+                await Unchanged(name);
+                await Type();
+                var actual=(await Js("cm.lines()")).GetString();
+                await Expect("typing after "+name,actual==typed,actual+" wanted "+typed);
+            }
+            // The frame of a chart at the left begins at the chart: only a centred one has room on both sides.
+            string middle=chart.Replace(" viewBox="," style='margin-left:auto;margin-right:auto' viewBox=");
+            string line="<p>"+middle+"</p>", bold="<p><b><i>delta</i> echo</b> foxtrot</p>";
+            var cases=new (string name,string[] html,int entry,string where,int offset,string side,string typed)[]
+            {
+                ("a click right of a chart",new[]{first+chart+second},0,"svg",-1,"after","alpha bravo charlie/#/xdelta echo foxtrot"),
+                ("a click left of a chart",new[]{first+middle+second},0,"svg",-1,"before","alpha bravo charliex/#/delta echo foxtrot"),
+                ("a click in the right margin",new[]{first+chart+second},0,"svg",-1,"right","alpha bravo charlie/#/xdelta echo foxtrot"),
+                ("a click in the left margin",new[]{first+chart+second},0,"svg",-1,"left","alpha bravo charliex/#/delta echo foxtrot"),
+                ("a click right of a chart in a paragraph",new[]{first+line+bold},0,"svg",-1,"after","alpha bravo charlie/#/xdelta echo foxtrot"),
+                ("a click left of a chart in a paragraph",new[]{first+line+bold},0,"svg",-1,"before","alpha bravo charliex/#/delta echo foxtrot"),
+                ("a click right of the chart that ends a result",new[]{first+chart,second},0,"svg",-1,"after","alpha bravo charlie/#/x|delta echo foxtrot"),
+                ("a click left of the chart that begins a result",new[]{middle+first},0,"svg",-1,"before","x/#/alpha bravo charlie"),
+                ("a click right of the first of two charts",new[]{first+chart+chart},0,"svg",-1,"after","alpha bravo charlie/#/x/#"),
+                ("a click right of a chart before a table",new[]{chart+table},0,"svg",-1,"after","#/x/VisitNumberBefore123456"),
+                ("a click right of a chart in a line of text",new[]{"<p>alpha"+chart+"bravo</p>"},0,"svg",-1,"after","alpha#xbravo"),
+                ("a click left of a chart in a line of text",new[]{"<p>alpha"+middle+"bravo</p>"},0,"svg",-1,"before","alphax#bravo"),
+                ("a click right of the only chart",new[]{chart},0,"svg",-1,"after","#/x"),
+                ("a click at the end of the text above",new[]{first+chart},0,"p",19,"","alpha bravo charliex/#"),
+                ("a click in the margin beside the text above",new[]{first+chart},0,"p",19,"right","alpha bravo charliex/#"),
+                ("a click at the start of the text below",new[]{first+chart+second},0,"p:last-child",0,"","alpha bravo charlie/#/xdelta echo foxtrot"),
+                ("a click in the margin beside the text below",new[]{chart+second},0,"p",0,"left","#/xdelta echo foxtrot"),
+            };
+            foreach(bool resized in new[]{false,true})
+                foreach(var c in cases)
+                {
+                    await Load(c.html);
+                    if(resized){
+                        var marker=await At(c.entry,".report-chart-resize");await Drag(marker,(marker.x+44,marker.y+22));
+                        await Expect("the marker's drag makes the chart larger",await True("cm.root.querySelector('svg').getBoundingClientRect().width>150"));
+                        baseline=(await view.CallAsync("snapshot")).GetRawText();
+                    } else await Click(await At(c.entry,"svg"));
+                    await Free((resized?"a drag of the marker and ":"")+c.name,await At(c.entry,c.where,c.offset,c.side),c.typed);
+                }
+            // Beside a chart that is not selected the click does the same. A second click there opens no second line.
+            await Load(first+chart,second);await Click(await At(0,"svg",-1,"after"));await Click(await At(0,"svg",-1,"after"));await Click(await At(0,"svg",-1,"after"),2);
+            await Expect("clicks beside a chart that is not selected",await True("cm.free()&&cm.lines()==='alpha bravo charlie/#/|delta echo foxtrot'"),(await Js("cm.lines()")).GetRawText());
+            await Unchanged("clicks beside a chart that is not selected");
+            await Click(await At(1,"p",5));await Expect("the opened line goes when the caret leaves it",await True("cm.lines()==='alpha bravo charlie/#|delta echo foxtrot'"));
+            // A drag that starts there does not take the chart along, as it did.
+            await Load(first+chart+second);await Drag(await At(0,"svg",-1,"after"),await At(0,"p",6));await Unchanged("a drag from beside a chart");
+            // The width box of the toolbar has the keyboard when the click comes.
+            await Load(first+chart+second);await Click(await At(0,"svg"));await Js("document.querySelector('[data-format=\"pictureWidth\"]').focus()");
+            await Expect("the width box belongs to the selected chart",await True("!document.querySelector('.report-picture-tools').hidden&&document.activeElement.dataset.format==='pictureWidth'"));
+            await Click(await At(0,"p",19));await Expect("a click at the text above from the width box",await True("cm.free()&&document.activeElement===cm.root"));await Type();
+            await Expect("typing after the width box",await True("cm.lines()==='alpha bravo charliex/#/delta echo foxtrot'"),(await Js("cm.lines()")).GetRawText());
+            // The Tab key gives the chart's frame the keyboard.
+            await Load(first+chart+second);await Js("cm.root.querySelector('.report-media').focus()");await Click(await At(0,"svg",-1,"after"));
+            await Expect("a click beside a chart with the keyboard",await True("cm.free()&&document.activeElement===cm.root"));
+            // In a larger selection a click beside the chart puts the caret there too.
+            await Load("<h1>Title</h1>"+first+chart+second);await Click(await At(0,"h1",2));
+            await Expect("a click on the heading selects the result with its chart",await True("cm.root.querySelectorAll('.report-media-selected').length===1&&!getSelection().isCollapsed"));
+            await Click(await At(0,"svg",-1,"after"));await Expect("a click beside the chart of a selected result",await True("cm.free()"));await Unchanged("a click beside the chart of a selected result");
+            // All of a report without any text.
+            await Load(chart,chart);await view.CallAsync("selectAll");await Task.Delay(28);
+            await Expect("two charts are selected",await True("cm.root.querySelectorAll('.report-media-selected').length===2"));
+            await Click(await At(1,"",-1,"below"));await Expect("a click below lets go of both charts",await True("cm.free()"));
+            // A click on the chart itself, also one from assistive technology on its frame, selects it.
+            await Load(first+chart+second);await Js("cm.root.querySelector('.report-media').click()");await Task.Delay(28);
+            await Expect("an assistive click on the frame selects the chart",await True("cm.chosen()"));
+            await Click(await At(0,"svg",-1,"after"));await Click(await At(0,"svg"));await Expect("a click on the chart selects it again",await True("cm.chosen()"));
+            // The toolbar works on the selected chart, so a press there keeps it.
+            async Task<(double x,double y)> Tool(string selector)
+            {
+                var p=await Js("(()=>{const b=document.querySelector('#report-toolbar "+selector+"')?.getBoundingClientRect();return b?.width?[b.x+b.width/2,b.y+b.height/2]:null})()");
+                return p.ValueKind==JsonValueKind.Array?(p[0].GetDouble(),p[1].GetDouble()):throw new Exception("The toolbar shows no "+selector);
+            }
+            await Load(first+chart+second);await Click(await At(0,"svg"));await Click(await Tool("[data-format=\"pictureWidth\"]"));
+            await Expect("a click into the width box",await True("!document.querySelector('.report-picture-tools').hidden&&document.activeElement.dataset.format==='pictureWidth'"));
+            await Input("dispatchKeyEvent",new{type="keyDown",key="Enter",code="Enter",windowsVirtualKeyCode=13,text="\r",unmodifiedText="\r"});
+            await Input("dispatchKeyEvent",new{type="keyUp",key="Enter",code="Enter",windowsVirtualKeyCode=13});await Task.Delay(28);
+            await Expect("Return in the width box goes back to the selected chart",await True("cm.chosen()"));
+            await Click(await Tool("[aria-controls=\"report-more-tools\"]"));await Click(await Tool("[data-command=\"justifyCenter\"]"));
+            await Expect("the toolbar centres the selected chart",await True("cm.chosen()&&cm.root.querySelector('svg').getBoundingClientRect().left>cm.root.querySelector('.report-media').getBoundingClientRect().left+100"));
+            await Click(await At(0,"svg",-1,"before"));await Expect("a click left of the centred chart lets go of it",await True("cm.free()"));
+            await Type();await Expect("typing left of the centred chart",await True("cm.lines()==='alpha bravo charliex/#/delta echo foxtrot'"),(await Js("cm.lines()")).GetRawText());
+            await Js("dispatchEvent(new Event('blur'))");
+        }
         foreach(double zoom in new[]{1d,0.80,1.50})
         {
             label=$"zoom {zoom:0.00}";
@@ -163,6 +261,7 @@ internal static partial class Program
 
         view.Browser.ZoomFactor=1;factor=1;label="normal";
         await Task.Delay(80);
+        await BesideCharts();
         foreach(bool copy in new[]{false,true})
         {
             await Load(first,second);
