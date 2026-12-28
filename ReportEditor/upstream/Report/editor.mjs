@@ -816,21 +816,21 @@ export function start({editing:initial=false,undo=false,redo=false,post:bridge=n
   document.addEventListener('click',event=>{
     const root=region(),list=entries(),own=list.find(entry=>entry===event.target),y0=event.clientY,selection=window.getSelection();
     if(!editing||!list.length||event.button||!selection.isCollapsed)return;
-    // The browser has no place for letters beside some pictures, as on the bullet of one in a list: it puts its caret into the picture, into
-    // another item or out of the report. So such a click counts for the picture at its height in the list, item or cell at that point (`at`),
-    // or for the nearest one there if the browser's caret is out of the report, else for the picture that the caret is in. A caret in text at
-    // the height of the click is where it was meant.
-    const off=box=>Math.max(box.top-y0,y0-box.bottom,0);
+    // The browser has no place for letters beside some pictures, as on the bullet of one in a list: it puts its caret into a picture, between
+    // two of them, into another item or out of the report. So such a click counts for the picture nearest to it, if that is at the height of
+    // the click or the caret has no other place. A caret in text at that height is where it was meant; for a click on the result itself, beside
+    // what it holds, so is one in an item, cell or paragraph at that height.
+    const off=item=>{const box=item.getBoundingClientRect();return Math.max(box.top-y0,y0-box.bottom,0);};
+    const aside=item=>{const box=item.getBoundingClientRect();return Math.max(box.left-event.clientX,event.clientX-box.right,0);};
+    const nearest=place=>[...place.querySelectorAll('.report-media:not([hidden])')].sort((a,b)=>off(a)-off(b)||aside(a)-aside(b))[0];
     const pictureAt=(at,caret)=>{
-      const node=caret?.startContainer,inside=elementOf(node)?.closest('.report-media');
-      if(!inside&&inRegion(node)&&node.nodeType===Node.TEXT_NODE&&!off(caret.getBoundingClientRect()))return null;
-      let media=inside;
-      if(entryOf(at)&&!at.matches(entrySelector)) {
-        const boxes=[...at.querySelectorAll('.report-media:not([hidden])')].map(picture=>[off(picture.getBoundingClientRect()),picture]).sort((a,b)=>a[0]-b[0]);
-        const near=at.closest('.report-media')||(boxes[0]&&(!boxes[0][0]||!inRegion(node))?boxes[0][1]:null);
-        if(near)media=near;
-      }
-      return media&&inRegion(media)?media:null;
+      const node=caret?.startContainer,within=inRegion(node),inside=within&&!!elementOf(node).closest('.report-media');
+      if(within&&!inside&&node.nodeType===Node.TEXT_NODE&&!off(caret))return null;
+      const entry=entryOf(at),near=entry&&(at.closest('.report-media')||nearest(at)),level=near&&!off(near);
+      const home=within&&(elementOf(node).closest('li,td,th')||elementOf(node).closest(blockSelector));
+      if(near&&(near.contains(at)||(at===entry?level&&(!home||off(home)):level||!within)))return near;
+      const other=inside?nearest(entryOf(node)):within&&node.nodeType===Node.ELEMENT_NODE&&nearest(node);
+      return other&&(inside||!off(other))?other:null;
     };
     const beside=entryOf(event.target)&&!event.target.closest('.report-media,.report-controls')&&
       pictureAt(event.target,selection.rangeCount?selection.getRangeAt(0):null);

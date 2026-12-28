@@ -165,6 +165,8 @@ internal static partial class Program
                 ("a click below the chart that ends the last line of text",new[]{"<p>alpha"+chart+"</p>"},0,"",-1,"below","alpha#/x"),
                 ("a click above the chart that begins the first line of text",new[]{"<p>"+chart+"bravo</p>"},0,"",-1,"top","x/#bravo"),
                 ("a click on the bullet of a chart",new[]{"<ul><li>"+chart+"alpha</li></ul>"},0,"li",-1,"bullet","x#alpha"),
+                ("a click left of a chart alone in a quotation",new[]{"<blockquote>"+chart+"</blockquote>"},0,"blockquote",-1,"bullet","x/#"),
+                ("a click above two charts alone in a list item",new[]{"<ul><li>"+chart+chart+"</li></ul>"},0,"",-1,"top","x##"),
                 // Text beside a chart, as in the columns of an imported report: the caret stays where it was put.
                 ("a click on text at the height of a chart",new[]{"<div>alpha bravo<div style='float:right;width:200px'>"+chart+"</div></div>"},0,"div",6,"","alpha xbravo#"),
                 ("a click in the margin beside the bullet of a chart",new[]{"<ul><li>"+chart+"alpha</li></ul>"},0,"li",-1,"left","x#alpha"),
