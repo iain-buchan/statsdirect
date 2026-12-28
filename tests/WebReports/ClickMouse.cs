@@ -28,6 +28,7 @@ internal static partial class Program
               switch(side){
                 case 'left':x=2;break;
                 case 'right':x=document.documentElement.clientWidth-3;break;
+                case 'end':x+=40;break;
                 case 'below':y=innerHeight-15;if(y<=entry.getBoundingClientRect().bottom)throw Error('report bottom offscreen');break;
                 case 'between':y=entry.getBoundingClientRect().bottom+8;break;
                 case 'top':y=entry.getBoundingClientRect().top+2;break;
@@ -88,6 +89,12 @@ internal static partial class Program
         {
             await Input("dispatchKeyEvent",new{type="keyDown",key="x",code="KeyX",windowsVirtualKeyCode=88,text="x",unmodifiedText="x"});
             await Input("dispatchKeyEvent",new{type="keyUp",key="x",code="KeyX",windowsVirtualKeyCode=88});
+        }
+        async Task Key(string key,int number)
+        {
+            await Input("dispatchKeyEvent",key=="Enter"?new{type="keyDown",key,code=key,windowsVirtualKeyCode=number,text="\r"}:(object)new{type="rawKeyDown",key,code=key,windowsVirtualKeyCode=number});
+            await Task.Delay(40); // as long as a finger is on a key
+            await Input("dispatchKeyEvent",new{type="keyUp",key,code=key,windowsVirtualKeyCode=number});await Task.Delay(28);
         }
         async Task Expect(string name,bool ok,string detail="")
         {
@@ -182,6 +189,30 @@ internal static partial class Program
                     } else await Click(await At(c.entry,"svg"));
                     await Free((resized?"a drag of the marker and ":"")+c.name,await At(c.entry,c.where,c.offset,c.side),c.typed);
                 }
+            // A double click where there is no word, or three clicks. Until 5.4.34 the browser then selected up to a place inside the chart, and lost the letters.
+            foreach(var (name,html,where,offset,side,count,typed) in new[]
+            {
+                ("two clicks in the margin beside a chart",first+chart+second,"svg",-1,"left",2,"alpha bravo charliex/#/delta echo foxtrot"),
+                ("two clicks right of a chart",first+chart+second,"svg",-1,"after",2,"alpha bravo charlie/#/xdelta echo foxtrot"),
+                ("three clicks below the chart that ends the report",first+chart,"",-1,"below",3,"alpha bravo charlie/#/x"),
+                ("two clicks in the margin beside a line of text",first+chart,"p",0,"left",2,"xalpha bravo charlie/#"),
+                ("two clicks in the right margin above a chart",first+chart+second,"p",19,"right",2,"alpha bravo charliex/#/delta echo foxtrot"),
+                ("two clicks at the end of the text above a chart",first+chart+second,"p",19,"end",2,"alpha bravo charliex/#/delta echo foxtrot"),
+                ("three clicks at the end of the text above a chart",first+chart+second,"p",19,"end",3,"x/#/delta echo foxtrot"),
+                ("two clicks on a word above a chart",first+chart+second,"p",8,"",2,"alpha xcharlie/#/delta echo foxtrot"),
+            })
+            {
+                await Load(html);await Click(await At(0,where,offset,side),count);await Unchanged(name);
+                await Type();var actual=(await Js("cm.lines()")).GetString();
+                await Expect("typing after "+name,actual==typed,actual+" wanted "+typed);
+            }
+            // Two clicks after the last line of a result, or three in it. Until 5.4.34 the next letter took the first line of the next result with it.
+            foreach(var (name,count,typed) in new[]{("two clicks at the end of a result",2,"alpha bravo charliex|delta echo foxtrot"),("three clicks at the end of a result",3,"x|delta echo foxtrot")})
+            {
+                await Load(first,second);await Click(await At(0,"p",19,"end"),count);await Unchanged(name);
+                await Type();var actual=(await Js("cm.lines()")).GetString();
+                await Expect("typing after "+name,actual==typed,actual+" wanted "+typed);
+            }
             // Beside a chart that is not selected the click does the same. A second click there opens no second line.
             await Load(first+chart,second);await Click(await At(0,"svg",-1,"after"));await Click(await At(0,"svg",-1,"after"));await Click(await At(0,"svg",-1,"after"),2);
             await Expect("clicks beside a chart that is not selected",await True("cm.free()&&cm.lines()==='alpha bravo charlie/#/|delta echo foxtrot'"),(await Js("cm.lines()")).GetRawText());
@@ -228,6 +259,102 @@ internal static partial class Program
             await Click(await At(0,"svg",-1,"before"));await Expect("a click left of the centred chart lets go of it",await True("cm.free()"));
             await Type();await Expect("typing left of the centred chart",await True("cm.lines()==='alpha bravo charliex/#/delta echo foxtrot'"),(await Js("cm.lines()")).GetRawText());
             await Js("dispatchEvent(new Event('blur'))");
+        }
+        // What is typed over a selection made with the mouse. Until 5.4.34 the letters were lost if the selection ended on a chart, and could go
+        // into another line, or below the table. A drag that began on the page around the report selected nothing in it.
+        async Task SelectedWithTheMouse()
+        {
+            const string table="<table><tbody><tr><td>one</td><td>two</td></tr></tbody></table>", golf="<p>golf hotel</p>", last="p:last-of-type";
+            var three=first+chart+second;
+            var cases=new (string name,string[] html,(int i,string sel,int n,string side) from,(int i,string sel,int n,string side) to,string selected,string way,string typed)[]
+            {
+                ("from the text above a chart to the chart",new[]{three},(0,"p",6,""),(0,"svg",-1,""),"bravo charlie","","alpha x/#/delta echo foxtrot"),
+                ("from the text below a chart to the chart",new[]{three},(0,last,5,""),(0,"svg",-1,""),"delta","","alpha bravo charlie/#/x echo foxtrot"),
+                ("from the text above a chart to the chart, without a key",new[]{three},(0,"p",6,""),(0,"svg",-1,""),"bravo charlie","text","alpha x/#/delta echo foxtrot"),
+                ("from the text above a chart to the chart, then Return",new[]{three},(0,"p",6,""),(0,"svg",-1,""),"bravo charlie","Enter","alpha /x/#/delta echo foxtrot"),
+                ("from the text above a chart to the text below it",new[]{three},(0,"p",6,""),(0,last,6,""),"bravo charlie delta","","alpha xecho foxtrot"),
+                ("from the text of a result to a chart in the next",new[]{first,chart+second},(0,"p",6,""),(1,"svg",-1,""),"bravo charlie","","alpha x|#/delta echo foxtrot"),
+                ("from the left margin",new[]{three},(0,"p",0,"left"),(0,"p",5,""),"alpha","","x bravo charlie/#/delta echo foxtrot"),
+                ("from the right margin",new[]{three},(0,"p",19,"right"),(0,"p",12,""),"charlie","","alpha bravo x/#/delta echo foxtrot"),
+                ("from below the report",new[]{three},(-1,"",-1,"below"),(0,last,6,""),"echo foxtrot","","alpha bravo charlie/#/delta x"),
+                ("from a table cell to the page beside it",new[]{table+second},(0,"td:last-child",0,""),(0,"td:last-child",3,"right"),"two","","onex/delta echo foxtrot"),
+                ("of a whole line, then Delete",new[]{three},(0,"p",0,""),(0,"p",19,""),"alpha bravo charlie","Delete","x/#/delta echo foxtrot"),
+                ("of the last line of a result, then Delete",new[]{first+golf,second},(0,last,0,""),(0,last,10,""),"golf hotel","Delete","alpha bravo charlie/x|delta echo foxtrot"),
+                ("of a word in a line, then Delete",new[]{first+golf},(0,"p",6,""),(0,"p",11,""),"bravo","Delete","alpha x charlie/golf hotel"),
+                ("of the last word of a line, then Backspace",new[]{first+golf},(0,"p",12,""),(0,"p",19,""),"charlie","Backspace","alpha bravo x/golf hotel"),
+                ("of the first word of a line, then Delete",new[]{first+golf},(0,"p",0,""),(0,"p",5,""),"alpha","Delete","x bravo charlie/golf hotel"),
+                ("of a line within a result, then Backspace",new[]{first+golf+second},(0,"p:nth-of-type(2)",0,""),(0,"p:nth-of-type(2)",10,""),"golf hotel","Backspace","alpha bravo charlie/x/delta echo foxtrot"),
+            };
+            foreach(var c in cases)
+            {
+                var name="a selection "+c.name;await Load(c.html);
+                await Drag(await At(c.from.i,c.from.sel,c.from.n,c.from.side),await At(c.to.i,c.to.sel,c.to.n,c.to.side));await Selection(name,c.selected);
+                if(c.way=="Enter")await Key("Enter",13);else if(c.way=="Backspace")await Key("Backspace",8);else if(c.way=="Delete")await Key("Delete",46);
+                if(c.way=="text")await Input("insertText",new{text="x"});else await Type();
+                await Task.Delay(28);var actual=(await Js("cm.lines()")).GetString();
+                await Expect("typing over "+name,actual==c.typed,actual+" wanted "+c.typed);
+            }
+            // A line without text goes when the caret leaves it, and Undo brings its text back. An item of a list stays.
+            await Load(first+golf,second);await Drag(await At(0,last,0),await At(0,last,10));await Key("Delete",46);await Click(await At(1,"p",5));
+            var left=(await Js("cm.lines()")).GetString();await Expect("an emptied line goes when the caret leaves it",left=="alpha bravo charlie|delta echo foxtrot",left);
+            await Js("StatsDirectReportEditor.command('undo')");await Task.Delay(28);
+            left=(await Js("cm.lines()")).GetString();await Expect("Undo brings the text of an emptied line back",left=="alpha bravo charlie/golf hotel|delta echo foxtrot",left);
+            await Load("<ul><li>one</li><li>"+chart+"</li><li>two</li></ul>",second);await Click(await At(0,"svg"));await Key("Backspace",8);await Type();await Task.Delay(28);
+            left=(await Js("[...cm.root.querySelectorAll('li')].map(li=>li.textContent).join('/')")).GetString();await Expect("letters in an item that lost its only chart",left=="one/x/two",left);
+        }
+        // A chart selected beside other charts, with no text directly beside it. Until 5.4.34 the letters typed then were lost in a line of text, and
+        // once another window had been used the browser put its caret at the start of the report, where the next key acted.
+        async Task ChosenBesideCharts()
+        {
+            async Task<bool> PageHasKeyboard(bool wanted)
+            {
+                for(int i=0;i<60;i++){if(await True("document.hasFocus()")==wanted)return true;await Task.Delay(25);}
+                return false;
+            }
+            const string own="<p>"+chart+"</p>", alpha="<p>alpha</p>";
+            var cases=new (string name,string[] html,int chart,string way,string typed)[]
+            {
+                ("the first of two charts that end a line",new[]{"<p>alpha"+chart+chart+"</p>"},0,"","alphax##"),
+                ("the second of two charts that end a line",new[]{"<p>alpha"+chart+chart+"</p>"},1,"","alphax##"),
+                ("the first of two charts that begin a line",new[]{alpha+"<p>"+chart+chart+"bravo</p>"},0,"","alpha/##xbravo"),
+                ("the second of two charts within a line",new[]{"<p>alpha"+chart+chart+"bravo</p>"},1,"","alpha##xbravo"),
+                ("the first of two charts alone in a line",new[]{alpha+"<p>"+chart+chart+"</p>"+second},0,"","alpha/##/x/delta echo foxtrot"),
+                ("the second of two charts alone in a line",new[]{alpha+"<p>"+chart+chart+"</p>"},1,"","alpha/##/x"),
+                ("the first of two charts alone in a heading",new[]{"<h1>"+chart+chart+"</h1>"+second},0,"","##/x/delta echo foxtrot"),
+                ("a chart before a line break",new[]{alpha+"<p>"+chart+"<br>bravo</p>"},0,"","alpha/#xbravo"),
+                ("the second chart of its own",new[]{first,alpha+own+own},1,"","alpha bravo charlie|alpha/#/#/x"),
+                ("the first of two charts within a line, then Return",new[]{"<p>alpha"+chart+chart+"bravo</p>"},0,"Enter","alpha#/x/#bravo"),
+                ("the first of two charts alone in a line, then Return",new[]{alpha+"<p>"+chart+chart+"</p>"},0,"Enter","alpha/#/x/#"),
+                ("the middle one of three charts alone in a line, then Backspace",new[]{alpha+"<p>"+chart+chart+chart+"</p>"},1,"Backspace","alpha/##/x"),
+                ("the second of two charts, in bold, then Delete",new[]{"<p>alpha"+chart+"<b>"+chart+"</b></p>"},1,"Delete","alpha#/x"),
+                ("the first chart of its own, then Delete",new[]{own+own},0,"Delete","x/#"),
+                ("the second chart of its own, then Delete",new[]{first,alpha+own+own},1,"Delete","alpha bravo charlie|alpha/#/x"),
+                ("the first of two charts alone in a line, without a key",new[]{alpha+"<p>"+chart+chart+"</p>"},0,"text","alpha/##/x"),
+                ("the second chart of its own, without a key",new[]{first,alpha+own+own},1,"text","alpha bravo charlie|alpha/#/#/x"),
+                ("the second chart of its own after another window",new[]{first,alpha+own+own},1,"away","alpha bravo charlie|alpha/#/#/x"),
+                ("the second chart of its own after another window, then Delete",new[]{first,alpha+own+own},1,"away Delete","alpha bravo charlie|alpha/#/x"),
+                ("the second of two charts that end a line after another window, then Delete",new[]{"<p>alpha"+chart+chart+"</p>"},1,"away Delete","alpha#/x"),
+            };
+            using var other=new TextBox();view.FindForm().Controls.Add(other);
+            view.Browser.Focus();bool keyboard=await PageHasKeyboard(true);
+            if(!keyboard)Console.WriteLine("NOT TESTED: the page has no keyboard here, so another window cannot take it.");
+            foreach(var c in cases)
+            {
+                if(c.way.StartsWith("away")&&!keyboard)continue;
+                await Load(c.html);
+                var p=await Js($"(()=>{{const b=cm.root.querySelectorAll('.report-media')[{c.chart}].querySelector('svg').getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2]}})()");
+                await Click((p[0].GetDouble(),p[1].GetDouble()));await Unchanged("a click on "+c.name);
+                if(c.way.StartsWith("away")){
+                    other.Focus();if(!await PageHasKeyboard(false))throw new Exception("The page kept the keyboard.");
+                    view.Browser.Focus();if(!await PageHasKeyboard(true))throw new Exception("The page did not take the keyboard again.");
+                    await Task.Delay(60);await Expect(c.name+" is still selected",await True("cm.chosen()"));
+                }
+                if(c.way.Contains("Enter"))await Key("Enter",13);else if(c.way.Contains("Backspace"))await Key("Backspace",8);else if(c.way.Contains("Delete"))await Key("Delete",46);
+                if(c.way=="text")await Input("insertText",new{text="x"});else await Type();
+                await Task.Delay(28);var actual=(await Js("cm.lines()")).GetString();
+                await Expect("typing on "+c.name,actual==c.typed,actual+" wanted "+c.typed);
+            }
+            view.FindForm().Controls.Remove(other);view.Browser.Focus();
         }
         foreach(double zoom in new[]{1d,0.80,1.50})
         {
@@ -284,6 +411,8 @@ internal static partial class Program
         view.Browser.ZoomFactor=1;factor=1;label="normal";
         await Task.Delay(80);
         await BesideCharts();
+        await ChosenBesideCharts();
+        await SelectedWithTheMouse();
         foreach(bool copy in new[]{false,true})
         {
             await Load(first,second);

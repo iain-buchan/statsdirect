@@ -1,4 +1,4 @@
-import {currentRange,segments,deletePiece,selectRange,entryRange,clampSelection} from './transfer.mjs';
+import {currentRange,segments,deletePiece,keepLine,lineOf,selectRange,entryRange,clampSelection} from './transfer.mjs';
 import {region,entries,entryOf,entryById,field,elementOf,emptyNotice} from './region.mjs';
 
 let host,anchor=null;
@@ -59,12 +59,17 @@ function removeSelection(range,backward,line=false) {
   if([...before.values()].reduce((n,html)=>n+encoder.encode(html).length*2,0)>60_000_000) {
     host.post({action:'transferNotice',text:'This deletion is too large to keep in Undo. Select fewer report sections.'});return true;
   }
-  const first=pieces[0],caret=first.range.cloneRange();caret.collapse(true);
+  const first=pieces[0],caret=first.range.cloneRange(),end=lineOf(caret.endContainer);caret.collapse(true);
   for(const piece of [...partial].reverse())deletePiece(piece);
   if(beside) {
     const paragraph=document.createElement('p');paragraph.append(document.createElement('br'));
     if(position>0)beside.append(paragraph);else beside.prepend(paragraph);
     caret.selectNodeContents(paragraph);caret.collapse(true);
+  }
+  else if(!removed.includes(first)) {
+    // A selection that began with a chart leaves the caret between two lines: it goes to the line where the selection ended.
+    if(!first.entry.contains(lineOf(caret.startContainer))&&first.entry.contains(end)){caret.selectNodeContents(end);caret.collapse(true);}
+    keepLine(first.entry,caret);
   }
   host.protect();
   const edits=touched.map(entry=>({entry,id:entry.dataset.resultId,html:host.serialize(entry)})).filter(e=>e.html!==before.get(e.entry)).map(({id,html})=>({id,html}));
@@ -81,6 +86,7 @@ function removeSelection(range,backward,line=false) {
   host.remember();return true;
 }
 export const lineForResults=()=>removeSelection(clampSelection(currentRange()),false,true);
+export const takeOut=range=>removeSelection(range,false);
 export function selectAllResults() {
   const list=entries();if(!list.length)return false;
   selectRange(entryRange(list[0],list.at(-1)));anchor=list[0].dataset.resultId;return true;
