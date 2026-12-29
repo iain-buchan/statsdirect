@@ -122,38 +122,60 @@ export function deletePiece({entry,range}) {
   for(const child of entry.childNodes)visit(child);
   actions.reverse().forEach(action=>action());range.collapse(true);
 }
+// What ends a row of text: a picture, a line break, a table or the edge of a block.
+const rowEnd='br,.report-media,svg,img,table,hr,.report-entry,p,h1,h2,h3,h4,h5,h6,pre,blockquote,div,ul,ol,li,td,th';
+// What is in the row on one side of a place in a text node, or of a line break: its text, the nearest character and what ends the row there.
+function besideCaret(node,offset,after) {
+  const block=at=>at.closest(rowEnd),home=block(node.parentElement),data=node.data||'';
+  const walker=document.createTreeWalker(home,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);walker.currentNode=node;
+  let text=after?data.slice(offset):data.slice(0,offset),near=text?{node,at:after?offset:offset-1}:null,end=null;
+  for(let next;!end&&(next=after?walker.nextNode():walker.previousNode());) {
+    const words=next.nodeType===Node.TEXT_NODE,at=block(words?next.parentElement:next);
+    if(at!==home)for(end=at;block(end.parentElement)!==home;)end=block(end.parentElement);
+    else if(words&&next.length){near||={node:next,at:after?0:next.length-1};text=after?text+next.data:next.data+text;}
+  }
+  return {text,near,end};
+}
+const blank=sides=>!/[^ \t\r\n]/.test(sides[0].text+sides[1].text);
+// Whether the row that such a line break holds open is still empty and has the caret in it.
+export function openRow(br) {
+  const sides=[false,true].map(side=>besideCaret(br,0,side)),{anchorNode:node,anchorOffset:offset}=selection();
+  if(!node||!blank(sides))return false;
+  const [before,after]=sides,home=br.parentElement.closest(rowEnd),row=document.createRange();row.selectNodeContents(home);
+  if(before.end)row.setStartAfter(before.end);if(after.end)row.setEndBefore(after.end);
+  return row.isPointInRange(node,offset);
+}
+// Whether what is deleted begins or ends in text, and is not just a picture.
+export const inWords=range=>[range.startContainer,range.endContainer].some(node=>node.nodeType===Node.TEXT_NODE);
 // A line keeps its place when all of its text is deleted or cut: the caret stays in it. Without a row of its own the browser put the next
 // letters into the line after it, or into the next result. In a list or a table the row stays; any other line without text goes again when
-// the caret leaves it.
+// the caret leaves it. Where a picture, or a list in an item, is left in the line, the row of the text is kept in the same way (`words`): a
+// line break holds it open until text stands there or the caret leaves it.
 export const lineOf=node=>element(node)?.closest('p,h1,h2,h3,h4,h5,h6,pre,blockquote,div,li,td,th');
-export function keepLine(entry,caret) {
+export function keepLine(entry,caret,words) {
   let text=caret.startContainer.childNodes[caret.startOffset];
   while(text?.firstChild&&!text.matches('.report-media,svg,table'))text=text.firstChild;
   if(text?.nodeType===Node.TEXT_NODE){caret.setStart(text,0);caret.collapse(true);}
-  const holder=element(caret.startContainer),line=lineOf(holder);
-  gap=[caret.startContainer,caret.startOffset];
-  if(!line||!entry.contains(line)||line.textContent.trim()||line.querySelector('img,svg,table,hr,br,li'))return;
-  holder.replaceChildren(document.createElement('br'));caret.setStart(holder,0);caret.collapse(true);
-  if(!line.closest('li,td,th'))host.emptyLine?.(line);
+  const node=caret.startContainer,offset=caret.startOffset,holder=element(node),line=lineOf(holder),br=document.createElement('br');
+  gap=[node,offset];
+  if(line&&entry.contains(line)&&!line.textContent.trim()&&!line.querySelector('img,svg,table,hr,br,li')) {
+    holder.replaceChildren(br);caret.setStart(holder,0);caret.collapse(true);
+    if(!line.closest('li,td,th'))host.emptyLine?.(line);
+  } else if(words&&node.nodeType===Node.TEXT_NODE) {
+    const sides=[false,true].map(side=>besideCaret(node,offset,side));
+    if(!blank(sides)||sides[1].end?.nodeName==='BR')return;
+    caret.insertNode(br);caret.setStartBefore(br);caret.collapse(true);host.emptyLine?.(br);
+  }
 }
 // Where text was deleted or cut, the spaces on both sides meet, or one is left at the edge of the line. Such a space is not shown, and the
 // browser dropped it with the next letter: "alpha bravo charlie" without "bravo" became "alpha xcharlie". That letter now keeps it, as after
 // the browser's own deletions.
 let gap=null;
-function besideCaret(line,node,offset,after) {
-  const at=after?offset:offset-1;if(node.data[at])return {node,at};
-  const walker=document.createTreeWalker(line,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);walker.currentNode=node;
-  for(let next;next=after?walker.nextNode():walker.previousNode();) {
-    if(next.nodeType===Node.TEXT_NODE){if(next.length)return {node:next,at:after?0:next.length-1};}
-    else if(next.matches('br,.report-media,svg,img,table,p,h1,h2,h3,h4,h5,h6,pre,blockquote,div,ul,ol,li,td,th'))return null;
-  }
-  return null;
-}
 export function keepSpaces() {
   const selection=window.getSelection(),{anchorNode:node,anchorOffset:offset}=selection,here=selection.isCollapsed&&gap?.[0]===node&&gap[1]===offset;
   gap=null;
-  const line=here&&node.nodeType===Node.TEXT_NODE&&lineOf(node);if(!line)return;
-  const [before,after]=[false,true].map(side=>besideCaret(line,node,offset,side)),space=c=>!!c&&/[ \t\r\n]/.test(c.node.data[c.at]);
+  if(!here||node.nodeType!==Node.TEXT_NODE)return;
+  const [before,after]=[false,true].map(side=>besideCaret(node,offset,side).near),space=c=>!!c&&/[ \t\r\n]/.test(c.node.data[c.at]);
   const lost=space(before)&&(!after||space(after))?before:!before&&space(after)?after:null;if(!lost)return;
   lost.node.replaceData(lost.at,1,'\u00a0');
   const caret=document.createRange();caret.setStart(node,offset);selectRange(caret);
@@ -186,8 +208,8 @@ export function cutPrepared(token) {
   if(!host.isEditing()||source?.token!==token||!unchanged(source)){message('The selection changed before it could be cut. Copy or cut it again.');return false;}
   const pending=source;source=null;
   return transaction(pending.pieces.map(p=>p.entry),()=>{
-    const caret=pending.pieces[0].range.cloneRange();caret.collapse(true);
-    [...pending.pieces].reverse().forEach(deletePiece);keepLine(pending.pieces[0].entry,caret);selectRange(caret);
+    const {entry,range}=pending.pieces[0],words=inWords(range),caret=range.cloneRange();caret.collapse(true);host.releaseRow?.();
+    [...pending.pieces].reverse().forEach(deletePiece);keepLine(entry,caret,words);selectRange(caret);
   });
 }
 // The region takes the focus (so that keys reach the editor) and the range becomes the selection.

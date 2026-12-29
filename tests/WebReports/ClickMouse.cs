@@ -41,8 +41,14 @@ internal static partial class Program
             },
             text(){return getSelection().toString().replace(/\s+/g,' ').trim()},
             body(){return this.entries().map(el=>el.textContent.replaceAll('\u00a0',' ')).join('|')},
-            lines(){return this.entries().map(el=>{const c=el.cloneNode(true);c.querySelectorAll('.report-media').forEach(m=>m.replaceWith('#'));
+            lines(){return this.entries().map(el=>{const c=el.cloneNode(true);c.querySelectorAll('.report-media').forEach(m=>m.replaceWith('#'));c.querySelectorAll('.report-controls').forEach(m=>m.remove());
               return [...c.childNodes].map(n=>n.textContent.replaceAll('\u00a0',' ')).join('/')}).join('|')},
+            // From the start of one word to the end of another, by keys or by a double click, or the caret in an empty line.
+            pick(from,to,back){
+              const find=word=>{const walk=document.createTreeWalker(this.root,4);for(let n;n=walk.nextNode();)if(n.data.includes(word)&&!n.parentElement.closest('.report-media'))return [n,n.data.indexOf(word)]};
+              const a=find(from),b=find(to);b[1]+=to.length;const [x,y]=back?[b,a]:[a,b];getSelection().setBaseAndExtent(...x,...y);
+            },
+            put(sel,n=0){getSelection().collapse(this.root.querySelector(sel),n)},
             chosen(){return !!this.root.querySelector('.report-media-selected')&&!document.querySelector('.report-picture-tools').hidden},
             free(){return !this.root.querySelector('.report-media-selected')&&document.querySelector('.report-picture-tools').hidden&&getSelection().isCollapsed},
             caret(){const s=getSelection();return [s.rangeCount,s.anchorNode?.nodeName,s.anchorOffset,s.focusNode?.nodeName,s.focusOffset,document.activeElement?.id,this.text()]},
@@ -90,11 +96,20 @@ internal static partial class Program
             await Input("dispatchKeyEvent",new{type="keyDown",key="x",code="KeyX",windowsVirtualKeyCode=88,text="x",unmodifiedText="x"});
             await Input("dispatchKeyEvent",new{type="keyUp",key="x",code="KeyX",windowsVirtualKeyCode=88});
         }
-        async Task Key(string key,int number)
+        async Task Key(string key,int number,int modifiers=0)
         {
-            await Input("dispatchKeyEvent",key=="Enter"?new{type="keyDown",key,code=key,windowsVirtualKeyCode=number,text="\r"}:(object)new{type="rawKeyDown",key,code=key,windowsVirtualKeyCode=number});
+            await Input("dispatchKeyEvent",key=="Enter"?new{type="keyDown",key,code=key,windowsVirtualKeyCode=number,text="\r"}:(object)new{type="rawKeyDown",key,code=key,windowsVirtualKeyCode=number,modifiers});
             await Task.Delay(40); // as long as a finger is on a key
-            await Input("dispatchKeyEvent",new{type="keyUp",key,code=key,windowsVirtualKeyCode=number});await Task.Delay(28);
+            await Input("dispatchKeyEvent",new{type="keyUp",key,code=key,windowsVirtualKeyCode=number,modifiers});await Task.Delay(28);
+        }
+        async Task Keys(string keys)
+        {
+            foreach(var key in keys.Split(' ',StringSplitOptions.RemoveEmptyEntries))
+                if(key=="x")await Type();
+                else if(key=="text")await Input("insertText",new{text="x"});
+                else if(key=="undo")await Js("StatsDirectReportEditor.command('undo')");
+                else await Key(key.Replace("Ctrl+",""),key.EndsWith("Backspace")?8:key.EndsWith("Delete")?46:13,key.StartsWith("Ctrl+")?2:0);
+            await Task.Delay(28);
         }
         async Task Expect(string name,bool ok,string detail="")
         {
@@ -174,6 +189,9 @@ internal static partial class Program
                 ("a click on the bullet of a chart",new[]{"<ul><li>"+chart+"alpha</li></ul>"},0,"li",-1,"bullet","x#alpha"),
                 ("a click left of a chart alone in a quotation",new[]{"<blockquote>"+chart+"</blockquote>"},0,"blockquote",-1,"bullet","x/#"),
                 ("a click above two charts alone in a list item",new[]{"<ul><li>"+chart+chart+"</li></ul>"},0,"",-1,"top","x##"),
+                // Beside a table the click is for the cell at its edge, not for the chart in the cell behind it.
+                ("a click right of a table with a chart in its first cell",new[]{"<table><tbody><tr><td>"+chart+"</td><td>echo</td></tr></tbody></table>"},0,"td:last-child",-1,"right","#echo/x"),
+                ("a click right of a table with a chart in its last cell",new[]{"<table><tbody><tr><td>echo</td><td>"+chart+"</td></tr></tbody></table>"},0,"td:last-child",-1,"right","echo#x"),
                 // Text beside a chart, as in the columns of an imported report: the caret stays where it was put.
                 ("a click on text at the height of a chart",new[]{"<div>alpha bravo<div style='float:right;width:200px'>"+chart+"</div></div>"},0,"div",6,"","alpha xbravo#"),
                 ("a click in the margin beside the bullet of a chart",new[]{"<ul><li>"+chart+"alpha</li></ul>"},0,"li",-1,"left","x#alpha"),
@@ -181,6 +199,7 @@ internal static partial class Program
             foreach(bool resized in new[]{false,true})
                 foreach(var c in cases)
                 {
+                    if(resized&&c.html[0].StartsWith("<table"))continue; // A chart is no wider than its cell.
                     await Load(c.html);
                     if(resized){
                         var marker=await At(c.entry,".report-chart-resize");await Drag(marker,(marker.x+44,marker.y+22));
@@ -200,6 +219,7 @@ internal static partial class Program
                 ("two clicks at the end of the text above a chart",first+chart+second,"p",19,"end",2,"alpha bravo charliex/#/delta echo foxtrot"),
                 ("three clicks at the end of the text above a chart",first+chart+second,"p",19,"end",3,"x/#/delta echo foxtrot"),
                 ("two clicks on a word above a chart",first+chart+second,"p",8,"",2,"alpha xcharlie/#/delta echo foxtrot"),
+                ("three clicks on an item above its own list","<ul><li>one<ul><li>"+chart+"two</li></ul></li></ul>"+second,"li",3,"end",3,"x#two/delta echo foxtrot"),
             })
             {
                 await Load(html);await Click(await At(0,where,offset,side),count);await Unchanged(name);
@@ -301,6 +321,70 @@ internal static partial class Program
             left=(await Js("cm.lines()")).GetString();await Expect("Undo brings the text of an emptied line back",left=="alpha bravo charlie/golf hotel|delta echo foxtrot",left);
             await Load("<ul><li>one</li><li>"+chart+"</li><li>two</li></ul>",second);await Click(await At(0,"svg"));await Key("Backspace",8);await Type();await Task.Delay(28);
             left=(await Js("[...cm.root.querySelectorAll('li')].map(li=>li.textContent).join('/')")).GetString();await Expect("letters in an item that lost its only chart",left=="one/x/two",left);
+        }
+        // The last text beside a chart in its line is deleted: the next letters take its place. Until 5.4.34 the row was gone, and they went into
+        // the line before, or into another result. And Delete with only a line break or an empty line before a chart: until 5.4.34 the chart went
+        // too, and the line below it moved up.
+        async Task RowsBesideCharts()
+        {
+            const string alpha="<p>alpha</p>", own="<p>"+chart+"</p>", gap="<p><br></p>", golf="<p>golf hotel</p>";
+            foreach(var (name,html,from,to,back,keys,typed) in new (string,string[],string,string,bool,string,string)[]
+            {
+                ("the text before the chart that ends the first line",new[]{"<p>alpha bravo"+chart+"</p>"+second},"alpha","bravo",false,"Backspace x","x#/delta echo foxtrot"),
+                ("the text before the chart that ends a line",new[]{golf,"<p>alpha"+chart+"</p>",second},"alpha","alpha",false,"Delete x","golf hotel|x#|delta echo foxtrot"),
+                ("the text after the chart that begins a line",new[]{golf,own.Replace("</p>","bravo</p>"),second},"bravo","bravo",false,"Delete x","golf hotel|#x|delta echo foxtrot"),
+                ("the text between two charts",new[]{golf,"<p>"+chart+"alpha"+chart+"</p>",second},"alpha","alpha",false,"Backspace x","golf hotel|#x#|delta echo foxtrot"),
+                ("the text between two charts, without a key",new[]{golf,"<p>"+chart+"alpha"+chart+"</p>",second},"alpha","alpha",false,"Backspace text","golf hotel|#x#|delta echo foxtrot"),
+                ("the text beside a chart in a heading",new[]{golf,"<h2>title</h2><h2>alpha"+chart+"</h2>",second},"alpha","alpha",false,"Delete x","golf hotel|title/x#|delta echo foxtrot"),
+                ("the text beside a chart in a quotation",new[]{golf,"<blockquote>alpha"+chart+"</blockquote>",second},"alpha","alpha",false,"Delete x","golf hotel|x#|delta echo foxtrot"),
+                ("the text beside a chart in an item",new[]{golf,"<ul><li>alpha"+chart+"</li><li>two</li></ul>",second},"alpha","alpha",false,"Delete x","golf hotel|x#two|delta echo foxtrot"),
+                ("the text beside a chart in a cell",new[]{golf,"<table><tbody><tr><td>"+chart+"alpha</td><td>two</td></tr></tbody></table>",second},"alpha","alpha",false,"Delete x","golf hotel|#xtwo|delta echo foxtrot"),
+                ("the text of an item above its own list",new[]{golf,"<ul><li>one<ul><li>"+chart+"two</li></ul></li></ul>",second},"one","one",false,"Delete x","golf hotel|x#two|delta echo foxtrot"),
+                ("the text of an item above its own list, typed over",new[]{golf,"<ul><li>one<ul><li>"+chart+"two</li></ul></li></ul>",second},"one","one",false,"x","golf hotel|x#two|delta echo foxtrot"),
+                ("the text before a chart, then Return",new[]{golf,"<p>alpha"+chart+"bravo</p>",second},"alpha","alpha",false,"Delete Enter x","golf hotel|/x#bravo|delta echo foxtrot"),
+                ("the text before a chart, then Delete again",new[]{golf,"<p>alpha"+chart+"bravo</p>",second},"alpha","alpha",false,"Delete Delete x","golf hotel|xbravo|delta echo foxtrot"),
+                ("the text after a chart, then Backspace again",new[]{golf,"<p>alpha"+chart+"bravo</p>",second},"bravo","bravo",false,"Delete Backspace x","golf hotel|alphax|delta echo foxtrot"),
+                ("the text before a chart, then Undo",new[]{golf,"<p>alpha"+chart+"</p>",second},"alpha","alpha",false,"Delete undo","golf hotel|alpha#|delta echo foxtrot"),
+                ("the text before a chart and typing, then Undo",new[]{golf,"<p>alpha"+chart+"</p>",second},"alpha","alpha",false,"Delete x undo undo","golf hotel|alpha#|delta echo foxtrot"),
+                ("from the text after a chart into the next line",new[]{golf,"<p>"+chart+"bravo</p>"+second},"bravo","delta",false,"x","golf hotel|#x/ echo foxtrot"),
+                ("from the text after a chart into the next line, made upwards",new[]{golf,"<p>"+chart+"bravo</p>"+second},"bravo","delta",true,"Delete x","golf hotel|#x/ echo foxtrot"),
+                ("from the text after a chart into the next result",new[]{golf,"<p>"+chart+"bravo</p>",second},"bravo","delta",true,"Delete x","golf hotel|#x| echo foxtrot"),
+                ("loose text beside a chart",new[]{golf,chart+"bravo",second},"bravo","bravo",false,"x","golf hotel|#/x|delta echo foxtrot"),
+            })
+            {
+                await Load(html);await Js($"cm.pick('{from}','{to}',{(back?"true":"false")})");await Task.Delay(28);await Keys(keys);
+                var actual=(await Js("cm.lines()")).GetString();await Expect("the selection of "+name+", "+keys,actual==typed,actual+" wanted "+typed);
+            }
+            // Nothing of the row that waited for letters is left in the document, and bold words stay bold.
+            async Task<string> Saved(int i)=>(await view.CallAsync("snapshot")).GetProperty("entries")[i].GetProperty("html").GetString();
+            await Load(golf,"<p>alpha"+chart+"</p>",second);await Js("cm.pick('alpha','alpha')");await Task.Delay(28);await Keys("Delete");
+            await Expect("the empty row beside a chart holds the caret",await True("!!cm.root.querySelector('br[data-report-caret]')"));
+            string html1=await Saved(1);await Expect("the empty row beside a chart is not saved",!html1.Contains("<br")&&!html1.Contains("report-caret"),"a line break was saved");
+            await Click(await At(2,"p",5));await Expect("the empty row beside a chart goes with the caret",await True("!cm.root.querySelector('br,[data-report-caret]')"));
+            await Load(golf,"<p><b>alpha"+chart+"</b> bravo</p>",second);await Js("cm.pick('alpha','alpha')");await Task.Delay(28);await Keys("Delete x");
+            await Expect("bold words typed again beside a chart stay bold",await True("cm.root.querySelector('b')?.textContent.startsWith('x')&&!cm.root.querySelector('br')"),(await Js("cm.lines()")).GetString());
+
+            foreach(var (name,html,place,keys,typed) in new (string,string[],string,string,string)[]
+            {
+                ("in the empty line above a chart",new[]{alpha+gap+own+second},"cm.put('p:nth-of-type(2)')","Delete","alpha/#/delta echo foxtrot"),
+                ("in the empty line above a chart, twice",new[]{alpha+gap+own+second},"cm.put('p:nth-of-type(2)')","Delete Delete x","alpha/x/delta echo foxtrot"),
+                ("in the empty line above a chart, then Undo",new[]{alpha+gap+own+second},"cm.put('p:nth-of-type(2)')","Delete undo","alpha//#/delta echo foxtrot"),
+                ("in the empty line above the chart that ends a result",new[]{alpha+gap+own,second},"cm.put('p:nth-of-type(2)')","Delete","alpha/#|delta echo foxtrot"),
+                ("in the empty first line above a chart, then a letter",new[]{gap+own+second},"cm.put('p')","Delete x","x/#/delta echo foxtrot"),
+                ("in the empty last line of a result above a chart",new[]{alpha+gap,own+second},"cm.put('p:nth-of-type(2)')","Delete","alpha|#/delta echo foxtrot"),
+                ("in the empty item above a chart",new[]{"<ul><li><br></li><li>"+chart+"</li></ul>"+second},"cm.put('li')","Delete","#/delta echo foxtrot"),
+                ("at the line break before a chart",new[]{"<p>alpha<br>"+chart+"bravo</p>"+second},"cm.put('p',1)","Delete x","alphax#bravo/delta echo foxtrot"),
+                ("at the line break before two charts",new[]{"<p><br>"+chart+chart+"</p>"+second},"cm.put('p')","Delete","##/delta echo foxtrot"),
+                ("in the empty line above a chart, with Ctrl",new[]{alpha+gap+own+second},"cm.put('p:nth-of-type(2)')","Ctrl+Delete","alpha/#/delta echo foxtrot"),
+                ("at the end of the line above a chart, with Ctrl",new[]{alpha+own+second},"cm.put('p',1)","Ctrl+Delete","alpha//delta echo foxtrot"),
+                ("at the start of the line below a chart, with Ctrl",new[]{alpha+own+second},"cm.put('p:nth-of-type(3)')","Ctrl+Backspace","alpha//delta echo foxtrot"),
+                ("in an empty line above text",new[]{alpha+gap+second},"cm.put('p:nth-of-type(2)')","Delete","alpha/delta echo foxtrot"),
+                ("in an empty cell beside a chart",new[]{"<table><tbody><tr><td><br></td><td>"+chart+"</td></tr></tbody></table>"+second},"cm.put('td')","Delete","#/delta echo foxtrot"),
+            })
+            {
+                await Load(html);await Js(place);await Task.Delay(28);await Keys(keys);
+                var actual=(await Js("cm.lines()")).GetString();await Expect("Delete "+name+", "+keys,actual==typed,actual+" wanted "+typed);
+            }
         }
         // A chart selected beside other charts, with no text directly beside it. Until 5.4.34 the letters typed then were lost in a line of text, and
         // once another window had been used the browser put its caret at the start of the report, where the next key acted.
@@ -413,6 +497,7 @@ internal static partial class Program
         await BesideCharts();
         await ChosenBesideCharts();
         await SelectedWithTheMouse();
+        await RowsBesideCharts();
         foreach(bool copy in new[]{false,true})
         {
             await Load(first,second);

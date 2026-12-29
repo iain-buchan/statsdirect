@@ -1,16 +1,14 @@
-import {currentRange,segments,deletePiece,keepLine,lineOf,selectRange,entryRange,clampSelection} from './transfer.mjs';
-import {region,entries,entryOf,entryById,field,elementOf,emptyNotice} from './region.mjs';
+import {currentRange,segments,deletePiece,inWords,keepLine,lineOf,selectRange,entryRange,clampSelection} from './transfer.mjs';
+import {region,entries,entryOf,entryById,entrySelector,field,elementOf,emptyNotice} from './region.mjs';
 
 let host,anchor=null;
 
-// A caret immediately next to a protected picture deletes the picture as a
-// unit. Stop at any text or other protected content. The walk crosses results:
-// the report is one region, and a picture at the start of the next result is
-// the next thing after the end of this one.
-function adjacentMedia(range,backward) {
+// What is immediately next to a caret: a picture (`media`), a line break (`br`), or any text or other protected content (`stop`). The walk
+// crosses results: the report is one region, and a picture at the start of the next result is the next thing after the end of this one.
+function beside(range,backward) {
   const root=region();if(!root||!root.contains(range.startContainer))return null;
   let node=range.startContainer,offset=range.startOffset;
-  if(node.nodeType===Node.TEXT_NODE&& (backward?offset>0:offset<node.length))return null;
+  if(node.nodeType===Node.TEXT_NODE&&(backward?offset>0:offset<node.length))return null;
   let candidate=node.nodeType===Node.ELEMENT_NODE?node.childNodes[backward?offset-1:offset]:null;
   function edge(n) {
     if(n.nodeType===Node.TEXT_NODE) {
@@ -22,17 +20,33 @@ function adjacentMedia(range,backward) {
     }
     if(n.nodeType!==Node.ELEMENT_NODE)return null;
     if(n.matches('.report-media'))return n.hidden?{stop:true}:{media:n};
-    if(n.matches('br,.report-links,details,.report-import-warning,[contenteditable="false"]'))return {stop:true};
+    if(n.matches('br[data-report-caret]'))return null; // It holds the row of deleted text open and is not content.
+    if(n.matches('br'))return {br:n};
+    if(n.matches('.report-links,details,.report-import-warning,[contenteditable="false"]'))return {stop:true};
     for(const child of backward?[...n.childNodes].reverse():n.childNodes){const found=edge(child);if(found)return found;}
     return null;
   }
-  if(candidate){const found=edge(candidate);if(found)return found.media||null;node=candidate;}
+  if(candidate){const found=edge(candidate);if(found)return found;node=candidate;}
   while(node!==root) {
     const sibling=backward?node.previousSibling:node.nextSibling;
-    if(sibling){const found=edge(sibling);if(found)return found.media||null;node=sibling;}
+    if(sibling){const found=edge(sibling);if(found)return found;node=sibling;}
     else node=node.parentNode;
   }
   return null;
+}
+// What Delete or Backspace takes away beside a picture: the picture as a unit. A line break between the caret and the picture goes first,
+// and alone: with an empty line, the line. The browser took the picture with it and pulled up the line after the picture. Null leaves the
+// key to the browser.
+function unitBeside(range,backward) {
+  const {media,br}=beside(range,backward)||{};if(!br)return media||null;
+  const beyond=document.createRange(),cell=node=>node.closest('td,th');
+  if(backward)beyond.setStartBefore(br);else beyond.setStartAfter(br);
+  beyond.collapse(true);
+  const next=beside(beyond,backward)?.media;if(!next||cell(next)!==cell(br))return null;
+  let unit=br;
+  const blank=n=>!n.textContent.trim()&&!n.matches?.('br,img,svg,table,hr')&&!n.querySelector?.('br,img,svg,table,hr');
+  for(let line=br.parentElement;!line.matches(entrySelector+',td,th')&&[...line.childNodes].every(n=>n===unit||blank(n));line=line.parentElement)unit=line;
+  return unit;
 }
 function wholeEntry({entry,range}) {
   const all=document.createRange();all.selectNodeContents(entry);
@@ -43,9 +57,11 @@ function wholeEntry({entry,range}) {
 // and what is typed next, outside every result. A selection that begins inside a result is left to the browser.
 function removeSelection(range,backward,line=false) {
   if(!range||line&&range.collapsed)return false;
+  let stay=null; // A caret in the text before a line break stays there.
   if(range.collapsed) {
-    const media=adjacentMedia(range,backward);if(!media)return false;
-    range=document.createRange();range.selectNode(media);
+    const unit=unitBeside(range,backward);if(!unit)return false;
+    if(!unit.matches('.report-media')&&range.startContainer.nodeType===Node.TEXT_NODE&&!unit.contains(range.startContainer))stay=range.cloneRange();
+    range=document.createRange();range.selectNode(unit);
   }
   const pieces=segments(range);if(!pieces.length)return false;
   const removed=pieces.filter(wholeEntry),partial=pieces.filter(p=>!removed.includes(p));
@@ -59,7 +75,8 @@ function removeSelection(range,backward,line=false) {
   if([...before.values()].reduce((n,html)=>n+encoder.encode(html).length*2,0)>60_000_000) {
     host.post({action:'transferNotice',text:'This deletion is too large to keep in Undo. Select fewer report sections.'});return true;
   }
-  const first=pieces[0],caret=first.range.cloneRange(),end=lineOf(caret.endContainer);caret.collapse(true);
+  const first=pieces[0],words=inWords(first.range),caret=stay||first.range.cloneRange(),end=lineOf(caret.endContainer);caret.collapse(true);
+  host.releaseRow();
   for(const piece of [...partial].reverse())deletePiece(piece);
   if(beside) {
     const paragraph=document.createElement('p');paragraph.append(document.createElement('br'));
@@ -69,7 +86,7 @@ function removeSelection(range,backward,line=false) {
   else if(!removed.includes(first)) {
     // A selection that began with a chart leaves the caret between two lines: it goes to the line where the selection ended.
     if(!first.entry.contains(lineOf(caret.startContainer))&&first.entry.contains(end)){caret.selectNodeContents(end);caret.collapse(true);}
-    keepLine(first.entry,caret);
+    keepLine(first.entry,caret,words);selectRange(caret); // The line kept for the caret would go without it.
   }
   host.protect();
   const edits=touched.map(entry=>({entry,id:entry.dataset.resultId,html:host.serialize(entry)})).filter(e=>e.html!==before.get(e.entry)).map(({id,html})=>({id,html}));
@@ -119,11 +136,10 @@ export function installDeletion(options) {
     if(range?.collapsed&&(event.metaKey||event.ctrlKey||event.altKey))return;
     if(removeSelection(range,event.key==='Backspace'))event.preventDefault();
   });
-  // Also covers WebKit's contextual Delete and accessibility editing actions.
+  // Also covers WebKit's contextual Delete, accessibility editing actions and Ctrl (Option on Mac) with either key, which delete a word.
   document.addEventListener('beforeinput',event=>{
     if(event.defaultPrevented||event.isComposing||!host.isEditing()||field(event.target)||!region()?.contains(event.target))return;
-    if(event.inputType==='deleteContentBackward'||event.inputType==='deleteContentForward'||event.inputType==='deleteByCut') {
-      if(removeSelection(clampSelection(currentRange()),event.inputType==='deleteContentBackward'))event.preventDefault();
-    }
+    if(/^delete(Content|Word)(Backward|Forward)$|^deleteByCut$/.test(event.inputType)&&
+       removeSelection(clampSelection(currentRange()),event.inputType.endsWith('Backward')))event.preventDefault();
   });
 }

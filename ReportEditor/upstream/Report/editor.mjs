@@ -1,5 +1,5 @@
 import {explicitPictureWidth,wrapPicture,applyPictureWidth,fitPicture,pictureWidth,pictureAlignment,alignPicture,ensureHandle,installPictureSizing} from './chart-size.mjs';
-import {installTransfer,transferring,prepareClipboard,cutPrepared,preparePaste,pastePrepared,selectRange,clampSelection,keepSpaces} from './transfer.mjs';
+import {installTransfer,transferring,prepareClipboard,cutPrepared,preparePaste,pastePrepared,selectRange,clampSelection,keepSpaces,openRow} from './transfer.mjs';
 import {installDeletion,selectAllResults,selectResult,lineForResults,takeOut} from './deletion.mjs';
 import {region,entries,entryOf,entryById,entrySelector,inRegion,elementOf,field,emptyNotice,protectedSelector} from './region.mjs';
 import {exportableSvg} from './exportable.mjs';
@@ -245,14 +245,20 @@ function offerServicePlace() {
 function finishEdgeLine(commit=false) {
   if(!edgeLine||composing)return;
   if(!edgeLine.isConnected){edgeLine=null;return;}
-  if(commit||edgeLine.textContent||edgeLine.querySelector('img,svg,table,hr')||edgeLine.querySelectorAll('br').length>1)
+  if(edgeLine.nodeName==='BR') { // The row of a line, held open for the caret. Return makes it content.
+    if(commit)edgeLine.removeAttribute('data-report-caret');
+    else if(openRow(edgeLine))return;
+    else edgeLine.remove();
+  } else if(commit||edgeLine.textContent||edgeLine.querySelector('img,svg,table,hr')||edgeLine.querySelectorAll('br').length>1)
     {edgeLine.removeAttribute('data-report-caret');keptLine=edgeLine;}
   else if(!edgeLine.contains(window.getSelection()?.anchorNode))edgeLine.remove();
   else return;
   edgeLine=null;
 }
-// A line of the report that has lost its text or its only picture is such a line too: it goes when the caret leaves it.
+// A line of the report that has lost its text or its only picture is such a line too: it goes when the caret leaves it. So does the line
+// break that holds the row of deleted text open where something else is left in its line.
 function emptyLine(line) {finishEdgeLine();edgeLine=line;edgeLine.dataset.reportCaret='';}
+function releaseRow() {if(edgeLine?.nodeName==='BR'){edgeLine.remove();edgeLine=null;}}
 // Down at the last chart, or on the last line of text above it, has no editable row to move to. The chart may be in a paragraph or a result
 // of its own, and several may follow each other. Leave other lines and extended selections alone.
 function downToLastPicture() {
@@ -317,7 +323,7 @@ function clearSelection() {
   if(!range||!inRegion(range.startContainer)||!inRegion(range.endContainer)||selectedPicture())return;
   const {startContainer:start,startOffset:from,endContainer:end,endOffset:to}=range,ends=selector=>[start,end].map(node=>elementOf(node).closest(selector));
   if(start.matches?.(entrySelector)&&!from&&end.matches?.(entrySelector)&&to===end.childNodes.length)return;
-  const [first,last]=ends('.report-media'),[cell,other]=ends('td,th'),lines=ends(blockSelector).map(line=>entryOf(line)&&line);
+  const [first,last]=ends('.report-media'),[cell,other]=ends('td,th'),lines=[start,end].map(node=>{const line=elementOf(node).closest(blockSelector);return entryOf(line)?line:entryOf(node);});
   const whole=!first&&edgePicture(start.childNodes[from],false)||!last&&edgePicture(end.childNodes[to-1],true);
   const joined=lines[0]!==lines[1]&&(composing||lines.some(line=>line?.querySelector('.report-media')));
   if(first&&first===last||!first&&!last&&!whole&&!joined&&cell===other)return;
@@ -861,7 +867,7 @@ export function start({editing:initial=false,undo=false,redo=false,post:bridge=n
   const hooks={isEditing:()=>editing,serialize,protect,lineBesidePicture:()=>lineBesidePicture(false),detach:()=>{},post:m=>post(m),remember,
     // The host has heard of these results as they are now, and of those taken out.
     heard:(kept,gone)=>{kept.forEach(remeasure);for(const entry of gone)snapshots.delete(entry.dataset.resultId);},
-    meant:placeBeside,besidePicture,releaseServicePlace,emptyLine};
+    meant:placeBeside,besidePicture,releaseServicePlace,emptyLine,releaseRow};
   // In a report without any text there is no place for a caret, and Chromium lets go of a selected chart there at every key, before
   // the page hears of it: Copy, Cut, Delete and typing had nothing to act on. The selection is put back first.
   for(const kind of ['keydown','keyup'])window.addEventListener(kind,event=>{
@@ -932,14 +938,18 @@ export function start({editing:initial=false,undo=false,redo=false,post:bridge=n
     // what it holds, so is one in an item, cell or paragraph at that height.
     const off=item=>{const box=item.getBoundingClientRect();return Math.max(box.top-y0,y0-box.bottom,0);};
     const aside=item=>{const box=item.getBoundingClientRect();return Math.max(box.left-event.clientX,event.clientX-box.right,0);};
-    const nearest=place=>[...place.querySelectorAll('.report-media:not([hidden])')].sort((a,b)=>off(a)-off(b)||aside(a)-aside(b))[0];
+    // Beside a table the click counts for the cell at its edge, not for a picture in a cell behind that one.
+    const behind=media=>{const cell=media.closest('td,th'),box=cell?.getBoundingClientRect();
+      return !!box&&!!(event.clientX>=box.right?cell.nextElementSibling:event.clientX<box.left&&cell.previousElementSibling);};
+    const nearest=(place,all=false)=>[...place.querySelectorAll('.report-media:not([hidden])')].filter(media=>all||!behind(media))
+      .sort((a,b)=>off(a)-off(b)||aside(a)-aside(b))[0];
     const pictureAt=(at,caret)=>{
       const node=caret?.startContainer,within=inRegion(node),inside=within&&!!elementOf(node).closest('.report-media');
       if(within&&!inside&&node.nodeType===Node.TEXT_NODE&&!off(caret))return null;
       const entry=entryOf(at),near=entry&&(at.closest('.report-media')||nearest(at)),level=near&&!off(near);
       const home=within&&(elementOf(node).closest('li,td,th')||elementOf(node).closest(blockSelector));
       if(near&&(near.contains(at)||(at===entry?level&&(!home||off(home)):level||!within)))return near;
-      const other=inside?nearest(entryOf(node)):within&&node.nodeType===Node.ELEMENT_NODE&&nearest(node);
+      const other=inside?nearest(entryOf(node),true):within&&node.nodeType===Node.ELEMENT_NODE&&nearest(node);
       return other&&(inside||!off(other))?other:null;
     };
     const beside=entryOf(event.target)&&!event.target.closest('.report-media,.report-controls')&&
@@ -954,7 +964,11 @@ export function start({editing:initial=false,undo=false,redo=false,post:bridge=n
     if(end&&lineAtEdge(end,'end')||start&&y0<start.getBoundingClientRect().top&&lineAtEdge(start,'start')){placed=true;return;}
     // Below everything the report goes on at its end, not in the middle of its last line.
     if(above&&above===list.at(-1)){root.focus({preventScroll:true});caretAtEdge(above,true);placed=true;return;}
-    if(own||event.target===root)return;
+    if(own||event.target===root) { // At a second click there the browser can put its caret into a picture.
+      const media=inRegion(selection.anchorNode)&&elementOf(selection.anchorNode).closest('.report-media');
+      if(media)besidePicture(media,event);
+      return;
+    }
     const box=root.getBoundingClientRect(),near=(place,low,high)=>Math.max(low+1,Math.min(place,high-1));
     const x=near(event.clientX,box.left,box.right),y=near(y0,box.top,box.bottom);
     const range=document.caretRangeFromPoint(x,y),media=pictureAt(document.elementFromPoint(x,y),range);
