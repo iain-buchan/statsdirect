@@ -1,7 +1,7 @@
 import {explicitPictureWidth,wrapPicture,applyPictureWidth,fitPicture,pictureWidth,pictureAlignment,alignPicture,ensureHandle,installPictureSizing} from './chart-size.mjs';
 import {installTransfer,transferring,prepareClipboard,cutPrepared,preparePaste,pastePrepared,selectRange,clampSelection,keepSpaces,openRow} from './transfer.mjs';
 import {installDeletion,selectAllResults,selectResult,lineForResults,takeOut} from './deletion.mjs';
-import {region,entries,entryOf,entryById,entrySelector,inRegion,elementOf,field,emptyNotice,protectedSelector} from './region.mjs';
+import {region,entries,entryOf,entryById,entrySelector,inRegion,elementOf,field,emptyNotice,protectedSelector,hollow} from './region.mjs';
 import {exportableSvg} from './exportable.mjs';
 import {diagramOf} from './diagram.mjs';
 export {prepareClipboard,cutPrepared,preparePaste,pastePrepared,selectResult,explicitPictureWidth};
@@ -257,8 +257,19 @@ function finishEdgeLine(commit=false) {
 }
 // A line of the report that has lost its text or its only picture is such a line too: it goes when the caret leaves it. So does the line
 // break that holds the row of deleted text open where something else is left in its line.
-function emptyLine(line) {finishEdgeLine();edgeLine=line;edgeLine.dataset.reportCaret='';}
-function releaseRow() {if(edgeLine?.nodeName==='BR'){edgeLine.remove();edgeLine=null;}}
+// One line at a time: one that was opened before and is still empty goes. It stayed in the report with its mark, and what was typed in it later
+// was left out of every saved and exported report.
+function emptyLine(line) {
+  finishEdgeLine();
+  if(edgeLine&&edgeLine!==line&&!edgeLine.contains(line))edgeLine.remove();
+  edgeLine=line;edgeLine.dataset.reportCaret='';
+}
+// The place of such a row in which the caret is, now without its line break, for a deletion from there.
+function releaseRow() {
+  if(edgeLine?.nodeName!=='BR')return null;
+  const place=edgeLine.isConnected&&openRow(edgeLine)?document.createRange():null;
+  place?.setStartBefore(edgeLine);place?.collapse(true);edgeLine.remove();edgeLine=null;return place;
+}
 // Down at the last chart, or on the last line of text above it, has no editable row to move to. The chart may be in a paragraph or a result
 // of its own, and several may follow each other. Leave other lines and extended selections alone.
 function downToLastPicture() {
@@ -300,7 +311,7 @@ function bareCaret() {
   if(!entry||!range.collapsed||node.nodeType!==Node.ELEMENT_NODE||node.closest('.report-media,.report-controls'))return null;
   let place=node,left=node.childNodes[range.startOffset-1],right=node.childNodes[range.startOffset];
   for(;;) {
-    while(sourceSpace(left))left=left.previousSibling;while(sourceSpace(right))right=right.nextSibling;
+    while(sourceSpace(left)||hollow(left))left=left.previousSibling;while(sourceSpace(right)||hollow(right))right=right.nextSibling;
     if(left||right||!sourceSpace(place))break;
     left=place.previousSibling;right=place.nextSibling;place=place.parentElement;
   }
@@ -352,10 +363,11 @@ function lineBesidePicture(letters=true) {
     if(before&&before===edgePicture(entry.lastChild,true,tables)){lineAtEdge(before,'end');return;}
     if(after&&after===edgePicture(entry.firstChild,false,tables)){lineAtEdge(after,'start');return;}
   }
-  const bare=letters&&bareCaret();
-  if(bare?.media)caretBeside(bare.media,bare.after);
-  else if(bare) {
-    bare.empty.replaceChildren(document.createElement('br'));range.setStart(bare.empty,0);range.collapse(true);selectRange(range);
+  let bare=letters&&bareCaret();
+  if(bare?.media){caretBeside(bare.media,bare.after);bare=bareCaret();} // The line beyond the picture may have no row either.
+  if(bare?.empty) {
+    const row=document.createRange();
+    bare.empty.replaceChildren(document.createElement('br'));row.setStart(bare.empty,0);row.collapse(true);selectRange(row);
     if(!bare.empty.closest('li,td,th'))emptyLine(bare.empty);
   }
 }
@@ -438,7 +450,7 @@ function openLine(block,edge) {
   const paragraph=document.createElement('p');paragraph.append(document.createElement('br'));
   if(edge==='start')block.before(paragraph);else block.after(paragraph);
   const caret=document.createRange();caret.selectNodeContents(paragraph);caret.collapse(true);selectRange(caret);
-  if(edge){finishEdgeLine();edgeLine=paragraph;paragraph.dataset.reportCaret='';return true;}
+  if(edge){emptyLine(paragraph);return true;}
   pendingSize=null;remember();changed('insertParagraph');updateControls();return true;
 }
 function updateControls() {
@@ -605,6 +617,7 @@ function caretAtEdge(entry,end) {
 function protect() {
   finishEdgeLine();
   const root=region();if(!root)return;
+  for(const mark of root.querySelectorAll('[data-report-caret]'))if(mark!==edgeLine){if(mark.nodeName==='BR')mark.remove();else mark.removeAttribute('data-report-caret');}
   absorbStrays(root);
   for(const entry of entries()) {
     if(!entry.hasChildNodes()) {
@@ -624,10 +637,10 @@ function protect() {
   const notice=emptyNotice();if(notice)notice.hidden=entries().length>0;
 }
 export function serialize(entry) {
-  const clone=entry.cloneNode(true);
-  clone.querySelectorAll('.report-controls').forEach(el=>el.remove());
   // Serialization runs for every entry on a keystroke. Only one can hold the temporary caret.
-  if(edgeLine&&entry.contains(edgeLine))clone.querySelector('[data-report-caret]')?.remove();
+  const held=edgeLine&&entry.contains(edgeLine)?[...entry.querySelectorAll('[data-report-caret]')].indexOf(edgeLine):-1,clone=entry.cloneNode(true);
+  if(held>=0)clone.querySelectorAll('[data-report-caret]')[held].remove();
+  clone.querySelectorAll('.report-controls').forEach(el=>el.remove());
   clone.querySelectorAll('.report-media,.report-chart').forEach(el=>el.replaceWith(...el.childNodes));
   clone.querySelectorAll('[contenteditable],[tabindex],[draggable]').forEach(el=>{el.removeAttribute('contenteditable');el.removeAttribute('tabindex');el.removeAttribute('draggable');});
   clone.querySelectorAll('.report-media-selected').forEach(el=>el.classList.remove('report-media-selected'));
@@ -891,7 +904,7 @@ export function start({editing:initial=false,undo=false,redo=false,post:bridge=n
   window.addEventListener('beforeprint',()=>{finishEdgeLine();if(edgeLine&&!edgeLine.textContent)edgeLine.hidden=true;});
   window.addEventListener('afterprint',()=>{if(edgeLine)edgeLine.hidden=false;});
   for(const type of ['pointerdown','keydown','beforeinput','compositionstart','beforeprint','blur'])
-    window.addEventListener(type,releaseServicePlace,true);
+    window.addEventListener(type,event=>{if(!['Control','Shift','Alt','AltGraph','Meta'].includes(event.key))releaseServicePlace();},true);
   document.addEventListener('selectionchange',offerServicePlace);
   for(const type of ['focus','keyup'])window.addEventListener(type,offerServicePlace,true);
   document.addEventListener('selectionchange',()=>{settleCaret();finishEdgeLine();remember();updateControls();});

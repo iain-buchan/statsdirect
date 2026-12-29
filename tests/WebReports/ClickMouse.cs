@@ -350,6 +350,15 @@ internal static partial class Program
                 ("from the text after a chart into the next line, made upwards",new[]{golf,"<p>"+chart+"bravo</p>"+second},"bravo","delta",true,"Delete x","golf hotel|#x/ echo foxtrot"),
                 ("from the text after a chart into the next result",new[]{golf,"<p>"+chart+"bravo</p>",second},"bravo","delta",true,"Delete x","golf hotel|#x| echo foxtrot"),
                 ("loose text beside a chart",new[]{golf,chart+"bravo",second},"bravo","bravo",false,"x","golf hotel|#/x|delta echo foxtrot"),
+                // Two keys one after another, also where there is no other text in the report.
+                ("the title of a report of charts, then Backspace again",new[]{"<h1>alpha</h1>"+own},"alpha","alpha",false,"Backspace Backspace x","x/#"),
+                ("the only text of a report of charts, then a word key",new[]{"<p>alpha"+chart+"</p>",own},"alpha","alpha",false,"Backspace Ctrl+Backspace x","x#|#"),
+                ("the only text of a report of charts, in an item, then Backspace again",new[]{"<ul><li>alpha"+chart+"</li></ul>"},"alpha","alpha",false,"Backspace Backspace x","x#"),
+                ("the line between two charts, then Backspace again",new[]{own+alpha+own},"alpha","alpha",false,"Backspace Backspace x","x/#"),
+                ("the text between two charts, then Backspace again",new[]{"<p>"+chart+"alpha"+chart+"</p>"},"alpha","alpha",false,"Backspace Backspace x","x#"),
+                ("the text between two charts in an item, then Backspace again",new[]{golf,"<ul><li>"+chart+"alpha"+chart+"</li></ul>"},"alpha","alpha",false,"Backspace Backspace x","golf hotel|x#"),
+                ("the text above a line break and a chart, then Delete",new[]{"<p>alpha<br>"+chart+"</p>"},"alpha","alpha",false,"Backspace Delete x","x/#"),
+                ("the text of two lines, then a letter",new[]{alpha+golf+own},"alpha","hotel",false,"Backspace x","x/#"),
             })
             {
                 await Load(html);await Js($"cm.pick('{from}','{to}',{(back?"true":"false")})");await Task.Delay(28);await Keys(keys);
@@ -363,6 +372,60 @@ internal static partial class Program
             await Click(await At(2,"p",5));await Expect("the empty row beside a chart goes with the caret",await True("!cm.root.querySelector('br,[data-report-caret]')"));
             await Load(golf,"<p><b>alpha"+chart+"</b> bravo</p>",second);await Js("cm.pick('alpha','alpha')");await Task.Delay(28);await Keys("Delete x");
             await Expect("bold words typed again beside a chart stay bold",await True("cm.root.querySelector('b')?.textContent.startsWith('x')&&!cm.root.querySelector('br')"),(await Js("cm.lines()")).GetString());
+
+            // One line at a time waits for letters, and what is typed there is saved and exported.
+            await Load(own+alpha+own);await Js("cm.pick('alpha','alpha')");await Task.Delay(28);await Keys("Backspace Backspace");
+            await Expect("one line waits for letters",await True("cm.root.querySelectorAll('[data-report-caret]').length===1"),(await Js("cm.lines()")).GetString());
+            await Keys("x");await Expect("a line with letters does not wait any more",await True("!cm.root.querySelector('[data-report-caret]')"));
+            string exported=(await view.CallAsync("export",new{format="html",title="Rows"})).GetProperty("content").GetString();
+            await Expect("letters typed in a line that waited are saved and exported",(await Saved(0)).Contains(">x<")&&exported.Contains(">x<"),await Saved(0));
+
+            // A line that is selected up to the chart above it, behind the chart or in its frame: the letters take the place of the line. The chart is not
+            // highlighted then and stays.
+            foreach(var (name,html,keys,typed) in new (string,string[],string,string)[]
+            {
+                ("the last line",new[]{golf,own+alpha},"x","golf hotel|#/x"),
+                ("the last line, without a key",new[]{golf,own+alpha},"text","golf hotel|#/x"),
+                ("the last line, then Return",new[]{golf,own+alpha},"Enter x","golf hotel|#//x"),
+                ("the last line, then Backspace",new[]{golf,own+alpha},"Backspace x","golf hotel|#/x"),
+                ("the line between two charts",new[]{own+alpha+own},"x","#/x/#"),
+                ("the line between two charts, then Delete",new[]{own+alpha+own},"Delete x","#/x/#"),
+                ("an item",new[]{"<ul><li>"+chart+"</li><li>alpha</li></ul>"+second},"x","#x/delta echo foxtrot"),
+            })
+                foreach(bool frame in new[]{false,true})
+                {
+                    if(frame&&!keys.StartsWith("x")&&keys[0]!='t'&&keys[0]!='E')continue; // Delete takes the chart along there.
+                    await Load(html);
+                    await Js("(()=>{const m=cm.root.querySelector('.report-media'),w=document.createTreeWalker(cm.root,4);let t;while((t=w.nextNode())&&!t.data.includes('alpha'));getSelection().setBaseAndExtent(t,t.length,"+
+                        (frame?"m,m.childNodes.length":"m.parentNode,[...m.parentNode.childNodes].indexOf(m)+1")+")})()");
+                    await Task.Delay(28);await Keys(keys);
+                    var actual=(await Js("cm.lines()")).GetString();
+                    await Expect($"{name} selected up to the chart above it{(frame?", into its frame":"")}, {keys}",actual==typed&&await True("!cm.root.querySelector('p:empty')"),actual+" wanted "+typed);
+                }
+            // A selection from the start of one result into the next one: that result goes, and what is typed stays in the line where the selection ended.
+            foreach(var (name,html,typed) in new (string,string[],string)[]
+            {
+                ("with a line below it",new[]{golf,"<h1>Next</h1>"+alpha+"<p>bravo</p>",second},"x/bravo|delta echo foxtrot"),
+                ("with nothing else in the result",new[]{golf,alpha,second},"x|delta echo foxtrot"),
+                ("with a chart below it",new[]{golf,alpha+own,second},"x/#|delta echo foxtrot"),
+                ("with a chart in the line",new[]{golf,"<p>alpha"+chart+"</p>",second},"x#|delta echo foxtrot"),
+            })
+            {
+                await Load(html);
+                await Js("(()=>{const e=cm.root.querySelector('.report-entry'),w=document.createTreeWalker(cm.root,4);let t;while((t=w.nextNode())&&!t.data.includes('alpha'));getSelection().setBaseAndExtent(e,0,t,t.length)})()");
+                await Task.Delay(28);await Keys("Backspace x");
+                var actual=(await Js("cm.lines()")).GetString();
+                await Expect("from the start of a result into the line of the next one, "+name,actual==typed&&await True("!cm.root.querySelector('p:empty')"),actual+" wanted "+typed);
+            }
+            // Left of the first chart of a report without text there is nothing to delete.
+            foreach(string keys in new[]{"Backspace","Backspace Backspace","Ctrl+Backspace"})
+            {
+                await Load(own+own);
+                var p=await Js("(()=>{const b=cm.root.querySelector('svg').getBoundingClientRect();return [cm.root.querySelector('.report-entry').getBoundingClientRect().left-6,b.top+30]})()");
+                await Click((p[0].GetDouble(),p[1].GetDouble()));await Keys(keys);
+                await Expect("left of the first chart of a report without text, "+keys,await True("cm.root.querySelectorAll('.report-media').length===2"),(await Js("cm.lines()")).GetString());
+                await Keys("x");var actual=(await Js("cm.lines()")).GetString();await Expect("a letter left of the first chart after "+keys,actual=="x/#/#",actual);
+            }
 
             foreach(var (name,html,place,keys,typed) in new (string,string[],string,string,string)[]
             {
@@ -379,6 +442,16 @@ internal static partial class Program
                 ("at the end of the line above a chart, with Ctrl",new[]{alpha+own+second},"cm.put('p',1)","Ctrl+Delete","alpha//delta echo foxtrot"),
                 ("at the start of the line below a chart, with Ctrl",new[]{alpha+own+second},"cm.put('p:nth-of-type(3)')","Ctrl+Backspace","alpha//delta echo foxtrot"),
                 ("in an empty line above text",new[]{alpha+gap+second},"cm.put('p:nth-of-type(2)')","Delete","alpha/delta echo foxtrot"),
+                ("in the first of two empty lines above a chart, with Ctrl",new[]{alpha+gap+gap+own+second},"cm.put('p:nth-of-type(2)')","Ctrl+Delete","alpha//#/delta echo foxtrot"),
+                ("in the second of two empty lines below a chart, with Ctrl",new[]{alpha+own+gap+gap+second},"cm.put('p:nth-of-type(4)')","Ctrl+Backspace","alpha/#//delta echo foxtrot"),
+                ("below a ruled line under a chart, with Ctrl",new[]{alpha+own+"<hr>"+second},"cm.put('p:nth-of-type(3)')","Ctrl+Backspace","alpha/#/delta echo foxtrot"),
+                ("in the empty line above a table that begins with a chart, with Ctrl",new[]{alpha+gap+"<table><tbody><tr><td>"+chart+"</td><td>bravo</td></tr></tbody></table>"+second},"cm.put('p:nth-of-type(2)')","Ctrl+Delete","alpha/#bravo/delta echo foxtrot"),
+                ("with a space before the chart, with Ctrl",new[]{"<p>alpha "+chart+" bravo</p>"+second},"cm.pick('alpha','alpha');getSelection().collapseToEnd()","Ctrl+Delete x","alphax  bravo/delta echo foxtrot"),
+                ("with a space after the chart, with Ctrl",new[]{"<p>alpha "+chart+" bravo</p>"+second},"cm.pick('bravo','bravo');getSelection().collapseToStart()","Ctrl+Backspace x","alpha xbravo/delta echo foxtrot"),
+                ("the last word before a chart in a span",new[]{golf,"<p>alpha<span>"+chart+"</span>bravo</p>",second},"cm.pick('alpha','alpha');getSelection().collapseToEnd()","Ctrl+Backspace x","golf hotel|x#bravo|delta echo foxtrot"),
+                ("the last letter before a chart in a span",new[]{golf,"<p>a<span>"+chart+"</span>bravo</p>",second},"cm.pick('a','a');getSelection().collapseToEnd()","Backspace x","golf hotel|x#bravo|delta echo foxtrot"),
+                ("before the first chart of a report without text",new[]{own+own},"cm.put('p')","Backspace","#/#"),
+                ("in an empty line above one without a row, then a chart",new[]{alpha+own+gap+"<p></p>"+own},"cm.put('p:nth-of-type(3)')","Delete x","alpha/#/x/#"),
                 ("in an empty cell beside a chart",new[]{"<table><tbody><tr><td><br></td><td>"+chart+"</td></tr></tbody></table>"+second},"cm.put('td')","Delete","#/delta echo foxtrot"),
             })
             {
