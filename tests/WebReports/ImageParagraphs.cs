@@ -102,7 +102,7 @@ internal static partial class Program
 
         await LoadImageParagraphFixture(DeletionChart);
         await CaretAfterPicture();
-        Check(await True("(()=>{const p=document.querySelector('.report-entry:nth-child(2)'),html=p.innerHTML;for(const flags of [{shiftKey:true},{ctrlKey:true},{altKey:true},{metaKey:true},{isComposing:true}]){const e=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...flags});document.getElementById('results').dispatchEvent(e);if(e.defaultPrevented||p.innerHTML!==html)return false;}return true;})()"), "modified and composing Enter keys are left to the browser");
+        Check(await True("(()=>{const p=document.querySelector('.report-entry:nth-child(2)'),html=()=>{const copy=p.cloneNode(true);copy.querySelectorAll('.report-controls').forEach(n=>n.remove());return copy.innerHTML;},before=html();for(const flags of [{shiftKey:true},{ctrlKey:true},{altKey:true},{metaKey:true},{isComposing:true}]){const e=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...flags});document.getElementById('results').dispatchEvent(e);if(e.defaultPrevented||html()!==before)return false;}return true;})()"), "modified and composing Enter keys are left to the browser");
         await Js("StatsDirectReportEditor.setEditing(false)");
         string before = (await view.CallAsync("snapshot")).GetProperty("entries").GetRawText();
         await ParagraphEnter();

@@ -211,7 +211,7 @@ internal static partial class Program
         // Anywhere on the page. Each block of a section is told apart here, so that words in the wrong paragraph, or in none, are seen.
         await Js("qa.root.style.removeProperty('padding-bottom')");
         await Js("""
-            qa.shape=nodes=>nodes.map(e=>[...e.childNodes].filter(n=>n.nodeType!==3||n.data.trim()).map(n=>n.nodeType===3?'LOOSE '+n.data:n.matches('.report-media,svg')?'[chart]':n.matches('table')?'T('+n.textContent+')':
+            qa.shape=nodes=>nodes.map(e=>[...e.childNodes].filter(n=>n.nodeType===3?n.data.trim():!n.matches('.report-controls')).map(n=>n.nodeType===3?'LOOSE '+n.data:n.matches('.report-media,svg')?'[chart]':n.matches('table')?'T('+n.textContent+')':
                 [...n.childNodes].map(k=>k.nodeType===3?k.data:k.nodeName==='BR'?'':k.matches('.report-media,svg')?'[chart]':k.textContent).join('')).join('/')).join(' | ').replaceAll('\u00a0',' ');
             qa.at=(sel,k,x,y)=>{const all=qa.all(),r=(sel?all.at(k).querySelector(sel):all.at(k)).getBoundingClientRect(),w=document.documentElement.clientWidth;return {x:x==='left'?2:x==='right'?w-2:x==='beside'?r.right+25:r.x+Math.min(r.width/2,60),
                 y:y==='low'?innerHeight-12:y==='above'?qa.root.getBoundingClientRect().top+2:y==='under'?r.bottom+10:y==='over'?r.top+5:r.y+r.height/2};}
