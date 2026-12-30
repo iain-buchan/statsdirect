@@ -214,8 +214,9 @@ internal static partial class Program
     /// selected before and after each choice, are recorded when lists are given for them.  Options in the top bar are first handed to
     /// the callback given for them, which can choose among them.  A request made by a follow-on (the window's title no longer names the operation) runs the callback once and is left with
     /// Return, so that the suite cannot hang.</summary>
+    /// <param name="refusal">The title of the message box in which the operation itself refuses what it was given, to be answered too.</param>
     static async Task<(bool completed, Exception failure, int requests)> RunAsTheMenuDoes(frmMain main, SpreadsheetGear.Windows.Forms.WorkbookView workbook, Operation operation, Queue<string> ranges, Func<Task> whileFollowOnAsks, Action dispatch = null,
-        List<string> messages = null, List<string> selections = null, Action<Control> options = null)
+        List<string> messages = null, List<string> selections = null, Action<Control> options = null, string refusal = null)
     {
         bool done = false; Exception failure = null; int requests = 0;
         string Selected() { workbook.GetLock(); try { return workbook.RangeSelection.Address; } finally { workbook.ReleaseLock(); } }
@@ -246,7 +247,7 @@ internal static partial class Program
             bool inputting = (bool)Field(main, "inputtingData"), selecting = (bool)Field(main, "selectingData"), modal = (bool)Field(main, "waitingForModalMessage");
             if (!inputting && !selecting && !modal)
             {
-                if (messages != null && AnswerMessageBox("Worksheet Data Selection") is string said)
+                if (messages != null && (AnswerMessageBox("Worksheet Data Selection") ?? (refusal == null ? null : AnswerMessageBox(refusal))) is string said)
                 {   // a selection that the program refuses is refused in a message box of its own
                     Console.WriteLine($"      message box: '{said.Replace("\r\n", " ")}' -> OK");
                     messages.Add(said); idle = 0;

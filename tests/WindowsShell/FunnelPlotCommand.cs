@@ -59,8 +59,8 @@ internal static partial class Program
                   "the command runs from the menu: one set of choices, then the unit, the events and the total, each a whole column");
             Check(offered[0].Contains("(o) Grouped (i.e. number of events", StringComparison.Ordinal) && offered[0].Contains("( ) Individual (i.e. one case in each row", StringComparison.Ordinal)
                 && offered[0].Contains("(o) Overall proportion of events in these data", StringComparison.Ordinal) && offered[0].Contains("[ ] Allow for over-dispersion between units?", StringComparison.Ordinal)
-                && !offered[0].Contains("TextBox", StringComparison.Ordinal),
-                  "the choices open on grouped data about the overall proportion, without over-dispersion, and the box for a target is out of sight");
+                && !offered[0].Contains("Label 'Target proportion", StringComparison.Ordinal) && offered[0].EndsWith("TextBox '1', Label '" + LeastCases + "'", StringComparison.Ordinal),
+                  "the choices open on grouped data about the overall proportion, without over-dispersion and with every unit shown, and the box for a target is out of sight");
             string text = await ReportText(browser, "not adjusted for differences in risk", 1);
             Console.WriteLine("      report: " + string.Join(" / ", text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).Take(40)));
             Check(text.Contains("Funnel plot of proportions", StringComparison.Ordinal) && text.Contains("Units (hospital) = 8", StringComparison.Ordinal) && text.Contains("Cases = 2820", StringComparison.Ordinal)
@@ -88,7 +88,7 @@ internal static partial class Program
                 {
                     Radio(user, "Individual (i.e. one case in each row, with 0 [no event] or 1 [event])").Checked = true;
                     Radio(user, "A proportion that I enter").Checked = true;
-                    if (Find(user, c => c is TextBox && c.Visible) is TextBox box) box.Text = "0.07";
+                    Box(user, "Target proportion").Text = "0.07";
                     offered.Add(Choices(user)); Picture(main, "choices-individual.png");
                 });
             Console.WriteLine($"      single cases: {single.requests} request(s) answered; run {(single.completed ? "finished" : "did not finish")}{(single.failure == null ? "" : "; threw " + single.failure)}; choices at Run: {string.Join(" || ", offered)}; messages: {string.Join(" | ", messages)}");
@@ -101,6 +101,26 @@ internal static partial class Program
                 && second.Contains("Target = 0.07 (entered)", StringComparison.Ordinal) && second.Contains("Units outside the 95% limits = 0", StringComparison.Ordinal) && !second.Contains("above 9", StringComparison.Ordinal)
                 && second.Contains("Just outside a line on the plot, but by less than one event, so not counted as outside that limit: Clark.", StringComparison.Ordinal),
                   "a surgeon whose only case had the event is not marked as outside the limits, and the report says why");
+
+            // the same, with surgeons of fewer than 50 cases left off the plot; then with more cases asked for than any of them has
+            offered.Clear();
+            async Task<string> Fewer(string least, int reports)
+            {
+                mine.Activate(); await Task.Delay(150);
+                var again = await RunAsTheMenuDoes(main, workbook, funnel, new Queue<string>(new[] { "E1:E107", "F1:F107" }), () => Task.CompletedTask, () => command.PerformClick(), messages, null,
+                    user => { offered.Add(Choices(user)); Box(user, LeastCases).Text = least; }, "Funnel plot");
+                Console.WriteLine($"      at least {least} cases: {again.requests} request(s) answered; run {(again.completed ? "finished" : "did not finish")}{(again.failure == null ? "" : "; threw " + again.failure)}; messages: {string.Join(" | ", messages).Replace("\r\n", " ")}");
+                return (await ReportText(browser, "not adjusted for differences in risk", reports)).Split(new[] { "Funnel plot of proportions" }, StringSplitOptions.None).Last();
+            }
+            second = await Fewer("50", 3);
+            Check(messages.Count == 0 && offered.Count == 1 && offered[0].EndsWith("TextBox '1', Label '" + LeastCases + "'", StringComparison.Ordinal) && second.Contains("Units (surgeon) = 3", StringComparison.Ordinal) && second.Contains("Cases = 106", StringComparison.Ordinal)
+                && surgeons.All(s => second.Contains(s.name, StringComparison.Ordinal)) && !second.Contains("Just outside a line on the plot", StringComparison.Ordinal)
+                && second.Contains("2 units with fewer than 50 cases are not shown on the plot. They are in the table and in all the calculations.", StringComparison.Ordinal),
+                  "surgeons of fewer than 50 cases are left off the plot, stay in the table and in the totals, and the report says so");
+            await Fewer("5000", 3);
+            Check(messages.Count == 1 && messages[0].Contains("The plot would be empty: no unit has 5000 cases or more. The largest has 60. Enter a smaller number of cases.", StringComparison.Ordinal),
+                  "a number of cases that no unit has is refused, with the largest unit's: " + string.Join(" | ", messages));
+            messages.Clear();
 
             // The worked example as the Help tells a user to draw it: Help > Example workbook, its Graphics sheet, the command, Run, and the
             // three columns.  The sheet's other columns go on for a hundred rows below them.
@@ -122,7 +142,7 @@ internal static partial class Program
             Check(!ReferenceEquals(example, mine) && columns.EndsWith("Operations", StringComparison.Ordinal) && columns.Contains("=Deaths|", StringComparison.Ordinal), "the Example workbook opens from the Help menu with the worked example on its Graphics sheet: " + columns);
             var worked = await RunAsTheMenuDoes(main, exampleBook, funnel, new Queue<string>(columns.Split('|').Select(c => c.Split('=')[0])), () => Task.CompletedTask, () => command.PerformClick(), messages, null,
                 user => { offered.Add(Choices(user)); Radio(user, "Grouped (i.e. number of events and number of cases of a unit in each row)").Checked = true; });
-            text = await ReportText(browser, "not adjusted for differences in risk", 3);
+            text = await ReportText(browser, "not adjusted for differences in risk", 4);
             string third = text.Split(new[] { "Funnel plot of proportions" }, StringSplitOptions.None).Last();
             Console.WriteLine("      report: " + string.Join(" / ", third.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).Take(24)));
             Check(worked.completed && worked.failure == null && worked.requests == 4 && messages.Count == 0 && offered.Count == 1 && offered[0].Contains("(o) Individual", StringComparison.Ordinal) && offered[0].Contains("(o) Overall", StringComparison.Ordinal)

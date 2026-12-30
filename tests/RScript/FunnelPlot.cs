@@ -87,11 +87,11 @@ internal static partial class Program
 
         foreach ((string title, Dictionary<string, object> choices) in new (string, Dictionary<string, object>)[]
         {
-            ("risk-adjusted proportions about the overall proportion", new() { ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }),
-            ("risk-adjusted proportions about an entered target of 0.08", new() { ["plot"] = "proportion", ["targetkind"] = "typed", ["target"] = 0.08, ["overdispersion"] = false }),
-            ("observed/expected against expected events", new() { ["plot"] = "ratio", ["overdispersion"] = false }),
-            ("risk-adjusted proportions with over-dispersion allowed for", new() { ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = true }),
-            ("observed/expected with over-dispersion allowed for", new() { ["plot"] = "ratio", ["overdispersion"] = true }),
+            ("risk-adjusted proportions about the overall proportion", new() { ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false, ["leastcases"] = 1 }),
+            ("risk-adjusted proportions about an entered target of 0.08", new() { ["plot"] = "proportion", ["targetkind"] = "typed", ["target"] = 0.08, ["overdispersion"] = false, ["leastcases"] = 1 }),
+            ("observed/expected against expected events", new() { ["plot"] = "ratio", ["overdispersion"] = false, ["leastcases"] = 1 }),
+            ("risk-adjusted proportions with over-dispersion allowed for", new() { ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = true, ["leastcases"] = 1 }),
+            ("observed/expected with over-dispersion allowed for", new() { ["plot"] = "ratio", ["overdispersion"] = true, ["leastcases"] = 1 }),
         })
         {
             choices["unit"] = unitFrame;
@@ -130,7 +130,7 @@ internal static partial class Program
             if (title.StartsWith("risk-adjusted proportions about an entered", StringComparison.Ordinal))
             {
                 // an entered target moves the funnel, not the units: each unit keeps its risk-adjusted proportion
-                var (_, about) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, regression.ParameterBag);
+                var (_, about) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false, ["leastcases"] = 1 }, regression.ParameterBag);
                 IList<ParameterBag> overallUnits = (IList<ParameterBag>)about.ParameterBag["*unit"].AsObject;
                 Check(native["targetused"].AsDouble == 0.08 && native["targetnote"].AsString == " (entered)"
                     && Enumerable.Range(0, 8).All(u => units[u]["rap"].AsDouble == overallUnits[u]["rap"].AsDouble && units[u]["u998"].AsDouble < overallUnits[u]["u998"].AsDouble),
@@ -175,7 +175,7 @@ internal static partial class Program
             double? offered = null;
             Dictionary<string, object> asked = new()
             {
-                ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "typed", ["overdispersion"] = true,
+                ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "typed", ["overdispersion"] = true, ["leastcases"] = 1,
                 ["target"] = new Func<ITemplateProcessor, Parameter, ParameterBag, ITemplateHost, ParameterBag>((processor, parameter, context, host) =>
                 {
                     offered = ((DoubleParameter)parameter).DefaultValue(processor, context);
@@ -214,7 +214,7 @@ internal static partial class Program
             names[0] = "Holme";   // the row the model drops is the first to name Holme
             names[4] = null;      // Brook's first row has no unit
             var (_, gapRegression) = Run("LogisticRegression", partial);
-            var (gapRun, gap) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = FunnelUnits("hospital", names), ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, gapRegression.ParameterBag);
+            var (gapRun, gap) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = FunnelUnits("hospital", names), ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false, ["leastcases"] = 1 }, gapRegression.ParameterBag);
             IList<ParameterBag> units = (IList<ParameterBag>)gap.ParameterBag["*unit"].AsObject;
             string notes = string.Join(" | ", ((IList<ParameterBag>)gap.ParameterBag["*note"].AsObject).Select(b => b["note"].AsString));
             Console.WriteLine("      notes: " + notes);
@@ -250,7 +250,7 @@ internal static partial class Program
             var (_, individual) = Run("LogisticRegression", new() { ["grouping"] = "individual", ["intercept"] = true, ["weights"] = false, ["gamma"] = 0.95, ["response"] = response, ["predictors"] = predictors });
             foreach (string plot in new[] { "proportion", "ratio" })
             {
-                Dictionary<string, object> choices = new() { ["unit"] = FunnelUnits("unit", names), ["plot"] = plot, ["overdispersion"] = false };
+                Dictionary<string, object> choices = new() { ["unit"] = FunnelUnits("unit", names), ["plot"] = plot, ["overdispersion"] = false, ["leastcases"] = 1 };
                 if (plot == "proportion") choices["targetkind"] = "overall";
                 var (run, output) = Run("LogisticRegressionFunnelPlot", choices, individual.ParameterBag);
                 Check(output.ParameterBag["cases"].AsDouble == names.Length && output.ParameterBag["events"].AsDouble == died.Sum(),
@@ -272,7 +272,7 @@ internal static partial class Program
             try
             {
                 var (_, aliasedRegression) = Run("LogisticRegression", aliased);
-                var (run, output) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, aliasedRegression.ParameterBag);
+                var (run, output) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false, ["leastcases"] = 1 }, aliasedRegression.ParameterBag);
                 FunnelAgainstR("with a predictor that the others determine", run, output.ParameterBag, 8, folder);
                 outcome = "fitted";
             }
@@ -287,14 +287,14 @@ internal static partial class Program
             weight.Variables.Add(Column("weight", Enumerable.Repeat(2.0, 32).ToArray()));
             weighted["weight"] = weight;
             var (_, weightedRegression) = Run("LogisticRegression", weighted);
-            string refusal = FunnelRefusal(new() { ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, weightedRegression.ParameterBag);
+            string refusal = FunnelRefusal(new() { ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false, ["leastcases"] = 1 }, weightedRegression.ParameterBag);
             Check(refusal.Contains("prior weights", StringComparison.Ordinal) && refusal.Contains("Fit the model without prior weights", StringComparison.Ordinal),
                   "the funnel plot refuses a model fitted with prior weights, and says what to do: " + refusal);
-            refusal = FunnelRefusal(new() { ["unit"] = FunnelUnits("hospital", Enumerable.Repeat("Ashby", 32).ToArray()), ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, regression.ParameterBag);
+            refusal = FunnelRefusal(new() { ["unit"] = FunnelUnits("hospital", Enumerable.Repeat("Ashby", 32).ToArray()), ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false, ["leastcases"] = 1 }, regression.ParameterBag);
             Check(refusal.Contains("at least two units", StringComparison.Ordinal), "the funnel plot refuses a unit column that names one unit: " + refusal);
-            refusal = FunnelRefusal(new() { ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "typed", ["target"] = 0.0, ["overdispersion"] = false }, regression.ParameterBag);
+            refusal = FunnelRefusal(new() { ["unit"] = unitFrame, ["plot"] = "proportion", ["targetkind"] = "typed", ["target"] = 0.0, ["overdispersion"] = false, ["leastcases"] = 1 }, regression.ParameterBag);
             Check(refusal.Contains("greater than 0 and less than 1", StringComparison.Ordinal), "the funnel plot refuses an entered target of 0: " + refusal);
-            refusal = FunnelRefusal(new() { ["unit"] = FunnelUnits("hospital", hospitals.Take(20).ToArray()), ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false }, regression.ParameterBag);
+            refusal = FunnelRefusal(new() { ["unit"] = FunnelUnits("hospital", hospitals.Take(20).ToArray()), ["plot"] = "proportion", ["targetkind"] = "overall", ["overdispersion"] = false, ["leastcases"] = 1 }, regression.ParameterBag);
             Check(refusal.Contains("same worksheet rows", StringComparison.Ordinal), "the funnel plot refuses a unit column that does not cover the rows of the regression: " + refusal);
         }
 
@@ -310,7 +310,7 @@ internal static partial class Program
     private static void CheckProportionAboveOne(Dictionary<string, object> worked, string[] hospitals, string folder)
     {
         // the worked example with a ninth hospital: two patients of the lowest risk, of whom so many died
-        (OperationRun Run, ParameterBag Native) WithNinth(double deaths, string plot)
+        (OperationRun Run, ParameterBag Native) WithNinth(double deaths, string plot, int least = 1)
         {
             Dictionary<string, object> answers = new(worked);
             Dictionary<string, double> ninth = new() { ["deaths"] = deaths, ["operations"] = 2 };
@@ -322,7 +322,7 @@ internal static partial class Program
                 answers[input] = longer;
             }
             var (_, regression) = Run("LogisticRegression", answers);
-            var (run, output) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = FunnelUnits("hospital", hospitals.Append("Juno").ToArray()), ["plot"] = plot, ["targetkind"] = "overall", ["overdispersion"] = false }, regression.ParameterBag);
+            var (run, output) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = FunnelUnits("hospital", hospitals.Append("Juno").ToArray()), ["plot"] = plot, ["targetkind"] = "overall", ["overdispersion"] = false, ["leastcases"] = least }, regression.ParameterBag);
             return (run, output.ParameterBag);
         }
         var (run, native) = WithNinth(2, "proportion");
@@ -344,6 +344,41 @@ internal static partial class Program
         Console.WriteLine($"      a risk-adjusted proportion of {proportion:F3}: the axis from {bottom} up to {top}, the markers from {markers.Max():F1} up to {markers.Min():F1}, Juno's name at {Named("Juno"):F1}");
         Check(proportion > 1 && juno["flag"].AsString == "above 99.8% limit" && markers.Length == 9 && markers.All(y => y >= top - 0.01 && y <= bottom + 0.01) && Math.Abs(Named("Juno") - markers.Min()) < 1,
               "a unit whose risk-adjusted proportion is above 1 is on the plot, within its axis, with its name");
+
+        // the same hospitals with those of fewer than 10 cases left off the plot: the picture is that of the other eight, and nothing else changes
+        static string Table(ParameterBag output) => string.Join(";", ((IList<ParameterBag>)output["*unit"].AsObject).Select(u => string.Join(",", new[] { "label", "n", "o", "e", "oe", "rap", "l95", "u95", "l998", "u998", "flag" }.Select(field => Convert.ToString(u[field].AsObject, inv)))));
+        static string Notes(ParameterBag output) => string.Join(" | ", ((IList<ParameterBag>)output["*note"].AsObject).Select(b => b["note"].AsString));
+        static FunnelOptions Picture(ParameterBag output) => (FunnelOptions)((ChartDefinition)output["chart"].AsObject).ChartOptions;
+        foreach (string plot in new[] { "proportion", "ratio" })
+        {
+            ParameterBag all = WithNinth(2, plot).Native;
+            var (fewerRun, fewer) = WithNinth(2, plot, 10);
+            FunnelAgainstR("units with fewer than 10 cases not shown, " + plot, fewerRun, fewer, 9, folder);
+            FunnelOptions before = Picture(all), after = Picture(fewer);
+            Check(Table(fewer) == Table(all) && new[] { "units", "cases", "events", "outside95", "outside998" }.All(name => fewer[name].AsInt32 == all[name].AsInt32) && fewer["overall"].AsDouble == all["overall"].AsDouble
+                && fewer["targetused"].AsDouble == all["targetused"].AsDouble && before.X.Length == 9 && all["units"].AsInt32 == 9,
+                  plot + ": leaving a small unit off the plot changes no figure of the report, which still counts and lists it");
+            Check(after.Labels.SequenceEqual(before.Labels.Where(label => label != "Juno")) && after.X.SequenceEqual(before.X.Where((_, i) => before.Labels[i] != "Juno")) && after.Y.SequenceEqual(before.Y.Where((_, i) => before.Labels[i] != "Juno"))
+                && after.Flags.SequenceEqual(before.Flags.Where((_, i) => before.Labels[i] != "Juno")) && after.Target == before.Target && after.Tau2 == before.Tau2,
+                  plot + ": the plot shows the other eight units where they were, with their marks and about the same target");
+            Check(after.XAxisTitle == before.XAxisTitle + " (units with fewer than 10 cases not shown)" && Notes(fewer).StartsWith("1 unit with fewer than 10 cases is not shown on the plot. It is in the table and in all the calculations. It lies outside the 95% limits.", StringComparison.Ordinal)
+                && !Notes(all).Contains("not shown", StringComparison.Ordinal) && !before.XAxisTitle.Contains("not shown", StringComparison.Ordinal),
+                  plot + ": the plot and the report say what is left out, and that it lies outside the limits: " + after.XAxisTitle + " | " + Notes(fewer));
+        }
+        {
+            // "at least": the smallest of the eight hospitals is shown when as many cases as it has are asked for, and not when one more is
+            ParameterBag[] lines = ((IList<ParameterBag>)native["*unit"].AsObject).Where(b => b["label"].AsString != "Juno").OrderBy(b => b["n"].AsDouble).ToArray();
+            int smallest = lines[0]["n"].AsInt32;
+            string name = lines[0]["label"].AsString;
+            ParameterBag just = WithNinth(2, "proportion", smallest).Native, over = WithNinth(2, "proportion", smallest + 1).Native;
+            Check(Picture(just).Labels.Length == 8 && Picture(just).Labels.Contains(name) && Picture(over).Labels.Length == 7 && !Picture(over).Labels.Contains(name)
+                && Notes(over).StartsWith($"2 units with fewer than {smallest + 1} cases are not shown on the plot. They are in the table and in all the calculations. Of these, Juno lies outside the 95% limits.", StringComparison.Ordinal),
+                  $"a unit that has as many cases as are asked for ({name}, {smallest}) is shown, and with one more it is not: " + Notes(over));
+            string refusal;
+            try { WithNinth(2, "proportion", 5000); refusal = "nothing refused"; }
+            catch (Exception refused) { refusal = (refused.InnerException ?? refused).Message; }
+            Check(refusal.Contains("The plot would be empty: no unit has 5000 cases or more. The largest has " + lines[^1]["n"].AsInt32 + ". Enter a smaller number of cases.", StringComparison.Ordinal), "a number of cases that no unit has is refused, with the largest unit's: " + refusal);
+        }
         // the names of the limits at the right of the plot, from the top: none lies on another, and each is near the end of its line
         double[] limits = Drawn("text").Where(e => e.Value is "95%" or "99.8%").OrderBy(e => Number(e, "y")).Select(e => Number(e, "y")).ToArray();
         string order = string.Join(" ", Drawn("text").Where(e => e.Value is "95%" or "99.8%").OrderBy(e => Number(e, "y")).Select(e => e.Value));
@@ -371,7 +406,7 @@ internal static partial class Program
             && record.GetProperty("inputs").EnumerateArray().Any(i => i.GetProperty("name").GetString() == "predictors"),
               title + ": the funnel plot's record carries its unit column and the regression's data, and its script is the funnel plot's own recipe");
         string slug = Regex.Replace(title.ToLowerInvariant(), "[^a-z0-9]+", "-");
-        string r = RunR(script.Text + "\ncat(\"the plot ends at\", format(par(\"usr\")[4], digits = 15), \"\\n\")\n", Path.Combine(folder, slug));
+        string r = RunR(script.Text + "\ncat(\"the plot ends at\", format(par(\"usr\")[4], digits = 15), \"\\n\")\ncat(\"units on the plot =\", if (exists(\"shown\")) sum(shown) else length(observed), \"\\n\")\n", Path.Combine(folder, slug));
         // for a look at the drawings while developing: each chart is kept in the folder that STATSDIRECT_FUNNEL_SVG names
         string keep = Environment.GetEnvironmentVariable("STATSDIRECT_FUNNEL_SVG");
         if (!string.IsNullOrEmpty(keep)) RenderNativeChartD((ChartDefinition)native["chart"].AsObject).svg.Save(Path.Combine(keep, slug + ".svg"));
@@ -410,7 +445,7 @@ internal static partial class Program
         bool asInR = EndsAt(RenderNativeChartD(chart).svg, topInR, out double top);
         plot.Limits(plot.X.Min(), FunnelLimits.OuterTail, out _, out double widest);
         Console.WriteLine($"      the plot ends at {top:F4}, R's at {topInR:F4}, {(widest > top ? "below" : "above")} the upper limit of the smallest unit, {widest:F4}");
-        Check(asInR, title + ": the plot ends at the height at which R's does");
+        Check(asInR && (int)Figure(r, @"units on the plot = ([0-9]+)") == plot.X.Length, title + ": the plot shows as many units as R's, and ends at the height at which R's does");
         return r;
     }
 

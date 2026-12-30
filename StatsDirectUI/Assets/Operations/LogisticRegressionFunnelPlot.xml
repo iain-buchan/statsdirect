@@ -53,6 +53,14 @@
           <default-value>false</default-value>
           <must-request>true</must-request>
         </boolean>
+        <integer>
+          <name>leastcases</name>
+          <prompt>Show units with at least this many cases</prompt>
+          <must-request>true</must-request>
+          <show-limits>false</show-limits>
+          <minimum-value>1</minimum-value>
+          <default-value>1</default-value>
+        </integer>
       </parameters>
 		<builtin function-name="rptLogisticRegressionFunnelPlot" />
     <report type="application/x-statsdirect-creole">

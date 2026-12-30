@@ -15,8 +15,11 @@ namespace StatsDirect.Builtins
     /// </summary>
     public static class Funnel
     {
-        /// <summary>One unit: its name, how far along the plot it lies, its value up the plot (missing where it has none) and its line of the report.</summary>
-        internal sealed record Unit(string Label, double Along, double Up, ParameterBag Report);
+        /// <summary>
+        /// One unit: its name, how far along the plot it lies, its value up the plot (missing where it has none), its line of the report and
+        /// its number of cases, where the plot may leave out units that have few.
+        /// </summary>
+        internal sealed record Unit(string Label, double Along, double Up, ParameterBag Report, double Cases = double.MaxValue);
 
         /// <summary>
         /// The funnel plot of the units' proportions of events, as they are observed: no model and no adjustment for risk.
@@ -127,11 +130,12 @@ namespace StatsDirect.Builtins
                 AddCount(line, "o", observed[u]);
                 double proportion = observed[u] / cases[u];
                 line.AddOutput("p", proportion);
-                plotted.Add(new Unit(labels[u], cases[u], proportion, line));
+                plotted.Add(new Unit(labels[u], cases[u], proportion, line, cases[u]));
             }
 
             string eventsTitle = eventsVariable.Title?.Trim(), unitTitle = unitVariable.Title?.Trim();
-            List<ParameterBag> notes = Add(output, FunnelKind.Proportion, target, AllowsOverdispersion(parameters), plotted, Title(eventsTitle, unitTitle), "Number of cases", "Proportion");
+            List<ParameterBag> notes = Add(output, FunnelKind.Proportion, target, AllowsOverdispersion(parameters), plotted, Title(eventsTitle, unitTitle), "Number of cases", "Proportion",
+                leastCases: LeastCases(parameters, plotted, caption));
 
             if (totalsLine != null)
                 AddNote(notes, $"The line \"{totalsLine}\" was left out: it holds the totals of the other lines.");
@@ -154,6 +158,22 @@ namespace StatsDirect.Builtins
 
         internal static bool AllowsOverdispersion(ParameterBag parameters) =>
             parameters.ContainsKey("overdispersion") && parameters["overdispersion"] != null && parameters["overdispersion"].AsBoolean;
+
+        /// <summary>
+        /// How many cases a unit must have to be shown on the plot: 1, which shows every unit, unless more is asked for.
+        /// </summary>
+        /// <remarks>
+        /// This is about the picture alone. The smaller units stay in the report's table, in the overall proportion and in the allowance for
+        /// over-dispersion, and the plot and the report say that they are not shown (see Add).
+        /// </remarks>
+        internal static int LeastCases(ParameterBag parameters, List<Unit> units, string caption)
+        {
+            int least = parameters.ContainsKey("leastcases") && parameters["leastcases"] != null ? parameters["leastcases"].AsInt32 : 1;
+            double largest = units.Where(unit => unit.Up != Constant.MISSING).Max(unit => unit.Cases);
+            if (largest < least)
+                throw new TemplateOperationCancelledException($"The plot would be empty: no unit has {least} cases or more. The largest has {largest:0}. Enter a smaller number of cases.", caption);
+            return least;
+        }
 
         internal static string Title(string eventsTitle, string unitTitle) =>
             "Funnel plot" + (string.IsNullOrEmpty(eventsTitle) ? string.Empty : " of " + eventsTitle) + (string.IsNullOrEmpty(unitTitle) ? string.Empty : " by " + unitTitle);
@@ -203,12 +223,14 @@ namespace StatsDirect.Builtins
         /// <summary>
         /// What every funnel plot reports: the limits at each unit and where the unit lies about them, in the unit's line of the report;
         /// how many units lie outside; the allowance for over-dispersion where it is asked for; the chart; and the notes, which are
-        /// returned for the command to add its own. For the proportion and the scale of a ratio see FunnelOptions.
+        /// returned for the command to add its own. For the proportion and the scale of a ratio see FunnelOptions, for the least number
+        /// of cases see LeastCases.
         /// </summary>
         internal static List<ParameterBag> Add(ParameterBag output, FunnelKind kind, double target, bool allowOverdispersion, List<Unit> units, string title, string alongTitle, string upTitle,
-            double proportion = 0.0, double scale = 1.0)
+            double proportion = 0.0, double scale = 1.0, int leastCases = 1)
         {
-            FunnelOptions plot = Plot(kind, target, allowOverdispersion, units.Where(unit => unit.Up != Constant.MISSING).ToList(), proportion, scale, out double phi, out Place[] places);
+            List<Unit> placed = units.Where(unit => unit.Up != Constant.MISSING).ToList();
+            FunnelOptions plot = Plot(kind, target, allowOverdispersion, placed, proportion, scale, out double phi, out Place[] places);
             double tau2 = plot.Tau2;
             int[] flags = plot.Flags;
             bool binomial = kind == FunnelKind.Proportion || proportion > 0.0;
@@ -221,7 +243,7 @@ namespace StatsDirect.Builtins
             foreach (Unit unit in units)
             {
                 Place place = unit.Up == Constant.MISSING ? new Place(Constant.MISSING, Constant.MISSING, Constant.MISSING, Constant.MISSING, 0, 0) : places[next++];
-                if (place.Flag != place.ByLines)
+                if (place.Flag != place.ByLines && unit.Cases >= leastCases)
                     byLineOnly.Add(unit.Label);
                 unit.Report.AddOutput("l95", place.LowerInner);
                 unit.Report.AddOutput("u95", place.UpperInner);
@@ -254,6 +276,17 @@ namespace StatsDirect.Builtins
                     : "No over-dispersion to allow for: the limits are the exact limits.");
             }
 
+            // the units that the plot shows; it says itself that others are left out, because a chart is often used without its report
+            int[] shown = Enumerable.Range(0, placed.Count).Where(i => placed[i].Cases >= leastCases).ToArray();
+            string few = $"fewer than {leastCases} cases";
+            if (shown.Length < placed.Count)
+            {
+                plot.X = Array.ConvertAll(shown, i => plot.X[i]);
+                plot.Y = Array.ConvertAll(shown, i => plot.Y[i]);
+                plot.Labels = Array.ConvertAll(shown, i => plot.Labels[i]);
+                plot.Flags = Array.ConvertAll(shown, i => plot.Flags[i]);
+                alongTitle += $" (units with {few} not shown)";
+            }
             plot.Title = title;
             plot.XAxisTitle = alongTitle;
             plot.YAxisTitle = upTitle;
@@ -261,6 +294,13 @@ namespace StatsDirect.Builtins
 
             List<ParameterBag> notes = new();
             output.AddOutput("*note", notes);
+            int hidden = placed.Count - shown.Length;
+            if (hidden > 0)
+            {
+                List<string> outside = placed.Where((unit, i) => flags[i] != 0 && unit.Cases < leastCases).Select(unit => unit.Label).ToList();
+                AddNote(notes, (hidden == 1 ? $"1 unit with {few} is not shown on the plot. It is" : $"{hidden} units with {few} are not shown on the plot. They are") + " in the table and in all the calculations."
+                    + (outside.Count == 0 ? string.Empty : hidden == 1 ? " It lies outside the 95% limits." : $" Of these, {Names(outside)} {(outside.Count == 1 ? "lies" : "lie")} outside the 95% limits."));
+            }
             if (byLineOnly.Count > 0)
                 AddNote(notes, "Just outside a line on the plot, but by " + (tau2 > 0.0 ? "an event or so" : "less than one event") + ", so not counted as outside that limit: " + Names(byLineOnly) + ".");
             return notes;
