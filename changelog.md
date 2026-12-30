@@ -2,6 +2,14 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.35] 2026-12-31
+
+### Added
+- Funnel plots under Graphics and after logistic regression: units with few cases can be left off the plot. They stay in the table and in all the calculations, and the report names any of them that lie outside the 95% limits.
+
+### Changed
+- Help describes the methods in use for the chi-square, binomial, Poisson and non-central t distributions.
+
 ##[v5.4.34] 2026-12-29
 
 ### Fixed
