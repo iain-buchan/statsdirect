@@ -36,6 +36,8 @@ namespace StatsDirect.UI
         /// A size meant for a screen at 100%, as it is on this screen. The panel is filled after its window has been scaled, so nothing else scales what is put into it.
         /// </summary>
         private Size Scaled(int width, int height) => Form.LogicalToDeviceUnits(new Size(width, height));
+        /// <summary>The scaling of the screen in whole steps: 1 at 100 to 175%, 2 at 200 to 275%. It sets the room below the caption of a group of choices.</summary>
+        private int WholeScale => Form.DeviceDpi / 96;
 
         public void Visit(ConfidenceIntervalParameter parameter)
         {
@@ -411,7 +413,7 @@ namespace StatsDirect.UI
 
         public void Visit(OptionsParameter parameter)
         {
-            int scalingFactor = (int)(Screen.PrimaryScreen.Bounds.Width / System.Windows.SystemParameters.PrimaryScreenWidth);
+            int scalingFactor = WholeScale;
             TableLayoutPanel tlp = Form.GetUserInputTableForColumn(parameter.Column);
 
             string prompt = parameter.Prompt(Processor, Context);
@@ -1049,7 +1051,7 @@ namespace StatsDirect.UI
                     break;
                 case OptionFormatType.Radio:
                     {
-                        int scalingFactor = (int)(Screen.PrimaryScreen.Bounds.Width / System.Windows.SystemParameters.PrimaryScreenWidth);
+                        int scalingFactor = WholeScale;
                         GroupBox groupBox = null;
                         string prompt = parameter.Prompt(Processor, Context);
 

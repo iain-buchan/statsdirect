@@ -391,6 +391,14 @@ internal static partial class Program
             try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
+    /// <summary>Waits until a toolbar button is on, for up to two seconds. The program switches its buttons on when it has nothing else to do, which can take longer
+    /// than a fixed moment on a busy computer, and a click on a button that is off does nothing.</summary>
+    static async Task<bool> SwitchedOn(ToolStripItem button)
+    {
+        for (int i = 0; i < 100 && !button.Enabled; i++) await Task.Delay(20);
+        return button.Enabled;
+    }
+
     static async Task CheckDocumentToolbars(frmMain main, Form grid, SpreadsheetGear.Windows.Forms.WorkbookView workbook)
     {
         var toolbar = (ToolStrip)Field(main, "toolStrip");
@@ -400,14 +408,13 @@ internal static partial class Program
         Check(((Control)Field(grid,"formulaBar")).Visible, "formula entry remains available below the worksheet toolbar");
         workbook.Focus();
         Call(grid,"EditFillDown");
-        await Task.Delay(30);
-        Check(toolbar.Items["undoToolStripButton"].Enabled, "worksheet Undo is enabled after a recorded cell edit");
+        Check(await SwitchedOn(toolbar.Items["undoToolStripButton"]), "worksheet Undo is enabled after a recorded cell edit");
         toolbar.Items["undoToolStripButton"].PerformClick();
         await Task.Delay(30);
         workbook.GetLock();
         try { Check(workbook.ActiveWorksheet.Cells["A2"].Value == null, "toolbar Undo restores the worksheet cell"); }
         finally { workbook.ReleaseLock(); }
-        Check(toolbar.Items["redoToolStripButton"].Enabled, "worksheet Redo reflects its real history");
+        Check(await SwitchedOn(toolbar.Items["redoToolStripButton"]), "worksheet Redo reflects its real history");
         toolbar.Items["redoToolStripButton"].PerformClick();
         workbook.GetLock();
         try { Check(workbook.ActiveWorksheet.Cells["A2"].Value?.ToString() == "123", "toolbar Redo replays the worksheet edit"); }
@@ -420,10 +427,10 @@ internal static partial class Program
         Check(!((Control)Field(script,"pnlActions")).Visible && scriptToolbar.Items.ContainsKey("runToolStripButton"), "script has one Run control and no lower command row");
         var editor = (RichTextBox)Field(script,"rtbDoc");
         editor.Text="original"; editor.ClearUndo(); editor.Select(editor.TextLength,0); editor.SelectedText=" edited";
-        await Task.Delay(30);
+        Check(await SwitchedOn(scriptToolbar.Items["undoToolStripButton"]), "script toolbar Undo is enabled after an edit");
         scriptToolbar.Items["undoToolStripButton"].PerformClick();
         Check(editor.Text=="original", "script toolbar Undo uses native editor history");
-        await Task.Delay(30);
+        Check(await SwitchedOn(scriptToolbar.Items["redoToolStripButton"]), "script toolbar Redo is enabled after Undo");
         scriptToolbar.Items["redoToolStripButton"].PerformClick();
         Check(editor.Text=="original edited", "script toolbar Redo restores the edit");
         string saved = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "StatsDirect-toolbar-" + Guid.NewGuid().ToString("N") + ".R");
