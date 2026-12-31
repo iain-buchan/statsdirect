@@ -10,6 +10,9 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ### Changed
 - Help describes the methods in use for the chi-square, binomial, Poisson and non-central t distributions.
 
+### Fixed
+- Wilcoxon signed ranks and squared ranks tests: differences that are equal but for rounding in the computer's arithmetic, such as 0.4 - 0.3 and 0.3 - 0.2, are now ranked as ties. Results for readings with decimals can change a little; those for whole numbers stay the same.
+
 ##[v5.4.34] 2026-12-29
 
 ### Fixed
