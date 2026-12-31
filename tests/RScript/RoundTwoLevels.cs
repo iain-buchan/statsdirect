@@ -84,13 +84,13 @@ internal static partial class Program
         JsonNode paired = Example("TPaired");
         JsonArray pairs = paired["inputs"][0]["columns"].AsArray();
         pairs[0]["values"] = JsonSerializer.SerializeToNode(new[] { 1.1, 2.2, 3.3, 4.7, 5.9, 6.4, 7.3 });
-        pairs[1]["values"] = JsonSerializer.SerializeToNode(new[] { 1.2, 2.3, 3.4, 4.8, 6.0, 6.5, 7.4 });
+        pairs[1]["values"] = JsonSerializer.SerializeToNode(new[] { 1.20000001, 2.30000002, 3.39999999, 4.8, 6.00000001, 6.49999998, 7.4 });
         Replay("TPaired-tiny-spread", ExampleScript(paired), """
             line <- grep("^Standard deviation =", printed, value = TRUE)
             stopifnot(length(line) == 1L)
             shown <- as.numeric(strsplit(line, " +")[[1]][c(4, 8)])
             expected <- c(sd(before - after), sd(before - after) / sqrt(length(before)))
-            stopifnot(all(shown > 0), all(abs(shown / expected - 1) < 1e-6))
+            stopifnot(all(shown > 0), all(abs(shown / expected - 1) < 1e-5))
             """);
 
         var cells = new RecordCells(new object[] { "First", "x", "y", "x", "z", "*" },

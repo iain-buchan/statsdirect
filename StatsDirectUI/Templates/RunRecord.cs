@@ -213,11 +213,13 @@ namespace StatsDirect.Templates
         /// that the trailing rows blank in every column (a whole-column selection's rows below the data) are left out, while frames
         /// selected together keep the same row count and so stay aligned. This is independent
         /// of the limit on embedded data. Unknown legacy filtered coordinates are left intact.
+        /// Nothing is left out if a column of names or groups was selected for the same rows: it holds all of them, blank cells included.
         /// </summary>
         private static int KeptRows(IEnumerable<InputSnapshot> snapshots)
         {
             int kept = 0;
             int original = 0;
+            HashSet<int> beside = new();   // the rows of the columns that are not positional
             foreach (InputSnapshot snapshot in snapshots)
             {
                 if (snapshot?.AlignedEntered == true && snapshot.EnteredCounts != null)
@@ -232,14 +234,18 @@ namespace StatsDirect.Templates
                     return -1;
                 foreach (ColumnSnapshot column in snapshot.Columns)
                 {
-                    if (!column.Positional) continue;
+                    if (!column.Positional)
+                    {
+                        beside.Add(column.Count);
+                        continue;
+                    }
                     original = Math.Max(original, column.Count);
                     // Unknown filtered coordinates still protect their matched row
                     // alignment. Non-positional modes do not constrain this cutoff.
                     kept = Math.Max(kept, column.CanTrim ? column.LastValueCount : column.Count);
                 }
             }
-            return kept > 0 ? kept : original; // no observations: retain valid original ranges
+            return kept > 0 && !beside.Contains(original) ? kept : original; // no observations: retain valid original ranges
         }
 
         /// <summary>
