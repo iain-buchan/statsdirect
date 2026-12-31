@@ -533,8 +533,8 @@ internal static partial class Program
         });
     }
 
-    // 7. Paired t: R's t.test refuses differences whose standard error is below 10 eps times their mean ("data are essentially
-    //    constant"), such as decimal data with a constant shift, where the report still gives t, P and the interval.
+    // 7. Paired t: decimal data with a constant shift, such as 5.1 - 5.0 and 6.2 - 6.1. The differences vary by rounding alone, so
+    //    the standard deviation is 0 and t is infinite, in the report and in R, whose t.test refuses such data ("essentially constant").
     private static void CheckPairedNearConstant539(string folder)
     {
         foreach (double shift in new[] { .1, .3, 1.1 })
@@ -546,10 +546,9 @@ internal static partial class Program
             RecordCells cells = paired ? new(Cells539("First", first), Cells539("Second", second)) : new(Cells539("Differences", first.Select((v, i) => v - second[i])));
             var (run, output) = Run("TPaired", new() { ["data"] = Select539(cells, 7, paired ? new[] { 0, 1 } : new[] { 0 }), ["gamma"] = .95, ["doAgreement"] = agreement });
             ParameterBag b = output.ParameterBag;
-            Check(Num539(b, "sd") > 0, "the shift of " + shift + " leaves differences that are not exactly constant");
-            string assertion = Equal539("n, mean(d), sd(d), r$parameter", new[] { "n", "mean", "sd", "df" }.Select(k => Num539(b, k)), 1e-12) +
-                Equal539("r$statistic", new[] { Num539(b, "t") }, 1e-6) + Equal539("r$p.value", new[] { Num539(b, "tail_2") }, 1e-5) +
-                Equal539("r$conf.int", new[] { Num539(b, "from"), Num539(b, "to") }, 1e-12);
+            Check(Num539(b, "sd") == 0 && double.IsPositiveInfinity(Num539(b, "t")) && Num539(b, "tail_2") == 0 && Math.Abs(Num539(b, "mean") - shift) < 1e-15, "a constant shift of " + shift + " has a standard deviation of 0 and an infinite t");
+            string assertion = Equal539("n, mean(d), r$parameter, r$conf.int", new[] { "n", "mean", "df", "from", "to" }.Select(k => Num539(b, k)), 1e-14) +
+                "stopifnot(sd(d) == 0, r$statistic == Inf, r$p.value == 0)\n";
             Replay539(run, assertion, Path.Combine(folder, "shift-" + shift + "-" + paired + "-" + agreement), setup: "pdf(NULL)\n");
         });
     }

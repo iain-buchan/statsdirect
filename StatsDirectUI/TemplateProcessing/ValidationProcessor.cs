@@ -4,6 +4,7 @@ using StatsDirect.Numerics;
 using StatsDirect.Templates;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace StatsDirect.TemplateProcessing
 {
@@ -60,43 +61,66 @@ namespace StatsDirect.TemplateProcessing
             // jointly. Value-domain checks apply to their observed values;
             // count tables and explicit missing-data validators keep their rules.
             bool allowMissing = parameter is FrameParameter { PreserveRowAlignment: true };
+            DataFrame frame = Settled(p.AsObject as DataFrame);
             switch (validatorName)
             {
                 case "Boolean":
-                    return ValidateBoolean(failedValidationMessage, p.AsDataFrame, allowMissing);
+                    return ValidateBoolean(failedValidationMessage, frame, allowMissing);
                 case "CheckForNonDummiedCategories":
-                    return CheckForNonDummiedCategories(p.AsDataFrame, allowMissing);
+                    return CheckForNonDummiedCategories(frame, allowMissing);
                 case "Expression":
                     return ValidateExpression(failedValidationMessage, p.AsString);
                 case "Integer":
-                    return ValidateInteger(failedValidationMessage, p.AsDataFrame, allowMissing);
+                    return ValidateInteger(failedValidationMessage, frame, allowMissing);
                 case "NoMissingData":
-                    return ValidateNoMissingData(failedValidationMessage, p.AsDataFrame);
+                    return ValidateNoMissingData(failedValidationMessage, frame);
                 case "NonNegative":
-                    return ValidateNonNegative(failedValidationMessage, p.AsDataFrame, allowMissing);
+                    return ValidateNonNegative(failedValidationMessage, frame, allowMissing);
                 case "PersonTimeSize":
-                    return ValidatePersonTimeSize(p.AsDataFrame);
+                    return ValidatePersonTimeSize(frame);
                 case "Pooling":
-                    return ValidatePooling(failedValidationMessage, p.AsDataFrame);
+                    return ValidatePooling(failedValidationMessage, frame);
                 case "Positive":
-                    return ValidatePositive(failedValidationMessage, p.AsDataFrame, allowMissing);
+                    return ValidatePositive(failedValidationMessage, frame, allowMissing);
                 case "PositiveRows":
-                    return ValidatePositiveRows(failedValidationMessage, p.AsDataFrame);
+                    return ValidatePositiveRows(failedValidationMessage, frame);
                 case "PositiveRowsExceptLastColumn":
-                    return ValidatePositiveRowsExceptLastColumn(failedValidationMessage, p.AsDataFrame);
+                    return ValidatePositiveRowsExceptLastColumn(failedValidationMessage, frame);
                 case "Square":
-                    return ValidateSquare(failedValidationMessage, p.AsDataFrame);
+                    return ValidateSquare(failedValidationMessage, frame);
                 case "SquareBins":
-                    return ValidateSquareBins(failedValidationMessage, p.AsDataFrame);
+                    return ValidateSquareBins(failedValidationMessage, frame);
                 case "TwoBinsAndNoMissingData":
-                    return ValidateTwoBins(failedValidationMessage, p.AsDataFrame);
+                    return ValidateTwoBins(failedValidationMessage, frame);
                 case "ZeroToOneExclusive":
-                    return ValidateZeroToOneExclusive(failedValidationMessage, p.AsDataFrame, allowMissing);
+                    return ValidateZeroToOneExclusive(failedValidationMessage, frame, allowMissing);
                 case "ZeroToOneInclusive":
-                    return ValidateZeroToOneInclusive(failedValidationMessage, p.AsDataFrame, allowMissing);
+                    return ValidateZeroToOneInclusive(failedValidationMessage, frame, allowMissing);
                 default:
                     throw new ArgumentOutOfRangeException(nameof(validatorName), validatorName, "No validator with the specified name");
             }
+        }
+
+        /// <summary>
+        /// The frame as the analysis has it, without the rounding of the worksheet's arithmetic (Rounding.SettleReadings): a code of
+        /// 2.9999999999999996 is the whole number 3. The frame that is given is not changed.
+        /// </summary>
+        private static DataFrame Settled(DataFrame given)
+        {
+            if (given == null)
+                return null;
+            DataFrame settled = new();
+            List<double[]> columns = new();
+            foreach (IVariable variable in given.Variables)
+                if (variable is DoubleVariable { Data: not null } numbers && variable.GetType() == typeof(DoubleVariable))
+                {
+                    columns.Add((double[])numbers.Data.Clone());
+                    settled.Variables.Add(new DoubleVariable(columns[^1], numbers.Title));
+                }
+                else
+                    settled.Variables.Add(variable);
+            Rounding.SettleReadings(columns, Enumerable.Empty<double[]>());
+            return settled;
         }
 
         private static ValidationResult ValidatePersonTimeSize(DataFrame dataFrame)

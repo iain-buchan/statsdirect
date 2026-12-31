@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 using StatsDirect.Numerics;
 using StatsDirect.Data;
@@ -116,6 +117,9 @@ namespace StatsDirect.Builtins
                 double z = y[i] - gm;
                 s4 += z * z;
             }
+            //  a sum of squares that is only the rounding of the means is 0
+            double reach = Rounding.Reach(Rounding.Largest(y, 1, N));
+            s4 = Rounding.SumOfSquares(s4, N, reach);
 
             for (int i = 1; i <= 4; i++)
                 ss[i] = 0.0;
@@ -151,9 +155,9 @@ namespace StatsDirect.Builtins
                 }
                 nlo += nobs[i];
             }
-            ss[1] = S1;
-            ss[2] = S2;
-            ss[3] = S3;
+            ss[1] = Rounding.SumOfSquares(S1, N, reach);
+            ss[2] = Rounding.SumOfSquares(S2, N, reach);
+            ss[3] = Rounding.SumOfSquares(S3, N, reach);
             ss[4] = s4;
 
             idf[1] = frame.VariableCount - 1;
@@ -208,41 +212,30 @@ namespace StatsDirect.Builtins
             // any centre, and values that are large beside their spread (1e12 differing by units) keep their figures, which the
             // sums of the values as they are lost; the column means are put back at the end
             double shift = y[1, 1, 1];
-            double yt = 0.0;
+            double largest = 0.0;   //  of the values as they are, whose rounding the differences from the first value have
             double[,] cell = new double[nr + 1, nc + 1];
             double[] row = new double[nr + 1];
             col = new double[nc + 1];
             for (int i = 1; i <= nr; i++)
             {
-                double yr = 0.0;
                 for (int j = 1; j <= nc; j++)
                 {
-                    double yc = 0.0;
+                    cell[i, j] = Rounding.Mean(nm, k => y[k, i, j] - shift);
                     for (int k = 1; k <= nm; k++)
-                    {
-                        double v = y[k, i, j] - shift;
-                        yt += v;
-                        yr += v;
-                        yc += v;
-                    }
-                    cell[i, j] = yc / dnm;
+                        largest = Math.Max(largest, Math.Abs(y[k, i, j]));
                 }
-                row[i] = yr / (dnm * dnc);
+                row[i] = Rounding.Mean(nc, j => cell[i, j]);
             }
-            double gm = yt / (dnm * dnr * dnc);
+            double gm = Rounding.Mean(nr, i => row[i]);
             sscol = 0.0;
             ssrow = 0.0;
             ssint = 0.0;
             sstot = 0.0;
             for (int j = 1; j <= nc; j++)
             {
-                yt = 0.0;
-                for (int i = 1; i <= nr; i++)
-                {
-                    yt += cell[i, j];
-                }
-                col[j] = yt / dnr;
-                sscol += (col[j] - gm) * (col[j] - gm);
+                double mean = Rounding.Mean(nr, i => cell[i, j]);
+                col[j] = mean;
+                sscol += (mean - gm) * (mean - gm);
             }
             double within = 0.0;   //  the sum of squares within the cells, from the deviations about the cell means
             for (int i = 1; i <= nr; i++)
@@ -259,6 +252,13 @@ namespace StatsDirect.Builtins
                     }
                 }
             }
+            //  a sum of squares that is only the rounding of the means is 0
+            double reach = Rounding.Reach(largest);
+            ssrow = Rounding.SumOfSquares(ssrow, nr, reach);
+            sscol = Rounding.SumOfSquares(sscol, nc, reach);
+            ssint = Rounding.SumOfSquares(ssint, dnr * dnc, reach);
+            within = Rounding.SumOfSquares(within, dnm * dnr * dnc, reach);
+            sstot = Rounding.SumOfSquares(sstot, dnm * dnr * dnc, reach);
             fault = 2;
             if (sstot <= 0.0)
             {
@@ -616,7 +616,8 @@ namespace StatsDirect.Builtins
                         if (Math.Abs(ARR2[c][r]) > scale)
                             scale = Math.Abs(ARR2[c][r]);
                     }
-                    double avg = sum / Convert.ToDouble(cols);
+                    // the mean of one value throughout is that value, which rounding of the sum can miss
+                    double avg = Enumerable.Range(1, cols - 1).All(c => ARR2[c][r] == ARR2[0][r]) ? ARR2[0][r] : sum / Convert.ToDouble(cols);
                     double sumsqdev = 0;
                     for (int c = 0; c < cols; c++)
                     {
@@ -647,6 +648,7 @@ namespace StatsDirect.Builtins
             double ss = 0.0;
             for (int r = 0; r < rx; r++)
                 ss += (xd[r] - mean) * (xd[r] - mean);
+            ss = Rounding.SumOfSquares(ss, rx, Rounding.Reach(scale));
             double sd = Math.Sqrt(ss / (rx - 1));
             double z = PDF.gauinv(1 - (1 - GAMMA) / 2);
             // create temp variable for copying values 
@@ -690,7 +692,7 @@ namespace StatsDirect.Builtins
             double ssgroup = 0.0;
             for (int r = 0; r < rx; r++)
                 ssgroup += (av[r] - grand) * (av[r] - grand);
-            ssgroup *= cols;
+            ssgroup = cols * Rounding.SumOfSquares(ssgroup, rx, Rounding.Reach(scale));
             string tlist = string.Empty;
             for (int c = 0; c < cols; c++)
             {
@@ -812,26 +814,19 @@ namespace StatsDirect.Builtins
 
             int[] tnx = new int[frame.VariableCount];
             double[] mean = new double[frame.VariableCount];
-            double sumtot = 0.0;
             int ntot = 0;
+            double sserror = 0;   // within groups, accumulated directly rather than by subtraction from the total
+            List<double> all = new();
             string tlist = string.Empty;
             for (int d = 0; d < frame.VariableCount; d++)
             {
                 DoubleVariable v = frame.Variables[d]as DoubleVariable;
-                int nx = 0;
-                double sum = 0;
-                foreach (double val in v.Data)
-                {
-                    if (val != Constant.MISSING)
-                    {
-                        nx++;
-                        sum += val;
-                    }
-                }
-                tnx[d] = nx;
-                ntot += nx;
-                mean[d] = sum / nx;
-                sumtot += sum;
+                double[] values = Array.FindAll(v.Data, val => val != Constant.MISSING);
+                tnx[d] = values.Length;
+                ntot += values.Length;
+                Rounding.Spread(values, 0, values.Length, out mean[d], out double within);
+                sserror += within;
+                all.AddRange(values);
 
                 if (d > 0)
                     tlist += ", ";
@@ -843,32 +838,17 @@ namespace StatsDirect.Builtins
             if (ntot - frame.VariableCount < 1)
                 throw new TemplateOperationCancelledException("There are no residual degrees of freedom: at least one group needs two observations or more.", "One Way ANOVA");
 
-            double gm = sumtot / ntot;
-            double sstot = 0;
-            for (int d = 0; d < frame.VariableCount; d++)
-            {
-                DoubleVariable v = frame.Variables[d]as DoubleVariable;
-                foreach (double val in v.Data)
-                    if (val != Constant.MISSING)
-                        sstot += (val - gm) * (val - gm);
-            }
+            Rounding.Spread(all, 0, ntot, out double gm, out double sstot);
             if (sstot <= 0.0)
                 throw new TemplateOperationCancelledException("The analysis cannot be calculated when all of the observations are the same.", "One Way ANOVA");
 
             double ssgroup = 0;
             for (int d = 0; d < frame.VariableCount; d++)
                 ssgroup += (mean[d] - gm) * (mean[d] - gm) * tnx[d];
+            ssgroup = Rounding.SumOfSquares(ssgroup, ntot, Rounding.Reach(Rounding.Largest(all, 0, ntot)));
 
             int dftot = ntot - 1;
             int dfgroup = frame.VariableCount - 1;
-            double sserror = 0;   // within groups, accumulated directly rather than by subtraction from the total
-            for (int d = 0; d < frame.VariableCount; d++)
-            {
-                DoubleVariable v = frame.Variables[d] as DoubleVariable;
-                foreach (double val in v.Data)
-                    if (val != Constant.MISSING)
-                        sserror += (val - mean[d]) * (val - mean[d]);
-            }
             int dferr = ntot - frame.VariableCount;
             double msgroup = ssgroup / dfgroup;
             double mserr = sserror / dferr;
@@ -1452,7 +1432,7 @@ namespace StatsDirect.Builtins
             }
 
             //  Sort in descending order of ABSDELTA
-            Array.Sort(hold, 1, ctr);
+            SortContrasts(hold, ctr);
 
             IList<ParameterBag> differencesList = new List<ParameterBag>();
             bool halted = false;
@@ -1546,7 +1526,7 @@ namespace StatsDirect.Builtins
             }
 
             //  Sort in descending order of ABSDELTA
-            Array.Sort(hold, 1, ctr);
+            SortContrasts(hold, ctr);
 
             outputParameters.AddOutput("pc", 100.0 * (1.0 - palpha));
             IList<ParameterBag> differencesList = new List<ParameterBag>();
@@ -1720,7 +1700,7 @@ namespace StatsDirect.Builtins
                             }
 
             //  sort descending on |diff| between means
-            Array.Sort(hold, 1, ctr);
+            SortContrasts(hold, ctr);
 
             ParameterBag outputParameters = new();
             IList<ParameterBag> differencesList = new List<ParameterBag>();
@@ -1830,7 +1810,7 @@ namespace StatsDirect.Builtins
             }
 
             //  sort descending on |diff| between means
-            Array.Sort(hold, 1, ctr);
+            SortContrasts(hold, ctr);
 
             IList<ParameterBag> differencesList = new List<ParameterBag>();
             for (int i = 1; i <= k; i++)
@@ -1900,99 +1880,52 @@ namespace StatsDirect.Builtins
             if (frame.VariableCount < 2)
                 throw new TemplateOperationCancelledException("The equality of variance tests need at least two groups.", "Homogeneity of Variance");
 
-            double[] sums = new double[frame.VariableCount];
-            double[] sum2 = new double[frame.VariableCount];
-            long[] tnx = new long[frame.VariableCount];
+            int[] tnx = new int[frame.VariableCount];
             double[] means = new double[frame.VariableCount];
+            double[] variances = new double[frame.VariableCount];
             double lns = 0;
             double sbar = 0;
             double svii = 0;
             double svi = 0;
-            double sumtot = 0;
             int ntot = 0;
-            double sum2tot = 0;
-            double sqtot = 0;
-
+            double largest = 0;
+            //  Levene's test is a one way analysis of variance of the sizes of the differences from the medians of the groups
+            double[] mdnDiffMeans = new double[frame.VariableCount];
+            double sserror = 0;
             for (int d = 0; d < frame.VariableCount; d++)
             {
-                DoubleVariable v = frame.Variables[d]as DoubleVariable;
-                int nx = 0;
-                double sq = 0.0;
-                double sum = 0.0;
-                foreach (double val in v.Data)
-                {
-                    if (val != Constant.MISSING)
-                    {
-                        nx++;
-                        sum += val;
-                        sqtot += val * val;
-                        sq += val * val;
-                    }
-                }
-                tnx[d] = nx;
-                sums[d] = sum;
-                means[d] = sum / nx;
-                sum2[d] = sum * sum / nx;
-                sum2tot += sum2[d];
-                ntot += nx;
-                sumtot += sum;
+                double[] values = Array.FindAll((frame.Variables[d] as DoubleVariable).Data, val => val != Constant.MISSING);
+                tnx[d] = values.Length;
+                ntot += values.Length;
+                Rounding.Spread(values, 0, values.Length, out means[d], out double squares);
                 double df = tnx[d] - 1;
+                variances[d] = squares / df;
                 svi += df;
                 svii += 1.0 / df;
+                Rounding.Spread(Array.ConvertAll(values, val => Math.Abs(val - mdn[d])), 0, values.Length, out mdnDiffMeans[d], out double within);
+                sserror += within;
+                largest = Math.Max(largest, Rounding.Largest(values, 0, values.Length));
             }
-            // The following code fragment produces values that are never used.  PJC 2012/04/09
-            // cc = ( sumtot * sumtot ) / Convert.ToDouble( ntot ); 
-            // sstot = sqtot - cc; 
-            // int dftot = ntot - 1; 
-            // ssgroup = sum2tot - cc; 
-            // dfgroup = frame.VariableCount - 1; 
-            // sserror = sstot - ssgroup; 
-            // dferr = ntot - frame.VariableCount; 
-            // msgroup = ssgroup / Convert.ToDouble( dfgroup ); 
-            // mserr = sserror / Convert.ToDouble( dferr ); 
-            double[] sumMdnDiffs = new double[frame.VariableCount]; //  Force to zeroes
-            double[] sum2MdnDiffs = new double[frame.VariableCount]; //  Force to zeroes
-            double[] variances = new double[frame.VariableCount]; //  Force to zeroes
-            double sum2MdnDiffTot = 0.0;
-            double sumMdnDiffTot = 0.0;
-            double sqMdnDiffTot = 0.0;
-
+            sserror = Rounding.SumOfSquares(sserror, ntot, Rounding.Reach(largest));
+            double mdnDiffMean = 0;
             for (int d = 0; d < frame.VariableCount; d++)
-            {
-                DoubleVariable v = frame.Variables[d]as DoubleVariable;
-                double sumMdnDiff = 0.0;
-                double sqMeanDiffTot = 0.0;
-                foreach (double val in v.Data)
-                {
-                    if (val != Constant.MISSING)
-                    {
-                        double mdnDiff = val - mdn[d];
-                        sumMdnDiff += Math.Abs(mdnDiff);
-                        sqMdnDiffTot += mdnDiff * mdnDiff;
-                        double meanDiff = val - means[d];
-                        sqMeanDiffTot += meanDiff * meanDiff;
-                    }
-                }
-                sumMdnDiffs[d] = sumMdnDiff;
-                sumMdnDiffTot += sumMdnDiff;
-                double sum2MdnDiff = sumMdnDiff * sumMdnDiff / tnx[d];
-                sum2MdnDiffs[d] = sum2MdnDiff;
-                sum2MdnDiffTot += sum2MdnDiff;
-                variances[d] = sqMeanDiffTot / (tnx[d] - 1.0);
-            }
+                mdnDiffMean += mdnDiffMeans[d] * tnx[d] / ntot;
+            double ssgroup = 0;
+            for (int d = 0; d < frame.VariableCount; d++)
+                ssgroup += (mdnDiffMeans[d] - mdnDiffMean) * (mdnDiffMeans[d] - mdnDiffMean) * tnx[d];
+            ssgroup = Rounding.SumOfSquares(ssgroup, ntot, Rounding.Reach(largest));
             //  Bartlett's test takes the logarithm of each variance, and Welch's test divides by it (the tests used to give asterisks)
             if (Array.Exists(variances, v => v <= 0.0))
                 throw new TemplateOperationCancelledException("The equality of variance tests cannot be calculated when all of the observations of a group are the same.", "Homogeneity of Variance");
             //  Bartlett's test from the variances about the group means: a sum of squares less the square of the sum
             //  loses figures when the values are large compared with their spread
             for (int d = 0; d < frame.VariableCount; d++)
-            {
-                double df = tnx[d] - 1;
-                sbar += variances[d] * df;
-                lns += df * Math.Log(variances[d]);
-            }
+                sbar += variances[d] * (tnx[d] - 1);
             sbar /= svi;
-            double M = svi * Math.Log(sbar) - lns;
+            for (int d = 0; d < frame.VariableCount; d++)
+                lns += (tnx[d] - 1) * Math.Log(variances[d] / sbar);
+            //  0 when the variances are the same: rounding must not take it below, where it would have no P value
+            double M = Rounding.OrZero(-lns, 1e-14 * svi);
             long bdf = frame.VariableCount - 1;
             double C = 1.0 + 1.0 / (3.0 * bdf) * (svii - 1.0 / svi);
             double x2 = M / C;
@@ -2018,22 +1951,20 @@ namespace StatsDirect.Builtins
                 faTotal += fa;
                 fcTotal += fc;
             }
-            double cc = sumMdnDiffTot * sumMdnDiffTot / ntot;
-            double sstot = sqMdnDiffTot - cc;
-            double ssgroup = sum2MdnDiffTot - cc;
             long dfGroup = frame.VariableCount - 1;
-            double sserror = sstot - ssgroup;
             int dferr = ntot - frame.VariableCount;
             double msgroup = ssgroup / dfGroup;
             double mserr = sserror / dferr;
             ParameterBag outputParameters = new();
 
-            // Levene
-            outputParameters.AddOutput("f", msgroup / mserr);
+            // Levene: without variation within the groups there is no F. So it is whenever each group has two observations, which are
+            // equally far from their median; an infinite F made that look like a certain difference between the variances
+            double f = sserror > 0.0 ? msgroup / mserr : Constant.MISSING;
+            outputParameters.AddOutput("f", f);
             outputParameters.AddOutput("df1", dfGroup);
             outputParameters.AddOutput("df2", dferr);
-            double P = PDF.fvalp(msgroup / mserr, dfGroup, dferr);
-            outputParameters.AddOutput("pLevene", P);
+            outputParameters.AddOutput("pLevene", sserror > 0.0 ? PDF.fvalp(f, dfGroup, dferr) : Constant.MISSING);
+            outputParameters.AddOutput("*noLevene", sserror > 0.0 ? null : new List<ParameterBag> { new ParameterBag() });
 
             // Bartlett
             outputParameters.AddOutput("x2", x2);
@@ -2176,50 +2107,60 @@ namespace StatsDirect.Builtins
             int[,] cellCount = new int[n + 1, n + 1];
             int[,] rowTreatment = new int[n + 1, n + 1];
             int[,] columnTreatment = new int[n + 1, n + 1];
+            int[,] treatment = new int[n + 1, n + 1];
+            double[,] byTreatment = new double[n + 1, n + 1];   //  the observations of each treatment, one from each row
             for (int i = 1; i <= nn; i++)
             {
                 x[ri[i], ci[i]] = v[i];
+                treatment[ri[i], ci[i]] = ti[i];
+                byTreatment[ti[i], ri[i]] = v[i];
                 cellCount[ri[i], ci[i]]++;
                 rowTreatment[ri[i], ti[i]]++;
                 columnTreatment[ci[i], ti[i]]++;
-                tx[ti[i]] += v[i];
             }
             for (int i = 1; i <= n; i++)
                 for (int j = 1; j <= n; j++)
                     if (cellCount[i, j] != 1 || rowTreatment[i, j] != 1 || columnTreatment[i, j] != 1)
                         throw new TemplateOperationCancelledException("The design is not a Latin square: each row and column combination must be observed once, and each treatment must occur once in every row and once in every column.", "Latin Square");
 
-            double grand = 0;
+            //  The sums of squares are taken from the means of the observations less the first one, and the residual from the deviations
+            //  themselves: taken from the total it lost figures, and could be less than 0 when there is no residual
+            double reach = Rounding.Reach(Rounding.Largest(v, 1, nn)), an = n, first = v[1];
             for (int i = 1; i <= n; i++)
             {
-                for (int j = 1; j <= n; j++)
-                {
-                    sr[i] += x[i, j];
-                    sc[j] += x[i, j];
-                    grand += x[i, j];
-                }
+                sr[i] = Rounding.Mean(n, j => x[i, j] - first);
+                sc[i] = Rounding.Mean(n, j => x[j, i] - first);
+                tx[i] = Rounding.Mean(n, j => byTreatment[i, j] - first);
             }
-            double an = n;
-            double es = grand / an;
-            double ex = grand / (an * an);
+            double grand = Rounding.Mean(n, i => sr[i]);
             double ssqtot = 0;
-            double bb = 0;
-            double cc = 0;
-            double dd = 0;
+            double ssqr = 0;
+            double ssqc = 0;
+            double ssqtr = 0;
+            double ssqres = 0;
             for (int i = 1; i <= n; i++)
             {
-                bb += (sr[i] - es) * (sr[i] - es);
-                cc += (sc[i] - es) * (sc[i] - es);
-                dd += (tx[i] - es) * (tx[i] - es);
+                ssqr += (sr[i] - grand) * (sr[i] - grand);
+                ssqc += (sc[i] - grand) * (sc[i] - grand);
+                ssqtr += (tx[i] - grand) * (tx[i] - grand);
                 for (int j = 1; j <= n; j++)
                 {
-                    ssqtot += (x[i, j] - ex) * (x[i, j] - ex);
+                    double deviation = x[i, j] - first - grand;
+                    ssqtot += deviation * deviation;
+                    deviation -= (sr[i] - grand) + (sc[j] - grand) + (tx[treatment[i, j]] - grand);
+                    ssqres += deviation * deviation;
                 }
             }
-            double ssqr = bb / an;
-            double ssqc = cc / an;
-            double ssqtr = dd / an;
-            double ssqres = ssqtot - ssqr - ssqc - ssqtr;
+            ssqr = an * Rounding.SumOfSquares(ssqr, an, reach);
+            ssqc = an * Rounding.SumOfSquares(ssqc, an, reach);
+            ssqtr = an * Rounding.SumOfSquares(ssqtr, an, reach);
+            ssqres = Rounding.SumOfSquares(ssqres, an * an, reach);
+            ssqtot = Rounding.SumOfSquares(ssqtot, an * an, reach);
+            //  what the analysis cannot be made of, as in the two way analysis (it used to give infinite ratios and asterisks)
+            if (ssqtot <= 0.0)
+                throw new TemplateOperationCancelledException("The analysis cannot be calculated when all of the observations are the same.", "Latin Square");
+            if (ssqres <= 0.0)
+                throw new TemplateOperationCancelledException("The analysis cannot be calculated when the residual sum of squares is 0: the observations are exactly the sums of row, column and treatment effects.", "Latin Square");
             int ndf = n - 1;
             int ndftot = n * n - 1;
             int ndfres = (n - 1) * (n - 2);
@@ -2270,9 +2211,7 @@ namespace StatsDirect.Builtins
         /// </summary>
         public static StepOutput RptCrossover(ParameterBag parameters)
         {
-            double dif; double sumsum1 = 0; double dsum = 0; double psum = 0;
-            double corrector; double difsum1 = 0;
-            double difsum2 = 0; double sumsum2 = 0;
+            double corrector;
 
             double GAMMA = XLevel(parameters["gamma"].AsDouble);
 
@@ -2343,44 +2282,38 @@ namespace StatsDirect.Builtins
                 }
             }
 
+            //  The differences and the sums of the two periods, for each subject, with their means and the sums of the squares of the
+            //  deviations from those; what is only the rounding of the values is 0
+            double largest = Math.Max(Rounding.Largest(x1d, 1, ng1), Rounding.Largest(x1p, 1, ng1));
+            largest = Math.Max(largest, Math.Max(Rounding.Largest(x2d, 1, ng2), Rounding.Largest(x2p, 1, ng2)));
+            if (g1bl)
+                largest = Math.Max(largest, Array.FindAll(group1BaselineData, value => value != Constant.MISSING).Select(Math.Abs).DefaultIfEmpty().Max());
+            if (g2bl)
+                largest = Math.Max(largest, Array.FindAll(group2BaselineData, value => value != Constant.MISSING).Select(Math.Abs).DefaultIfEmpty().Max());
+            double reach = Rounding.Reach(largest);
+            double[] dif1 = new double[ng1 + 1], sum1 = new double[ng1 + 1], dif2 = new double[ng2 + 1], sum2 = new double[ng2 + 1];
             for (int j = 1; j <= ng1; j++)
             {
-                dif = x1d[j] - x1p[j];
-                difsum1 += dif;
-                sumsum1 = sumsum1 + x1d[j] + x1p[j];
-                dsum += x1d[j];
-                psum += x1p[j];
+                dif1[j] = x1d[j] - x1p[j];
+                sum1[j] = x1d[j] + x1p[j];
             }
-            double difbar1 = difsum1 / ng1;
-            double sumbar1 = sumsum1 / ng1;
-            double dbar1 = dsum / ng1;
-            double pbar1 = psum / ng1;
-            double tdsum = difsum1;
-            dsum = 0.0;
-            psum = 0.0;
             for (int j = 1; j <= ng2; j++)
             {
-                dif = x2d[j] - x2p[j];
-                difsum2 += dif;
-                tdsum -= dif;
-                sumsum2 = sumsum2 + x2d[j] + x2p[j];
-                dsum += x2d[j];
-                psum += x2p[j];
+                dif2[j] = x2d[j] - x2p[j];
+                sum2[j] = x2d[j] + x2p[j];
             }
-            double totdifbar = tdsum / (ng1 + ng2);
+            Rounding.Spread(dif1, 1, ng1, out double difbar1, out double difss1);
+            Rounding.Spread(dif2, 1, ng2, out double difbar2, out double difss2);
+            Rounding.Spread(sum1, 1, ng1, out double sumbar1, out double sumss1);
+            Rounding.Spread(sum2, 1, ng2, out double sumbar2, out double sumss2);
+            double dbar1 = Rounding.Mean(ng1, j => x1d[j]), pbar1 = Rounding.Mean(ng1, j => x1p[j]);
+            double dbar2 = Rounding.Mean(ng2, j => x2d[j]), pbar2 = Rounding.Mean(ng2, j => x2p[j]);
             //  the variances are from the deviations about the means (they were sums of squares less the squares of the sums,
             //  which lose figures when the values are large beside their spread): here of the drug less placebo differences of
-            //  every subject, those of the second group with their signs changed, as the mean above has them
-            double totdifss = 0.0;
-            for (int j = 1; j <= ng1; j++)
-                totdifss += (x1d[j] - x1p[j] - totdifbar) * (x1d[j] - x1p[j] - totdifbar);
-            for (int j = 1; j <= ng2; j++)
-                totdifss += (x2p[j] - x2d[j] - totdifbar) * (x2p[j] - x2d[j] - totdifbar);
-            double totdifvar = totdifss / Convert.ToDouble(ng1 + ng2 - 1);
-            double difbar2 = difsum2 / ng2;
-            double sumbar2 = sumsum2 / ng2;
-            double dbar2 = dsum / ng2;
-            double pbar2 = psum / ng2;
+            //  every subject, those of the second group with their signs changed
+            Rounding.Spread(dif1.Skip(1).Concat(dif2.Skip(1).Select(value => -value)).ToArray(), 0, ng1 + ng2, out double totdifbar, out double totdifss);
+            totdifbar = Rounding.OrZero(totdifbar, reach);
+            double totdifvar = Rounding.SumOfSquares(totdifss, ng1 + ng2, reach) / Convert.ToDouble(ng1 + ng2 - 1);
             ParameterBag outputParameters = new();
             skipped += rows - ng2;
             if (skipped > 0)
@@ -2412,16 +2345,10 @@ namespace StatsDirect.Builtins
             if (p > 1.0 - p)
                 p = 1.0 - p;
             outputParameters.AddOutput("relative_p", p * 2.0);
-            double var1 = 0.0;
-            for (int j = 1; j <= ng1; j++)
-                var1 += (x1d[j] - x1p[j] - difbar1) * (x1d[j] - x1p[j] - difbar1);
-            double var2 = 0.0;
-            for (int j = 1; j <= ng2; j++)
-                var2 += (x2d[j] - x2p[j] - difbar2) * (x2d[j] - x2p[j] - difbar2);
-            double var = (var1 + var2) / (ng1 + ng2 - 2L);
+            double var = Rounding.SumOfSquares(difss1 + difss2, ng1 + ng2, reach) / (ng1 + ng2 - 2L);
             se = Math.Sqrt(var * (1.0 / ng2 + 1.0 / ng1));
             df = ng1 + ng2 - 2L;
-            t = (difbar1 - difbar2) / se;
+            t = Rounding.OrZero(difbar1 - difbar2, reach) / se;
             double mag = (difbar1 - difbar2) / 2.0;
             double pot = 1.0 - GAMMA;
             double crit = PDF.tfromp(pot / 2.0, df);
@@ -2437,7 +2364,7 @@ namespace StatsDirect.Builtins
             if (p > 1.0 - p)
                 p = 1.0 - p;
             outputParameters.AddOutput("treatment_p", p * 2.0);
-            t = (difbar1 + difbar2) / se;
+            t = Rounding.OrZero(difbar1 + difbar2, reach) / se;
             outputParameters.AddOutput("period_diff", difbar1 + difbar2);
             outputParameters.AddOutput("period_se", se);
             outputParameters.AddOutput("period_t", t);
@@ -2446,15 +2373,9 @@ namespace StatsDirect.Builtins
             if (p > 1.0 - p)
                 p = 1.0 - p;
             outputParameters.AddOutput("period_p", p * 2.0);
-            var1 = 0.0;
-            for (int j = 1; j <= ng1; j++)
-                var1 += (x1d[j] + x1p[j] - sumbar1) * (x1d[j] + x1p[j] - sumbar1);
-            var2 = 0.0;
-            for (int j = 1; j <= ng2; j++)
-                var2 += (x2d[j] + x2p[j] - sumbar2) * (x2d[j] + x2p[j] - sumbar2);
-            var = (var1 + var2) / (ng1 + ng2 - 2L);
+            var = Rounding.SumOfSquares(sumss1 + sumss2, ng1 + ng2, reach) / (ng1 + ng2 - 2L);
             se = Math.Sqrt(var * (1.0 / ng2 + 1.0 / ng1));
-            t = (sumbar1 - sumbar2) / se;
+            t = Rounding.OrZero(sumbar1 - sumbar2, reach) / se;
             outputParameters.AddOutput("tpi_sum", sumbar1 - sumbar2);
             outputParameters.AddOutput("tpi_se", se);
             outputParameters.AddOutput("tpi_t", t);
@@ -2488,34 +2409,15 @@ namespace StatsDirect.Builtins
 
                 int[] tnx = new int[frame.VariableCount];
                 double[] mean = new double[frame.VariableCount];
-                double sumtot = 0.0;
                 int ntot = 0;
-                for (int d = 0; d < frame.VariableCount; d++)
-                {
-                    DoubleVariable v = frame.Variables[d]as DoubleVariable;
-                    int nx = 0;
-                    double sum = 0;
-                    foreach (double val in v.Data)
-                    {
-                        if (val != Constant.MISSING)
-                        {
-                            nx++;
-                            sum += val;
-                        }
-                    }
-                    tnx[d] = nx;
-                    ntot += nx;
-                    mean[d] = sum / nx;
-                    sumtot += sum;
-                }
-
                 double sserror = 0;   // within groups, accumulated directly from the deviations about the group means
                 for (int d = 0; d < frame.VariableCount; d++)
                 {
-                    DoubleVariable v = frame.Variables[d] as DoubleVariable;
-                    foreach (double val in v.Data)
-                        if (val != Constant.MISSING)
-                            sserror += (val - mean[d]) * (val - mean[d]);
+                    double[] values = Array.FindAll((frame.Variables[d] as DoubleVariable).Data, val => val != Constant.MISSING);
+                    tnx[d] = values.Length;
+                    ntot += values.Length;
+                    Rounding.Spread(values, 0, values.Length, out mean[d], out double within);
+                    sserror += within;
                 }
                 int dferr = ntot - frame.VariableCount;
                 // double msgroup = ssgroup / dfgroup; Never used.  PJC 2012/04/09.
@@ -2526,7 +2428,36 @@ namespace StatsDirect.Builtins
                 carrier.Msx = mserr;
                 carrier.Tnx = Array.ConvertAll(tnx, n => (double)n);
             }
+            //  Means that only rounding sets apart, by less than a thousand millionth of their standard error, are the same mean: the
+            //  Newman-Keuls method counts how many different means a pair spans, and a difference of 0 is to be 0.
+            carrier.Mean = (double[])carrier.Mean.Clone();
+            double[] reach = new double[parameters["data"].AsDataFrame.VariableCount];
+            for (int d = 0; d < reach.Length; d++)
+                reach[d] = 1e-9 * Math.Sqrt(carrier.Msx / carrier.Tnx[d]) + Rounding.Reach(carrier.Mean[d]);
+            ExFortran.SettleTies(carrier.Mean, reach, 0, reach.Length);
             return carrier;
+        }
+
+        /// <summary>
+        /// Puts n contrasts, from place 1 on, in descending order of their statistics. Those with the same statistic stay in the order of
+        /// the columns, though rounding may have set their statistics a little apart.
+        /// </summary>
+        private static void SortContrasts(Contraster[] hold, int n)
+        {
+            double[] statistic = new double[n + 1];
+            double largest = 0.0;
+            for (int i = 1; i <= n; i++)
+            {
+                statistic[i] = hold[i].Absdelta;
+                if (double.IsFinite(statistic[i]))
+                    largest = Math.Max(largest, statistic[i]);
+            }
+            double[] reach = new double[n + 1];
+            Array.Fill(reach, 1e-10 * largest);
+            ExFortran.SettleTies(statistic, reach, 1, n);
+            int[] order = Enumerable.Range(1, n).OrderByDescending(i => statistic[i]).ToArray();
+            Contraster[] sorted = Array.ConvertAll(order, i => hold[i]);
+            Array.Copy(sorted, 0, hold, 1, n);
         }
 
         //  A confidence level that is not above 0 and below 1 (0% or 100%, which the form allows) is taken as 95%, as the other
@@ -2563,7 +2494,7 @@ namespace StatsDirect.Builtins
             return index;
         }
 
-        private class Contraster : IComparable<Contraster>
+        private class Contraster
         {
             public double Absdelta;
             public double Delta;
@@ -2581,19 +2512,6 @@ namespace StatsDirect.Builtins
             public int Hi;
             public string Lab1;
             public string Lab2;
-
-            private int CompareTo(Contraster other)
-            {
-                //  Deliberately sorts by *descending* order of ABSDELTA. CompareTo, unlike Math.Sign of the difference,
-                //  orders infinite and not-a-number statistics (a zero residual mean square) without throwing.
-                return other.Absdelta.CompareTo(Absdelta);
-            }
-            // interface methods implemented by CompareTo
-            int IComparable<Contraster>.CompareTo(Contraster other)
-            {
-                return CompareTo(other);
-            }
-
         }
 
         private class ParameterCarrier

@@ -336,6 +336,30 @@ namespace StatsDirect.TemplateProcessing
         }
 
         /// <summary>
+        /// Takes the rounding of the worksheet's arithmetic out of the columns of numbers that were just selected (Rounding.SettleReadings), so
+        /// that every method, and the R code of the analysis, has the same readings whether they were typed or worked out.
+        /// </summary>
+        /// <param name="parameters">The parameters that were asked for.</param>
+        /// <param name="filled">What the host gave for them.</param>
+        /// <param name="context">What the operation had before.</param>
+        private static void SettleReadings(IEnumerable<Parameter> parameters, ParameterBag filled, ParameterBag context)
+        {
+            static IEnumerable<double[]> Columns(ParameterBag bag, string name) =>
+                ((name != null && bag != null && bag.ContainsKey(name) && bag[name] is { HasData: true } given ? given.AsObject : null) switch
+                {
+                    DataFrame frame => frame.Variables,
+                    DataFrame2D frame => frame.Variables.Where(level => level is not null).SelectMany(level => level),
+                    _ => Enumerable.Empty<IVariable>()
+                }).Where(v => v is not null && v.GetType() == typeof(DoubleVariable)).Select(v => ((DoubleVariable)v).Data).Where(data => data != null);
+            List<double[]> columns = parameters.Where(p => p is FrameParameter or Frame2DParameter).SelectMany(p => Columns(filled, p.Name)).ToList();
+            if (columns.Count > 0)
+                Numerics.Rounding.SettleReadings(columns, context.Pairs.SelectMany(p => Columns(context, p.Key)).ToList());
+            foreach (Parameter parameter in parameters.OfType<GroupedCovarianceParameter>())
+                if (filled != null && parameter.Name != null && filled.ContainsKey(parameter.Name) && filled[parameter.Name]?.AsObject is Builtins.GroupedCovarianceData grouped)
+                    grouped.SettleReadings();
+        }
+
+        /// <summary>
         /// 
         /// </summary>
         /// <param name="step"></param>
@@ -388,6 +412,7 @@ namespace StatsDirect.TemplateProcessing
                             ParameterBag outstandingFilledParameters = host.FillAndValidateCombinedParameters(this, parmsAndFilledParameters);
                             if (null == outstandingFilledParameters)
                                 throw new TemplateOperationCancelledException();
+                            SettleReadings(outstandingParameters, outstandingFilledParameters, parmsAndFilledParameters);
                             foreach (Parameter outstandingParameter in outstandingParameters)
                                 { MaybeRemember(outstandingParameter, outstandingFilledParameters); NoteInput(outstandingParameter, parmsAndFilledParameters, outstandingFilledParameters); }
                             foreach (KeyValuePair<string, FilledParameter> pair in outstandingFilledParameters.Pairs)
@@ -430,6 +455,7 @@ namespace StatsDirect.TemplateProcessing
                     }
                     else
                     {
+                        SettleReadings(new[] { parameter }, newFilledParameters, parmsAndFilledParameters);
                         MaybeRemember(parameter, newFilledParameters);
                         NoteInput(parameter, parmsAndFilledParameters, newFilledParameters);
                         if (null != newFilledParameters)
@@ -457,6 +483,7 @@ namespace StatsDirect.TemplateProcessing
                     ParameterBag outstandingFilledParameters = host.FillAndValidateCombinedParameters(this, parmsAndFilledParameters);
                     if (null == outstandingFilledParameters)
                         throw new TemplateOperationCancelledException();
+                    SettleReadings(outstandingParameters, outstandingFilledParameters, parmsAndFilledParameters);
                     foreach (Parameter outstandingParameter in outstandingParameters)
                         { MaybeRemember(outstandingParameter, outstandingFilledParameters); NoteInput(outstandingParameter, parmsAndFilledParameters, outstandingFilledParameters); }
                     foreach (KeyValuePair<string, FilledParameter> pair in outstandingFilledParameters.Pairs)

@@ -483,7 +483,79 @@ internal static class Program
         CheckSimulated("Chi-square goodness of fit, counts that are not whole numbers", fractions, exact, 200000);
         Say(fractions.GetValueOrDefault("p", "absent") == whole.GetValueOrDefault("p", "?"), $"the simulated P of the counts with fractions, {fractions.GetValueOrDefault("p", "absent")}, is that of the counts as rounded, {whole.GetValueOrDefault("p", "?")}");
         Say(fractions.GetValueOrDefault("rounded", "absent") == "; counts that are not whole numbers were rounded", $"the result says that the counts were rounded: \"{fractions.GetValueOrDefault("rounded", "absent")}\"");
+        // one 1 among 100,024 values in 25 groups: H is as great as observed when the 1 is in the only group of 4,000, in 4,000 of 100,024 draws, and only a
+        // part in 10^9 or so of it less when the 1 is in one of 4,001. The P came out as 1 when 1 part in 10^12 of the sum of squares passed for a tie.
+        string zeros = string.Join(",", Enumerable.Repeat("0", 4001)), single = "1," + string.Join(",", Enumerable.Repeat("0", 3999));
+        CheckSimulated("Kruskal-Wallis, 100,024 values", Report("RptKruskalSimulateExactP", $"data={single}|{string.Join("|", Enumerable.Repeat(zeros, 24))};iterations=1500;seed=13;ci=0.99"), 4000.0 / 100024, 1500);
+        // three categories whose expected shares differ in the 13th figure: one count in the least likely one has the greatest chi-square of the three
+        CheckSimulated("Chi-square goodness of fit, shares that are nearly the same", Report("RptChiGfSimulateExactP",
+            "observed=1,0,0;expected=10000000000000,10000000000001,10000000000001;iterations=200000;seed=17;ci=0.99;after=RptChiSquareGoodnessOfFit"), 1.0 / 3, 200000);
         Console.WriteLine($"{(failures == before ? "ok  " : "FAIL")}  the simulated exact P values");
+    }
+
+    // Many small samples.  Arrangements that have the same statistic have it from sums that are rounded differently, and every one of them
+    // has to be counted: one of the samples above does not show that, as it depends on the sizes and the rank sums whether the last figure
+    // of two such sums is the same.  In the first two the P used to come out as 0.086 for 0.105 and as 0.811 for 0.836
+    private static void SimulatedSmall()
+    {
+        const int draws = 300000;
+        int before = failures;
+        Console.WriteLine("The simulated exact P values of many small samples against the count of every arrangement");
+        System.Random random = new(20261231);
+        string List(IEnumerable<double> values) => string.Join(",", values.Select(v => v.ToString("R", inv)));
+        void Compare(string what, IEnumerable<(string report, string data, double exact)> samples)
+        {
+            int count = 0, apart = 0;
+            double worst = 0;
+            foreach ((string report, string data, double exact) in samples)
+            {
+                var given = Report(report, $"{data};iterations={draws};seed={1 + random.Next(100000)};ci=0.99" + (report.StartsWith("RptChi") ? ";after=RptChiSquareGoodnessOfFit" : ""));
+                Number(given.GetValueOrDefault("p", "x"), out double simulated);
+                double se = Math.Sqrt(Math.Max(0, exact * (1 - exact)) / draws), off = Math.Abs(simulated - exact) / Math.Max(se, 1e-9);
+                count++;
+                worst = Math.Max(worst, off);
+                if (off <= 4.5) continue;
+                apart++;
+                Say(false, $"{what}, {data}: simulated P {given.GetValueOrDefault("p", given.GetValueOrDefault("refused", "absent"))} for an exact P of {exact:F6} (standard error {se:F6})");
+            }
+            Say(apart == 0, $"{what}: {count} samples, the furthest {worst:F2} standard errors from the count of every arrangement");
+            Console.WriteLine($"      {what}: {count} samples, the furthest {worst:F2} standard errors from the count of every arrangement");
+        }
+
+        List<double[][]> groups = new() { new[] { new double[] { 11, 12, 28 }, new double[] { 15, 34 }, new double[] { 4, 2 } }, new[] { new double[] { 6, 5 }, new double[] { 7, 3, 2 }, new double[] { 7, 1, 4 } } };
+        while (groups.Count < 60)
+        {
+            // three or four groups of two to four values, ten values at the most, half of the samples with ties
+            double[][] sample = Enumerable.Range(0, random.Next(3, 5)).Select(_ => new double[random.Next(2, 5)]).ToArray();
+            if (sample.Sum(g => g.Length) > 10) continue;
+            int highest = groups.Count % 2 == 0 ? 9 : 99;
+            foreach (double[] g in sample) for (int i = 0; i < g.Length; i++) g[i] = random.Next(1, highest + 1);
+            if (sample.SelectMany(g => g).Distinct().Count() > 1) groups.Add(sample);
+        }
+        Compare("Kruskal-Wallis", groups.Select(g => ("RptKruskalSimulateExactP", "data=" + string.Join("|", g.Select(v => List(v))), KruskalExact(g, out _))));
+
+        double[][] shares = { new double[] { 1, 1, 1 }, new double[] { 1, 2, 3 }, new double[] { 1, 1, 2 }, new double[] { 2, 3, 5 }, new double[] { 3, 3, 4 }, new double[] { 1, 1, 1, 1 }, new double[] { 1, 2, 3, 4 }, new double[] { 2, 2, 3, 3 }, new double[] { 1, 3, 3, 6 } };
+        List<(string, string, double)> tables = new();
+        for (int i = 0; i < 54; i++)
+        {
+            double[] share = shares[i % shares.Length];
+            int[] counts = new int[share.Length];
+            for (int left = random.Next(6, 25); left > 0; left--) counts[random.Next(counts.Length)]++;
+            tables.Add(("RptChiGfSimulateExactP", $"observed={string.Join(",", counts)};expected={List(share)}", GoodnessExact(counts, share.Select(s => s / share.Sum()).ToArray(), out _)));
+        }
+        Compare("Chi-square goodness of fit", tables);
+
+        List<double[][]> blocks = new();
+        while (blocks.Count < 40)
+        {
+            int k = random.Next(3, 5);
+            bool binary = blocks.Count % 4 == 0;
+            double[][] sample = Enumerable.Range(0, k == 3 ? random.Next(3, 6) : 3).Select(_ => Enumerable.Range(0, k).Select(_ => (double)(binary ? random.Next(2) : random.Next(1, 6))).ToArray()).ToArray();
+            if (sample.All(b => b.Distinct().Count() == 1) || !binary && sample.All(b => b.All(v => v < 2))) continue;
+            blocks.Add(sample);
+        }
+        Compare("Friedman and Cochran's Q", blocks.Select(b => ("RptFriedmanSimulateExactP", "data=" + string.Join("|", Enumerable.Range(0, b[0].Length).Select(j => List(b.Select(row => row[j])))), FriedmanExact(b, b.All(row => row.All(v => v == 0 || v == 1)), out _))));
+        Console.WriteLine($"{(failures == before ? "ok  " : "FAIL")}  the simulated exact P values of many small samples");
     }
 
     // ---- the distribution of Kendall's score: the proportion of the orders of n things with each number of discordant pairs,
@@ -629,6 +701,50 @@ internal static class Program
         }
     }
 
+    // ---- the decimal point.  Readings in tenths, hundredths or thousandths have the ranks of the same readings as whole numbers. The
+    // differences of whole numbers are exact in binary; those of decimals are not, and equal ones used to be ranked apart
+    private static void DecimalPoint()
+    {
+        int before = failures, sets = 0, apart = 0;
+        Dictionary<string, (int n, int bad, string first)> kinds = new();
+        Console.WriteLine("The ranks of differences and deviations: decimals against the same readings as whole numbers");
+        System.Random random = new(20261231);
+        string[] signed = { "non_0", "sum", "p_l", "p_u", "p_2" }, spread = { "z", "p1", "p2", "x2", "p" };
+        for (int i = 0; i < 1200; i++)
+        {
+            decimal unit = new[] { 0.1m, 0.01m, 0.001m }[i % 3];
+            int n = 6 + random.Next(35), low = new[] { 20, 400, 100000 }[i / 3 % 3], reach = 3 + random.Next(20);
+            int[] a = Enumerable.Range(0, n).Select(_ => low + random.Next(500)).ToArray(), b = a.Select(v => v - 2 + random.Next(2 * reach) - reach).ToArray(), c = Enumerable.Range(0, n).Select(_ => low + random.Next(500)).ToArray();
+            string Whole(IEnumerable<int> v) => string.Join(",", v);
+            string Typed(IEnumerable<int> v) => string.Join(",", v.Select(k => (k * unit).ToString(inv)));
+            double Read(int k) => (double)(k * unit);
+            string Worked(IEnumerable<double> v) => string.Join(",", v.Select(k => k.ToString("R", inv)));
+            void Same(string what, string report, string decimals, string whole, string[] figures)
+            {
+                Dictionary<string, string> x = Report(report, decimals), y = Report(report, whole);
+                sets++;
+                string odd = figures.FirstOrDefault(f => !Agrees(f, x.GetValueOrDefault(f, "absent"), y.GetValueOrDefault(f, "absent")));
+                (int n, int bad, string first) k = kinds.GetValueOrDefault(what);
+                if (odd != null || y.ContainsKey("refused"))
+                    k = (k.n, k.bad + 1, k.first ?? $"{odd ?? "refused"} is {x.GetValueOrDefault(odd ?? "refused", "absent")}, as whole numbers {y.GetValueOrDefault(odd ?? "refused", "absent")}; {(decimals.Length > 160 ? decimals.Substring(0, 160) + "..." : decimals)}");
+                kinds[what] = (k.n + 1, k.bad, k.first);
+            }
+            const string level = "gamma=0.95;data=";
+            Same("signed ranks of two columns", "RptWilcoxon", level + Typed(a) + "|" + Typed(b), level + Whole(a) + "|" + Whole(b), signed);
+            if (a.Select((v, j) => Read(v) - Read(b[j])).Distinct().Count() > a.Select((v, j) => v - b[j]).Distinct().Count()) apart++;
+            Same("signed ranks of a column of differences", "RptWilcoxon", level + Worked(a.Select((v, j) => Read(v) - Read(b[j]))), level + Whole(a.Select((v, j) => v - b[j])), signed);
+            Same("signed ranks of means", "RptWilcoxon", level + Worked(a.Select((v, j) => (Read(v) + Read(b[j]) + Read(c[j])) / 3)) + "|" + Worked(a.Select((v, j) => (Read(c[j]) + Read(b[j] + 3) + Read(v - 1)) / 3)),
+                level + Whole(a.Select((v, j) => v + b[j] + c[j])) + "|" + Whole(a.Select((v, j) => v + b[j] + c[j] + 2)), signed);
+            Same("squared ranks", "RptSqRank", "confidence=0.95;data=" + Typed(a) + "|" + Typed(c) + (i % 2 == 0 ? "" : "|" + Typed(b)), "confidence=0.95;data=" + Whole(a) + "|" + Whole(c) + (i % 2 == 0 ? "" : "|" + Whole(b)), spread);
+        }
+        foreach ((string what, (int n, int bad, string first)) in kinds) Say(bad == 0, $"{what}: {bad} of {n} sets have other ranks than the same readings as whole numbers; the first: {first}");
+        Say(apart > 900, $"the readings are such that binary arithmetic sets equal differences apart: in {apart} of 1200 sets");
+        // typed numbers with many figures stay apart
+        Dictionary<string, string> fine = Report("RptWilcoxon", "gamma=0.95;data=1234567890.1234,1234567890.1235,1234567890.1237,1234567890.1241|1234567890.1233,1234567890.1233,1234567890.1233,1234567890.1233");
+        Say(fine.GetValueOrDefault("sum", "").EndsWith("= 10", StringComparison.Ordinal) && fine.GetValueOrDefault("p_u", "") == "0.0625", "four different differences in the fourteenth figure are not tied");
+        Console.WriteLine($"{(failures == before ? "ok  " : "FAIL")}  the decimal point: {sets} sets, binary arithmetic sets equal differences apart in {apart} of 1200");
+    }
+
     private static int Main(string[] args)
     {
         string folder = Path.Combine(AppContext.BaseDirectory, "benchmarks");
@@ -637,8 +753,9 @@ internal static class Program
         if (parts.Count == 0 || parts.Contains("bootstrap")) Bootstrap(folder);
         if (parts.Count == 0 || parts.Contains("gini-scale")) GiniScale();
         if (parts.Count == 0 || parts.Contains("shuffles")) Shuffles();
-        if (parts.Count == 0 || parts.Contains("simulated")) Simulated();
+        if (parts.Count == 0 || parts.Contains("simulated")) { Simulated(); SimulatedSmall(); }
         if (parts.Count == 0 || parts.Contains("series")) Series();
+        if (parts.Count == 0 || parts.Contains("decimals")) DecimalPoint();
         Console.WriteLine();
         Console.WriteLine(failures == 0 ? $"ALL {checks} CHECKS PASS" : $"{failures} OF {checks} CHECKS FAILED");
         return failures == 0 ? 0 : 1;

@@ -11,27 +11,14 @@ namespace StatsDirect.Builtins
     public static class Parametric
     {
         // The mean and the variance of the first nx values of an array that starts at 1: the variance is the sum of the squares
-        // of the differences from the mean over nx - 1, and is the missing value if that sum passes 1e300
-        private static void Univariate(double[] arr1, int nx, out double sum, out double mean, out double var)
+        // of the differences from the mean over nx - 1, and is the missing value if that sum passes 1e300. Values that are no
+        // further apart than reach are the same but for rounding, and have a variance of 0
+        private static void Univariate(double[] arr1, int nx, double reach, out double mean, out double var)
         {
-            sum = 0;
-            double sumsqdev = 0;
-            for (int N = 1; N <= nx; N++)
-                sum += arr1[N];
-            mean = sum / nx;
-            for (int N = 1; N <= nx; N++)
-            {
-                if (Math.Abs(sumsqdev) > 1.0E+300)
-                {
-                    sumsqdev = Constant.MISSING;
-                    break;
-                }
-                sumsqdev += (arr1[N] - mean) * (arr1[N] - mean);
-            }
-            if (sumsqdev == Constant.MISSING)
-                var = Constant.MISSING;
-            else
-                var = sumsqdev / (nx - 1);
+            Rounding.Spread(arr1, 1, nx, out mean, out double sumsqdev);
+            mean = Rounding.OrZero(mean, reach);
+            sumsqdev = Rounding.SumOfSquares(sumsqdev, nx, reach);
+            var = Math.Abs(sumsqdev) > 1.0E+300 ? Constant.MISSING : sumsqdev / (nx - 1);
         }
 
         // For each column of a frame, of the values that are not missing: their number (tnx), mean, sum of squares about the
@@ -40,34 +27,14 @@ namespace StatsDirect.Builtins
         {
             for (int d = 0; d < frame.VariableCount; d++)
             {
-                int nx = 0;
-                double sum = 0.0;
-                foreach (double v in (frame.Variables[d] as DoubleVariable).Data)
-                {
-                    if (v != Constant.MISSING)
-                    {
-                        nx++;
-                        sum += v;
-                    }
-                }
-                tnx[d] = nx;
-                mean[d] = sum / Convert.ToDouble(tnx[d]);
-                // The sum of squares about the mean is taken from the two-pass loop below. It was formed from the raw sums
+                double[] values = Array.FindAll((frame.Variables[d] as DoubleVariable).Data, v => v != Constant.MISSING);
+                tnx[d] = values.Length;
+                // The sum of squares about the mean is taken from the differences. It was formed from the raw sums
                 // (sum of squares less the square of the sum over n), which loses digits when the mean is large compared with
                 // the spread: the unpaired t test on values near 1e8 was wrong and near 1e9 gave t = infinity.
-                double sumsqdev = 0.0;
-                foreach (double v in (frame.Variables[d] as DoubleVariable).Data)
-                {
-                    if (v != Constant.MISSING)
-                    {
-                        if (Math.Abs(sumsqdev) > 1.0E+300)
-                        {
-                            sumsqdev = Constant.MISSING;
-                            break;
-                        }
-                        sumsqdev += (v - mean[d]) * (v - mean[d]);
-                    }
-                }
+                Rounding.Spread(values, 0, values.Length, out mean[d], out double sumsqdev);
+                if (Math.Abs(sumsqdev) > 1.0E+300)
+                    sumsqdev = Constant.MISSING;
                 ss[d] = sumsqdev;
                 if (sumsqdev == Constant.MISSING)
                     var[d] = Constant.MISSING;
@@ -76,6 +43,14 @@ namespace StatsDirect.Builtins
                 sd[d] = Math.Sqrt(var[d]);
                 sem[d] = sd[d] / Math.Sqrt(tnx[d]);
             }
+        }
+
+        // Which of two samples has the greater variance, for the top of the F: the first only if its variance is greater by more than
+        // rounding can make it, so that samples with the same variance are taken in the same order whatever the unit of their values
+        private static int GreaterVariance(double[] mean, double[] var, double[] sd)
+        {
+            double Reach(int d) => 2.0 * Rounding.Reach(Math.Abs(mean[d]) + 10.0 * sd[d]) * sd[d];
+            return Math.Abs(var[0]) - Math.Abs(var[1]) > Reach(0) + Reach(1) ? 0 : 1;
         }
 
         // The confidence level of a report: 0.95 if what is given is not above 0 and below 1, as the reports of the other menus
@@ -96,8 +71,6 @@ namespace StatsDirect.Builtins
         /// P value.</returns>
         public static StepOutput RptVarianceRatio(ParameterBag parameters)
         {
-            int bot; int top;
-
             double[] mean = new double[1 + 1 /* VB to C# conversion */ ];
             double[] ss = new double[1 + 1 /* VB to C# conversion */ ];
             double[] var = new double[1 + 1 /* VB to C# conversion */ ];
@@ -106,16 +79,8 @@ namespace StatsDirect.Builtins
             int[] tnx = new int[1 + 1 /* VB to C# conversion */ ];
             DataFrame data = parameters["data"].AsDataFrame;
             Para(data, mean, ss, var, sd, sem, tnx);
-            if (Math.Abs(var[0]) > Math.Abs(var[1]))
-            {
-                top = 0;
-                bot = 1;
-            }
-            else
-            {
-                top = 1;
-                bot = 0;
-            }
+            int top = GreaterVariance(mean, var, sd);
+            int bot = 1 - top;
             double f = var[top] / var[bot];
             ParameterBag outputParameters = new();
             outputParameters.AddOutput("title_0", data.Variables[top].Title);
@@ -1244,7 +1209,7 @@ namespace StatsDirect.Builtins
             double sd2 = parameters["sd2"].AsDouble;
             int degf = nx1 + nx2 - 2;
             if (nx1 < 2 || !(sd1 > 0) || nx2 < 2 || !(sd2 > 0))
-                throw new Exception("Insufficient data (must be at least two members in each sample with standard deviations above zero)");
+                throw new TemplateOperationCancelledException("There must be at least two members in each sample with standard deviations above zero.", "Unpaired t test");
             double var1 = sd1 * sd1;
             double var2 = sd2 * sd2;
             MathDbl.civ(degf, out double cit, GAMMA, out double P0);
@@ -1339,7 +1304,7 @@ namespace StatsDirect.Builtins
 
             int degf = nx - 1;
             if (nx < 2 || !(sd > 0))
-                throw new Exception("Insufficient data (must be at least two members in the sample with a standard deviation above zero)");
+                throw new TemplateOperationCancelledException("There must be at least two members in the sample with a standard deviation above zero.", "Single sample t test");
 
             double se = sd / Math.Sqrt(nx);
             MathDbl.civ(degf, out double cit, GAMMA, out double P0);
@@ -1390,8 +1355,6 @@ namespace StatsDirect.Builtins
         /// "_unequal" after the name with unequal variances; "say1", "say2": what the F test says.</returns>
         public static StepOutput RptTUnpaired(ParameterBag parameters)
         {
-            int bot; int top;
-
             double[] mean = new double[1 + 1 /* VB to C# conversion */ ];
             double[] ss = new double[1 + 1 /* VB to C# conversion */ ];
             double[] var = new double[1 + 1 /* VB to C# conversion */ ];
@@ -1454,16 +1417,8 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("to_unequal", mean[0] - mean[1] + citw * cset);
             power = Power.uvttpower(1.0 - GAMMA, Math.Abs(um1 - um2), tnx[0], tnx[1], sd[0], sd[1]);
             outputParameters.AddOutput("pwr_unequal", Formatting.pwr(power, 1.0 - GAMMA));
-            if (Math.Abs(var[0]) > Math.Abs(var[1]))
-            {
-                top = 0;
-                bot = 1;
-            }
-            else
-            {
-                top = 1;
-                bot = 0;
-            }
+            int top = GreaterVariance(mean, var, sd);
+            int bot = 1 - top;
             double f = var[top] / var[bot];
             P = PDF.fvalp(f, tnx[top] - 1, tnx[bot] - 1);
             if (double.IsNaN(f) || double.IsInfinity(f) || double.IsNaN(P) || var[top] == Constant.MISSING || var[bot] == Constant.MISSING)
@@ -1562,6 +1517,7 @@ namespace StatsDirect.Builtins
             double[] arr1 = new double[Data.MaxRows + 1 ]; // New array to replace Arr2(0,n)
             DoubleVariable v0 = Data.Variables[0]as DoubleVariable;
             int nx = 0;
+            double largest = 0.0;   // of the numbers in the pairs, or of the differences
             string txc;
             if (Data.VariableCount == 1)
             {
@@ -1571,6 +1527,7 @@ namespace StatsDirect.Builtins
                     {
                         nx++;
                         arr1[nx] = v0.Data[n];
+                        largest = Math.Max(largest, Math.Abs(v0.Data[n]));
                     }
                 }
                 txc = "differences listed in " + v0.Title;
@@ -1585,6 +1542,7 @@ namespace StatsDirect.Builtins
                     {
                         nx++;
                         arr1[nx] = v0.Data[n] - v1.Data[n];
+                        largest = Math.Max(largest, Math.Max(Math.Abs(v0.Data[n]), Math.Abs(v1.Data[n])));
                     }
                 }
                 txc = "differences between " + v0.Title + " and " + v1.Title;
@@ -1597,7 +1555,9 @@ namespace StatsDirect.Builtins
                     + (Data.VariableCount == 1 ? "differences: the selected column has " + (nx == 0 ? "no number." : "only one number.")
                         : "rows with a number in both columns: " + (nx == 0 ? "none was found." : "only one was found.")), "Paired t Test");
 
-            Univariate(arr1, nx, out double sum, out double mean, out double var);
+            // Differences between decimals that are all the same come out a little apart, such as 0.4 - 0.3 and 0.3 - 0.2: they do not
+            // vary. The numbers that a column of differences was taken from are not known, and may have been much larger.
+            Univariate(arr1, nx, Data.VariableCount == 1 ? 1e-10 * largest : Rounding.Reach(largest), out double mean, out double var);
             double sd = Math.Sqrt(var);
             double sem = sd / Math.Sqrt(nx);
             int degf = nx - 1;

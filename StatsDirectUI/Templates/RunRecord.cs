@@ -213,11 +213,13 @@ namespace StatsDirect.Templates
         /// that the trailing rows blank in every column (a whole-column selection's rows below the data) are left out, while frames
         /// selected together keep the same row count and so stay aligned. This is independent
         /// of the limit on embedded data. Unknown legacy filtered coordinates are left intact.
+        /// Nothing is left out if a column of names or groups was selected for the same rows: it holds all of them, blank cells included.
         /// </summary>
         private static int KeptRows(IEnumerable<InputSnapshot> snapshots)
         {
             int kept = 0;
             int original = 0;
+            HashSet<int> beside = new();   // the rows of the columns that are not positional
             foreach (InputSnapshot snapshot in snapshots)
             {
                 if (snapshot?.AlignedEntered == true && snapshot.EnteredCounts != null)
@@ -232,14 +234,18 @@ namespace StatsDirect.Templates
                     return -1;
                 foreach (ColumnSnapshot column in snapshot.Columns)
                 {
-                    if (!column.Positional) continue;
+                    if (!column.Positional)
+                    {
+                        beside.Add(column.Count);
+                        continue;
+                    }
                     original = Math.Max(original, column.Count);
                     // Unknown filtered coordinates still protect their matched row
                     // alignment. Non-positional modes do not constrain this cutoff.
                     kept = Math.Max(kept, column.CanTrim ? column.LastValueCount : column.Count);
                 }
             }
-            return kept > 0 ? kept : original; // no observations: retain valid original ranges
+            return kept > 0 && !beside.Contains(original) ? kept : original; // no observations: retain valid original ranges
         }
 
         /// <summary>
@@ -586,6 +592,21 @@ namespace StatsDirect.Templates
         }
 
         /// <summary>
+        /// Columns of a worksheet as the analyses take them: the rounding of the worksheet's arithmetic is taken out of the numbers
+        /// (Rounding.SettleReadings), everything else stays. The columns that are given are not changed.
+        /// </summary>
+        /// <param name="columns">Columns that are selected together, with null for a blank cell.</param>
+        /// <param name="earlier">Those that the analysis had before, if there are any.</param>
+        public static object[][] Settled(IEnumerable<object[]> columns, IEnumerable<object[]> earlier = null)
+        {
+            static double[] Numbers(object[] column) => column.Select(value => value is double number ? number : Constant.MISSING).ToArray();
+            object[][] given = columns.ToArray();
+            double[][] numbers = given.Select(Numbers).ToArray();
+            Rounding.SettleReadings(numbers, (earlier ?? Enumerable.Empty<object[]>()).Select(Numbers).ToList());
+            return given.Select((column, j) => column.Select((value, i) => value is double ? numbers[j][i] : value).ToArray()).ToArray();
+        }
+
+        /// <summary>
         /// The hash of a column's values, by which the two versions tell whether the data changed since a run: SHA-256 of the values
         /// as text joined by line feeds (numbers in round-trip form, a missing value as nothing, text as it is, dates in ISO 8601,
         /// TRUE or FALSE), the first 16 hexadecimal characters.
@@ -605,6 +626,25 @@ namespace StatsDirect.Templates
             }
             byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString()));
             return Convert.ToHexString(digest, 0, 8).ToLowerInvariant();
+        }
+
+        /// <summary>
+        /// The values with as many missing ones at their end as make them those of the hash, or null. A further group column has its blank last
+        /// cells as missing groups where the columns selected before it have data, but ends at its last group when it is read alone.
+        /// </summary>
+        /// <param name="most">How many values the recorded rows can hold.</param>
+        internal static object[] WithMissingAtEnd(object[] values, string hash, int most)
+        {
+            using IncrementalHash text = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            text.AppendData(Encoding.UTF8.GetBytes(string.Join("\n", values.Select(Text))));
+            for (int count = values.Length + 1; count <= most; count++)
+            {
+                if (count > 1)
+                    text.AppendData("\n"u8);
+                if (Convert.ToHexString(text.GetCurrentHash(), 0, 8).ToLowerInvariant() == hash)
+                    return values.Concat(new object[count - values.Length]).ToArray();
+            }
+            return null;
         }
 
         public static string Text(object value) => value switch

@@ -66,10 +66,16 @@ internal static partial class Program
                     CheckWorksheetLocaleNumberAcquisition();
                     await TestFullReport(main);
                 }
+                else if (mode == "search-replace") await TestSearchAndReplace(main);
+                else if (mode == "first-row-blank") await TestFirstRowBlank(main);
+                else if (mode == "matched-to-groups") await TestMatchedToGroups(main);
                 else if (mode == "filtered-replay")
                 {
                     await TestFilteredReplay(main);
                     await TestSavedRunRereads(main);
+                    await TestSearchAndReplace(main);
+                    await TestFirstRowBlank(main);
+                    await TestMatchedToGroups(main);
                 }
                 else if (mode == "ai-connection")
                 {
@@ -220,6 +226,7 @@ internal static partial class Program
         await TestReportWorkbookDefault(main,service,grid);
         await TestFilteredReplay(main);
         await TestSavedRunRereads(main);
+        await TestSearchAndReplace(main);
         await TestComposerKeys(service);
         await TestAISecurityLevels(main, service, view, level => securityLevel = level);
         await TestHelpTopics(main,service);

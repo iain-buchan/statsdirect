@@ -158,7 +158,7 @@ internal static class MatchedSelectionChecks
                 f.DataAcquisitionMode == DataAcquisitionMode.NumericReplaceMissing && f.SelectionMode == aligned && f.ColumnsAreSameLength),
                 name + " deserializes its explicit matched-row opt-in without changing the legacy XML mode");
         }
-        foreach (string name in new[] { "TUnpaired", "BarPlot", "ExactChiRbyC", "ExactChiRbyCScreen", "ControlPlot", "LadderPowers", "PyramidPlot" })
+        foreach (string name in new[] { "TUnpaired", "ExactChiRbyCScreen", "ControlPlot", "PyramidPlot" })
             Check(Frames(name).All(f => !f.PreserveRowAlignment && f.SelectionMode == f.DataAcquisitionMode), name + " retains its existing selection mode");
 
         // The opt-in does not reinterpret ordinary independent columns or table
@@ -170,13 +170,11 @@ internal static class MatchedSelectionChecks
         DataFrame unequal = Read(independent.Selection(new[] { (0, 0, 10), (1, 0, 10) }), unpairedMode, 0, 7);
         Check(unequal.VariableCount == 2 && unequal.Variables[0].Length == 10 && unequal.Variables[1].Length == 7,
             "unpaired independent columns still allow different sample sizes");
-        foreach (string name in new[] { "BarPlot", "ExactChiRbyC" })
+        // tables, and columns whose results are written beside them, keep the blank cells below the heading, and end with their last value
+        foreach (string name in new[] { "BarPlot", "ExactChiRbyC", "Preferences", "Detabulate", "TransformLog", "Rank", "LadderPowers", "ConvertUnits" })
         {
-            var fixture = new MatchedCells(new[] { x.Concat(new object[2]).ToArray(), x.Concat(new object[2]).ToArray() });
-            var mode = Frames(name).First(f => f.DataAcquisitionMode == DataAcquisitionMode.NumericReplaceMissing).SelectionMode;
-            DataFrame frame = Acquire(fixture, new[] { (0, 0, 12), (1, 0, 12) }, mode);
-            Check(frame.VariableCount == 2 && frame.MinRows == 10 && frame.MaxRows == 10,
-                name + " still trims common unused worksheet tails through its legacy mode");
+            FrameParameter question = Frames(name).First(f => f.DataAcquisitionMode == DataAcquisitionMode.NumericReplaceMissing && !f.ShouldClearSelectionFirst || f.PreserveRowAlignment);
+            Check(question.SelectionMode == aligned && (question.EndsWithData || question.Validators.Any(v => v.ValidatorName == "NoMissingData")), name + " keeps its rows and ends with its data");
         }
     }
 

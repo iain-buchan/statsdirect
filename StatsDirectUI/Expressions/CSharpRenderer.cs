@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace StatsDirect.Expressions
 {
@@ -36,6 +38,34 @@ namespace StatsDirect.Expressions
             this.renderObjectArray = renderObjectArray;
             returnType = node.DataType(passedVariableTypes);
             return Render(node);
+        }
+
+        /// <summary>
+        /// A rule that takes rows, as C# for true, false or null. A comparison with a blank cell (Constant.MISSING) neither holds nor fails, as in the
+        /// rules of R and SQL: X1&lt;50 is null for a row without X1, but X1=1 or X2>25 is true for a row with X1 = 1 whether or not it has an X2.
+        /// </summary>
+        public string RenderRule(INode node, DataType[] passedVariableTypes)
+        {
+            this.passedVariableTypes = passedVariableTypes;
+            renderObjectArray = false;
+            return Rule(node);
+        }
+
+        private string Rule(INode node)
+        {
+            // and, or and not of true, false and null are those of bool? in C#
+            if (node is DyadicNode { Operator: DyadicOperator.And or DyadicOperator.Or } pair)
+                return "(" + Rule(pair.Left) + (pair.Operator == DyadicOperator.And ? " & " : " | ") + Rule(pair.Right) + ")";
+            if (node is MonadicNode { Operator: MonadicOperator.Not } opposite)
+                return "(!" + Rule(opposite.Node) + ")";
+            if (node is DyadicNode { Operator: DyadicOperator.Equal or DyadicOperator.NotEqual } same
+                && same.Left.DataType(passedVariableTypes) == DataType.Boolean && same.Right.DataType(passedVariableTypes) == DataType.Boolean)
+                return "(" + (same.Operator == DyadicOperator.Equal ? "" : "!") + "SDMath.Same(" + Rule(same.Left) + ", " + Rule(same.Right) + "))";
+            string condition = Render(node);
+            if (node.DataType(passedVariableTypes) != DataType.Boolean)
+                condition = "Convert.ToBoolean(" + condition + ")";
+            string blank = string.Join(" || ", Regex.Matches(condition, @"\bx\[\d+\]").Select(cell => cell.Value + " == double.MinValue").Distinct());
+            return blank.Length == 0 ? "((bool?)(" + condition + "))" : "((" + blank + ") ? (bool?)null : (" + condition + "))";
         }
 
         private string Render(INode node)

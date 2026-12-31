@@ -86,7 +86,7 @@ internal static class PropensitySheet
                 var values = new object[rows];
                 for (int r = 1; r <= rows; r++)
                     values[r - 1] = ReadCell(cells[r, c], letter, r);
-                columns.Add(new Column(letter, name, values));
+                columns.Add(new Column(letter, name, Templates.RunRecord.Settled(new[] { values })[0]));
             }
             if (columns.Count == 0 || rows == 0)
                 throw new InvalidDataException("Use column headings in row 1 with one observation per row below. For a worked example, open Help → Example workbook and choose Regression.");

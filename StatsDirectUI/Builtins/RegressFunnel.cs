@@ -192,14 +192,15 @@ namespace StatsDirect.Builtins
                 unit.AddOutput("e", units.Expected[u]);
                 unit.AddOutput("oe", ratio);
                 unit.AddOutput("rap", adjusted);
-                byCases.Add(new Funnel.Unit(units.Labels[u], units.Size[u], adjusted, unit));
-                byExpected.Add(new Funnel.Unit(units.Labels[u], units.Expected[u], ratio, unit));
+                byCases.Add(new Funnel.Unit(units.Labels[u], units.Size[u], adjusted, unit, units.Size[u]));
+                byExpected.Add(new Funnel.Unit(units.Labels[u], units.Expected[u], ratio, unit, units.Size[u]));
             }
             string title = Funnel.Title(responseVariable.Title?.Trim(), units.Title?.Trim());
             bool allowOverdispersion = Funnel.AllowsOverdispersion(parameters);
+            int leastCases = Funnel.LeastCases(parameters, byCases, caption);
             List<ParameterBag> notes = kind == FunnelKind.Proportion
-                ? Funnel.Add(outputParameters, kind, target, allowOverdispersion, byCases, title, "Number of cases", "Risk-adjusted proportion")
-                : Funnel.Add(outputParameters, kind, target, allowOverdispersion, byExpected, title, "Expected events", "Observed / expected", overall);
+                ? Funnel.Add(outputParameters, kind, target, allowOverdispersion, byCases, title, "Number of cases", "Risk-adjusted proportion", leastCases: leastCases)
+                : Funnel.Add(outputParameters, kind, target, allowOverdispersion, byExpected, title, "Expected events", "Observed / expected", overall, leastCases: leastCases);
 
             if (kind == FunnelKind.Proportion)
             {

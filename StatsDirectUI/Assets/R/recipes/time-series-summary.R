@@ -107,6 +107,8 @@ for (g in unique(d$Group)) {
 # The areas of the two groups compared with Welch's t test (R's default), which
 # is what StatsDirect reports, followed in the report by its bootstrap version
 groups <- sort(names(aucs))
+if (length(groups) == 2 && any(lengths(aucs) < 2 | sapply(aucs, function(a) length(unique(a)) < 2)))
+  cat("Group comparison not made: it needs two subjects or more in each group, with areas under the curve that are not all the same.\n") else
 if (length(groups) == 2) {   # two groups: their areas compared, as the report does
 r <- t.test(aucs[[groups[1]]], aucs[[groups[2]]], conf.level = confidence)
 cat("Group comparison:", groups[1], "vs.", groups[2], "\n")

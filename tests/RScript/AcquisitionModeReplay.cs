@@ -31,11 +31,11 @@ internal static partial class Program
         }
         public (string[],int) GetCellFormulae(int col,int first,int last)=>GetCellTexts(col,first,last);
         public (DateTime[],int) GetCellDateValues(int col,int first,int last)=>(new DateTime[Math.Max(0,last-first+1)],Math.Max(0,last-first+1));
-        internal DataFrame Acquire(int column,int first,int count,DataAcquisitionMode mode,bool refill=false,bool title=false) {
+        internal DataFrame Acquire(int column,int first,int count,DataAcquisitionMode mode,bool refill=false,bool title=false,int rows=0) {
             CellSelection selected=new(){LongestRowCount=count};
             selected.ColumnSelections.Add(new CellColumnSelection(this){ColumnIndex=column,RowIndex=first,RowCount=count,WorkbookPath=Workbook,WorksheetName="Modes"});
             return (DataFrame)typeof(CellSelection).Assembly.GetType("StatsDirect.UI.CellArrayProcessor").GetMethod("ProcessCellArray",BindingFlags.Public|BindingFlags.Static)
-                .Invoke(null,new object[]{selected,mode,0,refill,title,1,"mode fixture"});
+                .Invoke(null,new object[]{selected,mode,rows,refill,title,1,"mode fixture"});
         }
         internal FrameValues Read(FramePointer pointer) {
             FrameValues result=new();foreach(var col in pointer.Columns) {
@@ -79,6 +79,21 @@ internal static partial class Program
             string assertion="\nstopifnot(isTRUE(all.equal(unname(c(n,r$parameter,mean(bp))),"+expected+",tolerance=1e-12,check.attributes=FALSE)))\ncat('MODE_REPLAY_OK\\n')\n";
             Check(RunR(script.Text+assertion,Path.Combine(folder,"mode-"+label)).Contains("MODE_REPLAY_OK"),"typed "+label+": R matches actual native sample size and observations");
             Check(RunR(AcquisitionNotebook(record,grid.Read)+"\ncat('MODE_NOTEBOOK_OK\\n')\n",Path.Combine(folder,"mode-notebook-"+label)).Contains("MODE_NOTEBOOK_OK"),"typed "+label+": notebook export accepts unchanged worksheet and replays");
+        }
+        // Names selected for the same rows as the numbers: with blank rows below the data, and with studies that have no numbers yet
+        object[] Cells(string heading,IEnumerable<object> values,int rows)=>new object[]{heading}.Concat(values).Concat(Enumerable.Repeat<object>(null,rows)).Take(rows+1).ToArray();
+        (string Operation,string[] Questions,double[][] Numbers)[] metas={
+            ("ProportionMeta",new[]{"sn","sr","strata"},new[]{new[]{311d,65,67,285,73,116,183,696},new[]{214d,58,59,182,65,66,99,600}}),
+            ("MetaCorrelation",new[]{"r","n","studies"},new[]{new[]{0.51,0.48,0.3,0.21,0.6,0.46,0.22,0.25},new[]{131d,129,155,121,111,119,112,145}})};
+        foreach(var meta in metas)foreach((int names,int selected) in new[]{(8,8),(8,13),(10,10),(10,15),(7,13)}) {
+            var sheet=new RecordCells(meta.Numbers.Select((v,i)=>Cells("Column "+i,v.Cast<object>(),selected)).Append(Cells("Study",Enumerable.Range(1,names).Select(i=>(object)("Study "+i)),selected)).ToArray());
+            var numbers=Enumerable.Range(0,2).Select(i=>sheet.Acquire(i,0,selected+1,DataAcquisitionMode.NumericPreserveRows)).ToArray();
+            var study=sheet.Acquire(2,0,selected+1,DataAcquisitionMode.Text,rows:numbers[0].MaxRows);
+            var answers=new Dictionary<string,object>{[meta.Questions[0]]=numbers[0],[meta.Questions[1]]=numbers[1],[meta.Questions[2]]=study,["gamma"]=0.95};
+            if(meta.Operation=="ProportionMeta")answers["method"]="arcsine";
+            var (ran,_)=Run(meta.Operation,answers);
+            string text=RScriptWriter.Write(Record(ran),null,sheet.Read).Text;
+            Check(RunR(text+"\ncat('NAMES_REPLAY_OK\\n')\n",Path.Combine(folder,$"names-{meta.Operation}-{names}-{selected}")).Contains("NAMES_REPLAY_OK"),$"{meta.Operation}: 8 studies with numbers, {names} names, {selected} rows selected ({study.MaxRows} names taken): the script runs in R");
         }
         // A long independent-sample frame must neither be cut nor constrain an aligned frame's cutoff.
         var legacyGrid=new RecordCells(new object[]{"Independent",1d,2d,"*",null,null},new object[]{"Aligned",10d,20d,null,null,null});

@@ -51,7 +51,7 @@
           <default-value>=Base.DefaultSeed()</default-value>
         </integer>
         <confidence-interval>
-          <name>ci</name>
+          <name>ciExactP</name>
           <must-request>true</must-request>
           <acquire-if-true>=parameters.ContainsKey("doExactP") &amp;&amp; parameters["doExactP"].AsBoolean</acquire-if-true>
           <column>2</column>

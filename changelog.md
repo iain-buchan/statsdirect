@@ -2,6 +2,60 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.35] 2026-12-31
+
+### Added
+- Funnel plots under Graphics and after logistic regression: units with few cases can be left off the plot. They stay in the table and in all the calculations, and the report names any of them that lie outside the 95% limits.
+
+### Changed
+- Help describes the methods in use for the chi-square, binomial, Poisson and non-central t distributions.
+
+### Fixed
+- Wilcoxon signed ranks and squared ranks tests: differences that are equal but for rounding in the computer's arithmetic, such as 0.4 - 0.3 and 0.3 - 0.2, are now ranked as ties. P can change noticeably for readings with decimals, so results close to 0.05 are worth running again. Those for whole numbers stay the same.
+- Kruskal-Wallis and chi-square goodness of fit tests: the simulated exact P now counts every sample that ties with the observed one. In small samples it was too small.
+- Numbers worked out in the worksheet, such as 5.3 - 4.1, are analysed as 1.2 and not as 1.2000000000000002. The same goes for changes in averages. Equal changes are now ties in rank tests, and equal times are ties in survival analyses, so P can change. Comparisons in expressions that you enter allow for such rounding too.
+- Categorise: the groups of age start at their limits, as their names say. An age of exactly 15 went into the group under 15. The choice of seven groups of age had two empty groups too many.
+- Categorise: with intervals of your own, or with deciles of some numbers of observations, rounding could move an observation on a limit into the wrong group.
+- Extract Subset of Data: a row is left out if the rule depends on an identifier that is blank. A rule such as X1<50 also took rows where X1 is blank. When the values of several columns are replaced, all other values are kept; they were left blank.
+- Search and Replace (Advanced): only the cells that match are changed. When a part of a column was selected, the rest of that column was lost. Headings could move, formulas became values, and a number that you entered as the replacement was stored as text.
+- Search and Replace (Advanced): the option to delete rows could delete the wrong row when a selected column starts with a blank cell. Cells above a formula are no longer deleted, because the formula would be lost.
+- Split Combined Groups, Detabulate, Preference Allocation, Bar or Column (Value) charts, Extract Subset of Data, Sort and the r by c chi-square test: a blank first cell keeps its row. The column moved up by one row, so that values could land in the wrong group or in the wrong row of the table.
+- Rank, Categorise, Normal Scores, Standardization and the transformations, such as logarithms: when the first cell of a column is blank, the results stand beside their own rows. They stood one row too high.
+- Growth charts: z scores of children born early now use the row of the growth table for their corrected age. For babies born before about 34 weeks and measured in their first months, some scores were far from the right ones.
+- Growth charts with the WHO standards: z scores near the ages at which two parts of a standard meet (the first two weeks, 2 years and 4 years) are right. They were 0 or missing, also for children born at term.
+- Growth charts: weight for height, weight for length and sitting height for age give results. They gave only missing values. The British 1990 standard for head circumference is offered, ages at the very end of a standard are accepted, and the BMI category is right at the exact half years.
+- Growth charts, effect size, meta-analysis of incidence rates, pyramid plots and text scatter plots: the columns that you select are checked to be from the same rows.
+- Text to Numbers: a code can be any number, such as 0.5. If the top row is not a heading, it is coded with the rest.
+- Box and whisker plots with quartiles: a value that lies exactly on a fence is no longer drawn as beyond it when only rounding in the computer's arithmetic sets the two apart.
+- Results no longer depend on where the decimal point is in groups without variation, with equal means or variances, and in perfect fits. Rounding in the computer's arithmetic could leave a very large F or t there, or a P of 0, where there is no result. This applies to t tests, analysis of variance, equality of variance, regression, agreement, Cronbach's alpha, principal components, Cuzick's trend test and time series summaries.
+- Newman-Keuls: two means that are equal but for rounding no longer count as different ones, which could give a comparison the wrong P value.
+- Levene's test is no longer reported when every group has two observations. It cannot be calculated from them.
+- Gini coefficient and diversity: the bootstrap limits of readings with decimals are now those of the same readings in whole numbers.
+- Standardize: a blank cell no longer turns every value of its column into 0. Cumulative: the totals go on after a blank cell.
+- Log-rank and generalised Wilcoxon tests with strata: a blank cell in the column of strata no longer moves the names of the strata.
+- Tabulate, Detabulate, conditional logistic regression and agreement with a reference standard: blank cells are left out. They could add an empty category or stop the command.
+- Regression: fitted values, residuals and confidence limits that are saved to the worksheet stand in the rows of their own records. After a row with a missing value they stood too high, and after polynomial regression they were in the order of X. Reports of residuals name the observations by their rows in the data.
+- Ranks: the tie correction shown is the one that you choose. It was that of the next formula in the list. The fifth formula of the Help is offered.
+- Combine Groups works with the columns that Split Combined Groups makes. It stopped with an internal error.
+- Logit, probit and angular transformations: a number that is not a proportion, such as -0.2, is missing. It was taken without its sign.
+- Sort in the order of another column: rows with equal values in that column keep their order.
+- Convert Units: the factors have up to nine figures. They were rounded to three to six, so that results were up to 0.1% off.
+- Crosstabs, Tabulate and the strata of survival tests: a blank last cell in a further column counts as missing, as a blank cell above it does. The selection was refused.
+- Continue in R for the paired t test and the variance ratio test: the script takes equal differences and equal variances as the report does.
+- Continue in R for the standardized mortality ratio leaves out a stratum without a rate or a person-time, and for the number needed to treat it takes the larger number of each pair as the total, as the reports do.
+- Continue in R for 2 by 2 tables and proportions also runs when a count typed in is not a whole number, and for a time series summary with one subject in a group.
+- Principal components of correlations: a variable that has the same value in every row is named. The report was empty.
+- Principal components and Cronbach's alpha: the items named as reversed are the ones that run against most of the others. It could be the others, or all of them.
+- Kappa from a typed table: the confidence level of kappa and the one of the simulated exact P are kept apart.
+- Probit and logit analysis with controls that responded no longer stops with "Convergent solution not reached" when the data have a solution.
+- Logistic regression: bootstrap intervals are also given when an odds ratio of a sample is too large for the computer's numbers.
+- Multiple regression without an intercept: a constant column that is made up from the other predictors is dropped, as other such predictors are.
+- Polynomial regression: the intervals of curves of a high degree are more accurate, and X can be found from a Y that the curve only just reaches.
+- Jackknife residuals and DFFITS are not given for an observation without which the fit is perfect.
+- ROC curves: of cut-offs that do equally well the first is always taken.
+- Continue in R and the notebook export no longer show a message for an empty column beside data that have moved.
+- Expand Frequencies names an observation with more responders than its total, instead of stopping without a reason.
+
 ##[v5.4.34] 2026-12-29
 
 ### Fixed

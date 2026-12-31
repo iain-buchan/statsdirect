@@ -43,7 +43,8 @@
         <validators>
           <validator>
             <name>Expression</name>
-            <test-if-true>=parameters.ContainsKey("search-rule") &amp;&amp; null != parameters["search-rule"] &amp;&amp; !("blank".Equals(parameters["search-rule"].AsString))</test-if-true>
+            <!-- words to look for are no expression, unless the rule is one -->
+            <test-if-true>=parameters.ContainsKey("search-rule") &amp;&amp; null != parameters["search-rule"] &amp;&amp; ("match".Equals(parameters["search-rule"].AsString) || !("blank".Equals(parameters["search-rule"].AsString)) &amp;&amp; parameters.ContainsKey("search-type") &amp;&amp; null != parameters["search-type"] &amp;&amp; "numeric".Equals(parameters["search-type"].AsString))</test-if-true>
           </validator>
         </validators>
         <validation-fail-message>Please enter a valid search expression</validation-fail-message>
@@ -81,7 +82,10 @@
         <acquire-if-true>=parameters.ContainsKey("action") &amp;&amp; null != parameters["action"] &amp;&amp; null != parameters["action"].AsString &amp;&amp; parameters["action"].AsString.StartsWith("replace")</acquire-if-true>
         <must-request>true</must-request>
         <validators>
-          <validator><name>Expression</name></validator>
+          <validator>
+            <name>Expression</name>
+            <test-if-true>=parameters.ContainsKey("action") &amp;&amp; null != parameters["action"] &amp;&amp; "replace-expression".Equals(parameters["action"].AsString)</test-if-true>
+          </validator>
         </validators>
         <validation-fail-message>Please enter a valid replace expression</validation-fail-message>
       </string>

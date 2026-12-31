@@ -45,13 +45,43 @@ namespace StatsDirect.Builtins
 
         public static bool IsValid(string expression) => Converter.IsValid(expression);
 
+        private Calcit() { }
+
+        /// <summary>A rule that takes rows, such as X1=1 and X2>25, to be asked with Holds.</summary>
+        /// <param name="columns">The number of columns of numbers that the rule can name, X1 being the first.</param>
+        public static Calcit Rule(string rule, int columns)
+        {
+            Calcit calcit = new();
+            calcit.Compile(Converter.ConvertRuleToCSharp(rule, Enumerable.Repeat(DataType.Double, columns).ToArray()), "double");
+            return calcit;
+        }
+
+        /// <summary>Whether the rule holds for a row: true, false, or null if that depends on a cell that is blank (Constant.MISSING).</summary>
+        public bool? Holds(double[] row)
+        {
+            try
+            {
+                return (bool?)methodInfo.Invoke(instance, new object[] { row });
+            }
+            catch (TargetInvocationException tie) when (tie.InnerException is not null)
+            {
+                throw tie.InnerException;
+            }
+        }
+
         private DataType SetEquation(string equation, DataType[] passedVariableTypes, bool assumeVariants, bool invariantNotation, out bool compiledForVariants)
         {
-            const string typeName = "Temp1";
-            const string methodName = "DoIt";
             bool allDoubles = passedVariableTypes.Aggregate(true, (okSoFar, dt) => okSoFar && dt == DataType.Double);
             compiledForVariants = assumeVariants || !allDoubles;
             string cSharpExpression = Converter.ConvertToCSharp(equation, passedVariableTypes, compiledForVariants, out DataType retval, invariantNotation);
+            Compile(cSharpExpression, compiledForVariants ? "object" : "double");
+            return retval;
+        }
+
+        private void Compile(string cSharpExpression, string cellType)
+        {
+            const string typeName = "Temp1";
+            const string methodName = "DoIt";
 
             // By now, cSharpExpression will either be safe (every character has been through the parser) or an exception will have been thrown.  Therefore, it's reasonable to throw the expression at the compiler.
             StringBuilder functionBuilder = new();
@@ -63,7 +93,7 @@ namespace StatsDirect.Builtins
             functionBuilder.Append("public object ");
             functionBuilder.Append(methodName);
             functionBuilder.Append('(');
-            functionBuilder.Append(compiledForVariants ? "object" : "double");
+            functionBuilder.Append(cellType);
             functionBuilder.AppendLine("[] x)");
             functionBuilder.AppendLine("{");
             functionBuilder.Append("return ");
@@ -82,9 +112,6 @@ namespace StatsDirect.Builtins
             Debug.Assert(instance is not null);
             Type type = instance.GetType();
             methodInfo = type.GetMethod(methodName);
-
-            // By now, compiledScript is non-null or an exception has been thrown
-            return retval;
         }
 
         public bool TryCompileAssembly(string source, IEnumerable<MetadataReference> references, out Assembly assembly, out string errorMessage, bool load = true)

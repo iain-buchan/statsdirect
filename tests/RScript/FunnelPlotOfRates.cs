@@ -237,7 +237,7 @@ internal static partial class Program
             ["total"] = OneColumn("cases", n.ToArray()), ["response"] = OneColumn("deaths", r.ToArray()), ["predictors"] = risk }).output.ParameterBag;
         IList<ParameterBag>[] both = new[] { "proportion", "ratio" }.Select(plot =>
         {
-            var (run, output) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = FunnelUnits("hospital", unit.ToArray()), ["plot"] = plot, ["targetkind"] = "overall", ["overdispersion"] = false }, regression);
+            var (run, output) = Run("LogisticRegressionFunnelPlot", new() { ["unit"] = FunnelUnits("hospital", unit.ToArray()), ["plot"] = plot, ["targetkind"] = "overall", ["overdispersion"] = false, ["leastcases"] = 1 }, regression);
             FunnelAgainstR("hospitals of different risk, " + plot, run, output.ParameterBag, 6, folder);
             string notes = string.Join(" | ", ((IList<ParameterBag>)output.ParameterBag["*note"].AsObject).Select(b => b["note"].AsString));
             Console.WriteLine("      notes: " + notes);

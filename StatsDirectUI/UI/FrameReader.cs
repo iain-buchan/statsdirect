@@ -39,12 +39,29 @@ namespace StatsDirect.UI
             if (frame == null || frame.VariableCount != pointer.Columns.Count)
                 return new FrameValues { Unavailable = $"sheet {pointer.Sheet} of {pointer.File} no longer gives {pointer.Columns.Count} columns at the recorded place" };
             FrameValues values = new();
+            object[][] settled = null;
             for (int i = 0; i < frame.VariableCount; i++)
             {
+                int place = i;
                 IVariable variable = frame.Variables[i];
                 ColumnPointer column = pointer.Columns[i];
-                bool moved = false;
-                if (column.Hash != null && RunRecord.Hash(variable) != column.Hash)
+                object[] read = RunRecord.Values(variable);
+                bool moved = false, changed = column.Hash != null && RunRecord.Hash(read) != column.Hash;
+                // the analysis had the column without the rounding of the worksheet's arithmetic
+                if (changed && RunRecord.Hash((settled ??= RunRecord.Settled(frame.Variables.Select(RunRecord.Values)))[i]) == column.Hash)
+                {
+                    read = settled[i];
+                    changed = false;
+                }
+                // the analysis had the blank last cells of a further group column as missing groups
+                object[] ToTheEnd(object[] own) => mode == DataAcquisitionMode.CategoryReplaceMissing
+                    ? RunRecord.WithMissingAtEnd(own, column.Hash, column.LastRow - column.FirstRow + (column.HasTitle ? 0 : 1)) : null;
+                if (changed && ToTheEnd(read) is { } whole)
+                {
+                    read = whole;
+                    changed = false;
+                }
+                if (changed)
                 {
                     // not the values the analysis used: the column may have moved along the sheet since the record was written, by result
                     // columns the analysis wrote to its left or a column inserted or removed by hand; it is looked for by its hash and title
@@ -57,15 +74,28 @@ namespace StatsDirect.UI
                         }
                         catch (Exception) { return null; }
                     }
+                    object[] AsUsed(IVariable v)
+                    {
+                        object[] own = RunRecord.Values(v);
+                        if (RunRecord.Hash(own) == column.Hash) return own;
+                        if (v.Title == column.Title && ToTheEnd(own) is { } ended) return ended;
+                        object[] taken = RunRecord.Settled(new[] { own })[0];
+                        if (RunRecord.Hash(taken) == column.Hash) return taken;
+                        // or beside the columns that it was selected with, as the analysis had it
+                        taken = RunRecord.Settled(frame.Variables.Select((beside, k) => k == place ? own : RunRecord.Values(beside)))[place];
+                        return RunRecord.Hash(taken) == column.Hash ? taken : own;
+                    }
                     int? found = ColumnLocator.Find(column, index =>
                     {
                         IVariable v = index == column.Column ? variable : ReadAt(index);
                         if (v == null) return null;
-                        return (v.Title, RunRecord.Hash(v));
+                        return (v.Title, RunRecord.Hash(AsUsed(v)));
                     });
                     if (found != null && found != column.Column)
                     {
                         variable = ReadAt(found.Value) ?? variable;
+                        read = AsUsed(variable);
+                        changed = RunRecord.Hash(read) != column.Hash;
                         column.Column = found.Value;   // the pointer now names the column's new place, which the script's comment gives
                         moved = true;
                     }
@@ -73,8 +103,8 @@ namespace StatsDirect.UI
                 values.Columns.Add(new ColumnValues
                 {
                     Title = string.IsNullOrEmpty(column.Title) ? variable.Title : column.Title,
-                    Values = RunRecord.Values(variable),
-                    Changed = column.Hash != null && RunRecord.Hash(variable) != column.Hash,
+                    Values = read,
+                    Changed = changed,
                     Moved = moved
                 });
             }

@@ -201,7 +201,7 @@ internal static partial class Program
             Case539("follow-on parent level " + typed, () =>
             {
                 var parent = typed ? Table(.90, two) : Columns(.90, first, second);
-                var (run, result) = Run("KappaSimulateExactP", new() { ["iterations"] = 100, ["seed"] = 1, ["ci"] = .99 },
+                var (run, result) = Run("KappaSimulateExactP", new() { ["iterations"] = 100, ["seed"] = 1, ["ciExactP"] = .99 },
                     parent.output.ParameterBag.CopyWithoutOutputParameters());
                 Check(Num539(result.ParameterBag, "pc") == 99, "the simulation itself keeps its requested 99% interval");
                 Replay539(run, "stopifnot(confidence == .90)\n" +

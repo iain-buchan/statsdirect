@@ -289,10 +289,8 @@ internal static partial class Program
             Regress1.x_dwsd(er, n, out double dw);
             Check("x_dwsd: the Durbin-Watson statistic, the squares of the successive differences over the squares of the residuals", Math.Abs(dw - top / bottom), 1e-14);
             double[] xv = { 0, 1, 0.4, -0.7, 1.2 };
-            double[,] xtxi1 = new double[p + 1, p + 1];
-            for (int j = 1; j <= p; j++) for (int k = 1; k <= p; k++) xtxi1[j, k] = plainFit.inverse[j - 1, k - 1];
-            double quad = 0; for (int j = 1; j <= p; j++) for (int k = 1; k <= p; k++) quad += xv[j] * xtxi1[j, k] * xv[k];
-            Regress1.x_ciyp(xv, xtxi1, p, 0.37, 2.2, out double cl, out double pl);
+            double quad = 0; for (int j = 1; j <= p; j++) for (int k = 1; k <= p; k++) quad += xv[j] * plainFit.inverse[j - 1, k - 1] * xv[k];
+            Regress1.x_ciyp(quad, 0.37, 2.2, out double cl, out double pl);
             Check("x_ciyp: cit sqrt(rms x'(X'X)^-1 x) for the mean, and cit sqrt(rms (1 + x'(X'X)^-1 x)) for a new record", Math.Max(Math.Abs(cl - 2.2 * Math.Sqrt(0.37 * quad)), Math.Abs(pl - 2.2 * Math.Sqrt(0.37 * (1 + quad)))), 1e-14);
         }
 

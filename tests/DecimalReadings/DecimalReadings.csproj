@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <!-- The folder of a build of the program: that of the Debug configuration unless another is given with -p:StatsDirectBin=... -->
+    <StatsDirectBin Condition="'$(StatsDirectBin)' == ''">../../StatsDirectUI/bin/Debug/net10.0-windows10.0.17763.0</StatsDirectBin>
+    <Operations>$(MSBuildThisFileDirectory)../../StatsDirectUI/Assets/Operations</Operations>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="StatsDirect">
+      <HintPath>$(StatsDirectBin)/StatsDirect.dll</HintPath>
+    </Reference>
+    <!-- the report templates, which the engine reads beside its own assembly -->
+    <Content Include="../../StatsDirectUI/Assets/Template/*.creole" Link="Template/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- the definitions of the operations are read from the repository at run time -->
+    <AssemblyMetadata Include="Operations" Value="$(Operations)" />
+  </ItemGroup>
+</Project>

@@ -41,10 +41,21 @@ internal static partial class Program
             var (run, output) = Run("TPaired", new() { ["data"] = Select539(cells, differences.Length + 1, 0), ["gamma"] = 0.95, ["doAgreement"] = false });
             RScript script = RScriptWriter.Write(Record(run), null, cells.Read);
             string[] bindings = script.Text.Split('\n').Where(line => line.StartsWith("# before <- c(") || line.StartsWith("before <- c(")).ToArray();
-            Check(bindings.Length == 2 && bindings[0].StartsWith("# before <- c(" + differences[0].ToString("R", inv)) &&
-                bindings[1].Contains("0x"), "paired t replay keeps the former decimal vector as a comment (" + string.Join(" | ", bindings) + ")");
+            Check(bindings.Length == 1 && bindings[0].StartsWith("before <- c(" + string.Join(", ", Enumerable.Repeat(shift.ToString("R", inv), 6)) + ")"),
+                "paired t replay has differences that were worked out in the worksheet as the analysis took them (" + string.Join(" | ", bindings) + ")");
             Replay539(run, Equal539("r$statistic", new[] { Num539(output.ParameterBag, "t") }, 1e-12),
                 Path.Combine(folder, "paired-" + shift.ToString("R", inv)), cells.Read);
         }
+
+        // numbers without an end in decimals stand in hexadecimal form below their decimals
+        double[] logs = { 1, 2, 4, 5, 7, 8 };
+        for (int i = 0; i < logs.Length; i++)
+            logs[i] = Math.Log(logs[i] + 0.5) - Math.Log(logs[i]);
+        var logCells = new RecordCells(Cells539("Differences", logs));
+        var (logRun, logOutput) = Run("TPaired", new() { ["data"] = Select539(logCells, logs.Length + 1, 0), ["gamma"] = 0.95, ["doAgreement"] = false });
+        string[] lines = RScriptWriter.Write(Record(logRun), null, logCells.Read).Text.Split('\n').Where(line => line.StartsWith("# before <- c(") || line.StartsWith("before <- c(")).ToArray();
+        Check(lines.Length == 2 && lines[0].StartsWith("# before <- c(" + logs[0].ToString("R", inv)) && lines[1].Contains("0x"),
+            "paired t replay keeps the former decimal vector as a comment (" + string.Join(" | ", lines) + ")");
+        Replay539(logRun, Equal539("r$statistic", new[] { Num539(logOutput.ParameterBag, "t") }, 1e-12), Path.Combine(folder, "paired-logs"), logCells.Read);
     }
 }

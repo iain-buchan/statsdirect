@@ -13108,11 +13108,11 @@ age,16Previous,16,16Next,16NextNext,17Previous,17,17Next,17NextNext,18.5Previous
           <option value="arm-circumference|age|who2007">Arm circumference for age</option>
           <option value="body-fat|age|uk1990">Body fat for age</option>
           <option value="BMI|age|cdc2000,uk1990,who2007,whoPreTerm,whoTerm">Body Mass Index (BMI) for age</option>
-          <option value="head-circumference|age|cdc2000,who2007,whoPreTerm,whoTerm">Head circumference for age</option>
+          <option value="head-circumference|age|cdc2000,uk1990,who2007,whoPreTerm,whoTerm">Head circumference for age</option>
           <option value="standing-height|age|cdc2000,uk1990">Height for age</option>
           <option value="leg-length|age|uk1990">Leg length for age</option>
           <option value="length|age|cdc2000,who2007,whoPreTerm,whoTerm">Length for age</option>
-          <option value="sitting-height|age,uk1990">Sitting height for age</option>
+          <option value="sitting-height|age|uk1990">Sitting height for age</option>
           <option value="subscapular-skinfold|age|who2007">Subscapular skinfold for age</option>
           <option value="triceps-skinfold|age|who2007">Triceps skinfold for age</option>
           <option value="waist|age|uk1990">Waist for age</option>
@@ -13190,6 +13190,7 @@ age,16Previous,16,16Next,16NextNext,17Previous,17,17Next,17NextNext,18.5Previous
       <frame>
         <name>measure</name>
         <prompt>="Select data for " + parameters["standardisation"].AsString.Split(new char[] { '|' })[0].Replace("-", " ")</prompt>
+        <preserve-row-alignment>true</preserve-row-alignment>
         <mode>NumericReplaceMissing</mode>
         <clear-selection-first>true</clear-selection-first>
         <min-columns>1</min-columns>
@@ -13202,11 +13203,12 @@ age,16Previous,16,16Next,16NextNext,17Previous,17,17Next,17NextNext,18.5Previous
       <frame>
         <name>x</name>
         <prompt>="Select data for " + parameters["standardisation"].AsString.Split(new char[] { '|' })[1].Replace("-", " ") + ("age".Equals(parameters["standardisation"].AsString.Split(new char[] { '|' })[1]) ? " (" + parameters["age-unit"].AsString + "s)" : "")</prompt>
+        <preserve-row-alignment>true</preserve-row-alignment>
         <mode>NumericReplaceMissing</mode>
         <clear-selection-first>true</clear-selection-first>
         <min-columns>1</min-columns>
         <max-columns>1</max-columns>
-        <same-length-as>data</same-length-as>
+        <same-length-as>measure</same-length-as>
         <ask-for-group-id>false</ask-for-group-id>
         <validators>
           <validator><name>NonNegative</name></validator>
@@ -13219,17 +13221,19 @@ age,16Previous,16,16Next,16NextNext,17Previous,17,17Next,17NextNext,18.5Previous
         <clear-selection-first>true</clear-selection-first>
         <min-columns>1</min-columns>
         <max-columns>1</max-columns>
-        <same-length-as>data</same-length-as>
+        <same-length-as>measure</same-length-as>
         <ask-for-group-id>false</ask-for-group-id>
       </frame>
       <frame>
         <name>gestational-age</name>
         <prompt>Select data for gestational age (weeks)</prompt>
+        <acquire-if-true>=parameters.ContainsKey("standardisation") &amp;&amp; null != parameters["standardisation"] &amp;&amp; "age".Equals(parameters["standardisation"].AsString.Split(new char[] { '|' })[1])</acquire-if-true>
+        <preserve-row-alignment>true</preserve-row-alignment>
         <mode>NumericReplaceMissing</mode>
         <clear-selection-first>true</clear-selection-first>
         <min-columns>1</min-columns>
         <max-columns>1</max-columns>
-        <same-length-as>data</same-length-as>
+        <same-length-as>measure</same-length-as>
         <ask-for-group-id>false</ask-for-group-id>
         <cancel-skips-parameter>Skip this variable to assume 40 weeks (term)</cancel-skips-parameter>
         <validators>

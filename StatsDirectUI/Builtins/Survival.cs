@@ -1814,9 +1814,6 @@ namespace StatsDirect.Builtins
             {
                 DataFrame strataFrame = parameters["strata"].AsDataFrame;
                 ClassifierVariable strataVariable = strataFrame.Variables[0] as ClassifierVariable;
-                stratumLabels = new string[strataVariable.GroupCount + 1];
-                for (int j = 1; j <= strataVariable.GroupCount; j++)
-                    stratumLabels[j] = strataVariable.Title + "=" + strataVariable.Groups[j - 1].Label;
                 for (int r = 1; r <= rows; r++)
                     s[r] = strataVariable.Data[r - 1];
                 double[] sid = new double[0 + 1];
@@ -1847,6 +1844,11 @@ namespace StatsDirect.Builtins
                     }
                 }
                 strata = igots;
+                // The label of each stratum by its number in the column: a blank cell has a label of its own there, and the labels of the strata
+                // that came after the first blank cell were given to the ones before them
+                stratumLabels = new string[strata + 1];
+                for (int j = 1; j <= strata; j++)
+                    stratumLabels[j] = strataVariable.Title + "=" + strataVariable.Groups[(int)sid[j]].Label;
                 for (int r = 1; r <= rows; r++)
                 {
                     for (int j = 1; j <= strata; j++)

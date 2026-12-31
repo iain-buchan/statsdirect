@@ -705,6 +705,24 @@ namespace StatsDirect.Charting.Renderer
             return new ParameterBag();
         }
 
+        /// <summary>
+        /// The fence, or the value that lies on it: a value that only the rounding of the arithmetic sets apart from a fence is not
+        /// beyond it (quartiles of 0.9 and 1.9 put the upper inner fence at 3.4, which comes out as 3.3999999999999995).
+        /// </summary>
+        /// <param name="fence">The fence as worked out from the quartiles</param>
+        /// <param name="sorted">The values of the series in increasing order</param>
+        private static double OnValue(double fence, double[] sorted)
+        {
+            int next = Array.BinarySearch(sorted, fence);
+            if (next >= 0)
+                return fence;
+            next = ~next;
+            double reach = 1e-14 * Math.Max(Math.Abs(sorted[0]), Math.Abs(sorted[^1]));
+            if (next < sorted.Length && sorted[next] - fence <= reach)
+                return sorted[next];
+            return next > 0 && fence - sorted[next - 1] <= reach ? sorted[next - 1] : fence;
+        }
+
         ///  <summary>
         ///  Calculate and return as output parameters many values that are useful for a single box+whisker from the given series.
         ///  </summary>
@@ -725,6 +743,8 @@ namespace StatsDirect.Charting.Renderer
         private void PlotBoxWhiskerCalc(DoubleSeries s, BoxWhiskerOptions.BoxWhiskerMethod method, double p, out double centre, out double boxL, out double boxR, out double innerFenceL, out double innerFenceR, bool useInnerFence, out double outerFenceL, out double outerFenceR, bool useOuterFence, out double otherCentre, out bool centreIsMedian)
         {
             int count = s.Data.Length;
+            // Tukey's hinges and fences are those of R's boxplot() to the last figure, and stay as they come out
+            double Fence(double at) => method == BoxWhiskerOptions.BoxWhiskerMethod.TukeyHinges ? at : OnValue(at, s.Data);
             switch (method)
             {
                 case BoxWhiskerOptions.BoxWhiskerMethod.MedianQuartilesRange:
@@ -758,8 +778,8 @@ namespace StatsDirect.Charting.Renderer
                                 double interQuartileRange = Math.Abs(boxR - boxL);
                                 if (useInnerFence)
                                 {
-                                    innerFenceL = boxL - 1.5 * interQuartileRange;
-                                    innerFenceR = boxR + 1.5 * interQuartileRange;
+                                    innerFenceL = Fence(boxL - 1.5 * interQuartileRange);
+                                    innerFenceR = Fence(boxR + 1.5 * interQuartileRange);
                                 }
                                 else
                                 {
@@ -794,8 +814,8 @@ namespace StatsDirect.Charting.Renderer
                                 if (useOuterFence)
                                 {
                                     double interQuartileRange = Math.Abs(boxR - boxL);
-                                    outerFenceL = boxL - 3.0 * interQuartileRange;
-                                    outerFenceR = boxR + 3.0 * interQuartileRange;
+                                    outerFenceL = Fence(boxL - 3.0 * interQuartileRange);
+                                    outerFenceR = Fence(boxR + 3.0 * interQuartileRange);
                                 }
                                 else
                                 {

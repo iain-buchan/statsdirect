@@ -25,7 +25,7 @@
           </validators>
           <same-length>true</same-length>
           <mode>NumericReplaceMissing</mode>
-          <same-length-as>Male</same-length-as>
+          <same-length-as>male</same-length-as>
           <min-columns>1</min-columns>
           <max-columns>1</max-columns>
           <clear-selection-first>true</clear-selection-first>
@@ -36,7 +36,7 @@
           <cancel-skips-parameter>Skip</cancel-skips-parameter>
           <same-length>true</same-length>
           <mode>Text</mode>
-          <same-length-as>Male</same-length-as>
+          <same-length-as>male</same-length-as>
           <min-columns>1</min-columns>
           <max-columns>1</max-columns>
           <clear-selection-first>true</clear-selection-first>

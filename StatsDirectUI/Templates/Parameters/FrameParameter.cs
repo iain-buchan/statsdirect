@@ -24,11 +24,19 @@ namespace StatsDirect.Templates
         public bool ColumnsAreSameLength { get; set; }
 
         /// <summary>
-        /// Keep missing values in their selected rows for matched observations.
-        /// Equal-length count tables and independent samples do not opt into this.
+        /// Keep missing values in their selected rows: for matched observations, for tables, and for a column whose result is written beside it.
+        /// Without this the blank cells directly below a heading are left out, as before the first value of an independent sample.
         /// </summary>
         [XmlElement(ElementName = "preserve-row-alignment")]
         public bool PreserveRowAlignment { get; set; }
+
+        /// <summary>
+        /// With <see cref="PreserveRowAlignment"/>: the empty cells below the last value are no part of the data, of a table as a whole if its
+        /// columns are of the same length, and otherwise of each column. A whole column that is selected reaches down to the last used row of its
+        /// sheet. Not for a selection that others have to match row by row.
+        /// </summary>
+        [XmlElement(ElementName = "end-with-data")]
+        public bool EndsWithData { get; set; }
 
         [XmlIgnore]
         public DataAcquisitionMode SelectionMode => !PreserveRowAlignment ? DataAcquisitionMode : DataAcquisitionMode switch

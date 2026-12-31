@@ -70,7 +70,9 @@ namespace StatsDirect.UI
                                 return null;
 
                             if (DataAcquisitionMode.CategoryReplaceMissing == mode)
-                                PreprocessCellArrayCategoryReplaceMissing(topRow, hold);
+                                // a blank cell at the end is a missing category, as one above it is, where the columns selected so far have data beside it
+                                PreprocessCellArrayCategoryReplaceMissing(topRow, hold, rowReference?.SameRows is { Length: > 0 } selected
+                                    ? Math.Min(rowLengthHint, ParameterBag.RowsWithData(selected)) : 0);
                             if (DataAcquisitionMode.Text == mode)
                                 frame = ProcessCellArrayText(cellSelection, mode, topRow, hold, originGroup, export, rowLengthHint);
                             else if (mode == DataAcquisitionMode.CategoryCombineAllColumns)
@@ -434,12 +436,13 @@ namespace StatsDirect.UI
             return true;
         }
 
-        private static void PreprocessCellArrayCategoryReplaceMissing(int topRow, string[,] hold)
+        /// <param name="rows">The rows that have a category or a missing one in any case.</param>
+        private static void PreprocessCellArrayCategoryReplaceMissing(int topRow, string[,] hold, int rows)
         {
 
             // Include missing values
             // Updated to match DeJagger by PJC July 2008, from code by IEB Sep 2007
-            int lrow = 0;
+            int lrow = Math.Max(0, Math.Min(topRow + rows - 1, hold.GetUpperBound(0)));
             for (int c = 0; c <= hold.GetUpperBound(1); c++)
             {
                 int r;
@@ -493,6 +496,8 @@ namespace StatsDirect.UI
 
                 if (size < 1)
                 {
+                    if (cellSelection.ReadAgain)
+                        return null;
                     using (new DefaultCursor())
                     {
                         SdApplication.SoleInstance.MsgboxX("You must select numerical data for this function", MessageBoxButtons.OK, MessageBoxIcon.Exclamation, "Worksheet Data Selection", true);
@@ -762,6 +767,9 @@ namespace StatsDirect.UI
                                      ? ccs.GetColumnTitle()
                                      : ccs.GetFirstCellText().Trim();
                 variable.Origin = ccs.GetWorksheetOrigin(mode, topRow > 0, originGroup);
+                // Each row down to the last category has a value, a blank cell that of a missing one: with no row hidden the first row places them all.
+                if (mode == DataAcquisitionMode.CategoryReplaceMissing && variable.Origin is WorksheetOrigin { WasFiltered: false } origin)
+                    origin.FirstDataRow = ccs.RowIndex + topRow;
             }
             return frame;
         }

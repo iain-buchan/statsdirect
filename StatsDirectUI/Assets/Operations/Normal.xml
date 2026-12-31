@@ -8,6 +8,8 @@
         <frame>
           <name>data</name>
           <prompt>Select data for NORMAL SCORES</prompt>
+          <preserve-row-alignment>true</preserve-row-alignment>
+          <end-with-data>true</end-with-data>
           <mode>NumericReplaceMissing</mode>
           <min-columns>1</min-columns>
           <max-columns>1</max-columns>

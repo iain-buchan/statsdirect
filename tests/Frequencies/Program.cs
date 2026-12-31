@@ -40,7 +40,7 @@ internal static class Program
             for (int r = 0; r < hold.GetLength(0); r++)
                 hold[r, c] = r < columns[c].Length ? (columns[c][r] ?? "").Trim() : "";
         Type reader = typeof(Describe).Assembly.GetType("StatsDirect.UI.CellArrayProcessor");
-        reader.GetMethod("PreprocessCellArrayCategoryReplaceMissing", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { 0, hold });
+        reader.GetMethod("PreprocessCellArrayCategoryReplaceMissing", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { 0, hold, 0 });
         DataFrame frame = new();
         for (int c = 0; c < columns.Length; c++)
         {

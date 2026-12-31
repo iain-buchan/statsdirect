@@ -70,29 +70,31 @@ internal static partial class Program
                 {
                     Radio(user, "Observed/expected against expected events (binomial limits)").Checked = true;
                     OverDispersion(user).Checked = true;
+                    Box(user, LeastCases).Text = "100";
                 },
                 user =>
                 {
                     Radio(user, "Risk-adjusted proportion against number of cases (binomial limits)").Checked = true;
                     Radio(user, "A proportion that I enter").Checked = true;
                     OverDispersion(user).Checked = false;
-                    var box = (TextBox)Find(user, c => c is TextBox && c.Visible);
-                    offeredTarget = box?.Text;
-                    if (box != null) box.Text = "0.08";
+                    var box = Box(user, "Target proportion");
+                    offeredTarget = box.Text;
+                    box.Text = "0.08";
+                    Box(user, LeastCases).Text = "1";
                 } });
             Check(asked.failure == null && asked.ended && finished.Count(f => f == "LogisticRegressionFunnelPlot") == 3
                 && asked.requests.SequenceEqual(new[] { "selection", "choices", "choices", "choices", "choices offered again" }),
                   "Funnel plot runs from the Further analysis drop-down: it asks once for the unit column, Run takes its choices, and each run offers the plot again for other choices");
             Check(asked.offered.Count == 4 && asked.offered[0].Contains("(o) Risk-adjusted proportion against number of cases (binomial limits)", StringComparison.Ordinal)
                 && asked.offered[0].Contains("(o) Overall proportion of events in these data", StringComparison.Ordinal) && asked.offered[0].Contains("[ ] Allow for over-dispersion between units?", StringComparison.Ordinal)
-                && !asked.offered[0].Contains("TextBox", StringComparison.Ordinal),
-                  "its choices open on the risk-adjusted proportion about the overall proportion, without over-dispersion, and the box for a typed target is out of sight until that is chosen");
-            Check(asked.atRun.Count == 3 && !asked.atRun[1].Contains("Target proportion", StringComparison.Ordinal) && !asked.atRun[1].Contains("TextBox", StringComparison.Ordinal)
+                && !asked.offered[0].Contains("Label 'Target proportion", StringComparison.Ordinal) && asked.offered[0].EndsWith("TextBox '1', Label '" + LeastCases + "'", StringComparison.Ordinal),
+                  "its choices open on the risk-adjusted proportion about the overall proportion, without over-dispersion and with every unit shown, and the box for a typed target is out of sight until that is chosen");
+            Check(asked.atRun.Count == 3 && !asked.atRun[1].Contains("Target proportion", StringComparison.Ordinal) && asked.atRun[1].EndsWith("TextBox '100', Label '" + LeastCases + "'", StringComparison.Ordinal)
                 && asked.atRun[1].Contains("(o) Observed/expected against expected events (binomial limits)", StringComparison.Ordinal) && asked.atRun[1].Contains("[x] Allow for over-dispersion", StringComparison.Ordinal),
                   "with observed/expected chosen the questions about a target proportion leave the top bar");
             Check(asked.offered[2].Contains("(o) Observed/expected against expected events (binomial limits)", StringComparison.Ordinal) && asked.offered[2].Contains("[x] Allow for over-dispersion", StringComparison.Ordinal)
-                && !asked.offered[2].Contains("Target proportion", StringComparison.Ordinal),
-                  "the plot is offered again with the choices of the run before");
+                && !asked.offered[2].Contains("Target proportion", StringComparison.Ordinal) && asked.offered[2].EndsWith("TextBox '100', Label '" + LeastCases + "'", StringComparison.Ordinal),
+                  "the plot is offered again with the choices of the run before, the least number of cases among them");
             Check(offeredTarget == "0.1011" && asked.atRun[2].Contains("(o) A proportion that I enter", StringComparison.Ordinal) && asked.atRun[2].Contains("TextBox '0.08'", StringComparison.Ordinal),
                   "choosing a proportion that I enter brings the box into the top bar with the overall proportion, 0.1011, offered; 0.08 is typed there");
             Check(asked.offered[3].Contains("(o) A proportion that I enter", StringComparison.Ordinal) && asked.offered[3].Contains("TextBox '0.08'", StringComparison.Ordinal),
@@ -111,6 +113,10 @@ internal static partial class Program
                 && results[1].Contains("Over-dispersion factor (phi) =", StringComparison.Ordinal) && results[1].Contains("on the arcsine square root scale", StringComparison.Ordinal)
                 && results[1].Contains("allowing for over-dispersion between units", StringComparison.Ordinal),
                   "the second shows observed/expected with the over-dispersion factor and the variance between units");
+            const string leftOut = "1 unit with fewer than 100 cases is not shown on the plot. It is in the table and in all the calculations.";
+            Check(results[1].Contains(leftOut, StringComparison.Ordinal) && results[1].Contains("Units (hospital) = 8", StringComparison.Ordinal) && hospitals.All(h => results[1].Contains(h, StringComparison.Ordinal))
+                && !results[0].Contains("not shown", StringComparison.Ordinal) && !results[2].Contains("not shown", StringComparison.Ordinal),
+                  "the hospital of 80 cases that is left off the second plot is in its table still, and the report says so; the other two plots leave nothing out");
             Check(results[2].Contains("Target = 0.08", StringComparison.Ordinal) && results[2].Contains("(entered)", StringComparison.Ordinal) && results[2].Contains("Limits: exact binomial", StringComparison.Ordinal)
                 && !results[2].Contains("Over-dispersion factor", StringComparison.Ordinal),
                   "the third shows the funnel about the typed target of 0.08, with exact limits");
@@ -121,6 +127,9 @@ internal static partial class Program
             for (int at = charts.IndexOf("Funnel plot of deaths by hospital", StringComparison.Ordinal); at >= 0; at = charts.IndexOf("Funnel plot of deaths by hospital", at + 1, StringComparison.Ordinal)) pictures++;
             Check(pictures == 3 && charts.Contains("Firth", StringComparison.Ordinal),
                   "each result has its funnel chart in the report, titled and naming the unit beyond the outer limits");
+            string axes = JsonSerializer.Deserialize<string>(await browser.CoreWebView2.ExecuteScriptAsync(
+                "[...document.querySelectorAll('#results svg')].map(e => (e.textContent.replace(/\\s+/g, ' ').match(/(Number of cases|Expected events)( \\([^)]*\\))?/) || ['none'])[0]).join(' | ')"))!;
+            Check(axes == "Number of cases | Expected events (units with fewer than 100 cases not shown) | Number of cases", "the plot itself says that small units are left out, under its axis: " + axes);
         }
         finally
         {
@@ -219,6 +228,16 @@ internal static partial class Program
         }
         Console.WriteLine($"      funnel plot: asked {string.Join(", ", requests)}; {(done ? "ended" : "did not end")}" + (failure == null ? "" : "; threw " + failure));
         return (done, failure, requests, offered, atRun);
+    }
+
+    /// <summary>The question of the funnel plots about the units that the plot shows.</summary>
+    const string LeastCases = "Show units with at least this many cases";
+
+    /// <summary>The box that a question in the top bar is answered in, found by the start of the question's words.</summary>
+    static TextBox Box(Control root, string question)
+    {
+        Control label = Find(root, c => c is Label && c.Visible && c.Text.StartsWith(question, StringComparison.Ordinal)) ?? throw new Exception("no question '" + question + "' in the top bar");
+        return (TextBox)Find(root, c => c is TextBox && c.Visible && ReferenceEquals(c.Tag, label.Tag)) ?? throw new Exception("no box for '" + question + "' in the top bar");
     }
 
     static CheckBox OverDispersion(Control root) => (CheckBox)Find(root, c => c is CheckBox && c.Text.StartsWith("Allow for over-dispersion", StringComparison.Ordinal)) ?? throw new Exception("no over-dispersion choice in the top bar");

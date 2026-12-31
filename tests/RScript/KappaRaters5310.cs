@@ -146,7 +146,7 @@ internal static partial class Program
         {
             ParameterBag first = parent().output.ParameterBag;
             double kappa = Num539(first, "kappa"), kappaw = Num539(first, "kappaw");
-            var (run, _) = Run("KappaSimulateExactP", new() { ["iterations"] = 1000, ["seed"] = 1, ["ci"] = .99 }, first);
+            var (run, _) = Run("KappaSimulateExactP", new() { ["iterations"] = 1000, ["seed"] = 1, ["ciExactP"] = .99 }, first);
             JsonElement record = Record(run);
             Check(record.GetProperty("rootOperation").GetString() == root && RRecipes.Find(record)?.File == file, label + ": the simulated P after " + root + " is replayed by " + file);
             Check(RRecipes.Find(Legacy539(run))?.File == file, label + ": saved without its root analysis (before 5.2.3) it is still replayed by " + file + ", from the frame it kept");

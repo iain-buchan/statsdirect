@@ -49,6 +49,29 @@ namespace StatsDirect.Builtins
         public double[,] xt;
         public double[, ,] y;
         public double[] ymean;
+
+        /// <summary>Takes the rounding of the worksheet's arithmetic out of the readings (Rounding.SettleReadings).</summary>
+        public void SettleReadings()
+        {
+            List<(int g, int j, int r)> level = new(), reading = new();
+            for (int g = 1; g <= k; g++)
+                for (int j = 1; j <= nxi[g]; j++)
+                {
+                    level.Add((g, j, 0));
+                    for (int r = 1; r <= ny[g, j]; r++)
+                        reading.Add((g, j, r));
+                }
+            double[] x = level.Select(at => xt[at.g, at.j]).ToArray(), values = reading.Select(at => y[at.g, at.j, at.r]).ToArray();
+            Rounding.SettleReadings(new[] { x, values }, Enumerable.Empty<double[]>());
+            for (int g = 1; g <= k; g++)
+                cx[g].Sum = 0.0;
+            for (int i = 0; i < x.Length; i++)
+                cx[level[i].g].Sum += xt[level[i].g, level[i].j] = x[i];
+            for (int i = 0; i < values.Length; i++)
+                y[reading[i].g, reading[i].j, reading[i].r] = values[i];
+            if (minMax != null && x.Length > 0 && values.Length > 0)
+                (minMax.MinX, minMax.MaxX, minMax.MinY, minMax.MaxY) = (x.Min(), x.Max(), values.Min(), values.Max());
+        }
     }
 
     public static class RegressRpt
@@ -208,7 +231,6 @@ namespace StatsDirect.Builtins
         {
             double grandn = 0, grandsqx = 0, grandsqy = 0;
             double tsy = 0; double tsx = 0; double grandcpr = 0;
-            double grandbit = 0;
             double residssq = 0; double t;
             double tn = 0;
 
@@ -240,35 +262,43 @@ namespace StatsDirect.Builtins
             // Compute within-group sums from deviations. Offsets shared by the groups
             // keep contrasts between their means accurate without changing the chart data.
             double xOrigin = xt[1, 1], yOrigin = y[1, 1, 1];
+            //  How far rounding can have moved the values, as they are: the differences from the origins have that rounding too
+            double reachX = 0, reachY = 0;
+            for (int g = 1; g <= k; g++)
+                for (int j = 1; j <= nxi[g]; j++)
+                    for (int r = 1; r <= ny[g, j]; r++)
+                    {
+                        reachX = Math.Max(reachX, Rounding.Reach(xt[g, j]));
+                        reachY = Math.Max(reachY, Rounding.Reach(y[g, j, r]));
+                    }
+            double[] ssxg = new double[k + 1];
             double baseline = mx0 - xOrigin;
             for (int g = 1; g <= k; g++)
             {
-                double sx = 0, sy = 0, tny = 0;
+                List<double> xs = new(), ys = new();   //  the observations of the group: with Y replicates, every replicate
                 for (int j = 1; j <= nxi[g]; j++)
-                {
-                    sx += ny[g, j] * (xt[g, j] - xOrigin);
-                    for (int r = 1; r <= ny[g, j]; r++) sy += y[g, j, r] - yOrigin;
-                    tny += ny[g, j];
-                }
-                if (tny < 2) throw new TemplateOperationCancelledException("Each group needs at least two complete observations.", "Grouped covariance");
-                xmean[g] = sx / tny;
-                ymean[g] = sy / tny;
-                groupedCovarianceData.xmean[g] = xOrigin + xmean[g];
-                groupedCovarianceData.ymean[g] = yOrigin + ymean[g];
-                double ssx = 0, ssy = 0, ssxy = 0;
-                for (int j = 1; j <= nxi[g]; j++)
-                {
-                    double dx = (xt[g, j] - xOrigin) - xmean[g];
-                    ssx += ny[g, j] * dx * dx;
                     for (int r = 1; r <= ny[g, j]; r++)
                     {
-                        double dy = (y[g, j, r] - yOrigin) - ymean[g];
-                        ssy += dy * dy;
-                        ssxy += dx * dy;
+                        xs.Add(xt[g, j] - xOrigin);
+                        ys.Add(y[g, j, r] - yOrigin);
                     }
-                }
+                int tny = xs.Count;
+                if (tny < 2) throw new TemplateOperationCancelledException("Each group needs at least two complete observations.", "Grouped covariance");
+                Rounding.Spread(xs, 0, tny, out xmean[g], out double ssx);
+                Rounding.Spread(ys, 0, tny, out ymean[g], out double ssy);
+                ssx = Rounding.SumOfSquares(ssx, tny, reachX);
+                ssy = Rounding.SumOfSquares(ssy, tny, reachY);
+                groupedCovarianceData.xmean[g] = xOrigin + xmean[g];
+                groupedCovarianceData.ymean[g] = yOrigin + ymean[g];
                 if (!(ssx > 0)) throw new TemplateOperationCancelledException("Each group needs at least two different predictor values.", "Grouped covariance");
+                ssxg[g] = ssx;
                 rssx[g] = 1.0 / ssx;
+                double ssxy = 0;
+                for (int i = 0; i < tny; i++)
+                    ssxy += (xs[i] - xmean[g]) * (ys[i] - ymean[g]);
+                //  a slope that is no more than rounding makes of a level line is 0
+                if (Rounding.SumOfSquares(ssxy * ssxy / ssx, tny, reachY + reachX * Math.Sqrt(ssy / ssx)) == 0)
+                    ssxy = 0;
                 b[g] = ssxy / ssx;
                 a[g] = yOrigin - b[g] * xOrigin + (ymean[g] - b[g] * xmean[g]);
                 bnam[g] = g.ToString() + " (" + cx[g].Title + ")";
@@ -276,10 +306,14 @@ namespace StatsDirect.Builtins
                 grandsqx += ssx;
                 grandsqy += ssy;
                 grandcpr += ssxy;
-                grandbit += ssxy * ssxy / ssx;
-                residssq += ssy - ssxy * ssxy / ssx;
-                tsx += sx;
-                tsy += sy;
+                //  about the line of the group: taken from the total it lost figures when the observations are close to the line
+                for (int i = 0; i < tny; i++)
+                {
+                    double distance = ys[i] - ymean[g] - b[g] * (xs[i] - xmean[g]);
+                    residssq += distance * distance;
+                }
+                tsx += xmean[g] * tny;
+                tsy += ymean[g] * tny;
                 tn += tny;
                 tnyg[g] = tny;
             }
@@ -292,12 +326,21 @@ namespace StatsDirect.Builtins
             ParameterBag outputParameters = new();
             // The sum of squares for a slope common to the groups; that for the differences between the slopes of the groups, which is what the separate
             // slopes account for beyond the common one; and the residual mean square about the separate lines
-            double comssq = grandcpr * grandcpr / grandsqx;
-            double btwnssq = grandbit - comssq;
+            double reach = reachY + reachX * Math.Sqrt(grandsqy / grandsqx);
+            residssq = Rounding.SumOfSquares(residssq, grandn, reach);
+            double comssq = Rounding.SumOfSquares(grandcpr * grandcpr / grandsqx, grandn, reach);
+            if (comssq == 0)
+                grandcpr = 0;
+            // The slope within groups: that of parallel lines
+            double bs = grandcpr / grandsqx;
+            double btwnssq = 0;
+            for (int g = 1; g <= k; g++)
+                btwnssq += ssxg[g] * (b[g] - bs) * (b[g] - bs);
+            btwnssq = Rounding.SumOfSquares(btwnssq, grandn, reach);
             double residmsq = residssq / (grandn - 2 * k);
             double vr = comssq / (residssq / (grandn - 2 * k));
             double p = PDF.fvalp(vr, 1.0, grandn - 2 * k);
-            string q = p > 0.05 ? "NOT " : string.Empty;
+            string q = p <= 0.05 ? string.Empty : "NOT ";   //  not significant either if there is no slope and nothing to test it against
             outputParameters.AddOutput("com_ssq", comssq);
             outputParameters.AddOutput("com_df", "1");
             outputParameters.AddOutput("com_msq", comssq);
@@ -305,7 +348,7 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("com_p", p);
             vr = btwnssq / Convert.ToDouble(k - 1) / (residssq / (grandn - 2 * k));
             p = PDF.fvalp(vr, k - 1, grandn - 2 * k);
-            string q2 = p > 0.05 ? "NOT " : string.Empty;
+            string q2 = p <= 0.05 ? string.Empty : "NOT ";
             outputParameters.AddOutput("bet_ssq", btwnssq);
             outputParameters.AddOutput("bet_df", k - 1);
             outputParameters.AddOutput("bet_msq", btwnssq / (k - 1));
@@ -332,13 +375,14 @@ namespace StatsDirect.Builtins
                     slopeParameters.AddOutput("lab2", bnam[j]);
                     slopeParameters.AddOutput("res1", b[g]);
                     slopeParameters.AddOutput("res2", b[j]);
-                    double dif = Math.Abs(b[g] - b[j]);
+                    double difference = Rounding.OrZero(b[g] - b[j], reach * (Math.Sqrt(tnyg[g] * rssx[g]) + Math.Sqrt(tnyg[j] * rssx[j])));
+                    double dif = Math.Abs(difference);
                     t = Math.Sqrt(residmsq * (rssx[g] + rssx[j])) * cit;
                     slopeParameters.AddOutput("pc", (1 - p0) * 100);
                     slopeParameters.AddOutput("dif", dif);
                     slopeParameters.AddOutput("from", dif - t);
                     slopeParameters.AddOutput("to", dif + t);
-                    t = (b[g] - b[j]) / Math.Sqrt(residmsq * (rssx[g] + rssx[j]));
+                    t = difference / Math.Sqrt(residmsq * (rssx[g] + rssx[j]));
                     slopeParameters.AddOutput("t", t);
                     p = PDF.tvalp(Math.Abs(t), grandn - 2 * k);
                     if (p > 1.0 - p)
@@ -348,7 +392,8 @@ namespace StatsDirect.Builtins
             }
             // The sums of squares and products between the groups (b), in all (t) and within the groups (w).  The corrected sums of squares are those
             // of y about a line: csst about one line for all the observations, and cssw about parallel lines through the means of the groups.  Their
-            // difference, cssb, is the sum of squares between the corrected means.
+            // difference, cssb, is the sum of squares between the corrected means: the distances of the means of the groups from the one line, whose
+            // slope is bt, and what the slope of the parallel lines, bs, accounts for beyond it.
             double syyb = 0, sxxb = 0, sxyb = 0;
             for (int g = 1; g <= k; g++)
             {
@@ -357,11 +402,22 @@ namespace StatsDirect.Builtins
                 sxxb += tnyg[g] * dx * dx;
                 sxyb += tnyg[g] * dx * dy;
             }
+            syyb = Rounding.SumOfSquares(syyb, grandn, reachY);
+            sxxb = Rounding.SumOfSquares(sxxb, grandn, reachX);
+            if (syyb == 0 || sxxb == 0)
+                sxyb = 0;
             double sxyw = grandcpr, sxxw = grandsqx, syyw = grandsqy;
             double syyt = syyb + syyw, sxyt = sxyb + sxyw, sxxt = sxxb + sxxw;
-            double csst = syyt - sxyt * sxyt / sxxt;
-            double cssw = syyw - sxyw * sxyw / sxxw;
-            double cssb = csst - cssw;
+            double bt = sxyt / sxxt;
+            double cssw = residssq + btwnssq;
+            double cssb = sxxw * (bs - bt) * (bs - bt);
+            for (int g = 1; g <= k; g++)
+            {
+                double distance = ymean[g] - tsy / tn - bt * (xmean[g] - tsx / tn);
+                cssb += tnyg[g] * distance * distance;
+            }
+            cssb = Rounding.SumOfSquares(cssb, grandn, reachY + reachX * Math.Sqrt(syyt / sxxt));
+            double csst = cssw + cssb;
             // Uncorrected
             outputParameters.AddOutput("uc_bet_yy", syyb);
             outputParameters.AddOutput("uc_bet_xy", sxyb);
@@ -394,7 +450,6 @@ namespace StatsDirect.Builtins
             q = p <= 0.05 ? "NOT " : string.Empty;
             outputParameters.AddOutput("p", p);
             // The slope within groups, by which the mean of y of each group is corrected to the x that was chosen
-            double bs = sxyw / sxxw;
             outputParameters.AddOutput("x_mean", mx0);
             IList<ParameterBag> cmyList = new List<ParameterBag>();
             outputParameters.AddOutput("*cmy", cmyList);
@@ -425,7 +480,7 @@ namespace StatsDirect.Builtins
             {
                 for (int j = g + 1; j <= k; j++)
                 {
-                    t = ymean[g] - ymean[j] - bs * (xmean[g] - xmean[j]);
+                    t = Rounding.OrZero(ymean[g] - ymean[j] - bs * (xmean[g] - xmean[j]), reach * (2 + Math.Abs(xmean[g] - xmean[j]) * Math.Sqrt(grandn / sxxw)));
                     ParameterBag sepParameters = new();
                     sepList.Add(sepParameters);
                     sepParameters.AddOutput("lab1", bnam[g]);
@@ -621,6 +676,8 @@ namespace StatsDirect.Builtins
                 countsParameters.AddOutput("*count", countList);
                 for (int i = 1; i <= strata; i++)
                 {
+                    if (stratlab[i] == Formatting.MISSINGLABEL)
+                        continue;   // the records without a stratum are left out: they are not a stratum with no case and no control
                     ParameterBag countParameters = new();
                     countList.Add(countParameters);
                     countParameters.AddOutput("st", stratlab[i]);

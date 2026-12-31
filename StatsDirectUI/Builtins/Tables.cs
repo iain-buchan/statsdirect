@@ -1453,13 +1453,14 @@ namespace StatsDirect.Builtins
         /// </summary>
         /// <param name="host">Where progress is shown.</param>
         /// <param name="parameters">As for RptKappa or RptKappaScreen, with "iterations", the number of tables to draw; "seed", the
-        /// start of the random numbers (0 for one taken from the clock); and "kDouble" and "kwDouble", the kappa and weighted kappa
+        /// start of the random numbers (0 for one taken from the clock); "ciExactP", the confidence level of the P values; and "kDouble" and "kwDouble", the kappa and weighted kappa
         /// observed.</param>
         public static StepOutput RptKappaSimulateExactP(IProgressBarHost host, ParameterBag parameters)
         {
             int iter = parameters["iterations"].AsInt32;
             int seed = parameters["seed"].AsInt32;
-            double cco = parameters["ci"].AsDouble;
+            // a name of its own: the typed table asks for this level beside that of the intervals of kappa
+            double cco = parameters["ciExactP"].AsDouble;
             double originalK = parameters["kDouble"].AsDouble;
             double originalKw = parameters["kwDouble"].AsDouble;
             double cit;
@@ -1702,7 +1703,10 @@ namespace StatsDirect.Builtins
             int missingSekw = 0;
             int r = 0;
             int rw = 0;
-            double tol = 100.0 * Constant.EPSILON;
+            // whether a kappa is as great as the one given, or short of it by less than rounding could account for: kappa is what the
+            // agreement observed has above the agreement expected, over one less the latter, which is the same for every table
+            static bool AsGreat(double kappa, double given, double observed, double expected) =>
+                kappa >= given - 1e-12 * (1.0 + Math.Abs(observed)) / Math.Abs(1.0 - expected);
             for (i = 1; i <= iter; i++)
             {
                 if (i % bootsDivisor == 0)
@@ -1741,7 +1745,7 @@ namespace StatsDirect.Builtins
                     //  could account for.  A table whose kappa has no standard error is not counted among the tables at all
                     if (sek != 0.0)
                     {
-                        if (k > originalK || Math.Abs(k - originalK) < tol)
+                        if (AsGreat(k, originalK, po, pe))
                             r += 1;
                     }
                     else
@@ -1751,7 +1755,7 @@ namespace StatsDirect.Builtins
 
                     if (sekw != 0.0)
                     {
-                        if (kw > originalKw || Math.Abs(kw - originalKw) < tol)
+                        if (AsGreat(kw, originalKw, pow, pew))
                             rw += 1;
                     }
                     else
@@ -1886,9 +1890,7 @@ namespace StatsDirect.Builtins
                 total += xn[n];
             if (total <= 0)
                 throw new TemplateOperationCancelledException("The observed counts, rounded to whole numbers, add up to nothing: there are no tables to draw.", "Chi-square goodness of fit test");
-            double x2 = X2Gf(xn, p, nx);
-
-            ResampleX2Gf(host, xn, p, nx, x2, out int r, iterations, seed, out int actualIterations);
+            ResampleX2Gf(host, xn, p, nx, out int r, iterations, seed, out int actualIterations);
 
             ParameterBag outputParameters = new();
             double exactP = r / (double)actualIterations;
@@ -1906,20 +1908,22 @@ namespace StatsDirect.Builtins
         }
 
         ///  <summary>
-        ///  Resample chi-square goodness of fit by random permutation of a total of ntot counts across k cells with cell probability p
+        ///  Resample chi-square goodness of fit by random permutation of a total of ntot counts across k cells with cell probability p.
+        ///  A sample is counted if its chi-square is no less than the one observed, or short of it by less than rounding could account
+        ///  for: samples that have the same chi-square have it from sums that are rounded differently.
         ///  </summary>
         /// <param name="host"></param>
         /// <param name="x">counts (1 to k). This is used as scrap storage so will be destroyed by this function</param>
         ///  <param name="p">p(k) probability of count in cell k</param>
         ///  <param name="k">cells</param>
-        ///  <param name="x2">observed chi-square goodness of fit statistic</param>
         ///  <param name="r">Monte Carlo P numerator</param>
         ///  <param name="iter">Monte Carlo iterations requested</param>
         ///  <param name="iseed">RNG seed</param>
         /// <param name="actualIterations">The number of iterations that were actually run</param>
         /// <remarks></remarks>
-        private static void ResampleX2Gf(IPreferencesAndProgressBar host, int[] x, double[] p, int k, double x2, out int r, int iter, int iseed, out int actualIterations)
+        private static void ResampleX2Gf(IPreferencesAndProgressBar host, int[] x, double[] p, int k, out int r, int iter, int iseed, out int actualIterations)
         {
+            double x2 = X2Gf(x, p, k, out double rounding);
             int ntot = 0;
             for (int i = 1; i <= k; i++)
                 ntot += x[i];
@@ -1946,7 +1950,8 @@ namespace StatsDirect.Builtins
                         j = k;
                     x[j]++;
                 }
-                if (X2Gf(x, p, k) >= x2)
+                double drawn = X2Gf(x, p, k, out double drawnRounding);
+                if (drawn >= x2 - Math.Max(rounding, drawnRounding))
                     r++;
                 if (progress.Update(Convert.ToDouble(l) / iter))
                 {
@@ -1960,22 +1965,24 @@ namespace StatsDirect.Builtins
         ///  <summary>
         ///  Compute chi-square goodness of fit for k observed counts with probability p for each cell
         ///  </summary>
-        ///  <param name="x"></param>
-        ///  <param name="p"></param>
-        ///  <param name="k"></param>
-        ///  <returns></returns>
-        ///  <remarks></remarks>
-        private static double X2Gf(int[] x, double[] p, int k)
+        ///  <param name="x">counts (1 to k)</param>
+        ///  <param name="p">p(k) probability of count in cell k</param>
+        ///  <param name="k">cells</param>
+        ///  <param name="rounding">On return, more than the rounding of the sum can come to: a few units in the last place, for each cell, of its
+        ///  terms and of the distances of the counts from what is expected of them.</param>
+        private static double X2Gf(int[] x, double[] p, int k, out double rounding)
         {
             int nt = 0;
             for (int i = 1; i <= k; i++)
                 nt += x[i];
-            double x2 = 0.0;
+            double x2 = 0.0, distances = 0.0;
             for (int i = 1; i <= k; i++)
             {
                 double xe = nt * p[i];
                 x2 += (x[i] - xe) * (x[i] - xe) / xe;
+                distances += Math.Abs(x[i] - xe);
             }
+            rounding = (k + 8) * Math.Pow(2.0, -52) * (x2 + distances);
             return x2;
         }
 
@@ -7437,7 +7444,7 @@ namespace StatsDirect.Builtins
             {
                 DoubleVariable v = (DoubleVariable)data.Variables[i];
                 for (j = 1; j <= v.Length; j++)
-                    xt[j, i] = Convert.ToInt32(v.Data[j - 1]);
+                    xt[j, i] = v.Data[j - 1] == Constant.MISSING ? 0 : Convert.ToInt32(v.Data[j - 1]);   // a blank cell counts nothing
             }
             DataFrame outputFrame = new();
             DoubleVariable rowVariable = new() { Title = "Row Category" };
@@ -7474,12 +7481,14 @@ namespace StatsDirect.Builtins
             DataFrame rowsFrame = parameters["rows"].AsDataFrame;
             ClassifierVariable rowsVariable = (ClassifierVariable)rowsFrame.Variables[0];
             int n = rowsVariable.Length;
-            int ycats = rowsVariable.GroupCount;
             double[] y = new double[n + 1];
-            Namevar[] ycat = new Namevar[ycats + 1];
+            // The categories from 1, without that of blank cells: an observation without a row or a column is not in the table (the blank
+            // cells had a row and a column of their own, with counts that were always 0)
+            static Namevar[] Categories(ClassifierVariable variable) => Enumerable.Range(0, variable.GroupCount)
+                .Where(i => variable.Groups[i].Label != Formatting.MISSINGLABEL).Select(i => new Namevar(variable.Groups[i].Label, i)).Prepend(default).ToArray();
+            Namevar[] ycat = Categories(rowsVariable);
+            int ycats = ycat.Length - 1;
             string ylab = rowsVariable.Title;
-            for (int i = 1; i <= ycats; i++)
-                ycat[i] = new Namevar(rowsVariable.Groups[i - 1].Label, i - 1);
             for (int i = 1; i <= n; i++)
                 y[i] = rowsVariable.Data[i - 1];
 
@@ -7492,14 +7501,12 @@ namespace StatsDirect.Builtins
             for (int c = 0; c < columnsFrame.VariableCount; c++)
             {
                 ClassifierVariable cv = (ClassifierVariable)columnsFrame.Variables[c];
-                int xcats = cv.GroupCount;
                 double[] x = new double[n + 1];
-                Namevar[] xcat = new Namevar[xcats + 1];
+                Namevar[] xcat = Categories(cv);
+                int xcats = xcat.Length - 1;
                 string xlab = cv.Title;
-                for (int i = 1; i <= xcats; i++)
-                    xcat[i] = new Namevar(cv.Groups[i - 1].Label, i - 1);
                 for (int i = 1; i <= n; i++)
-                    x[i] = cv.Data[i - 1];
+                    x[i] = i <= cv.Length ? cv.Data[i - 1] : Constant.MISSING;   // the last cells of a column can be blank
                 if (sorted)
                 {
                     SortName(ycats, ycat, 1);

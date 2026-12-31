@@ -7,6 +7,8 @@ small unit, must not change a slope, an F or a P value. The expected figures are
   each stratum, and in units of 1e-170 and 1e170; data without a stratum that has both a case and a control are refused.
 - Linearity with replicates: sums of squares of 49, 3 and 6 with 10,000,000,000 added to x or y; two columns with the same x are one level.
 - Best subset regression, simple and multiple regression: a residual that is very small beside y is kept.
+- Probit and logit analysis with controls that responded: four sets with doses as whole numbers, tenths and hundredths, whose fits were refused in at
+  least one unit; the expected coefficients come from a search for the greatest likelihood written apart from the program.
 - ROC curves: the area with 50,000 observations in each group; one observation in a group has no confidence limits.
 
 `InfiniteCoefficients.cs` checks the warning that a coefficient may be infinite in logistic, conditional logistic, Poisson and Cox regression, on

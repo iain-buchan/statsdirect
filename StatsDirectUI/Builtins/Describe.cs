@@ -1170,6 +1170,8 @@ namespace StatsDirect.Builtins
                 foreach (SubjectSummary subject in group.SubjectToSummaryMap.Values)
                     values.Add(subject.Auc);
             double[] points = values.ToArray();
+            // Equal areas of subjects in different groups, that only rounding sets apart, share one normal score
+            ExFortran.SettleTies(points, Array.ConvertAll(points, area => 1e-13 * Math.Abs(area)), 0, points.Length);
             List<ParameterBag> normalList = new();
             outputParameters.AddOutput("*aucNormal", normalList);
             List<ParameterBag> logNormalList = new();
@@ -1338,7 +1340,8 @@ namespace StatsDirect.Builtins
                     int usable = 0;
                     for (int i = 0; i < bothBoots; i++)
                     {
-                        double aucDifferenceBootstrap = aucDifference - (groups[0].AucMeans[i] - groups[1].AucMeans[i]);
+                        double aucDifferenceBootstrap = Rounding.OrZero(aucDifference - (groups[0].AucMeans[i] - groups[1].AucMeans[i]),
+                            1e-12 * (Math.Abs(groups[0].AucMean) + Math.Abs(groups[1].AucMean) + Math.Abs(groups[0].AucMeans[i]) + Math.Abs(groups[1].AucMeans[i])));
                         double seBootstrap = Math.Sqrt(groups[0].VarAucMeans[i] + groups[1].VarAucMeans[i]);
                         // a draw in which the areas are all the same in both groups and the means are as far apart as in the
                         // data has no t (0 over 0), and is left out; one with a standard error of 0 alone has a t without end,
@@ -1347,7 +1350,8 @@ namespace StatsDirect.Builtins
                         if (double.IsNaN(tBootstrap))
                             continue;
                         tBootstraps[usable++] = tBootstrap;
-                        if (Math.Abs(tBootstrap) >= Math.Abs(t))
+                        // (or as far beyond it as in the data, but for rounding)
+                        if (Math.Abs(tBootstrap) >= Math.Abs(t) * (1.0 - 1e-12))
                             k++;
                     }
                     // 2-sided p-value, from the draws that have a t
@@ -1643,14 +1647,20 @@ namespace StatsDirect.Builtins
                     }
                 }
 
-                // Precision of the mean AUC from the subjects' AUCs (Bland 2000): SD across subjects, SE = SD / sqrt(n), n - 1 degrees of freedom
-                AucMean = AucN == 0 || AucSum == Constant.MISSING ? Constant.MISSING : AucSum / AucN;
-                double aucSumOfSquares = 0;
-                for (int subjectIndex = 0; subjectIndex < IndexToSubjectMap.Length; subjectIndex++)
+                // Areas that are the same come out a little apart when the times or the observations have decimals: they are made the same here, so
+                // that they have a standard deviation of 0, and tie in the normal plot
+                double[] areas = new double[AucN], reach = new double[AucN];
+                for (int subjectIndex = 0; subjectIndex < AucN; subjectIndex++)
                 {
-                    double deviation = SubjectToSummaryMap[IndexToSubjectMap[subjectIndex]].Auc - AucMean;
-                    aucSumOfSquares += deviation * deviation;
+                    areas[subjectIndex] = SubjectToSummaryMap[IndexToSubjectMap[subjectIndex]].Auc;
+                    reach[subjectIndex] = 1e-13 * Math.Abs(areas[subjectIndex]);
                 }
+                ExFortran.SettleTies(areas, reach, 0, areas.Length);
+                for (int subjectIndex = 0; subjectIndex < AucN; subjectIndex++)
+                    SubjectToSummaryMap[IndexToSubjectMap[subjectIndex]].Auc = areas[subjectIndex];
+                // Precision of the mean AUC from the subjects' AUCs (Bland 2000): SD across subjects, SE = SD / sqrt(n), n - 1 degrees of freedom
+                Rounding.Spread(areas, 0, areas.Length, out double aucMean, out double aucSumOfSquares);
+                AucMean = AucN == 0 || AucSum == Constant.MISSING ? Constant.MISSING : aucMean;
                 AucSd = AucN < 2 || AucMean == Constant.MISSING ? Constant.MISSING : Math.Sqrt(aucSumOfSquares / (AucN - 1));
                 VarAucMean = AucSd == Constant.MISSING ? Constant.MISSING : AucSd * AucSd / AucN;
                 Se = AucSd == Constant.MISSING ? Constant.MISSING : AucSd / Math.Sqrt(AucN);

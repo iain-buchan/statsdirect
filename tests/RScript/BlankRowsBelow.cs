@@ -86,9 +86,10 @@ internal static partial class Program
                     frame.Variables.Add(Column(title, cells.Select(c => c == null ? Constant.MISSING : Convert.ToDouble(c, inv)).Concat(Enumerable.Repeat(Constant.MISSING, pad)).ToArray()));
             return frame;
         }
-        // How each frame is read: its mode, with a + if it keeps its rows
+        // How each frame is read: its mode, with a + if it keeps its rows and those below the data. The program's reader leaves these out
+        // where the question ends with the data (end-with-data; tests/Learning/FirstRowBlank.cs has these on a worksheet)
         Dictionary<string, string> Modes(string op) => Parameters(op).Where(p => p.Name.LocalName == "frame" && Child(p, "name") != null)
-            .GroupBy(p => Child(p, "name")).ToDictionary(g => g.Key, g => Child(g.First(), "mode") + (Child(g.First(), "preserve-row-alignment") == "true" ? "+" : ""));
+            .GroupBy(p => Child(p, "name")).ToDictionary(g => g.Key, g => Child(g.First(), "mode") + (Child(g.First(), "preserve-row-alignment") == "true" && Child(g.First(), "end-with-data") != "true" ? "+" : ""));
 
         // Runs an analysis, and one that follows it if there is one, on the data as they are and with the blank rows below
         void Compare(string name, string op, Func<int, Dictionary<string, object>> answers, string followOn = null, Func<int, Dictionary<string, object>> then = null)
@@ -163,6 +164,9 @@ internal static partial class Program
             "MethodComparisonRegression",  // needs a package that R does not come with
             "LogisticRegressionBootstrap", // another sample each time
             "PairSlopes",                  // refuses more pairs than the worksheet has rows, and there is no worksheet here
+            "ExactChiRbyC",                // refuses a blank cell; the program's reader leaves out the rows below, as in tests/Learning/FirstRowBlank.cs
+            "GroupSplit", "ChildGrowth",   // likewise on a worksheet, with groups and options that belong to the data
+            "GroupExtract",                // asks for its rule in a window of its own, as in tests/DecimalReadings
             "ApplyFunction", "LogisticRegressionFunnelPlot", "PoissonRegressionFunnelPlot",   // below, with data of their own
             // these ask for values to be typed or for one of the model's predictors to be chosen, and take their rows from the fit
             "LogisticRegressionPrediction", "MultipleLinearRegressionPrediction", "MultipleLinearRegressionBestSubset", "PoissonRegressionIRR", "CoxHazardPlots",

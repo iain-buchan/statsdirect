@@ -172,8 +172,10 @@ internal static partial class Program
                 Check(predictors.GetProperty("kind").GetString() == "entered" && predictors.GetProperty("columns").EnumerateArray().All(c => c.GetProperty("values").GetArrayLength() == kept), label + ": dummy-coded predictor frame shares the same observed-row cutoff");
                 foreach (var pair in acquired.Where(p => p.Key != "predictors"))
                 {
+                    // the analysis has the readings without the rounding of 3 + .4 * age
+                    object[][] settled = RunRecord.Settled(pair.Value.values);
                     var input = AcquisitionInput(saved, pair.Key);
-                    Check(input.GetProperty("columns").EnumerateArray().Select((c, i) => c.GetProperty("rows")[1].GetInt32() == kept + 1 && c.GetProperty("hash").GetString() == RunRecord.Hash(pair.Value.values[i].Take(kept).ToArray())).All(x => x), label + ": " + pair.Key + " retains physical bounds and hash of the original aligned prefix");
+                    Check(input.GetProperty("columns").EnumerateArray().Select((c, i) => c.GetProperty("rows")[1].GetInt32() == kept + 1 && c.GetProperty("hash").GetString() == RunRecord.Hash(settled[i].Take(kept).ToArray())).All(x => x), label + ": " + pair.Key + " retains physical bounds and hash of the original aligned prefix");
                     if (saved.TryGetProperty("data", out var held) && held.TryGetProperty(pair.Key, out var data))
                         Check(data.EnumerateObject().All(p => p.Value.GetArrayLength() == kept), label + ": held pointer values remain aligned");
                 }
@@ -187,8 +189,10 @@ internal static partial class Program
                 var origins = pointer.Columns.Select(c => new WorksheetOrigin(Workbook, c.Sheet, c.Column - 1, c.FirstRow - 1, c.LastRow - c.FirstRow + 1, mode, c.HasTitle, false, 0)).ToList();
                 foreach (var o in origins) { selection.ColumnSelections.Add(new CellColumnSelection(cells) { ColumnIndex = o.Column, RowIndex = o.TopRow, RowCount = o.Rows }); selection.LongestRowCount = o.Rows; }
                 DataFrame frame = (DataFrame)typeof(CellSelection).Assembly.GetType("StatsDirect.UI.frmSpreadsheetGear").GetMethod("ProcessRecordedColumns", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { selection, origins, "Aligned models" });
+                // as the program's own reader does, without the rounding of 3 + .4 * age
+                object[][] settled = RunRecord.Settled(frame.Variables.Select(RunRecord.Values));
                 FrameValues result = new();
-                for (int i = 0; i < frame.VariableCount; i++) result.Columns.Add(new ColumnValues { Title = pointer.Columns[i].Title, Values = RunRecord.Values(frame.Variables[i]), Changed = RunRecord.Hash(frame.Variables[i]) != pointer.Columns[i].Hash });
+                for (int i = 0; i < frame.VariableCount; i++) result.Columns.Add(new ColumnValues { Title = pointer.Columns[i].Title, Values = settled[i], Changed = RunRecord.Hash(settled[i]) != pointer.Columns[i].Hash });
                 Check(result.Columns.All(c => !c.Changed && c.Values.Length == kept), label + ": recorded columns reread with identical hash and aligned length");
                 return result;
             }

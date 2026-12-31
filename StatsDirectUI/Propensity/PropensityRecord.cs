@@ -167,6 +167,8 @@ internal static class PropensityRecord
                             _ => throw new InvalidDataException()
                         };
                     }
+                    // a record of 5.4.34 or earlier has the worksheet's own numbers, a later one those without the rounding of its arithmetic
+                    if (col.Hash != RunRecord.Hash(values)) values = RunRecord.Settled(new[] { values })[0];
                     result.Columns.Add(new ColumnValues
                     {
                         Title = col.Title, Values = values,

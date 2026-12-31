@@ -41,7 +41,7 @@
             this.label3.Name = "label3";
             this.label3.Size = new System.Drawing.Size(331, 13);
             this.label3.TabIndex = 6;
-            this.label3.Text = "Enter an expression/rule for extracting your variable (example: X < 0):";
+            this.label3.Text = "Enter an expression/rule for the values to replace (example: X < 0):";
             // 
             // lblMessage
             // 
@@ -50,7 +50,7 @@
             this.lblMessage.Name = "lblMessage";
             this.lblMessage.Size = new System.Drawing.Size(383, 13);
             this.lblMessage.TabIndex = 7;
-            this.lblMessage.Text = "Enter an expression for the replacement for matching values (example: X + 100):";
+            this.lblMessage.Text = "Enter an expression for their replacement (example: X + 100, or \"\" for blank):";
             // 
             // txtExpression
             // 

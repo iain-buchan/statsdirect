@@ -48,21 +48,31 @@ namespace StatsDirect.Numerics
             double sumx = 0.0;
             double sumy = 0.0;
             double nx = 0.0;
+            double firstx = 0.0, firsty = 0.0;
+            bool samex = true, samey = true;
             for (int i = lowerBound; i < n + lowerBound; i++)
             {
                 if (noMissing || (x[i] != Constant.MISSING & y[i] != Constant.MISSING))
                 {
+                    if (nx == 0.0)
+                    {
+                        firstx = x[i];
+                        firsty = y[i];
+                    }
                     nx += 1.0;
                     sumx += x[i];
                     sumy += y[i];
+                    samex &= x[i] == firstx;
+                    samey &= y[i] == firsty;
                 }
             }
             if (nx < 2.0)
             {
                 return Constant.MISSING;
             }
-            double meanx = sumx / nx;
-            double meany = sumy / nx;
+            // the mean of one value throughout is that value, which rounding of the sum can miss: there is no correlation then, not one of 1
+            double meanx = samex ? firstx : sumx / nx;
+            double meany = samey ? firsty : sumy / nx;
             double ssx = 0.0;
             double ssy = 0.0;
             double xy = 0.0;
@@ -1275,7 +1285,7 @@ namespace StatsDirect.Numerics
         public static void ecdf(double[] x, double[] fn, out int err)
         {
             int n = x.Length - 1;
-            if (n < 3)
+            if (Array.FindAll(x, value => value != Constant.MISSING).Length < 4)   // blank cells were counted as data
             {
                 err = 1;
                 return;
@@ -1346,7 +1356,7 @@ namespace StatsDirect.Numerics
         public static void zscore(double[] x, ref double[] z, bool doecdf, out int err)
         {
             int n = x.Length - 1;
-            if (n < 3)
+            if (Array.FindAll(x, value => value != Constant.MISSING).Length < 4)   // blank cells were counted as data
             {
                 err = 1;
                 return;
@@ -1354,37 +1364,18 @@ namespace StatsDirect.Numerics
             err = 0;
             if (doecdf == false)
             {
-                double mu = 0;
-                int i;
-                int nx = 0;
-                for (i = 0; i <= n; i++)
+                double[] present = Array.FindAll(x, value => value != Constant.MISSING);
+                Rounding.Spread(present, 0, present.Length, out double mu, out double squares);
+                if (squares > 1.0E+300)
                 {
-                    if (x[i] != Constant.MISSING)
-                    {
-                        mu += x[i];
-                        nx += 1;
-                    }
+                    err = 2;
+                    return;
                 }
-                mu /= Convert.ToDouble(nx);
-                double sd = 0;
-                for (i = 0; i <= n; i++)
-                {
-                    if (sd > 1.0E+300)
-                    {
-                        err = 2;
-                        return;
-                    }
-                    if (x[i] != Constant.MISSING)
-                    {
-                        sd += Math.Pow(x[i] - mu, 2.0);
-                    }
-                }
-                sd /= Convert.ToDouble(nx - 1);
-                sd = Math.Sqrt(sd);
+                double sd = Math.Sqrt(squares / (present.Length - 1));
                 z = new double[n + 1];
-                for (i = 0; i <= n; i++)
+                for (int i = 0; i <= n; i++)
                 {
-                    if (x[i] == Constant.MISSING)
+                    if (x[i] == Constant.MISSING || sd == 0)   // values that are all the same have no z scores
                     {
                         z[i] = Constant.MISSING;
                     }

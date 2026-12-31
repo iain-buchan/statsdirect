@@ -37,7 +37,7 @@ internal static partial class Program
             List<double> outcomes = new();
             for (int i = 0; i < hospitals.Length; i++)
                 for (int k = 0; k < operations[i]; k++) { units.Add(hospitals[i]); outcomes.Add(k < deaths[i] ? 1 : 0); }
-            var (_, individual) = Proportions("individual data, one row a case", new() { ["grouping"] = "individual", ["targetkind"] = "overall", ["overdispersion"] = false,
+            var (_, individual) = Proportions("individual data, one row a case", new() { ["grouping"] = "individual", ["targetkind"] = "overall", ["overdispersion"] = false, ["leastcases"] = 1,
                 ["unit"] = FunnelUnits("hospital", units.ToArray()), ["outcome"] = Frame("deaths", outcomes.ToArray()) }, 8, folder);
             Check(units.Count == 2820 && Table(individual) == Table(whole) && individual["targetused"].AsDouble == whole["targetused"].AsDouble,
                   "individual data, 2,820 rows of 0 or 1, give every figure that the table of events and totals gives");
@@ -58,6 +58,15 @@ internal static partial class Program
             Check(Math.Abs(od["phi"].AsDouble - 3.6638462904) < 1e-9 && Math.Abs(od["tau2"].AsDouble - 0.0024515419) < 1e-9 && od["odscale"].AsString == "arcsine square root"
                 && over["limits"].AsString.StartsWith("allowing for over-dispersion", StringComparison.Ordinal) && over["outside998"].AsInt32 == 0,
                   "the allowance for over-dispersion of the crude proportions is FunnelPlotR's, and no hospital is then beyond the outer limits");
+
+            // units with few cases left off the plot: they stay in every figure, the variance between units among them
+            answers["leastcases"] = 200;
+            var (_, fewer) = Proportions("allowing for over-dispersion, small units not shown", answers, 8, folder);
+            ParameterBag[] small = Units(over).Where(u => u["n"].AsInt32 < 200).ToArray();
+            FunnelOptions shown = (FunnelOptions)((ChartDefinition)fewer["chart"].AsObject).ChartOptions, every = (FunnelOptions)((ChartDefinition)over["chart"].AsObject).ChartOptions;
+            Check(small.Length > 1 && small.Length < 7 && Table(fewer) == Table(over) && shown.Tau2 == every.Tau2 && shown.Labels.SequenceEqual(every.Labels.Except(small.Select(u => u["label"].AsString))) && every.Labels.Length == 8
+                && shown.XAxisTitle == "Number of cases (units with fewer than 200 cases not shown)" && Notes(fewer).StartsWith($"{small.Length} units with fewer than 200 cases are not shown on the plot. They are in the table and in all the calculations.", StringComparison.Ordinal),
+                  $"{small.Length} hospitals with fewer than 200 cases are left off the plot and stay in the table, the overall proportion and the variance between units: " + Notes(fewer));
         }
 
         // A unit is marked only where its own count is beyond the limit: where so many events, or so few, have a probability at the target
@@ -125,7 +134,7 @@ internal static partial class Program
             Check(Units(gaps).Select(u => u["label"].AsString).SequenceEqual(new[] { "A", "C", "F" }) && gaps["cases"].AsInt32 == 120 && gaps["eventcount"].AsInt32 == 13
                 && Notes(gaps) == "Left out because the number of cases is 0: E. | 1 row was left out because it has no unit. | 1 row was left out because the number of cases is missing. | 1 row was left out because the number of events is missing. Enter 0 where a unit had no events, then draw the plot again.",
                   "a row without a unit, a total or a number of events is left out and counted, a unit of no cases is left out and named, and the blank rows below the data are not rows with something missing");
-            var (_, blanks) = Run("FunnelPlot", new() { ["grouping"] = "individual", ["targetkind"] = "overall", ["overdispersion"] = false,
+            var (_, blanks) = Run("FunnelPlot", new() { ["grouping"] = "individual", ["targetkind"] = "overall", ["overdispersion"] = false, ["leastcases"] = 1,
                 ["unit"] = FunnelUnits("unit", new[] { "A", "A", "B", "B", "B", null }), ["outcome"] = Frame("died", new[] { 1, 0, M, 0, 1, M }) });
             Check(blanks.ParameterBag["cases"].AsInt32 == 4 && Notes(blanks.ParameterBag) == "1 row was left out because the outcome is missing.", "a case without an outcome is left out and counted");
         }
@@ -197,7 +206,7 @@ internal static partial class Program
             Dictionary<string, object> zero = Grouped(new[] { "A", "B" }, new[] { 3.0, 4 }, new[] { 30.0, 40 });
             zero["targetkind"] = "typed"; zero["target"] = 0.0;
             Check(Refused(zero).Contains("greater than 0 and less than 1", StringComparison.Ordinal), "a target of 0 is refused");
-            var picker = RunAtPicker("FunnelPlot", new() { ["grouping"] = "individual", ["targetkind"] = "overall", ["overdispersion"] = false, ["unit"] = FunnelUnits("unit", new[] { "A", "A", "B", "B" }), ["outcome"] = Frame("died", new[] { 1.0, 0, 1, 0 }) });
+            var picker = RunAtPicker("FunnelPlot", new() { ["grouping"] = "individual", ["targetkind"] = "overall", ["overdispersion"] = false, ["leastcases"] = 1, ["unit"] = FunnelUnits("unit", new[] { "A", "A", "B", "B" }), ["outcome"] = Frame("died", new[] { 1.0, 0, 1, 0 }) });
             Check(picker.refusals.Count == 0, "an outcome of 0 and 1 passes the check of the selection");
             var fractions = RunAtPicker("FunnelPlot", Grouped(new[] { "A", "B" }, new[] { 2.5, 4 }, new[] { 30.0, 40 }));
             var described = System.Xml.Linq.XDocument.Load(Path.Combine(Metadata("Operations"), "FunnelPlot.xml")).Descendants().Where(e => e.Name.LocalName == "validators")
@@ -209,7 +218,7 @@ internal static partial class Program
         static DataFrame Frame(string title, double[] values) { DataFrame frame = new(); frame.Variables.Add(Column(title, values)); return frame; }
         static Dictionary<string, object> Grouped(string[] units, double[] events, double[] total, string unitTitle = "hospital", string eventsTitle = "deaths", string totalTitle = "operations") => new()
         {
-            ["grouping"] = "grouped", ["targetkind"] = "overall", ["overdispersion"] = false,
+            ["grouping"] = "grouped", ["targetkind"] = "overall", ["overdispersion"] = false, ["leastcases"] = 1,
             ["unit"] = FunnelUnits(unitTitle, units), ["events"] = Frame(eventsTitle, events), ["total"] = Frame(totalTitle, total)
         };
     }
@@ -247,10 +256,11 @@ internal static partial class Program
         ParameterBag output = step.ParameterBag;
         IList<ParameterBag> units = (IList<ParameterBag>)output["*unit"].AsObject;
         RScript script = RScriptWriter.Write(Record(run), null, null);
-        string r = RunR(script.Text, Path.Combine(folder, Regex.Replace(title.ToLowerInvariant(), "[^a-z0-9]+", "-")));
+        string r = RunR(script.Text + "\ncat(\"units on the plot =\", sum(shown), \"\\n\")\n", Path.Combine(folder, Regex.Replace(title.ToLowerInvariant(), "[^a-z0-9]+", "-")));
         string[] lines = r.Replace("\r", "").Split('\n'), fields = { "n", "o", "p", "l95", "u95", "l998", "u998" };
         int head = Array.FindIndex(lines, l => l.StartsWith("unit, cases, events", StringComparison.Ordinal));
-        bool same = script.HasRecipe && head > 0 && lines.Skip(head + 1).TakeWhile(l => l.Length > 0).Count() == units.Count;
+        bool same = script.HasRecipe && head > 0 && lines.Skip(head + 1).TakeWhile(l => l.Length > 0 && !l.StartsWith("units on the plot", StringComparison.Ordinal)).Count() == units.Count
+            && (int)Figure(r, @"units on the plot = ([0-9]+)") == ((FunnelOptions)((ChartDefinition)output["chart"].AsObject).ChartOptions).X.Length;
         double worst = 0;
         for (int u = 0; same && u < units.Count; u++)
         {

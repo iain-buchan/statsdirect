@@ -68,6 +68,25 @@ namespace StatsDirect.R
     {
         public IList<ColumnValues> Columns { get; } = new List<ColumnValues>();
         public string Unavailable { get; set; }
+
+        /// <summary>
+        /// Gives the columns that are not as the record has them as the analyses take them from the worksheet (RunRecord.Settled), and marks as
+        /// changed only those that differ then too. A record of 5.4.34 or earlier has the worksheet's own values, which come first.
+        /// </summary>
+        /// <param name="earlier">The columns that the analysis had before these.</param>
+        public void SettleAgain(FramePointer pointer, IEnumerable<object[]> earlier)
+        {
+            if (Columns.Count != pointer.Columns.Count || !Columns.Any(c => c.Changed && c.Values != null))
+                return;
+            object[][] settled = RunRecord.Settled(Columns.Select(c => c.Values ?? Array.Empty<object>()), earlier);
+            for (int i = 0; i < settled.Length; i++)
+                // a reader that says so of the very values of the record has its own reason
+                if (Columns[i].Changed && Columns[i].Values != null && RunRecord.Hash(Columns[i].Values) != pointer.Columns[i].Hash)
+                {
+                    Columns[i].Values = settled[i];
+                    Columns[i].Changed = RunRecord.Hash(settled[i]) != pointer.Columns[i].Hash;
+                }
+        }
     }
 
     public sealed class ColumnValues
@@ -210,6 +229,7 @@ namespace StatsDirect.R
                     catch (Exception ex) { values = new FrameValues { Unavailable = ex.Message }; }
                     if (values != null && values.Unavailable == null)
                     {
+                        values.SettleAgain(pointer, columns.Where(c => c.Values != null).Select(c => c.Values));
                         int i = 0;
                         foreach (ColumnValues c in values.Columns)
                             columns.Add(new Column { Title = c.Title, Values = c.Values, Where = Where(pointer, i++), Changed = c.Changed });

@@ -4,6 +4,34 @@ namespace StatsDirect.Numerics
 {
     public partial class ExFortran
     {
+        /// <summary>
+        /// Gives one value to numbers that only the rounding of arithmetic has set apart, so that Rank counts them as tied: 0.4 - 0.3
+        /// and 0.3 - 0.2 are both 0.1, but come out as 0.10000000000000003 and 0.09999999999999998.
+        /// </summary>
+        /// <param name="a">The numbers, from lowerBound on; on return the tied ones are the same number.</param>
+        /// <param name="reach">How far rounding can have moved each number.</param>
+        /// <param name="lowerBound">The place of the first number in both arrays.</param>
+        /// <param name="n">The number of numbers.</param>
+        public static void SettleTies(double[] a, double[] reach, int lowerBound, int n)
+        {
+            double[] value = new double[n];
+            int[] place = new int[n];
+            for (int i = 0; i < n; i++)
+            {
+                value[i] = a[lowerBound + i];
+                place[i] = lowerBound + i;
+            }
+            Array.Sort(value, place);
+            int first = 0;    // of the numbers that are tied with one another
+            for (int i = 1; i < n; i++)
+            {
+                if (value[i] - value[first] <= reach[place[i]] + reach[place[first]])
+                    a[place[i]] = value[first];
+                else
+                    first = i;
+            }
+        }
+
         ///  <summary>
         ///  Ranks the input values in a, returning the ranks in r.  r need not be initialised.
         ///  </summary>

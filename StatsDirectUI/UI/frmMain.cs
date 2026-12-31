@@ -2543,7 +2543,6 @@ namespace StatsDirect.UI
                 settingUpSubOperations = true;
                 if (shouldRegenerateList)
                 {
-                    int scalingFactor = (int)(Screen.PrimaryScreen.Bounds.Width / System.Windows.SystemParameters.PrimaryScreenWidth);
                     cboOperation.Items.Clear();
                     int maxLabelLength = 0;
                     int itemNumber = 0;

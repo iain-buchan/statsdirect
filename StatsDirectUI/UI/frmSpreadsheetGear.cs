@@ -367,7 +367,7 @@ namespace StatsDirect.UI
         private DataFrame ReadColumns(IList<WorksheetOrigin> origins, bool expand)
         {
             CalculateIfManual();
-            CellSelection revisedCellSelection = new();
+            CellSelection revisedCellSelection = new() { ReadAgain = !expand };
 
             foreach (WorksheetOrigin worksheetOrigin in origins)
             {
@@ -456,6 +456,12 @@ namespace StatsDirect.UI
             // We can get blank frames passed in; handle this by doing nothing.
             if (frame.VariableCount <= 0)
                 return;
+
+            if (writePosition == RelativePosition.ReplaceSelection && frame is SearchedCells searched && WereReadHere(searched))
+            {
+                ReplaceSearchedCells(searched);
+                return;
+            }
 
             workbookView.WithLock(() =>
             {
@@ -548,6 +554,93 @@ namespace StatsDirect.UI
                 workbookView.ActiveCommandManager.Execute(new WriteDataFrameCommand(this, frame, isFormulae, missingIndicator, range, columns, moved, offsetForTitles));
                 workbookView.Focus();
             });
+        }
+
+        private bool WereReadHere(SearchedCells searched)
+        {
+            string sheet = workbookView.WithLock(() => workbookView.ActiveWorksheet.Name);
+            return searched.Variables.All(v => v.Origin is WorksheetOrigin origin && origin.WorksheetName == sheet && origin.WorkbookPath == ((IGrid)this).WorkbookPath);
+        }
+
+        /// <summary>
+        /// Puts the result of a search back where it was read. Only the cells that matched are changed, or, if those are deleted, the ones below
+        /// them in the selection, which move up. Everything else keeps its value or its formula: the rest of the columns, headings, hidden rows and,
+        /// in a search for numbers, text and blank cells.
+        /// </summary>
+        private void ReplaceSearchedCells(SearchedCells searched)
+        {
+            const string caption = "Search and Replace";
+            // Each column would lose the cells of rows that were not selected in it.
+            if (searched.DeletesRows && searched.Variables.Select(v => (WorksheetOrigin)v.Origin).Select(origin => (origin.TopRow, origin.Rows)).Distinct().Count() > 1)
+                throw new TemplateOperationCancelledException("Rows can only be deleted if the same rows are selected in every column. Select the columns again.", caption);
+            workbookView.WithLock(() =>
+            {
+                IWorksheet worksheet = workbookView.ActiveWorksheet;
+                List<(int row, int column, object value)> changes = new();
+                // The visible rows of the values that were read, for each column
+                int[][] rows = searched.Variables.Select(v =>
+                {
+                    WorksheetOrigin origin = (WorksheetOrigin)v.Origin;
+                    CellColumnSelection column = new(this) { ColumnIndex = origin.Column, RowIndex = origin.TopRow, RowCount = origin.Rows };
+                    int first = origin.Mode == DataAcquisitionMode.TextNoTitles ? origin.TopRow : column.GridFirstDataRow;
+                    return ((IGetCells)this).GetVisibleRowIndices(origin.Column, first, origin.TopRow + origin.Rows - 1);
+                }).ToArray();
+                // Rows are deleted from the first one with a value in any of the columns: a blank cell under a heading moves with its row
+                HashSet<int> deleted = new();
+                int top = int.MaxValue, bottom = -1;
+                if (searched.DeletesRows)
+                    for (int v = 0; v < rows.Length; v++)
+                    {
+                        int read = searched.Matched[v].Length;
+                        if (read == 0)
+                            continue;
+                        top = Math.Min(top, rows[v][0]);
+                        bottom = Math.Max(bottom, rows[v][read - 1]);
+                        for (int i = 0; i < read; i++)
+                            if (searched.Matched[v][i])
+                                deleted.Add(rows[v][i]);
+                    }
+                for (int v = 0; v < rows.Length; v++)
+                {
+                    int columnIndex = ((WorksheetOrigin)searched.Variables[v].Origin).Column;
+                    bool[] matched = searched.Matched[v];
+                    if (!searched.Deletes)
+                    {
+                        for (int i = 0; i < matched.Length; i++)
+                            if (matched[i])
+                                changes.Add((rows[v][i], columnIndex, searched.Variables[v].DataAsObject(i)));
+                        continue;
+                    }
+                    int[] places = searched.DeletesRows && deleted.Count > 0 ? ((IGetCells)this).GetVisibleRowIndices(columnIndex, top, bottom) : rows[v][..matched.Length];
+                    int next = 0;
+                    for (int i = 0; i < places.Length; i++)
+                    {
+                        if (searched.DeletesRows ? deleted.Contains(places[i]) : matched[i])
+                            continue;
+                        if (next != i)
+                        {
+                            IRange moving = worksheet.Cells[places[i], columnIndex];
+                            // A formula that moves can refer to cells that move with it or to others that stay: its number alone would replace it.
+                            if (moving.HasFormula)
+                                throw new TemplateOperationCancelledException("Cells with formulas would have to move up, and this command can not move them. "
+                                    + "Select columns without formulas below the cells to delete, or replace the values with \"\" instead of deleting them.", caption);
+                            changes.Add((places[next], columnIndex, moving.Value));
+                        }
+                        next++;
+                    }
+                    for (; next < places.Length; next++)
+                        changes.Add((places[next], columnIndex, null));
+                }
+                if (changes.Count == 0)
+                    return;
+                if (changes.Any(c => worksheet.Cells[c.row, c.column].HasArray))
+                    throw new TemplateOperationCancelledException("Cells of an array formula can not be changed one by one. Choose other cells.", caption);
+                if (changes.Any(c => worksheet.Cells[c.row, c.column].MergeCells))
+                    throw new TemplateOperationCancelledException("The results would replace part of a merged cell. Choose other cells or unmerge the cells first.", caption);
+                IRange range = worksheet.Range[0, changes.Min(c => c.column), changes.Max(c => c.row), changes.Max(c => c.column)];
+                workbookView.ActiveCommandManager.Execute(new ReplaceSearchedCellsCommand(this, range, changes));
+            });
+            workbookView.Focus();
         }
 
         private class VariableInsertionVisitor : IVariableVisitor
@@ -2288,6 +2381,79 @@ namespace StatsDirect.UI
             {
                 frame = null;
                 missingIndicator = null;
+                base.Dispose();
+            }
+        }
+
+        // The changes of a search and replace, as one command of the Edit menu's Undo and Redo
+        private sealed class ReplaceSearchedCellsCommand : CommandRange
+        {
+            private readonly frmSpreadsheetGear form;
+            private readonly IRange range;
+            private List<(int row, int column, object value)> changes; // kept for Redo, until the command leaves the undo history
+
+            public ReplaceSearchedCellsCommand(frmSpreadsheetGear form, IRange range, List<(int row, int column, object value)> changes)
+                : base(range.EntireColumn)
+            {
+                this.form = form;
+                this.range = range;
+                this.changes = changes;
+            }
+
+            public override string DisplayText => "Search and replace";
+
+            protected override CommandRangeUndoFlags UndoFlags => EverythingInTheRange;
+
+            protected override bool Execute()
+            {
+                if (null == changes)
+                    return false;
+                form.workbookView.WithLock(() =>
+                {
+                    try
+                    {
+                        IValues values = (IValues)range.Worksheet;
+                        foreach ((int row, int column, object value) in changes)
+                        {
+                            values.Clear(row, column);
+                            switch (value)
+                            {
+                                case null:
+                                case string { Length: 0 }:
+                                    break;
+                                case bool logical:
+                                    values.SetLogical(row, column, logical);
+                                    break;
+                                case ValueError error:
+                                    values.SetError(row, column, error);
+                                    break;
+                                case string text:
+                                    values.SetText(row, column, text);
+                                    break;
+                                default:
+                                    double number = Convert.ToDouble(value);
+                                    if (number == Constant.MISSING || !double.IsFinite(number))
+                                        values.SetText(row, column, Formatting.ASTERISK);
+                                    else
+                                        values.SetNumber(row, column, number);
+                                    break;
+                            }
+                        }
+                        form.Dirty = true;
+                    }
+                    catch
+                    {
+                        // A command that fails does not reach the undo history, so whatever it has changed by now is put back here.
+                        Undo();
+                        throw;
+                    }
+                });
+                return true;
+            }
+
+            public override void Dispose()
+            {
+                changes = null;
                 base.Dispose();
             }
         }

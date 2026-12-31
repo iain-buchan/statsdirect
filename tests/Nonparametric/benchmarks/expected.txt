@@ -3299,3 +3299,96 @@ RptChiSquareGoodnessOfFit|c0214|refused	TemplateOperationCancelledException: Obs
 RptChiSquareGoodnessOfFit|c0215|refused	TemplateOperationCancelledException: The expected values must add up to more than zero.
 RptChiSquareGoodnessOfFit|c0216|refused	TemplateOperationCancelledException: The column of category names must have the same number of rows as the observed counts.
 RptChiGfSimulateExactP|c0217|refused	TemplateOperationCancelledException: The observed counts, rounded to whole numbers, add up to nothing: there are no tables to draw.
+RptWilcoxon|c0218|non_0	11
+RptWilcoxon|c0218|sum	Sum of ranks for positive differences = 55.5
+RptWilcoxon|c0218|p_l	0.982421875
+RptWilcoxon|c0218|p_u	0.021484375
+RptWilcoxon|c0218|p_2	0.04296875
+RptWilcoxon|c0218|*conf.rows	1
+RptWilcoxon|c0218|*conf[1].from	0
+RptWilcoxon|c0218|*conf[1].to	0.39999999999999991
+RptWilcoxon|c0218|*conf[1].med_diff	0.17500000000000004
+RptWilcoxon|c0218|*conf[1].pc	95.8% confidence interval for difference between population medians:
+RptWilcoxon|c0218|*conf[1].k	K = 14
+RptWilcoxon|c0219|non_0	11
+RptWilcoxon|c0219|sum	Sum of ranks for positive differences = 55.5
+RptWilcoxon|c0219|p_l	0.982421875
+RptWilcoxon|c0219|p_u	0.021484375
+RptWilcoxon|c0219|p_2	0.04296875
+RptWilcoxon|c0219|*conf.rows	1
+RptWilcoxon|c0219|*conf[1].from	0
+RptWilcoxon|c0219|*conf[1].to	0.39999999999999991
+RptWilcoxon|c0219|*conf[1].med_diff	0.17500000000000004
+RptWilcoxon|c0219|*conf[1].pc	95.8% confidence interval for difference between population medians:
+RptWilcoxon|c0219|*conf[1].k	K = 14
+RptWilcoxon|c0220|non_0	11
+RptWilcoxon|c0220|sum	Sum of ranks for positive differences = 55.5
+RptWilcoxon|c0220|p_l	0.982421875
+RptWilcoxon|c0220|p_u	0.021484375
+RptWilcoxon|c0220|p_2	0.04296875
+RptWilcoxon|c0220|*conf.rows	1
+RptWilcoxon|c0220|*conf[1].from	0
+RptWilcoxon|c0220|*conf[1].to	4
+RptWilcoxon|c0220|*conf[1].med_diff	1.75
+RptWilcoxon|c0220|*conf[1].pc	95.8% confidence interval for difference between population medians:
+RptWilcoxon|c0220|*conf[1].k	K = 14
+RptWilcoxon|c0221|non_0	7
+RptWilcoxon|c0221|sum	Sum of ranks for positive differences = 20
+RptWilcoxon|c0221|p_l	0.8984375
+RptWilcoxon|c0221|p_u	0.1875
+RptWilcoxon|c0221|p_2	0.375
+RptWilcoxon|c0221|*conf.rows	1
+RptWilcoxon|c0221|*conf[1].from	-0.29999999999999716
+RptWilcoxon|c0221|*conf[1].to	0.35000000000000142
+RptWilcoxon|c0221|*conf[1].med_diff	0.22499999999999076
+RptWilcoxon|c0221|*conf[1].pc	95.3% confidence interval for difference between population medians:
+RptWilcoxon|c0221|*conf[1].k	K = 3
+RptWilcoxon|c0222|non_0	7
+RptWilcoxon|c0222|sum	Sum of ranks for positive differences = 20
+RptWilcoxon|c0222|p_l	0.8984375
+RptWilcoxon|c0222|p_u	0.1875
+RptWilcoxon|c0222|p_2	0.375
+RptWilcoxon|c0222|*conf.rows	1
+RptWilcoxon|c0222|*conf[1].from	-0.29999999999999716
+RptWilcoxon|c0222|*conf[1].to	0.35000000000000142
+RptWilcoxon|c0222|*conf[1].med_diff	0.22499999999999076
+RptWilcoxon|c0222|*conf[1].pc	95.3% confidence interval for difference between population medians:
+RptWilcoxon|c0222|*conf[1].k	K = 3
+RptWilcoxon|c0223|non_0	5
+RptWilcoxon|c0223|sum	Sum of ranks for positive differences = 11
+RptWilcoxon|c0223|p_l	0.875
+RptWilcoxon|c0223|p_u	0.25
+RptWilcoxon|c0223|p_2	0.5
+RptWilcoxon|c0223|*noconf.rows	1
+RptWilcoxon|c0224|non_0	4
+RptWilcoxon|c0224|sum	Sum of ranks for positive differences = 6.5
+RptWilcoxon|c0224|p_l	0.75
+RptWilcoxon|c0224|p_u	0.375
+RptWilcoxon|c0224|p_2	0.75
+RptWilcoxon|c0224|*conf.rows	1
+RptWilcoxon|c0224|*conf[1].from	-0.19999999999999929
+RptWilcoxon|c0224|*conf[1].to	0.19999999999999929
+RptWilcoxon|c0224|*conf[1].med_diff	0.049999999999999822
+RptWilcoxon|c0224|*conf[1].pc	96.9% confidence interval for difference between population medians:
+RptWilcoxon|c0224|*conf[1].k	K = 1
+RptSqRank|c0225|z	0.59367500708331611
+RptSqRank|c0225|p1	0.27636475122259635
+RptSqRank|c0225|p2	0.5527295024451927
+RptSqRank|c0226|x2	6.8224411938460516
+RptSqRank|c0226|df	2
+RptSqRank|c0226|p	0.033000894991693119
+RptSqRank|c0226|*pairwise.rows	1
+RptSqRank|c0226|*pairwise[1].df	15
+RptSqRank|c0226|*pairwise[1].t	2.1314495455597751
+RptSqRank|c0226|*pairwise[1].*pair[1].stata	19.904761904761898
+RptSqRank|c0226|*pairwise[1].*pair[1].statb	101.38195689302117
+RptSqRank|c0226|*pairwise[1].*pair[1].p_pair	0.68152857076033868
+RptSqRank|c0226|*pairwise[1].*pair[1].dif	variances not different
+RptSqRank|c0226|*pairwise[1].*pair[2].stata	132.22857142857146
+RptSqRank|c0226|*pairwise[1].*pair[2].statb	106.70142996727651
+RptSqRank|c0226|*pairwise[1].*pair[2].p_pair	0.018507483780249922
+RptSqRank|c0226|*pairwise[1].*pair[2].dif	VARIANCES SEEM DIFFERENT
+RptSqRank|c0226|*pairwise[1].*pair[3].stata	152.13333333333333
+RptSqRank|c0226|*pairwise[1].*pair[3].statb	110.34416028787086
+RptSqRank|c0226|*pairwise[1].*pair[3].p_pair	0.010164850269293205
+RptSqRank|c0226|*pairwise[1].*pair[3].dif	VARIANCES SEEM DIFFERENT

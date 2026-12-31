@@ -202,6 +202,7 @@ namespace StatsDirect.Builtins
                 new PureBuiltin("rptTSingleSummary", Parametric.RptTSingleSummary),
                 new PureBuiltin("rptTUnpaired", Parametric.RptTUnpaired),
                 new PureBuiltin("rptTUnpairedSummary", Parametric.RptTUnpairedSummary),
+                new PureBuiltin("rptVarianceRatio", Parametric.RptVarianceRatio),
                 new PureBuiltin("rptTukey", Anova.RptTukey),
                 new PureBuiltin("rptTwoMulti", Anova.RptTwoMulti),
                 new PureBuiltin("rptTwoNest", Anova.RptTwoNest),

@@ -160,6 +160,7 @@ namespace StatsDirect.UI
                 bool userCancelled;
                 bool wasPivoted;
                 DataFrame frame;
+                bool matched = false;
                 if (frameParameter.ColumnsAreSameLength || frameParameter.HasLength || null != frameParameter.SameLengthAsParameter && frameParameter.SameLengthAsParameter.Count > 0)
                 {
                     int requiredLength = 0;
@@ -187,6 +188,7 @@ namespace StatsDirect.UI
                             }
                         }
                     }
+                    matched = requiredLength > 0;
                     frame = GetCellEqual(requiredLength,
                         frameParameter.SelectionMode,
                         frameParameter.GroupIdentifierMode,
@@ -238,14 +240,20 @@ namespace StatsDirect.UI
                         if (!wasPivoted)
                             break;
                     }
+                }
+                // The rows that were selected tell an empty heading beside the others, so this comes before a column is ended.
+                if (null != frame && frameParameter.SelectionMode is DataAcquisitionMode.NumericPreserveRows or DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows)
+                    NormalizePeerSelectedHeaders(frame, grid as IGetCells);
+                if (null != frame && !matched && frameParameter.PreserveRowAlignment)
+                {
                     // Where a blank cell is refused, the empty cells below the last value are not part of the data.
-                    if (null != frame && frameParameter.PreserveRowAlignment && frameParameter.Validators?.Any(validator => validator.ValidatorName == "NoMissingData") == true)
-                        EndAfter(frame, ParameterBag.RowsWithData(frame.Variables.ToArray()), grid as IGetCells);
+                    bool refused = frameParameter.Validators?.Any(validator => validator.ValidatorName == "NoMissingData") == true;
+                    if (refused || frameParameter.EndsWithData)
+                        foreach (DataFrame together in refused || frameParameter.ColumnsAreSameLength ? new[] { frame } : frame.Variables.Select(variable => new DataFrame(variable)))
+                            EndAfter(together, ParameterBag.RowsWithData(together.Variables.ToArray()), grid as IGetCells);
                 }
                 if (null != frame)
                 {
-                    if (frameParameter.SelectionMode == DataAcquisitionMode.NumericPreserveRows || frameParameter.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows)
-                        NormalizePeerSelectedHeaders(frame, grid as IGetCells);
                     ParameterBag outputParameters = new();
                     if (!string.IsNullOrEmpty(frameParameter.AppendToFrame))
                     {

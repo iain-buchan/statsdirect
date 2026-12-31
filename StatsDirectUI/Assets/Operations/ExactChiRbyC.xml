@@ -8,6 +8,12 @@
         <frame>
           <name>data</name>
           <prompt>Select an area of data for chi-square analysis</prompt>
+          <validators>
+            <validator>
+              <name>NoMissingData</name>
+            </validator>
+          </validators>
+          <preserve-row-alignment>true</preserve-row-alignment>
           <mode>NumericReplaceMissing</mode>
           <same-length>true</same-length>
           <min-columns>2</min-columns>
