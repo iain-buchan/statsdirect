@@ -40,6 +40,7 @@ internal static class Direct
         RegressionZeros.Run(Check);
         ReportZeros.Run(Check);
         MoreZeros.Run(Check);
+        FittedLines.Run(Check);
         Exception stopped = null;
         Thread windows = new(() => { try { Windows(); } catch (Exception ex) { stopped = ex; } });
         windows.SetApartmentState(ApartmentState.STA);

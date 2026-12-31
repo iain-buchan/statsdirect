@@ -56,6 +56,7 @@ namespace StatsDirect.UI
                     string seriesName = seriesOptionsDescriptors[i].SeriesName ?? "Series " + (i + 1).ToString();
                     cboSeries.Items.Add(seriesName);
                 }
+                cboSeries.WidenListToItems();
                 if (cboSeries.Items.Count > 0)
                     cboSeries.SelectedIndex = 0;
                 // LoadSeriesOptions();

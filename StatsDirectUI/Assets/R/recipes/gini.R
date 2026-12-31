@@ -40,6 +40,7 @@ for (column in seq_along(samples)) {
   if (abs(magnitude) > 400) imr <- imr / 2^min(1023, magnitude)
 
   G <- gini(imr)
+  if (column > 1) cat("\n")
   cat("Analysis for ", names(samples)[column], ":\n", sep = "")
   cat("Positive non-zero observations =", n, "\n")
   cat("Variance coefficient =", six(sd(imr) / mean(imr)), "\n")

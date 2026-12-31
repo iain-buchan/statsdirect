@@ -66,6 +66,8 @@ for (column in seq_along(samples)) {
     }
   }
   summary_results[[column]] <- result
-  cat(names(samples)[column], "\n")
-  for (row in which(summary_shown)) cat(summary_labels[row], six(result[[row]]), "\n")
 }
+# As in the report: a row for each statistic and a column for each variable
+summary_table <- vapply(summary_results, six, character(length(summary_labels)))
+dimnames(summary_table) <- list(summary_labels, names(samples))
+print(summary_table[summary_shown, , drop = FALSE], quote = FALSE, right = TRUE)

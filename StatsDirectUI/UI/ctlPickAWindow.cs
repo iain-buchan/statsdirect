@@ -138,6 +138,7 @@ namespace StatsDirect.UI
             }
             if (null != newName)
                 cboWindows.Items.Add(new Pane(newName, null, null));
+            cboWindows.WidenListToItems();
             if (indexToSelect >= 0)
                 cboWindows.SelectedIndex = indexToSelect;
 

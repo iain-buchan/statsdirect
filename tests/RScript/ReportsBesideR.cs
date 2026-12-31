@@ -357,12 +357,14 @@ internal static partial class Program
         foreach (ParameterBag field in DeferredBags538(summaryOutput.ParameterBag).Where(bag => bag.ContainsKey("title") && bag.ContainsKey("*results")))
         {
             string title = Convert.ToString(field["title"].AsObject, inv);
-            var printed = System.Text.RegularExpressions.Regex.Matches(summaryText, "(?m)^" + System.Text.RegularExpressions.Regex.Escape(title) + @" (\S+)\s*$");
+            // one line of a table with a column for each variable
+            var line = System.Text.RegularExpressions.Regex.Matches(summaryText, "(?m)^" + System.Text.RegularExpressions.Regex.Escape(title) + @"((?:[ ]+(?:\*|-?[0-9.]+))+)\s*$").Single();
+            string[] printed = line.Groups[1].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             IList<ParameterBag> native = Rows539(field, "*results");
-            Check(printed.Count == 5 && native.Count == 5, "16 " + title + " is printed for every variable");
+            Check(printed.Length == 5 && native.Count == 5, "16 " + title + " is printed for every variable");
             for (int k = 0; k < 5; k++)
             {
-                string figure = printed[k].Groups[1].Value;
+                string figure = printed[k];
                 object value = native[k]["result"].AsObject;
                 bool none = value is string text ? text.Trim() == "*" : Convert.ToDouble(value, inv) == Constant.MISSING;
                 Check(none ? figure == "*" : figure != "*" && Math.Abs(double.Parse(figure, inv) - Num539(native[k], "result")) <= 5.1e-7,

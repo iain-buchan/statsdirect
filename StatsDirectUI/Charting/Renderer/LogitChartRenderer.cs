@@ -78,12 +78,12 @@ namespace StatsDirect.Charting.Renderer
             DrawMarkerSeriesInCanvasCoordinates(xys, MARKER_SIZE, ys.MarkerType, false, true);
 
             // Aim for 100 steps across the chart - anything coarser gives terrible resolution for tight curves (e.g. log10 of the sample data).
-            double xstepCanvas = (ToCanvasWidth(axisScales.X.MaximumScaleValue) - ToCanvasWidth(axisScales.X.MinimumScaleValue)) / 100.0;
+            const int STEPS = 100;
 
             // Draw central curve
             double oldx = Constant.MISSING;
             double oldy = Constant.MISSING;
-            for (double xCanvas = ToCanvasWidth(axisScales.X.MinimumScaleValue); xCanvas <= ToCanvasWidth(axisScales.X.MaximumScaleValue); xCanvas += xstepCanvas)
+            foreach (double xCanvas in PlacesAlong(ToCanvasWidth(axisScales.X.MinimumScaleValue), ToCanvasWidth(axisScales.X.MaximumScaleValue), STEPS))
             {
                 double x = FromCanvasWidth(xCanvas);
                 double calcX = options.modelIsLog10 ? Math.Log10(x) : x;
@@ -97,7 +97,7 @@ namespace StatsDirect.Charting.Renderer
             // Draw upper and lower curves
             oldx = Constant.MISSING;
             oldy = Constant.MISSING;
-            for (double calcxCanvas = ToCanvasWidth(axisScales.X.MinimumScaleValue); calcxCanvas <= ToCanvasWidth(axisScales.X.MaximumScaleValue); calcxCanvas += xstepCanvas)
+            foreach (double calcxCanvas in PlacesAlong(ToCanvasWidth(axisScales.X.MinimumScaleValue), ToCanvasWidth(axisScales.X.MaximumScaleValue), STEPS))
             {
                 double x = FromCanvasWidth(calcxCanvas);
                 double calcX = options.modelIsLog10 ? Math.Log10(x) : x;
@@ -111,7 +111,7 @@ namespace StatsDirect.Charting.Renderer
             // Draw lower curve
             oldx = Constant.MISSING;
             oldy = Constant.MISSING;
-            for (double calcxCanvas = ToCanvasWidth(axisScales.X.MinimumScaleValue); calcxCanvas <= ToCanvasWidth(axisScales.X.MaximumScaleValue); calcxCanvas += xstepCanvas)
+            foreach (double calcxCanvas in PlacesAlong(ToCanvasWidth(axisScales.X.MinimumScaleValue), ToCanvasWidth(axisScales.X.MaximumScaleValue), STEPS))
             {
                 double x = FromCanvasWidth(calcxCanvas);
                 double calcX = options.modelIsLog10 ? Math.Log10(x) : x;

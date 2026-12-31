@@ -2544,19 +2544,20 @@ namespace StatsDirect.UI
                 if (shouldRegenerateList)
                 {
                     cboOperation.Items.Clear();
-                    int maxLabelLength = 0;
                     int itemNumber = 0;
                     foreach (SDListItem suggestedListItem in suggestedListItems)
                     {
                         cboOperation.Items.Add(suggestedListItem);
-                        maxLabelLength = Math.Max(maxLabelLength, suggestedListItem.Label.Length);
                         if (currentOperation.Name.Equals(suggestedListItem.Operation))
                         {
                             selectedItemNumber = itemNumber;
                         }
                         itemNumber++;
                     }
-                    cboOperation.Width = (maxLabelLength * 10 ) +1;
+                    // As wide as the longest name in the font of this screen, with room for the arrow.  A fixed number of pixels for each letter
+                    // cut the names off where Windows enlarges the text.
+                    cboOperation.Width = cboOperation.MaximumItemWidth() + SystemInformation.GetVerticalScrollBarWidthForDpi(cboOperation.DeviceDpi);
+                    cboOperation.DropDownWidth = cboOperation.Width;
                 }
                 else
                 {

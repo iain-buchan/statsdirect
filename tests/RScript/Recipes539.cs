@@ -491,7 +491,7 @@ internal static partial class Program
                 var fields = DeferredBags538(output.ParameterBag).Where(bag => bag.ContainsKey("title") && bag.ContainsKey("*results")).ToList();
                 double NativeRow(string title) => fields.Where(bag => Convert.ToString(bag["title"].AsObject, inv) == title).Select(bag => Num539(Rows539(bag, "*results")[0], "result")).DefaultIfEmpty(double.NaN).First();
                 string text = Replay539(run, Used, Folder("WeightedUnivariateSummary"));
-                double[] limits = Printed539(text, @"^Upper 95% CL of mean " + Figure539 + @"\s+Lower 95% CL of mean " + Figure539);
+                double[] limits = Printed539(text, @"^Upper 95% CL of mean\s+" + Figure539 + @"\s+Lower 95% CL of mean\s+" + Figure539);
                 Check(limits.Length == 2 && Math.Abs(limits[0] - NativeRow("Upper 95% CL of mean")) <= 5.1e-7 && Math.Abs(limits[1] - NativeRow("Lower 95% CL of mean")) <= 5.1e-7,
                     "WeightedUnivariateSummary at a recorded " + level + ": the replay gives the report's 95% limits of the mean");
             });

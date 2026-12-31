@@ -1259,6 +1259,37 @@ namespace StatsDirect.Charting.Renderer
             return IsInsidePlotArea(axisScales, x1, y1) && IsInsidePlotArea(axisScales, x2, y2);
         }
 
+        /// <summary>
+        /// The places at which a curve is worked out: from one end to the other in equal steps, with both ends.
+        /// </summary>
+        /// <remarks>
+        /// Each place comes from the two ends. A step that is added again and again can pass the last place by its rounding alone, and the curve then ended one step short of the data.
+        /// There is one place when the two ends are the same.
+        /// </remarks>
+        protected static IEnumerable<double> PlacesAlong(double from, double to, int steps)
+        {
+            for (int i = 0; i < steps && to > from; i++)
+                yield return from + (to - from) * i / steps;
+            yield return to;
+        }
+
+        /// <summary>
+        /// Lets the vertical axis take in fitted curves at both ends of the data, so that they are not cut off at the edge of the plot before they reach the last reading.
+        /// </summary>
+        /// <remarks>An end that is further from the readings than the readings are from each other stays outside: taking it in would flatten them.</remarks>
+        protected void TakeInAtBothEnds(DoubleSeries xs, params Func<double, double>[] curves)
+        {
+            double low = DataMinY;
+            double high = DataMaxY;
+            foreach (Func<double, double> curve in curves)
+                foreach (double end in new[] { curve(xs.Min), curve(xs.Max) })
+                    if (end >= low - (high - low) && end <= high + (high - low))
+                    {
+                        DataMinY = Math.Min(DataMinY, end);
+                        DataMaxY = Math.Max(DataMaxY, end);
+                    }
+        }
+
         protected void MaybeDrawLineInChartCoordinates(AxisScales axisScales, ColorDescriptor color, double x1, double y1, double x2, double y2)
         {
             MaybeDrawLineInChartCoordinates(axisScales, new PenDescriptor(color), x1, y1, x2, y2);

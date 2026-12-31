@@ -36,6 +36,11 @@ namespace StatsDirect.UI
         /// A size meant for a screen at 100%, as it is on this screen. The panel is filled after its window has been scaled, so nothing else scales what is put into it.
         /// </summary>
         private Size Scaled(int width, int height) => Form.LogicalToDeviceUnits(new Size(width, height));
+        /// <summary>
+        /// The most room that a box may take for its choices: three fifths of the window, so that its caption has room beside it. In a narrow window it may still be as wide as 300 on a screen at 100%.
+        /// </summary>
+        private Size WidestBox => new(Math.Max(Scaled(300, 21).Width, Form.ClientSize.Width * 3 / 5), Scaled(300, 21).Height);
+
         /// <summary>The scaling of the screen in whole steps: 1 at 100 to 175%, 2 at 200 to 275%. It sets the room below the caption of a group of choices.</summary>
         private int WholeScale => Form.DeviceDpi / 96;
 
@@ -954,6 +959,7 @@ namespace StatsDirect.UI
                     Tag = parameter,
                     FormattingEnabled = true,
                     Name = "lstPickFromList",
+                    HorizontalScrollbar = true,   // for a value wider than the list
                     Size = Scaled(250, 48)
                 };
                 foreach (string value in values)
@@ -963,7 +969,7 @@ namespace StatsDirect.UI
             }
             else
             {
-                ComboBox cbo = new() { Tag = parameter, MaximumSize = Scaled(300, 21) };
+                ComboBox cbo = new() { Tag = parameter, MaximumSize = WidestBox };
                 if (parameter.IncludeNoneEntry)
                     cbo.Items.Add("(none)");
                 foreach (string value in values)
@@ -1005,7 +1011,7 @@ namespace StatsDirect.UI
                                 defaultValue = Processor.Evaluate(parameter.DefaultValueExpression, Context).ToString();
                         }
 
-                        ComboBoxEx cbo = new() { Tag = parameter, MaximumSize = Scaled(300, 21) };
+                        ComboBoxEx cbo = new() { Tag = parameter, MaximumSize = WidestBox };
                         ComboBoxExItem defaultItem = null;
                         foreach (OptionOption optionOption in parameter.Options)
                         {
