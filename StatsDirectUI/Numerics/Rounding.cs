@@ -127,11 +127,12 @@ namespace StatsDirect.Numerics
                 bool allTyped = longer.All(reading => reading.typed);
                 double[] figures = longer.Where(reading => allTyped || !reading.typed || IsLeftOver(column[reading.place])).Select(reading => LastFigure(column[reading.place])).OrderBy(figure => figure).ToArray();
                 double grain = figures[(figures.Length - 1) / 2], zero = Zero(column, largest, grain);
-                // What a subtraction left of 0 is no coarser than the other readings. A P value of 1 in 2^31 has no more figures than that, but those
-                // that it stands beside have.
+                // A P value of 1 in 2^31 has no more figures than what a subtraction left of 0. In a column of numbers from 0 to 1 a small number is
+                // taken for that only if it is no coarser than the others, or than the largest of them where they are of very different sizes.
                 double[] finer = longer.Select(reading => (size: Math.Abs(column[reading.place]), figure: LastFigure(column[reading.place])))
                     .Where(reading => reading.size > 16.0 * reading.figure).Select(reading => reading.figure).OrderBy(figure => figure).ToArray();
-                double coarsest = finer.Length == 0 ? double.PositiveInfinity : 1024.0 * finer[finer.Length / 2];
+                double coarsest = finer.Length == 0 || largest > 1.0 || column.Any(value => IsReading(value) && value < -zero)
+                    ? double.PositiveInfinity : 1024.0 * Math.Max(finer[finer.Length / 2], LastPlace(largest));
                 List<(int place, double off)> results = new();
                 List<(int place, double settled)> typedResults = new();
                 int typedOnes = 0;
@@ -143,7 +144,7 @@ namespace StatsDirect.Numerics
                     {
                         // 15 figures can write some results by chance
                         typedOnes++;
-                        if (settled == value && LastFigure(value) >= Math.Max(8.0 * LastPlace(value), grain / 16.0))
+                        if (settled == value && LastFigure(value) >= 8.0 * LastPlace(value))
                         {
                             settled = MeanOfDecimals(value, Moved(value, largest, grain));
                             if (settled != value || IsLeftOver(value))
@@ -272,12 +273,12 @@ namespace StatsDirect.Numerics
         /// thirtieth. Its last binary figure shows how much that is.
         /// </remarks>
         /// <param name="grain">What the last binary figure of a result in the column is worth. One that is worth much more than that is so by
-        /// chance.</param>
+        /// chance, unless many figures before the end are 0 (<see cref="IsLeftOver"/>).</param>
         private static double Moved(double value, double largest, double grain)
         {
             double figure = LastFigure(value), moved = 8.0 * LastPlace(value);
             // a number of 24 binary figures or fewer comes from an instrument, or from a file with short numbers
-            return Math.Abs(value) >= 67108864.0 * figure ? Math.Max(moved, Math.Min(16.0 * Math.Min(figure, 16.0 * grain), 1e-9 * largest)) : moved;
+            return Math.Abs(value) >= 67108864.0 * figure ? Math.Max(moved, Math.Min(16.0 * (IsLeftOver(value) ? figure : Math.Min(figure, 16.0 * grain)), 1e-9 * largest)) : moved;
         }
 
         /// <summary>

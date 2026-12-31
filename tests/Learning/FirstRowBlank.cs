@@ -44,6 +44,13 @@ partial class Program
         return timer;
     }
 
+    static IEnumerable<Parameter> Questions(IEnumerable<Step> steps) => steps.SelectMany(step => step switch
+    {
+        ParametersStep asks => asks.Parameters,
+        TestStep test => Questions(test.TrueSteps).Concat(Questions(test.FalseSteps)),
+        _ => Enumerable.Empty<Parameter>()
+    });
+
     /// <summary>
     /// Columns that are matched to a column of groups: each cell stays in the row of its group, or the selection is refused, whichever cells
     /// are blank and however far the selection reaches below the data.
@@ -100,12 +107,6 @@ partial class Program
             int checks = 0;
             foreach (Operation operation in TemplateFactory.Operations.Values.OrderBy(o => o.Name, StringComparer.Ordinal))
             {
-                static IEnumerable<Parameter> Questions(IEnumerable<Step> steps) => steps.SelectMany(step => step switch
-                {
-                    ParametersStep asks => asks.Parameters,
-                    TestStep test => Questions(test.TrueSteps).Concat(Questions(test.FalseSteps)),
-                    _ => Enumerable.Empty<Parameter>()
-                });
                 FrameParameter[] frames = Questions(operation.Steps).OfType<FrameParameter>().Where(f => f.Name != null && f.CanSelect).ToArray();
                 foreach (FrameParameter then in frames)
                     foreach (string name in (IEnumerable<string>)then.SameLengthAsParameter ?? Array.Empty<string>())
@@ -187,12 +188,6 @@ partial class Program
             {
                 IEnumerable<ParameterBag> rows => "[" + string.Join(", ", rows.Select(Told)) + "]", DataFrame => "", var value => Convert.ToString(value, invariant)
             })));
-            static IEnumerable<Parameter> Questions(IEnumerable<Step> steps) => steps.SelectMany(step => step switch
-            {
-                ParametersStep asks => asks.Parameters,
-                TestStep test => Questions(test.TrueSteps).Concat(Questions(test.FalseSteps)),
-                _ => Enumerable.Empty<Parameter>()
-            });
             object[] R(params object[] cells) => cells;
             void Right(string gave, string right, string label) => Check(gave == right, "a blank first cell, " + label + ": " + gave + (gave == right ? "" : " in place of " + right));
             string Asked() { string all = string.Join(" / ", asked); asked.Clear(); return all; }

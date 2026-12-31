@@ -331,7 +331,7 @@ internal static class Program
                     foreach (var (kind, (key, figures)) in Filled(whole).Union(with.Where(e => !whole.ContainsKey(e.Value.Key))).DistinctBy(e => e.Key))
                     {
                         string[] there = with.TryGetValue(kind, out var found) ? [.. found.Figures] : [];
-                        if (!Comparable(key, whole, gapped) || kind.EndsWith(".rows", StringComparison.Ordinal) || asked.Contains(key[(key.IndexOf('/') + 1)..].Split('[')[0]) || Regex.IsMatch(kind, "(LeftOut|leftOut|omitted|\\bmsg|[mM]issing|coxRecords|coxRecordOf\\[\\])$") || figures.Count == there.Length && figures.Zip(there).All(e => Near(e.First, e.Second))) continue;
+                        if (!Comparable(key, whole, gapped) || kind.EndsWith(".rows", StringComparison.Ordinal) || asked.Contains(key[(key.IndexOf('/') + 1)..].Split('[')[0]) || Regex.IsMatch(kind, "(LeftOut|leftOut|omitted|\\bmsg|[mM]issing|coxRecords|coxRecordOf\\[\\]|polynomialRowsOfRecords\\[\\]|\\*(yfit|studentised|jackknife|predictorValues|events|residuals|pearson)\\[\\]\\.(index|idx))$") || figures.Count == there.Length && figures.Zip(there).All(e => Near(e.First, e.Second))) continue;
                         Differs(key, string.Join(" ", figures.Take(8)), string.Join(" ", there.Take(8)), "blank ");
                     }
                 }

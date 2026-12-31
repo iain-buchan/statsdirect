@@ -26,6 +26,7 @@ internal static class Direct
         DifferencesBecomeDecimals();
         EqualButForRounding();
         MeansOfThree();
+        VeryDifferentSizes();
         ReadAgain();
         Comparisons();
         Rules();
@@ -33,6 +34,8 @@ internal static class Direct
         Analyses();
         Selections();
         ChildGrowth();
+        Worksheet.Run(Check);
+        SavedFits.Run(Check);
         Exception stopped = null;
         Thread windows = new(() => { try { Windows(); } catch (Exception ex) { stopped = ex; } });
         windows.SetApartmentState(ApartmentState.STA);
@@ -178,6 +181,50 @@ internal static class Direct
             }
             Check(apart == 0, $"changes in means of three readings between {least / 10.0} and {most / 10.0}: {apart} of 1500 sets have other ties, {example}");
         }
+    }
+
+    // the mean of two readings less a third, and other results, of readings from 0.1 to 100,000 in one column: the median result says little of the largest
+    private static void VeryDifferentSizes()
+    {
+        double[][] readings =
+        {
+            new[] { 8.6, 10.5, 8.8 }, new[] { 544.7, 639.5, 558.1 }, new[] { 9089.9, 9500.3, 9295.1 }, new[] { 104.8, 93.3, 117.4 }, new[] { 0.6, 0.6, 0.7 }, new[] { 8513.5, 8011.6, 7404.4 },
+            new[] { 3.3, 3.5, 3.5 }, new[] { 0.3, 0.3, 0.2 }, new[] { 87483.6, 103002.5, 88624.1 }, new[] { 2.7, 2.6, 2.2 }, new[] { 1.6, 1.3, 1.3 }, new[] { 0.3, 0.2, 0.3 }
+        };
+        Check(Settled(readings.Select(r => (r[0] + r[1]) / 2.0 - r[2]).ToArray())[2] == 0.0, "the mean of 9089.9 and 9500.3 less 9295.1 is 0 beside smaller and larger ones");
+        System.Random draw = new(151);
+        for (int most = 3; most <= 6; most++)
+            for (int kind = 0; kind < 4; kind++)
+            {
+                int apart = 0;
+                string example = null;
+                for (int set = 0; set < 1500; set++)
+                {
+                    int n = 6 + draw.Next(25);
+                    double[] worked = new double[n];
+                    int[] units = new int[n];
+                    for (int i = 0; i < n; i++)
+                    {
+                        double size = Math.Pow(10.0, most * draw.NextDouble());
+                        int[] r = Enumerable.Range(0, 3).Select(_ => Math.Max(1, (int)Math.Round(size * (0.9 + 0.2 * draw.NextDouble())))).ToArray();
+                        if (draw.Next(5) == 0) (r[0], r[1]) = (r[2] - Math.Min(3, r[2] - 1), r[2] + Math.Min(3, r[2] - 1));    // so that many results are 0
+                        double a = r[0] / 10.0, b = r[1] / 10.0, c = r[2] / 10.0;
+                        (worked[i], units[i]) = kind switch
+                        {
+                            0 => ((a + b) / 2.0 - c, r[0] + r[1] - 2 * r[2]),
+                            1 => (a - c + (b - c), r[0] + r[1] - 2 * r[2]),
+                            2 => ((a + b + c) / 3.0 - c, r[0] + r[1] - 2 * r[2]),
+                            _ => (a - (c - b), r[0] + r[1] - r[2])
+                        };
+                    }
+                    double[] after = Settled(worked);
+                    if (Same(units, after, (x, y) => x == y) && Same(units, after.Select(Math.Abs).ToArray(), (x, y) => Math.Abs(x) == Math.Abs(y)) && units.Zip(after).All(t => t.First == 0 == (t.Second == 0)))
+                        continue;
+                    apart++;
+                    example ??= Text(after.OrderBy(v => v));
+                }
+                Check(apart == 0, $"readings from 0.1 to {Math.Pow(10, most - 1)}, kind {kind}: {apart} of 1500 sets have other ties, {example}");
+            }
     }
 
     private static void DifferencesBecomeDecimals()

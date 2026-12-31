@@ -622,6 +622,25 @@ namespace StatsDirect.Templates
             return Convert.ToHexString(digest, 0, 8).ToLowerInvariant();
         }
 
+        /// <summary>
+        /// The values with as many missing ones at their end as make them those of the hash, or null. A further group column has its blank last
+        /// cells as missing groups where the columns selected before it have data, but ends at its last group when it is read alone.
+        /// </summary>
+        /// <param name="most">How many values the recorded rows can hold.</param>
+        internal static object[] WithMissingAtEnd(object[] values, string hash, int most)
+        {
+            using IncrementalHash text = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            text.AppendData(Encoding.UTF8.GetBytes(string.Join("\n", values.Select(Text))));
+            for (int count = values.Length + 1; count <= most; count++)
+            {
+                if (count > 1)
+                    text.AppendData("\n"u8);
+                if (Convert.ToHexString(text.GetCurrentHash(), 0, 8).ToLowerInvariant() == hash)
+                    return values.Concat(new object[count - values.Length]).ToArray();
+            }
+            return null;
+        }
+
         public static string Text(object value) => value switch
         {
             null => "",

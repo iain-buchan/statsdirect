@@ -1149,7 +1149,7 @@ namespace StatsDirect.Builtins
             {
                 MathDbl.ecdf(inputVariable.Data, outputVariable.Data, out int ierr);
                 if (ierr == 1)
-                    throw new ArgumentException("Must have at least 3 data values to calculate empirical CDF");
+                    throw new TemplateOperationCancelledException("Please select a column with at least four numbers.", "Standardization");
             }
             else
             {
@@ -1250,11 +1250,7 @@ namespace StatsDirect.Builtins
             {
                 DoubleVariable v = (DoubleVariable)data.Variables[c];
                 ep = v.Title.IndexOf("=", StringComparison.Ordinal) + 1;
-                string outputTitle = v.Title;
-                if (ok)
-                {
-                    groupVariable.SetData(row, v.Title.Substring(v.Title.Length - v.Title.Length - ep));
-                }
+                string outputTitle = ok ? v.Title.Substring(ep) : v.Title;
                 foreach (double value in v.Data)
                 {
                     groupVariable.SetData(row, outputTitle);
@@ -1911,7 +1907,7 @@ namespace StatsDirect.Builtins
                     prk[++nx] = value;
             }
             double[] r = new double[nx + 1];
-            ExFortran.Rank(prk, r, 1, nx, q, out double tie);
+            ExFortran.Rank(prk, r, 1, nx, q - 1, out double tie);    // the first choice is no correction
             string title = "Rank: " + inputVariable.Title + (q < 2 ? string.Empty : " [tie correction = " + tie.ToString(CultureInfo.CurrentCulture) + "]");
             DataFrame outputFrame = new();
             DoubleVariable outputVariable = new(rows, title);
@@ -2026,7 +2022,9 @@ namespace StatsDirect.Builtins
                         nx += 1;
                     }
                 }
-                Array.Sort(linkArray, dataArray, 0, nx, comp);
+                // the data beside equal values keep their order
+                double[] inOrder = Enumerable.Range(0, nx).OrderBy(i => linkArray[i], comp).Select(i => dataArray[i]).ToArray();
+                Array.Copy(inOrder, dataArray, nx);
             }
             else
             {
@@ -2174,93 +2172,19 @@ namespace StatsDirect.Builtins
                 string title = cons != 0.0 ? "Log(base 10): " + cons.ToString() + " + " + inputVariable.Title : "Log(base 10): " + inputVariable.Title;
                 return WrapDoubleVariable(a, title);
             }
-            if (index == 2)
+            if (index is 2 or 3 or 4)
             {
-                double maxi = XAmanipdp(parameters["discrete"].AsString, inputData);
+                double[] p = Proportions(parameters["discrete"].AsString, inputData);
                 for (int n = 0; n < rows; n++)
-                {
-                    if (inputData[n] == Constant.MISSING)
-                    {
-                        a[n] = Constant.MISSING;
-                    }
-                    else
-                    {
-                        double prop = Math.Abs(inputData[n] / maxi);
-                        if (prop == 1 || prop == 0)
+                    a[n] = p[n] == Constant.MISSING || index != 4 && p[n] is 0.0 or 1.0
+                        ? Constant.MISSING
+                        : index switch
                         {
-                            a[n] = Constant.MISSING;
-                        }
-                        else
-                        {
-                            if (prop / (1.0 - prop) < 0)
-                                a[n] = Constant.MISSING;
-                            else
-                                a[n] = Math.Log(prop / (1.0 - prop));
-                        }
-                    }
-                }
-                return WrapDoubleVariable(a, "Logit: " + inputVariable.Title);
-            }
-            if (index == 3)
-            {
-                double maxi = XAmanipdp(parameters["discrete"].AsString, inputData);
-                for (int n = 0; n < rows; n++)
-                {
-                    if (inputData[n] == Constant.MISSING)
-                    {
-                        a[n] = Constant.MISSING;
-                    }
-                    else
-                    {
-                        double prop = Math.Abs(inputData[n] / maxi);
-                        if (prop == 1.0 || prop == 0.0)
-                        {
-                            a[n] = Constant.MISSING;
-                        }
-                        else
-                        {
-                            double zed = PDF.gauinv(prop, out int fault);
-                            if (fault == 0)
-                                a[n] = 5 + zed;
-                            else
-                                a[n] = Constant.MISSING;
-                        }
-                    }
-                }
-                return WrapDoubleVariable(a, "Probit: " + inputVariable.Title);
-            }
-            if (index == 4)
-            {
-                double maxi = XAmanipdp(parameters["discrete"].AsString, inputData);
-                for (int n = 0; n < rows; n++)
-                {
-                    if (inputData[n] == Constant.MISSING)
-                    {
-                        a[n] = Constant.MISSING;
-                    }
-                    else
-                    {
-                        double prop = Math.Abs(inputData[n] / maxi);
-                        if (prop == 0.0)
-                        {
-                            a[n] = 0;
-                        }
-                        else if (prop == 1.0)
-                        {
-                            a[n] = 90;
-                        }
-                        else if (prop < 0.0 || prop > 1.0)
-                        {
-                            a[n] = Constant.MISSING;
-                        }
-                        else
-                        {
-                            double x = Math.Sqrt(prop);
-                            a[n] = 57.2957795130824 * Math.Atan(x / Math.Sqrt(1.0 - x * x));
-                        }
-                    }
-                }
-                return WrapDoubleVariable(a, "Angle: " + inputVariable.Title);
+                            2 => Math.Log(p[n] / (1.0 - p[n])),
+                            3 => PDF.gauinv(p[n], out int fault) is double zed && fault == 0 ? 5.0 + zed : Constant.MISSING,
+                            _ => 180.0 / Math.PI * Math.Asin(Math.Sqrt(p[n]))
+                        };
+                return WrapDoubleVariable(a, (index == 2 ? "Logit: " : index == 3 ? "Probit: " : "Angle: ") + inputVariable.Title);
             }
             if (index == 5)
             {
@@ -2276,7 +2200,7 @@ namespace StatsDirect.Builtins
                 MathDbl.ecdf(inputData, fn, out int err);
                 if (err == 0)
                     return WrapDoubleVariable(fn, "ECDF: " + inputVariable.Title);
-                throw new ArgumentException("Insufficient data");
+                throw new TemplateOperationCancelledException("Please select a column with at least four numbers.", "Empirical Cumulative Distribution");
             }
             if (index == 7)
             {
@@ -2284,29 +2208,19 @@ namespace StatsDirect.Builtins
                 MathDbl.zscore(inputData, ref fn, false, out int err);
                 if (err == 0)
                     return WrapDoubleVariable(fn, "Z: " + inputVariable.Title);
-                throw new ArgumentException("Insufficient data");
+                throw new TemplateOperationCancelledException(err == 1 ? "Please select a column with at least four numbers." : "The numbers are too large.", "Z Scores");
             }
             throw new ArgumentException("Unknown index");
         }
 
-        private static double XAmanipdp(string discrete, double[] data)
+        /// <summary>
+        /// Proportions as they were given, or each value of discrete data as a proportion of the largest. A number that is not from 0 to 1, or
+        /// not from 0 to the largest, is missing.
+        /// </summary>
+        private static double[] Proportions(string discrete, double[] data)
         {
-            if ("discrete".Equals(discrete))
-            {
-                bool allMissing = true;
-                double maxi = double.MinValue;
-                foreach (double v in data)
-                {
-                    if (v != Constant.MISSING)
-                    {
-                        allMissing = false;
-                        if (Math.Abs(v) > maxi)
-                            maxi = Math.Abs(v);
-                    }
-                }
-                return allMissing ? Constant.MISSING : maxi;
-            }
-            return 1.0;
+            double whole = "discrete".Equals(discrete) ? data.Where(v => v != Constant.MISSING).DefaultIfEmpty(0.0).Max() : 1.0;
+            return data.Select(v => v != Constant.MISSING && whole > 0.0 && v >= 0.0 && v <= whole ? v / whole : Constant.MISSING).ToArray();
         }
 
 

@@ -20,10 +20,11 @@
           <default-value>1</default-value>
           <options>
             <option value="1">None</option>
-            <option value="2">Sum t^3 - t / 12</option>
+            <option value="2">Sum (t^3 - t) / 12</option>
             <option value="3">Sum t * (t-1) / 2</option>
             <option value="4">Sum t * (t-1) * (2*t+5)</option>
             <option value="5">Sum t * (t-1) * (t-2)</option>
+            <option value="6">Sum t * (t-1) * (t+1)</option>
           </options>
         </option>
       </parameters>

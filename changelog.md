@@ -34,6 +34,12 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Standardize: a blank cell no longer turns every value of its column into 0. Cumulative: the totals go on after a blank cell.
 - Log-rank and generalised Wilcoxon tests with strata: a blank cell in the column of strata no longer moves the names of the strata.
 - Tabulate, Detabulate, conditional logistic regression and agreement with a reference standard: blank cells are left out. They could add an empty category or stop the command.
+- Regression: fitted values, residuals and confidence limits that are saved to the worksheet stand in the rows of their own records. After a row with a missing value they stood too high, and after polynomial regression they were in the order of X. Reports of residuals name the observations by their rows in the data.
+- Ranks: the tie correction shown is the one that you choose. It was that of the next formula in the list. The fifth formula of the Help is offered.
+- Combine Groups works with the columns that Split Combined Groups makes. It stopped with an internal error.
+- Logit, probit and angular transformations: a number that is not a proportion, such as -0.2, is missing. It was taken without its sign.
+- Sort in the order of another column: rows with equal values in that column keep their order.
+- Convert Units: the factors have up to nine figures. They were rounded to three to six, so that results were up to 0.1% off.
 - Crosstabs, Tabulate and the strata of survival tests: a blank last cell in a further column counts as missing, as a blank cell above it does. The selection was refused.
 - Continue in R for the paired t test and the variance ratio test: the script takes equal differences and equal variances as the report does.
 - Principal components and Cronbach's alpha: the items named as reversed are the ones that run against most of the others. It could be the others, or all of them.

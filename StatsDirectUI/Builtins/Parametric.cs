@@ -1209,7 +1209,7 @@ namespace StatsDirect.Builtins
             double sd2 = parameters["sd2"].AsDouble;
             int degf = nx1 + nx2 - 2;
             if (nx1 < 2 || !(sd1 > 0) || nx2 < 2 || !(sd2 > 0))
-                throw new Exception("Insufficient data (must be at least two members in each sample with standard deviations above zero)");
+                throw new TemplateOperationCancelledException("There must be at least two members in each sample, with standard deviations above zero.", "Unpaired t test");
             double var1 = sd1 * sd1;
             double var2 = sd2 * sd2;
             MathDbl.civ(degf, out double cit, GAMMA, out double P0);
@@ -1304,7 +1304,7 @@ namespace StatsDirect.Builtins
 
             int degf = nx - 1;
             if (nx < 2 || !(sd > 0))
-                throw new Exception("Insufficient data (must be at least two members in the sample with a standard deviation above zero)");
+                throw new TemplateOperationCancelledException("There must be at least two members in the sample, with a standard deviation above zero.", "Single sample t test");
 
             double se = sd / Math.Sqrt(nx);
             MathDbl.civ(degf, out double cit, GAMMA, out double P0);

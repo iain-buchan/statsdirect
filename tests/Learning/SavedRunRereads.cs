@@ -392,6 +392,40 @@ internal static partial class Program
             Notebook(record, "Simple linear regression", "the notebook export of logarithms in two selections");
         });
 
+        // A further column of groups with blank last cells, in more rows than a record keeps the values of: the analysis has these cells as
+        // missing groups, down to the last row of the first column, and the script takes as many.
+        await WithGrid(main, "Cross-tabulation, blank last cells", grid =>
+        {
+            List<string> asked = new();
+            using var messages = AnswerMessages(main, asked);
+            Fill(grid, 0, "Ward", Enumerable.Range(0, 6000).Select(i => (object)("w" + i % 3)));
+            Fill(grid, 1, "Outcome", Enumerable.Range(0, 5998).Select(i => (object)("o" + i * 7 % 5 % 2)));
+            List<FrameParameter> clearing = Questions(TemplateFactory.Operations["Crosstabs"].Steps).OfType<FrameParameter>().Where(frame => frame.ShouldClearSelectionFirst).ToList();
+            clearing.ForEach(frame => frame.ShouldClearSelectionFirst = false);
+            OperationRun run;
+            try
+            {
+                (run, _) = RunOnGrid(grid, "Crosstabs", new()
+                {
+                    ["c1"] = "A1:A6001", ["c2"] = "B1:B6001", ["doExact"] = false, ["show_pc"] = false, ["xp"] = false, ["cs"] = false, ["xs"] = false,
+                    ["specify_scores"] = false, ["doMonteCarlo"] = false, ["cco"] = 0.95
+                });
+            }
+            finally { clearing.ForEach(frame => frame.ShouldClearSelectionFirst = true); }
+            JsonElement record = JsonDocument.Parse(run.Record).RootElement.Clone();
+            string Reread() => string.Join("; ", new[] { "c1", "c2" }.Select(name => Read(FrameReader.Read(FramePointer.From(SavedInput(record, name))))));
+            Check(!SavedInput(record, "c2").GetProperty("columns")[0].TryGetProperty("values", out _) && Reread() == "6000; 6000", "blank last cells of a further group column are read again as missing groups (" + Reread() + ")");
+            string script = RScriptWriter.Write(record, "Crosstabs", FrameReader.Read).Text;
+            Check(!script.Contains("has changed in the workbook"), "the cross-tabulation with blank last cells replays without a change note");
+            var view = (SpreadsheetGear.Windows.Forms.WorkbookView)Field(grid, "workbookView");
+            void OnSheet(Action<SpreadsheetGear.IWorksheet> act) { view.GetLock(); try { act(view.ActiveWorksheet); } finally { view.ReleaseLock(); } }
+            OnSheet(sheet => sheet.Range["B1"].EntireColumn.Insert());
+            Check(Reread() == "6000; 6000", "and when a column was inserted before it (" + Reread() + ")");
+            OnSheet(sheet => { sheet.Range["B1"].EntireColumn.Delete(); sheet.Range["B6000"].Value = "o9"; });
+            Check(Reread() == "6000; 5999 changed", "a group typed into one of them since is a change (" + Reread() + ")");
+            return Task.CompletedTask;
+        });
+
         // Raters whose columns are unequal, padded when the user accepts the warning that "the jagged ends of columns will be padded with
         // missing data": the padded rows are missing ratings, not ratings of the shorter column's first category (its id, 0, was the
         // padding). Kappa is then of the seven subjects both raters rated, as base R computes it from those pairs alone.

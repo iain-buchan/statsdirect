@@ -14,7 +14,7 @@
             <option value="msd">subtract mean and divide by SD</option>
             <option value="sd">divide by SD only</option>
             <option value="m">subtract mean only</option>
-            <option value="ecdf">z (empirical CDF)</option>
+            <option value="ecdf">cumulative proportion (empirical CDF)</option>
           </options>
         </option>
         <frame>

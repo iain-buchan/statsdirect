@@ -36,6 +36,21 @@ namespace StatsDirect.Builtins
             public string[] Labels { get; set; }
             public double LLX { get; set; }
             public int N { get; set; }
+
+            /// <summary>The row of the data, from 0, of each record that was fitted, from 1. Records that were left out for a missing value have rows too.</summary>
+            public int[] RowOf { get; set; }
+
+            /// <summary>The number of rows of the data.</summary>
+            public int Rows { get; set; }
+
+            /// <summary>A column for the worksheet, in which each value goes in the row of its record. The rows of records that were left out stay empty.</summary>
+            public DoubleVariable Column(string title)
+            {
+                DoubleVariable column = new(Rows, title);
+                Array.Fill(column.Data, Constant.MISSING);
+                return column;
+            }
+
             public string OutcomeTitle { get; set; }
             public int P { get; set; }
             public double[] R { get; set; }
@@ -455,18 +470,24 @@ namespace StatsDirect.Builtins
             SimpleLinearRegressionContext context = GetSimpleLinearRegressionContextWithData(parameters);
             // The context is new, made from the data: the regression has to be fitted before its line and its limits can be worked out
             context.CalculateLeastSquaresMethod();
+            // Each value goes in the row of its record, the row of a record that was left out for a missing value being left empty
+            int[] rowOf = GetSimpleLinearRegressionYX(parameters, out _, out _).ValidRowsInOriginal.Select((complete, row) => complete ? row : -1).Where(row => row >= 0).ToArray();
+            int rows = parameters.RowsWithData("y", "x");
             double REGGAMMA = parameters["gamma"].AsDouble;
             int nx = context.NX;
             context.CalcRcia(REGGAMMA);
 
             DataFrame outputFrame = new();
-            DoubleVariable reg = new(nx, "Reg~" + context.YTitle);
+            DoubleVariable reg = new(rows, "Reg~" + context.YTitle);
+            Array.Fill(reg.Data, Constant.MISSING);
             outputFrame.Variables.Add(reg);
 
-            DoubleVariable uci = new(nx, "UCI~" + context.YTitle);
+            DoubleVariable uci = new(rows, "UCI~" + context.YTitle);
+            Array.Fill(uci.Data, Constant.MISSING);
             outputFrame.Variables.Add(uci);
 
-            DoubleVariable lci = new(nx, "LCI~" + context.YTitle);
+            DoubleVariable lci = new(rows, "LCI~" + context.YTitle);
+            Array.Fill(lci.Data, Constant.MISSING);
             outputFrame.Variables.Add(lci);
 
             for (int j = 0; j < nx; j++)
@@ -476,9 +497,9 @@ namespace StatsDirect.Builtins
                 double ya = context.Slope * context.X[j] + context.YIntercept;
                 double pcon = ya + sey * context.PERT;
                 double ncon = ya - sey * context.PERT;
-                reg.Data[j] = ya;
-                uci.Data[j] = pcon;
-                lci.Data[j] = ncon;
+                reg.Data[rowOf[j]] = ya;
+                uci.Data[rowOf[j]] = pcon;
+                lci.Data[rowOf[j]] = ncon;
             }
             ParameterBag outputParameters = new();
             outputParameters.AddOutput("data", outputFrame);
@@ -816,6 +837,8 @@ namespace StatsDirect.Builtins
                 context.Titles[i + 1 + iq] = predictorsFrame.Variables[i].Title;
             int cnt = 0;
             int zeroWeights = 0;
+            context.Rows = context.N;
+            context.RowOf = new int[context.N + 1];
             for (int j = 0; j < context.N; j++)
             {
                 bool ok = outcomeVariable.Data[j] != Constant.MISSING;
@@ -837,6 +860,7 @@ namespace StatsDirect.Builtins
                 if (ok)
                 {
                     cnt += 1;
+                    context.RowOf[cnt] = j;
                     context.Y[cnt] = outcomeVariable.Data[j];
                     context.S[cnt] = weightsVariable.Data[j];
                     for (int k = 1; k <= ip; k++)
@@ -1766,7 +1790,7 @@ namespace StatsDirect.Builtins
             {
                 ParameterBag yfitParameters = new();
                 yfitList.Add(yfitParameters);
-                yfitParameters.AddOutput("index", i);
+                yfitParameters.AddOutput("index", context.RowOf[i] + 1);
                 yfitParameters.AddOutput("y", context.Y[i]);
                 yfitParameters.AddOutput("fit_y", context.FV[i]);
                 yfitParameters.AddOutput("std_err", sey[i]);
@@ -1775,17 +1799,17 @@ namespace StatsDirect.Builtins
             if (shouldSaveFittedY)
             {
                 DataFrame yfitFrame = new();
-                DoubleVariable vYFit = new(context.N, "Y Fit");
+                DoubleVariable vYFit = context.Column("Y Fit");
                 yfitFrame.Variables.Add(vYFit);
-                DoubleVariable vSdYFit = new(context.N, "SD Y Fit");
+                DoubleVariable vSdYFit = context.Column("SD Y Fit");
                 yfitFrame.Variables.Add(vSdYFit);
-                DoubleVariable vResidual = new(context.N, "Residual");
+                DoubleVariable vResidual = context.Column("Residual");
                 yfitFrame.Variables.Add(vResidual);
                 for (int i = 1; i <= context.N; i++)
                 {
-                    vYFit.SetData(i - 1, context.FV[i]);
-                    vSdYFit.SetData(i - 1, sey[i]);
-                    vResidual.SetData(i - 1, context.R[i]);
+                    vYFit.SetData(context.RowOf[i], context.FV[i]);
+                    vSdYFit.SetData(context.RowOf[i], sey[i]);
+                    vResidual.SetData(context.RowOf[i], context.R[i]);
                 }
                 outputParameters.AddOutput("yfit", yfitFrame);
             }
@@ -1795,7 +1819,7 @@ namespace StatsDirect.Builtins
             {
                 ParameterBag studentisedParameters = new();
                 studentisedList.Add(studentisedParameters);
-                studentisedParameters.AddOutput("index", i);
+                studentisedParameters.AddOutput("index", context.RowOf[i] + 1);
                 studentisedParameters.AddOutput("index_star", Mark(rstd[i], srcrit));
                 studentisedParameters.AddOutput("stu", rstd[i]);
                 studentisedParameters.AddOutput("stu_star", Mark(hi[i], hicrit));
@@ -1806,17 +1830,17 @@ namespace StatsDirect.Builtins
             if (shouldSaveStudentisedResidual)
             {
                 DataFrame studentisedFrame = new();
-                DoubleVariable vResidual = new(context.N, "Studentised Residual");
+                DoubleVariable vResidual = context.Column("Studentised Residual");
                 studentisedFrame.Variables.Add(vResidual);
-                DoubleVariable vLeverage = new(context.N, "Leverage");
+                DoubleVariable vLeverage = context.Column("Leverage");
                 studentisedFrame.Variables.Add(vLeverage);
-                DoubleVariable vCook = new(context.N, "Cook's Distance");
+                DoubleVariable vCook = context.Column("Cook's Distance");
                 studentisedFrame.Variables.Add(vCook);
                 for (int i = 1; i <= context.N; i++)
                 {
-                    vResidual.SetData(i - 1, rstd[i]);
-                    vLeverage.SetData(i - 1, hi[i]);
-                    vCook.SetData(i - 1, cd[i]);
+                    vResidual.SetData(context.RowOf[i], rstd[i]);
+                    vLeverage.SetData(context.RowOf[i], hi[i]);
+                    vCook.SetData(context.RowOf[i], cd[i]);
                 }
                 outputParameters.AddOutput("studentised", studentisedFrame);
             }
@@ -1826,7 +1850,7 @@ namespace StatsDirect.Builtins
             {
                 ParameterBag jackknifeParameters = new();
                 jackknifeList.Add(jackknifeParameters);
-                jackknifeParameters.AddOutput("index", i);
+                jackknifeParameters.AddOutput("index", context.RowOf[i] + 1);
                 jackknifeParameters.AddOutput("index_star", Mark(rstudent[i], jackcrit));
                 jackknifeParameters.AddOutput("jack", rstudent[i]);
                 jackknifeParameters.AddOutput("jack_star", Mark(dff[i], dfcrit));
@@ -1835,14 +1859,14 @@ namespace StatsDirect.Builtins
             if (shouldSaveJackknifeResidual)
             {
                 DataFrame jackknifeFrame = new();
-                DoubleVariable vResidual = new(context.N, "Jackknife Residual");
+                DoubleVariable vResidual = context.Column("Jackknife Residual");
                 jackknifeFrame.Variables.Add(vResidual);
-                DoubleVariable vDFIT = new(context.N, "DFIT");
+                DoubleVariable vDFIT = context.Column("DFIT");
                 jackknifeFrame.Variables.Add(vDFIT);
                 for (int i = 1; i <= context.N; i++)
                 {
-                    vResidual.SetData(i - 1, rstudent[i]);
-                    vDFIT.SetData(i - 1, dff[i]);
+                    vResidual.SetData(context.RowOf[i], rstudent[i]);
+                    vDFIT.SetData(context.RowOf[i], dff[i]);
                 }
                 outputParameters.AddOutput("jackknife", jackknifeFrame);
             }
@@ -2507,17 +2531,22 @@ namespace StatsDirect.Builtins
             int leftOut = CalcPoly(parameters, context);
             if (leftOut == 0 && parameters.ContainsKey(RecordsLeftOut))
                 leftOut = parameters[RecordsLeftOut].AsInt32;
+            context.Rows = context.N + leftOut;
             string dropWarning = leftOut > 0
                 ? leftOut.ToString() + " observations dropped due to missing data. Make sure that observations with missing data are not a subgroup"
                 : null;
             (context.P, context.M) = x_glin(context, context.P, context.M, polynomial: true);
             ParameterBag outputParameters = MakeMultipleRegressionOutput(context, context.Se, context.B, true, context.N, context.P, true, context.M, dropWarning);
             outputParameters[RecordsLeftOut] = FilledParameterFactory.Input(leftOut);
+            outputParameters[RowsOfRecords] = FilledParameterFactory.Input(context.RowOf);
             return new StepOutput(outputParameters);
         }
 
         /// <summary>The name under which polynomial regression passes on the number of records that it left out for a missing value.</summary>
         private const string RecordsLeftOut = "polynomialRecordsLeftOut";
+
+        /// <summary>The name under which it passes on the row of the data of each record that was fitted, from 1.</summary>
+        private const string RowsOfRecords = "polynomialRowsOfRecords";
 
         ///  <summary>
         ///  Fill in py, weight, px and titles given X and Y data, P and N.
@@ -2548,26 +2577,16 @@ namespace StatsDirect.Builtins
             //  Refused before the frames are changed, so that a change of degree that is refused leaves the fitted records as they were.
             if (complete < context.P)
                 throw new TemplateOperationCancelledException("There are fewer complete pairs of observations than coefficients in a polynomial of this degree.", "Polynomial regression");
-            if (leftOut > 0 || vX.Length != records || vY.Length != records)
-            {
-                double[] completeX = new double[complete];
-                double[] completeY = new double[complete];
-                int k = 0;
-                for (int i = 0; i < records; i++)
-                {
-                    if (vX.Data[i] != Constant.MISSING && vY.Data[i] != Constant.MISSING)
-                    {
-                        completeX[k] = vX.Data[i];
-                        completeY[k] = vY.Data[i];
-                        k++;
-                    }
-                }
-                vX.Data = completeX;
-                vY.Data = completeY;
-            }
+            //  Sort the complete records in increasing order of X
+            double[] allX = vX.Data, allY = vY.Data;
+            int[] record = Enumerable.Range(0, records).Where(i => allX[i] != Constant.MISSING && allY[i] != Constant.MISSING).ToArray();
+            Array.Sort(record.Select(i => allX[i]).ToArray(), record);
+            vX.Data = record.Select(i => allX[i]).ToArray();
+            vY.Data = record.Select(i => allY[i]).ToArray();
             context.N = complete;
-            //  Sort X and Y in increasing order of X
-            Array.Sort(vX.Data, vY.Data);
+            //  After a change of degree the frames hold the records that were fitted before
+            int[] before = parameters.ContainsKey(RowsOfRecords) ? (int[])parameters[RowsOfRecords].AsObject : null;
+            context.RowOf = record.Select(i => before == null ? i : before[i + 1]).Prepend(0).ToArray();
             int deg = context.P - 1;
             context.Y = new double[context.N + 1];
             context.S = new double[context.N + 1];
@@ -2787,10 +2806,10 @@ namespace StatsDirect.Builtins
             double rms = rss / rdf;
             double GAMMA = parameters["gamma"].AsDouble;
             MathDbl.civ(nx - p, out double cit, GAMMA, out double P0);
-            DoubleVariable vYFit = new(nx, "Fitted Y");
-            DoubleVariable vsey = new(nx, "SE of Y fit");
-            DoubleVariable vcl = new(nx, Formatting.XRound(100.0 * (1.0 - P0), 1) + "% Conf Limit");
-            DoubleVariable vpl = new(nx, Formatting.XRound(100.0 * (1.0 - P0), 1) + "% Pred Limit");
+            DoubleVariable vYFit = context.Column("Fitted Y");
+            DoubleVariable vsey = context.Column("SE of Y fit");
+            DoubleVariable vcl = context.Column(Formatting.XRound(100.0 * (1.0 - P0), 1) + "% Conf Limit");
+            DoubleVariable vpl = context.Column(Formatting.XRound(100.0 * (1.0 - P0), 1) + "% Pred Limit");
             for (int k = 1; k <= nx; k++)
             {
                 double[] at = new double[p + 1];
@@ -2801,10 +2820,10 @@ namespace StatsDirect.Builtins
                 double cl = cit * sey;
                 double s = Math.Sqrt(rms * (1.0 + xcx));
                 double pl = cit * s;
-                vYFit.SetData(k - 1, yfit[k]);
-                vsey.SetData(k - 1, sey);
-                vcl.SetData(k - 1, cl);
-                vpl.SetData(k - 1, pl);
+                vYFit.SetData(context.RowOf[k], yfit[k]);
+                vsey.SetData(context.RowOf[k], sey);
+                vcl.SetData(context.RowOf[k], cl);
+                vpl.SetData(context.RowOf[k], pl);
             }
             DataFrame outputFrame = new();
             outputFrame.Variables.Add(vYFit);
@@ -2817,12 +2836,10 @@ namespace StatsDirect.Builtins
         }
 
         /// <summary>
-        /// The x at which the fitted polynomial takes a chosen y, found by search.
+        /// The x at which the fitted polynomial takes a chosen y.
         /// </summary>
         /// <remarks>
-        /// y has to lie within the range of the fitted values.  x is stepped up from the least x, by a tenth of the range of x at first, until the
-        /// curve comes within reach of y; the step is then cut to a tenth and the search taken up again from one step back, and so on until the step
-        /// is below ten rounding units.  Where the curve takes the value more than once, the x that is found is the first from the left.
+        /// y has to lie within the range of the fitted values.  Where the curve takes the value more than once, the least x is given.
         /// </remarks>
         public static StepOutput RptPolynomialRegressionBackInterpolation(IFormatting host, ParameterBag parameters)
         {
@@ -3114,10 +3131,12 @@ namespace StatsDirect.Builtins
             //  2 = tw = weights
             //  3+ = pt = predictors
             int targetRow = 1;
+            int[] rowOf = new int[rows + 1];   //  the row of the data, from 0, of each that is left: the first with its covariate pattern
             for (int sourceRow = 1; sourceRow <= rows; sourceRow++)
             {
                 if (!merged[sourceRow])
                 {
+                    rowOf[targetRow] = sourceRow - 1;
                     //  This row is valid; if necessary, copy it down to our current target row
                     if (sourceRow != targetRow)
                     {
@@ -3171,6 +3190,7 @@ namespace StatsDirect.Builtins
                 if (ok)
                 {
                     cnt++;
+                    rowOf[cnt] = rowOf[j];
                     t[cnt] = tt[j];
                     y[cnt] = tr[j];
                     if (y[cnt] == 0.0)
@@ -3390,6 +3410,8 @@ namespace StatsDirect.Builtins
             context.R = residual;
             context.H1 = leverage;
             context.N = records;
+            context.RowOf = rowOf;
+            context.Rows = rows;
             context.DoC = mean;
             context.Labels = labels;
             context.P = p;
@@ -3539,7 +3561,9 @@ namespace StatsDirect.Builtins
 
             // Make up all variables for a possible future output of a frame containing all or part of these.
             // DO NOT change this order without looking at MakeLogisticRegressionFitRow and GridLogisticRegressionFit, which assume these indices.
-            int variableLength = isGrouped ? nx : LogisticRows(parameters);
+            // Grouped data have a row for each group; individual data that are shown in groups have a list of the groups
+            bool inRows = isGrouped && "grouped".Equals(parameters["grouping"].AsString);
+            int variableLength = isGrouped && !inRows ? nx : LogisticRows(parameters);
             DataFrame outputFrame = new();
             outputFrame.Variables.Add(new DoubleVariable(variableLength, "Trials"));
             outputFrame.Variables.Add(new DoubleVariable(variableLength, "Events"));
@@ -3553,6 +3577,8 @@ namespace StatsDirect.Builtins
             outputFrame.Variables.Add(new DoubleVariable(variableLength, "Delta Deviance"));
             outputFrame.Variables.Add(new DoubleVariable(variableLength, "Delta Chi-Square"));
             outputParameters.AddOutput("fitsDump", outputFrame);
+            foreach (IVariable variable in outputFrame.Variables)
+                Array.Fill(((DoubleVariable)variable).Data, Constant.MISSING);
 
             if (isGrouped)
             {
@@ -3573,7 +3599,7 @@ namespace StatsDirect.Builtins
                 groupedParameters.AddOutput("*predictorValues", predictorValuesList);
                 for (int i = 1; i <= nx; i++)
                 {
-                    ParameterBag bag = MakeLogisticRegressionFitRow(t, y, dr, hi, labels, x, ry, fit, pxi, xis, cbar, c, d, dc, i, true, outputFrame, i - 1);
+                    ParameterBag bag = MakeLogisticRegressionFitRow(t, y, dr, hi, labels, x, ry, fit, pxi, xis, cbar, c, d, dc, i, true, outputFrame, inRows ? context.RowOf[i] : i - 1);
                     predictorValuesList.Add(bag);
                 }
             }
@@ -5417,6 +5443,7 @@ namespace StatsDirect.Builtins
             //  Copy down the remaining observations
             int targetRow = 1;
             int zeroWeightRows = 0;
+            int[] rowOf = new int[rows + 1];   //  the row of the data, from 0, of each that is left
             for (int sourceRow = 1; sourceRow <= rows; sourceRow++)
             {
                 bool OK = y[sourceRow] != Constant.MISSING;
@@ -5440,6 +5467,7 @@ namespace StatsDirect.Builtins
                 }
                 if (OK)
                 {
+                    rowOf[targetRow] = sourceRow - 1;
                     //  This row is valid; if necessary, copy it down to our current target row
                     if (sourceRow != targetRow)
                     {
@@ -5661,6 +5689,8 @@ namespace StatsDirect.Builtins
                 Labels = labels,
                 LLX = llx,
                 N = records,
+                RowOf = rowOf,
+                Rows = rows,
                 P = p,
                 R = residual,
                 RANK = rank,
@@ -5718,7 +5748,7 @@ namespace StatsDirect.Builtins
             {
                 ParameterBag predictorValuesParameters = new();
                 predictorValuesList.Add(predictorValuesParameters);
-                predictorValuesParameters.AddOutput("idx", j);
+                predictorValuesParameters.AddOutput("idx", context.RowOf[j] + 1);
                 List<ParameterBag> predictorsList2 = new();
                 predictorValuesParameters.AddOutput("*pred", predictorsList2);
                 for (int i = 1; i <= labels.Length - 2; i++)
@@ -5735,7 +5765,7 @@ namespace StatsDirect.Builtins
             {
                 ParameterBag eventsParameters = new();
                 eventsList.Add(eventsParameters);
-                eventsParameters.AddOutput("idx", i);
+                eventsParameters.AddOutput("idx", context.RowOf[i] + 1);
                 eventsParameters.AddOutput("obs", y[i]);
                 eventsParameters.AddOutput("fit", fvl[i]);
                 eventsParameters.AddOutput("iro", t[i] != 0.0 ? y[i] / t[i] : Constant.MISSING);
@@ -5748,7 +5778,7 @@ namespace StatsDirect.Builtins
             {
                 ParameterBag residualsParameters = new();
                 residualsList.Add(residualsParameters);
-                residualsParameters.AddOutput("idx", i);
+                residualsParameters.AddOutput("idx", context.RowOf[i] + 1);
                 residualsParameters.AddOutput("yr", y[i] - fvl[i]);
                 ww = Weight ? wt[i] : 1.0;
                 double ftr = fvl[i] <= 0.0
@@ -5764,7 +5794,7 @@ namespace StatsDirect.Builtins
             {
                 ParameterBag pearsonParameters = new();
                 pearsonList.Add(pearsonParameters);
-                pearsonParameters.AddOutput("idx", i);
+                pearsonParameters.AddOutput("idx", context.RowOf[i] + 1);
                 ww = Weight ? wt[i] : 1;
                 double xi = fvl[i] == 0.0 ? Constant.MISSING : Math.Pow(y[i] - fvl[i], 2.0) / fvl[i];
                 pearsonParameters.AddOutput("res", xi);
@@ -5828,33 +5858,33 @@ namespace StatsDirect.Builtins
             if (expectedEvents || expectedIncidence || residualEvents || freemanTukeyResidual || devianceResidual || pearsonResidual || leverage || stdPearsonResidual)
             {
                 //  Make up all the variables (it's fast!) then only include the ones we need
-                DoubleVariable expectedEventsVariable = new(nx, "Expected events");
-                DoubleVariable expectedIncidenceVariable = new(nx, "Expected incidence");
-                DoubleVariable residualEventsVariable = new(nx, "Residual events");
-                DoubleVariable freemanTukeyResidualVariable = new(nx, "Freeman-Tukey residual");
-                DoubleVariable devianceResidualVariable = new(nx, "Deviance Residual");
-                DoubleVariable pearsonResidualVariable = new(nx, "Pearson Residual");
-                DoubleVariable leverageVariable = new(nx, "Leverage");
-                DoubleVariable stdPearsonResidualVariable = new(nx, "Std Pearson Residual");
+                DoubleVariable expectedEventsVariable = context.Column("Expected events");
+                DoubleVariable expectedIncidenceVariable = context.Column("Expected incidence");
+                DoubleVariable residualEventsVariable = context.Column("Residual events");
+                DoubleVariable freemanTukeyResidualVariable = context.Column("Freeman-Tukey residual");
+                DoubleVariable devianceResidualVariable = context.Column("Deviance Residual");
+                DoubleVariable pearsonResidualVariable = context.Column("Pearson Residual");
+                DoubleVariable leverageVariable = context.Column("Leverage");
+                DoubleVariable stdPearsonResidualVariable = context.Column("Std Pearson Residual");
                 for (int i = 1; i <= nx; i++)
                 {
                     // Check for each save option
                     if (expectedEvents)
                     { // Events
 
-                        expectedEventsVariable.SetData(i - 1, fvl[i]);
+                        expectedEventsVariable.SetData(context.RowOf[i], fvl[i]);
                     }
                     if (expectedIncidence)
                     {
                         // Incidence
 
                         double ry = t[i] != 0.0 ? fvl[i] / t[i] : Constant.MISSING;
-                        expectedIncidenceVariable.SetData(i - 1, ry);
+                        expectedIncidenceVariable.SetData(context.RowOf[i], ry);
                     }
                     if (residualEvents)
                     { // Residual
 
-                        residualEventsVariable.SetData(i - 1, y[i] - fvl[i]);
+                        residualEventsVariable.SetData(context.RowOf[i], y[i] - fvl[i]);
                     }
                     double ww;
                     if (freemanTukeyResidual)
@@ -5865,31 +5895,31 @@ namespace StatsDirect.Builtins
                                          ? Constant.MISSING
                                          : Math.Sqrt(y[i]) * Math.Sqrt(ww) + Math.Sqrt(y[i] + 1.0) * Math.Sqrt(ww) -
                                            Math.Sqrt(4.0 * fvl[i] + 1.0) * Math.Sqrt(ww);
-                        freemanTukeyResidualVariable.SetData(i - 1, ftr);
+                        freemanTukeyResidualVariable.SetData(context.RowOf[i], ftr);
                     }
                     if (devianceResidual)
                     { // Deviance residuals
 
-                        devianceResidualVariable.SetData(i - 1, dr[i]);
+                        devianceResidualVariable.SetData(context.RowOf[i], dr[i]);
                     }
                     ww = Weight ? wt[i] : 1.0;
                     double xi = fvl[i] == 0.0 ? Constant.MISSING : Math.Pow(y[i] - fvl[i], 2.0) / fvl[i];
                     if (pearsonResidual)
                     { // Pearson chi-square residuals
 
-                        pearsonResidualVariable.SetData(i - 1, xi);
+                        pearsonResidualVariable.SetData(context.RowOf[i], xi);
                     }
                     if (leverage)
                     { // Leverage HI
 
-                        leverageVariable.SetData(i - 1, hi[i]);
+                        leverageVariable.SetData(context.RowOf[i], hi[i]);
                     }
                     if (stdPearsonResidual)
                     { // Standardised Pearson residual
 
                         xi = (y[i] - fvl[i]) * Math.Sqrt(ww) / Math.Sqrt(fvl[i]);
                         double xis = !IsFittedExactly(hi[i]) ? xi / Math.Sqrt(1.0 - hi[i]) : Constant.MISSING;
-                        stdPearsonResidualVariable.SetData(i - 1, xis);
+                        stdPearsonResidualVariable.SetData(context.RowOf[i], xis);
                     }
                 }
                 if (expectedEvents)

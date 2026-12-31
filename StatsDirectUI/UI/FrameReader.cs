@@ -53,6 +53,14 @@ namespace StatsDirect.UI
                     read = settled[i];
                     changed = false;
                 }
+                // the analysis had the blank last cells of a further group column as missing groups
+                object[] ToTheEnd(object[] own) => mode == DataAcquisitionMode.CategoryReplaceMissing
+                    ? RunRecord.WithMissingAtEnd(own, column.Hash, column.LastRow - column.FirstRow + (column.HasTitle ? 0 : 1)) : null;
+                if (changed && ToTheEnd(read) is { } whole)
+                {
+                    read = whole;
+                    changed = false;
+                }
                 if (changed)
                 {
                     // not the values the analysis used: the column may have moved along the sheet since the record was written, by result
@@ -70,6 +78,7 @@ namespace StatsDirect.UI
                     {
                         object[] own = RunRecord.Values(v);
                         if (RunRecord.Hash(own) == column.Hash) return own;
+                        if (v.Title == column.Title && ToTheEnd(own) is { } ended) return ended;
                         object[] taken = RunRecord.Settled(new[] { own })[0];
                         if (RunRecord.Hash(taken) == column.Hash) return taken;
                         // or beside the columns that it was selected with, as the analysis had it
