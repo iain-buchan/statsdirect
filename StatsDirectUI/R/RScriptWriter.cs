@@ -74,7 +74,7 @@ namespace StatsDirect.R
         /// changed only those that differ then too. A record of 5.4.34 or earlier has the worksheet's own values, which come first.
         /// </summary>
         /// <param name="earlier">The columns that the analysis had before these.</param>
-        internal void SettleAgain(FramePointer pointer, IEnumerable<object[]> earlier)
+        public void SettleAgain(FramePointer pointer, IEnumerable<object[]> earlier)
         {
             if (Columns.Count != pointer.Columns.Count || !Columns.Any(c => c.Changed && c.Values != null))
                 return;
