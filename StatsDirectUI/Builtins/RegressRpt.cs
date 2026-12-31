@@ -394,20 +394,22 @@ namespace StatsDirect.Builtins
             // of y about a line: csst about one line for all the observations, and cssw about parallel lines through the means of the groups.  Their
             // difference, cssb, is the sum of squares between the corrected means: the distances of the means of the groups from the one line, whose
             // slope is bt, and what the slope of the parallel lines, bs, accounts for beyond it.
-            double syyb = 0, sxxb = 0, sxyb = 0;
+            double syyb = 0, sxxb = 0, sxyb = 0, betweenSize = 0;
             for (int g = 1; g <= k; g++)
             {
                 double dx = xmean[g] - tsx / tn, dy = ymean[g] - tsy / tn;
                 syyb += tnyg[g] * dy * dy;
                 sxxb += tnyg[g] * dx * dx;
-                sxyb += tnyg[g] * dx * dy;
+                double term = tnyg[g] * dx * dy;
+                sxyb += term;
+                betweenSize += Math.Abs(term);
             }
             syyb = Rounding.SumOfSquares(syyb, grandn, reachY);
             sxxb = Rounding.SumOfSquares(sxxb, grandn, reachX);
-            if (syyb == 0 || sxxb == 0)
-                sxyb = 0;
+            sxyb = syyb == 0 || sxxb == 0 ? 0 : Rounding.OrZero(sxyb, Rounding.Reach(betweenSize));
             double sxyw = grandcpr, sxxw = grandsqx, syyw = grandsqy;
-            double syyt = syyb + syyw, sxyt = sxyb + sxyw, sxxt = sxxb + sxxw;
+            double syyt = syyb + syyw, sxxt = sxxb + sxxw;
+            double sxyt = Rounding.OrZero(sxyb + sxyw, Rounding.Reach(Math.Max(Math.Abs(sxyb), Math.Abs(sxyw))));
             double bt = sxyt / sxxt;
             double cssw = residssq + btwnssq;
             double cssb = sxxw * (bs - bt) * (bs - bt);

@@ -127,10 +127,7 @@ cat("Bias indicators\n")
 bias_level <- 1 - 2 * (1 - confidence)
 if (!(bias_level > 0 && bias_level < 1)) bias_level <- 0.9
 if (k > 3) {
-  deviation <- (z - z_fixed) / sqrt(v - 1 / sum(w))
-  tied <- anyDuplicated(deviation) > 0 || anyDuplicated(v) > 0
-  bm <- cor.test(deviation, v, method = "kendall", exact = if (tied) FALSE else NULL,
-                 continuity = TRUE, conf.level = confidence)
+  bm <- sd_begg(z, v, z_fixed, 1 / sum(w))
   cat("Begg-Mazumdar: Kendall's tau =", six(bm$estimate), " ", pv(bm$p.value),
       if (k < 11 && !is.na(bm$estimate)) "(low power)\n" else "\n")
 

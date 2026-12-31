@@ -16,6 +16,20 @@ internal static partial class Program
     private static void Check(bool ok, string description) { if (!ok) throw new Exception(description); checks++; Console.WriteLine("PASS " + description); }
     private static async Task<JsonElement> Js(string script) => JsonDocument.Parse(await view.Browser.CoreWebView2.ExecuteScriptAsync(script)).RootElement.Clone();
     private static async Task<bool> True(string script) => (await Js(script)).ValueKind == JsonValueKind.True;
+    // Ready is signalled by the page script. The browser can still discard keys
+    // until it has drawn the document, especially on a busy machine.
+    private static async Task WaitForReportPaint()
+    {
+        await view.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        while (!await True("performance.getEntriesByType('paint').length > 0"))
+        {
+            if (elapsed.Elapsed >= TimeSpan.FromSeconds(45))
+                throw new TimeoutException("The report editor did not paint before the keyboard test.");
+            await Task.Delay(25);
+        }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {

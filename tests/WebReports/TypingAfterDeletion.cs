@@ -14,6 +14,7 @@ internal static partial class Program
         const string table = "<table><tbody><tr><td>Mean</td><td>12.5</td></tr></tbody></table>";
         string[] results = { "<h1>First result</h1><p>First finding</p>", "<h1>Second result</h1><p>Second finding</p>", "<h1>Third result</h1><p>Third finding</p>" };
         List<string> wrong = new();
+        await WaitForReportPaint();
         view.Browser.ZoomFactor = 1;
 
         async Task Load(params string[] bodies)

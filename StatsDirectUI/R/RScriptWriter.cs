@@ -452,6 +452,9 @@ namespace StatsDirect.R
                     s.Append(RRecipes.Recipe("chart-common.R").TrimEnd('\n')).Append('\n');
                 if (binding.Settings.Any(setting => setting.parameter == "doseResponseModel"))
                     s.Append(RRecipes.Recipe("dose-response-common.R").TrimEnd('\n')).Append('\n');
+                // Stratified cross-tabs may append one of the same meta-analyses.
+                if (binding.Body.Contains("sd_begg(", StringComparison.Ordinal) || plots?.Body.Contains("sd_begg(", StringComparison.Ordinal) == true)
+                    s.Append(RRecipes.Recipe("begg-common.R").TrimEnd('\n')).Append('\n');
                 if (recipe.File is "kappa.R" or "kappa-screen.R" or "kappa-raters.R")
                     s.Append(RRecipes.Recipe("kappa-common.R").TrimEnd('\n')).Append('\n');
                 if (repeat)

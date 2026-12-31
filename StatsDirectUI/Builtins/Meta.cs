@@ -166,7 +166,10 @@ namespace StatsDirect.Builtins
                 {
                     realk++;
                     double lori = oe[i] / odw[i];
-                    qc += Math.Pow(lori - Math.Log(por), 2.0) * odw[i];
+                    // Compare on the original log scale, without a round trip through exp and log.
+                    double pooled = sumoe / sumv;
+                    double delta = Rounding.OrZero(lori - pooled, Rounding.Reach(Math.Max(Math.Abs(lori), Math.Abs(pooled))));
+                    qc += delta * delta * odw[i];
                 }
             }
 
@@ -364,15 +367,14 @@ namespace StatsDirect.Builtins
             //  constant) or when the line fits every study exactly (no residual variance, so no standard error or P)
             bool eggerComputable = false;
 
-            bool tooFewStrata = nx < 4;
-            if (!tooFewStrata)
+            double[] y = new double[nx + 1];
+            double[,] x = new double[nx + 1, P + 1];
+            double[] wt = new double[nx + 1];
+            double[] var = new double[nx + 1];
+            double[] tt = new double[nx + 1];
+            double[] ts = new double[nx + 1];
+            if (nx >= 4)
             {
-                double[] y = new double[nx + 1];
-                double[,] x = new double[nx + 1, P + 1];
-                double[] wt = new double[nx + 1];
-                double[] var = new double[nx + 1];
-                double[] tt = new double[nx + 1];
-                double[] ts = new double[nx + 1];
                 nx = 0;
                 double se;
                 switch (xform)
@@ -437,6 +439,12 @@ namespace StatsDirect.Builtins
                         break;
                 }
 
+            }
+
+            // Count only the studies that have a usable standard error on the analysis scale.
+            bool tooFewStrata = nx < 4;
+            if (!tooFewStrata)
+            {
                 // Begg's method
                 double sumwt = 0.0;
                 double sumwtt = 0.0;
@@ -446,11 +454,19 @@ namespace StatsDirect.Builtins
                     sumwt += wx;
                     sumwtt += tt[i] * wx;
                 }
+                // A rounding remainder at the pooled effect must not acquire a rank when
+                // divided by the standard error, which differs from study to study.
+                double pooled = sumwtt / sumwt;
+                double reach = Rounding.Reach(Rounding.Largest(tt, 1, nx));
+                double[] uncertainty = new double[nx + 1];
                 for (int i = 1; i <= nx; i++)
                 {
-                    double vt = var[i] - 1.0 / sumwt;
-                    ts[i] = (tt[i] - sumwtt / sumwt) / Math.Sqrt(vt);
+                    ts[i] = Rounding.OrZero(tt[i] - pooled, reach);
+                    uncertainty[i] = reach / 2; // SettleTies adds the two reaches
                 }
+                ExFortran.SettleTies(ts, uncertainty, 1, nx);
+                for (int i = 1; i <= nx; i++)
+                    ts[i] /= Math.Sqrt(var[i] - 1.0 / sumwt);
                 Anova.XAgreeKendall(host, ts, var, 1, ref nx, out tau, out p2, out isLowPower, out bool isTauB);
 
                 // setup regression call
@@ -488,6 +504,7 @@ namespace StatsDirect.Builtins
                 eggerComputable = ifault == 0 && irank == P && rdf > 0 && maxPrecision - minPrecision > 1e-12 * maxPrecision && rss > 1e-12 * sumysq;
                 if (eggerComputable)
                 {
+                    bd[1] = EggerIntercept(bd[1], bd[2], maxPrecision, x, y, nx);
                     double[,] covb = new double[P + 1, P + 1];
                     Regress1.rcovarb(P, r, 1.0, covb, ref ifault);
                     double rms = rss / rdf;
@@ -551,6 +568,30 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("cu", cua);
             outputParameters.AddOutput("p", prob);
             return !tooFewStrata;
+        }
+
+        // The intercept is the difference of mean standardised effect and slope times mean
+        // precision. A second source of cancellation is equal and opposite effects at each
+        // precision. Check that identity on the original observations before setting it to zero.
+        private static double EggerIntercept(double intercept, double slope, double maxPrecision, double[,] x, double[] y, int n)
+        {
+            double scale = Rounding.Largest(y, 1, n);
+            double reach = Rounding.Reach(scale);
+            intercept = Rounding.OrZero(intercept, reach + Rounding.Reach(Math.Abs(slope) * maxPrecision));
+            if (intercept == 0 || Math.Abs(intercept) > 1e-12 * scale) return intercept;
+
+            double[] precision = new double[n], response = new double[n];
+            for (int i = 0; i < n; i++) precision[i] = x[i + 1, 2];
+            Array.Copy(y, 1, response, 0, n);
+            Array.Sort(precision, response);
+            for (int i = 0, end; i < n; i = end)
+            {
+                end = i + 1;
+                while (end < n && precision[end] - precision[i] <= Rounding.Reach(precision[end])) end++;
+                if (Math.Abs(Rounding.Mean(end - i, j => response[i + j - 1])) > reach)
+                    return intercept;
+            }
+            return 0;
         }
 
         /// <summary>
@@ -781,12 +822,12 @@ namespace StatsDirect.Builtins
                 o[i, 1] = Math.Abs(sr[i]);
                 o[i, 3] = Math.Abs(sn[i] - sr[i]);
                 if (sr[i] < 0 || sn[i] < 0 || sn[i] < sr[i])
-                    throw new InvalidDataException("All data values must be >= 0, and the number responding must be less than the sample size");
+                    throw new InvalidDataException("All data values must be >= 0, and the number responding must not be more than the sample size");
 
                 o[i, 2] = Math.Abs(xr[i]);
                 o[i, 4] = Math.Abs(xn[i] - xr[i]);
                 if (xr[i] < 0 || xn[i] < 0 || xn[i] < xr[i])
-                    throw new InvalidDataException("All data values must be >= 0, and the number responding must be less than the sample size");
+                    throw new InvalidDataException("All data values must be >= 0, and the number responding must not be more than the sample size");
             }
 
             RelativeRiskMA(host, lowerBound, k, out int realk, o, out double rmh, out double ll, out double ul, out double x2Rmh, cit, out double[] rkr, out double[] rkw, out double[] dsw, out double[] rkrl, out double[] rkru, out double[] rkx, out bool[] lerr, out bool[] uerr, out double qc, out double dsrr, out double dsx2, out double dsll, out double dsul, out double tausq, out bool[] cced, out bool[] included, out int ierr, exact: exactMeta);
@@ -1038,7 +1079,19 @@ namespace StatsDirect.Builtins
                 csVariable = (DoubleVariable)csFrame.Variables[0];
             }
 
-            DoubleArraysAndBooleans copiesRemovingMissingRows = Numerics.Utilities.RemoveMissingRows(new[] { enVariable.Data, emVariable?.Data, esVariable?.Data, gVariable?.Data, cnVariable.Data, cmVariable?.Data, csVariable?.Data }, 0, rawRows, 1);
+            // An arm of one has no sample SD. Omit it before computing weights, intervals,
+            // heterogeneity, diagnostic tests or charts, even if its SD was left blank.
+            var omittedRows = new List<int>();
+            var sizes = enVariable.Data;
+            for (int row = 0; row < rawRows; row++)
+            {
+                if ((sizes[row] == Constant.MISSING || sizes[row] >= 2) &&
+                    (cnVariable.Data[row] == Constant.MISSING || cnVariable.Data[row] >= 2)) continue;
+                if (omittedRows.Count == 0) sizes = (double[])sizes.Clone();
+                sizes[row] = Constant.MISSING;
+                omittedRows.Add(row);
+            }
+            DoubleArraysAndBooleans copiesRemovingMissingRows = Numerics.Utilities.RemoveMissingRows(new[] { sizes, emVariable?.Data, esVariable?.Data, gVariable?.Data, cnVariable.Data, cmVariable?.Data, csVariable?.Data }, 0, rawRows, 1);
             double[] en = copiesRemovingMissingRows.ArraysWithMissingRowsRemoved[0];
             double[] em = copiesRemovingMissingRows.ArraysWithMissingRowsRemoved[1];
             double[] es = copiesRemovingMissingRows.ArraysWithMissingRowsRemoved[2];
@@ -1047,10 +1100,28 @@ namespace StatsDirect.Builtins
             double[] cm = copiesRemovingMissingRows.ArraysWithMissingRowsRemoved[5];
             double[] cs = copiesRemovingMissingRows.ArraysWithMissingRowsRemoved[6];
 
-            string[] title = MakeTitles(parameters, "strata", "stratum {0}", rawRows, out bool hasUserSuppliedLabels, keptRows: copiesRemovingMissingRows.ValidRowsInOriginal);
-
-            int k = copiesRemovingMissingRows.ArraysWithMissingRowsRemoved[0].Length - 1; /* 1-based */
+            // Number studied and excluded groups together. An empty worksheet row is neither.
+            var valid = copiesRemovingMissingRows.ValidRowsInOriginal;
+            var numbered = omittedRows.Count == 0 ? valid : (bool[])valid.Clone();
+            foreach (int row in omittedRows) numbered[row] = true;
+            string[] title = MakeTitles(parameters, "strata", "stratum {0}", rawRows, out bool hasUserSuppliedLabels, keptRows: numbered);
+            var excluded = new List<ParameterBag>();
+            foreach (int row in omittedRows)
+            {
+                var omitted = new ParameterBag();
+                omitted.AddOutput("study", title[row]);
+                excluded.Add(omitted);
+            }
+            int k = en.Length - 1;
+            if (k == 0 && excluded.Count > 0)
+                throw new TemplateOperationCancelledException("No complete study has at least two subjects in each group.", "Effect size meta-analysis");
             title = Numerics.Utilities.CopyValidRows(title, copiesRemovingMissingRows.ValidRowsInOriginal, 0, rawRows, 1, k);
+            int[] study = new int[k + 1];
+            for (int row = 0, j = 0, number = 0; row < rawRows; row++)
+            {
+                if (numbered[row]) number++;
+                if (valid[row]) study[++j] = number;
+            }
 
             if (proc != 3)
             {
@@ -1119,13 +1190,14 @@ namespace StatsDirect.Builtins
                 outputParameters.AddInput("metaExact", exactMeta);
                 outputParameters.AddOutput("pc", cco * 100);
 
+                outputParameters.AddOutput("*excluded", excluded);
                 IList<ParameterBag> exactList = new List<ParameterBag>();
                 outputParameters.AddOutput("*exact", exactList);
                 for (int i = 1; i <= k; i++)
                 {
                     ParameterBag exactParameters = new();
                     exactList.Add(exactParameters);
-                    exactParameters.AddOutput("st", i);
+                    exactParameters.AddOutput("st", study[i]);
                     exactParameters.AddOutput("gj", gj[i]);
                     exactParameters.AddOutput("g", g[i]);
                     exactParameters.AddOutput("lci", lcig[i]);
@@ -1139,7 +1211,7 @@ namespace StatsDirect.Builtins
                 {
                     ParameterBag approximateParameters = new();
                     approximateList.Add(approximateParameters);
-                    approximateParameters.AddOutput("st", i);
+                    approximateParameters.AddOutput("st", study[i]);
                     approximateParameters.AddOutput("ne", en[i]);
                     approximateParameters.AddOutput("nc", cn[i]);
                     approximateParameters.AddOutput("d", d[i]);
@@ -1243,7 +1315,7 @@ namespace StatsDirect.Builtins
                     {
                         ParameterBag weightsParameters = new();
                         weightsList.Add(weightsParameters);
-                        weightsParameters.AddOutput("st", i);
+                        weightsParameters.AddOutput("st", study[i]);
                         weightsParameters.AddOutput("howt", 100.0 * hedgesOlkinWeights[i] / sumHedgesOlkinWeights);
                         weightsParameters.AddOutput("dswt", 100.0 * derSimonianLairdWeights[i] / sumDerSimonianLairdWeights);
                         weightsParameters.AddOutput("lb", hasUserSuppliedLabels ? title[i] : string.Empty);
@@ -1311,13 +1383,14 @@ namespace StatsDirect.Builtins
                 ParameterBag outputParameters = new();
                 outputParameters.AddInput("metaExact", exactMeta);
                 outputParameters.AddOutput("pc", cco * 100);
+                outputParameters.AddOutput("*excluded", excluded);
                 IList<ParameterBag> approximateList = new List<ParameterBag>();
                 outputParameters.AddOutput("*approximate", approximateList);
                 for (int i = 1; i <= k; i++)
                 {
                     ParameterBag approximateParameters = new();
                     approximateList.Add(approximateParameters);
-                    approximateParameters.AddOutput("st", i);
+                    approximateParameters.AddOutput("st", study[i]);
                     approximateParameters.AddOutput("ne", en[i]);
                     approximateParameters.AddOutput("nc", cn[i]);
                     approximateParameters.AddOutput("d", d[i]);

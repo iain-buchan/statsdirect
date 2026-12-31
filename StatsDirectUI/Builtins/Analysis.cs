@@ -605,7 +605,9 @@ namespace StatsDirect.Builtins
             double ptlnd;
             if (d + c > 0.0)
             {
-                ptlnd = 1.0 - d / (d + c);
+                // With equal odds this is the prevalence. The counts have been checked as whole numbers
+                // whose sum fits in an int, so the two products can be compared exactly.
+                ptlnd = (long)a * (long)d == (long)b * (long)c ? prevel : 1.0 - d / (d + c);
                 temp1 = ptlnd * 100.0;
                 temp2 = 100.0 * (ptlnd - prevel);
             }

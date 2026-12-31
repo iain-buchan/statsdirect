@@ -501,7 +501,10 @@ namespace StatsDirect.Builtins
             double variance = 0.0;
             for (int i = 0; i < g; i++)
                 for (int j = 0; j < g; j++)
-                    variance += share[i, j] * (quantity[i, j] - mean) * (quantity[i, j] - mean);
+                {
+                    double difference = Rounding.OrZero(quantity[i, j] - mean, Rounding.Reach(mean));
+                    variance += share[i, j] * difference * difference;
+                }
             return variance;
         }
 
@@ -581,7 +584,7 @@ namespace StatsDirect.Builtins
             pegama = peg / (g - 1.0);
             gama = (po - pegama) / (1.0 - pegama);
             // gama is Gwett's AC1 statistic and pegama is the chance-independent agreement with po as the observed agreement
-            k = (po - pe) / (1.0 - pe);
+            k = Rounding.OrZero(po - pe, Rounding.Reach(pe)) / (1.0 - pe);
             // standard error for the z test
             sek = 1.0 / ((1.0 - pe) * Math.Sqrt(gt)) * Math.Sqrt(pe + pe * pe - px);
             // (which is the standard error when the raters are independent: the square root of pe + pe^2 less the sum of
@@ -624,7 +627,7 @@ namespace StatsDirect.Builtins
                     pew += w[i, j] * pidot[i] * pdotj[j];
                 }
             }
-            kw = (pow - pew) / (1.0 - pew);
+            kw = Rounding.OrZero(pow - pew, Rounding.Reach(pew)) / (1.0 - pew);
             sekw = 1.0 / ((1.0 - pew) * Math.Sqrt(gt));
             // the variance of AC1, with pe for its agreement by chance and pi i for pik above, is (1 - f) / [n (1 - pe)^2] times
             //   po (1 - po) - 4 (1 - AC1) [sum of p ii (1 - pi i) / (g - 1) - po pe]
@@ -747,7 +750,7 @@ namespace StatsDirect.Builtins
                 pe += pdotj[i] * pidot[i];
                 px += pdotj[i] * pidot[i] * (pdotj[i] + pidot[i]);
             }
-            k = (po - pe) / (1.0 - pe);
+            k = Rounding.OrZero(po - pe, Rounding.Reach(pe)) / (1.0 - pe);
             // standard error for the z test
             sek = 1.0 / ((1.0 - pe) * Math.Sqrt(gt)) * Math.Sqrt(pe + pe * pe - px);
             // (which is the standard error when the raters are independent: the square root of pe + pe^2 less the sum of
@@ -787,7 +790,7 @@ namespace StatsDirect.Builtins
                     pew += w[i, j] * pidot[i] * pdotj[j];
                 }
             }
-            kw = (pow - pew) / (1.0 - pew);
+            kw = Rounding.OrZero(pow - pew, Rounding.Reach(pew)) / (1.0 - pew);
             sekw = 1.0 / ((1.0 - pew) * Math.Sqrt(gt));
             double[] wibar = new double[g];
             double[] wjbar = new double[g];
@@ -2971,11 +2974,15 @@ namespace StatsDirect.Builtins
             // others below, are then nothing but for their rounding
             double[] rowCentred = Chi.Centred(rowScore, rtot, rows);
             double[] colCentred = Chi.Centred(colScore, ctot, cols);
-            double sumWeighted = 0;
+            double sumWeighted = 0, productSize = 0;
             for (int r = 1; r <= rows; r++)
             {
                 for (int c = 1; c <= cols; c++)
-                    sumWeighted += o[r, c] * rowCentred[r] * colCentred[c];
+                {
+                    double term = o[r, c] * rowCentred[r] * colCentred[c];
+                    sumWeighted += term;
+                    productSize += Math.Abs(term);
+                }
             }
 
             double sumWtCol = 0.0;
@@ -3001,25 +3008,34 @@ namespace StatsDirect.Builtins
             }
 
             double dsrs = 0.0;
+            bool equalMeans = true;
             for (int c = 1; c <= cols; c++)
             {
-                double xi = 0.0;
+                double xi = 0.0, size = 0.0;
                 for (int r = 1; r <= rows; r++)
-                    xi += rowCentred[r] * o[r, c];
+                {
+                    double term = rowCentred[r] * o[r, c];
+                    xi += term;
+                    size += Math.Abs(term);
+                }
                 if (ctot[c] != 0.0)
+                {
+                    // Compare each column with the overall mean before squaring the contrasts.
+                    equalMeans &= Math.Abs(xi - ctot[c] * (sumWtRow / gtot)) <= Rounding.Reach(size);
                     dsrs += xi * xi / ctot[c];
+                }
             }
 
             double sxx = sumWtSqRow - sumWtRow * sumWtRow / gtot;
-            //  ANOVA style equality of variance test
-            double x2Eq = (gtot - 1.0) / sxx * (dsrs - sumWtRow * sumWtRow / gtot);
+            //  ANOVA style equality of mean scores
+            double x2Eq = (gtot - 1.0) / sxx * (equalMeans ? 0 : dsrs - sumWtRow * sumWtRow / gtot);
             double syy = sumWtSqCol - sumWtCol * sumWtCol / gtot;
-            double sxy = sumWeighted - sumWtCol * sumWtRow / gtot;
+            double sxy = Rounding.OrZero(sumWeighted - sumWtCol * sumWtRow / gtot, Rounding.Reach(productSize));
             //  Chi-square for linear trend
             double x2Trend = (gtot - 1.0) * (sxy * sxy) / (sxx * syy);
 
             //  sample correlation
-            double corr = sumWeighted - sumWtRow * sumWtCol / gtot;
+            double corr = sxy;
             corr /= Math.Sqrt((sumWtSqRow - Math.Pow(sumWtRow, 2.0) / gtot) * (sumWtSqCol - Math.Pow(sumWtCol, 2.0) / gtot));
             //  m2 from Agresti = x2trend from Armitage
             //  m2 = (gtot - 1) * corr * corr
@@ -7158,6 +7174,10 @@ namespace StatsDirect.Builtins
             List<ParameterBag> tableList = new();
             outputParameters.AddOutput("*table", tableList);
             double s1X = 0; double s1 = 0; double t1 = 0; double t1X = 0; double w1 = 0; double w1X = 0; double n1 = 0; double n1X = 0;
+            // A common log odds ratio gives no heterogeneity. Compare the ratios themselves, since even
+            // a real difference may have a square smaller than the rounding of the two sums of squares.
+            double first = 0, firstX = 0;
+            bool same = true, sameX = true;
             for (int idx = 1; idx <= k; idx++)
             {
                 double a = o[idx, 1];
@@ -7255,6 +7275,8 @@ namespace StatsDirect.Builtins
                     d1 = d;
                     vs = 1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d;
                     WoolfStratum(noHaldaneParameters, showIntermediates, a1, b1, c1, d1, vs, cit, cco, out y, out w);
+                    if (n1X == 0) firstX = y;
+                    sameX &= Math.Abs(y - firstX) <= Rounding.Reach(firstX);
                     n1X += 1.0;
                     w1X += w;
                     t1X += w * y;
@@ -7281,6 +7303,8 @@ namespace StatsDirect.Builtins
                 tableParameters.AddOutput("*haldane", haldaneList);
                 haldaneList.Add(haldaneParameters);
                 WoolfStratum(haldaneParameters, showIntermediates, a1, b1, c1, d1, vs, cit, cco, out y, out w);
+                if (n1 == 0) first = y;
+                same &= Math.Abs(y - first) <= Rounding.Reach(first);
                 n1 += 1.0;
                 w1 += w;
                 t1 += w * y;
@@ -7321,7 +7345,7 @@ namespace StatsDirect.Builtins
                 combinedNoHaldaneParameters.AddOutput("chi", u1X);
                 combinedNoHaldaneParameters.AddOutput("chi_p", PDF.chivalp(x2X, n2X));
                 n2X = n1X - 1.0;
-                x2X = s1X - t1X * t1X / w1X;
+                x2X = sameX ? 0 : s1X - t1X * t1X / w1X;
                 combinedNoHaldaneParameters.AddOutput("het_chi_2", x2X);
                 combinedNoHaldaneParameters.AddOutput("df", n2X);
                 combinedNoHaldaneParameters.AddOutput("het_chi_p", PDF.chivalp(x2X, n2X));
@@ -7361,7 +7385,7 @@ namespace StatsDirect.Builtins
                 combinedWithHaldaneParameters.AddOutput("chix", u1);
                 combinedWithHaldaneParameters.AddOutput("chi_px", PDF.chivalp(x2, n2));
                 n2 = n1 - 1.0;
-                x2 = s1 - t1 * t1 / w1;
+                x2 = same ? 0 : s1 - t1 * t1 / w1;
                 combinedWithHaldaneParameters.AddOutput("het_chi_2x", x2);
                 combinedWithHaldaneParameters.AddOutput("dfx", n2);
                 combinedWithHaldaneParameters.AddOutput("het_chi_px", PDF.chivalp(x2, n2));

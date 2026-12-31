@@ -847,6 +847,7 @@ namespace StatsDirect.Builtins
             double lost2 = 0.0;
             double lost3 = 0.0;
             double lost4 = 0.0;
+            double cubeSize = 0.0;
             for (i = lowerBound; i < n + lowerBound; i++)
             {
                 if (x[i] == Constant.MISSING)
@@ -855,10 +856,11 @@ namespace StatsDirect.Builtins
                 double u2 = u * u;
                 Accumulate(u2, ref m2, ref lost2);
                 Accumulate(u2 * u, ref m3, ref lost3);
+                cubeSize += Math.Abs(u2 * u);
                 Accumulate(u2 * u2, ref m4, ref lost4);
             }
             m2 += lost2;
-            m3 += lost3;
+            m3 = Rounding.OrZero(m3 + lost3, Rounding.Reach(cubeSize));
             m4 += lost4;
             sd = scale * Math.Sqrt(m2 / (nx - 1.0));
             m2 /= nx;

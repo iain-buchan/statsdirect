@@ -2635,6 +2635,21 @@ namespace StatsDirect.Builtins
             double[] u0Suml = new double[groups + 1];
             double[,] vsumw = new double[groups + 1, groups + 1];
             double[] u0Sumw = new double[groups + 1];
+            // Settle the observed minus expected scores and the trend contrast before squaring them.
+            // Use separate scales for each group and for each weighting of the deaths.
+            double[,] combinedSize = new double[3, groups + 1];
+            double SquaredContrast(double[] scores)
+            {
+                double sum = 0, size = 0;
+                for (int k = 1; k <= groups; k++)
+                {
+                    double term = scores[k] * score[k];
+                    sum += term;
+                    size += Math.Abs(term);
+                }
+                sum = Rounding.OrZero(sum, Rounding.Reach(size));
+                return sum * sum;
+            }
             int stratum = 0;
             do
             {
@@ -2671,6 +2686,7 @@ namespace StatsDirect.Builtins
                     int[] dead = new int[groups + 1];
                     double[,] v = new double[groups + 1, groups + 1];
                     double[] u0 = new double[groups + 1];
+                    double[] scoreSize = new double[groups + 1];
                     double[] esum = new double[groups + 1];
                     Rec2X2[] tbl = null;
                     if (groups == 2 && test == 1)
@@ -2750,6 +2766,7 @@ namespace StatsDirect.Builtins
                             // the variance of the deaths in group j is n j (n - n j) d (n - d) / (n^2 (n - 1)), and the covariance of
                             // those in groups j and k is -n j n k d (n - d) / (n^2 (n - 1))
                             u0[j2] = u0[j2] + wt * (dead[j2] - expect);
+                            scoreSize[j2] += wt * (dead[j2] + expect);
                             for (int k = 1; k <= groups; k++)
                             {
                                 double krisk = rg[k];
@@ -2796,6 +2813,8 @@ namespace StatsDirect.Builtins
                         // survivor function - needed for Peto-Prentice weights
                         sv = sv * (risktot - totd + 1.0) / (risktot + 1);
                     }
+                    for (int k = 1; k <= groups; k++)
+                        u0[k] = Rounding.OrZero(u0[k], Rounding.Reach(scoreSize[k]));
                     // invert the first groups-1 elements of the v matrix
                     double[,] vtemp = new double[groups, 1 + 1];
                     double[,] vinv = new double[groups + 1, groups + 1];
@@ -2828,10 +2847,7 @@ namespace StatsDirect.Builtins
                     double x2T = 0;
                     if (groups > 2)
                     {
-                        x2Num = 0.0;
-                        for (int k = 1; k <= groups; k++)
-                            x2Num += u0[k] * score[k];
-                        x2Num *= x2Num;
+                        x2Num = SquaredContrast(u0);
                         vtemp = new double[groups + 1, 1 + 1];
                         x2Den = 0.0;
                         for (int j2 = 1; j2 <= groups; j2++)
@@ -2953,6 +2969,7 @@ namespace StatsDirect.Builtins
                         // sum score and variance matrices over strata for later combined calcs
                         for (int j2 = 1; j2 <= groups; j2++)
                         {
+                            combinedSize[test, j2] += scoreSize[j2];
                             if (test == 1)
                                 u0Suml[j2] += u0[j2];
                             else
@@ -2986,6 +3003,9 @@ namespace StatsDirect.Builtins
                             stratumParameters.AddOutput("tot", tdg[j3] / tesum[j3]);
                         }
                         // get U0'inv(V)U0 from combined matrices
+                        double[] combined = test == 1 ? u0Suml : u0Sumw;
+                        for (int k = 1; k <= groups; k++)
+                            combined[k] = Rounding.OrZero(combined[k], Rounding.Reach(combinedSize[test, k]));
                         if (test == 1)
                         {
                             // stratified logrank
@@ -3036,15 +3056,7 @@ namespace StatsDirect.Builtins
                         if (groups > 2)
                         {
                             // trend statistic (c'U0)^2 / c'Vc
-                            x2Num = 0.0;
-                            for (int k = 1; k <= groups; k++)
-                            {
-                                if (test == 1)
-                                    x2Num += u0Suml[k] * score[k];
-                                else
-                                    x2Num += u0Sumw[k] * score[k];
-                            }
-                            x2Num *= x2Num;
+                            x2Num = SquaredContrast(combined);
                             vtemp = new double[groups + 1, 1 + 1];
                             x2Den = 0.0;
                             for (int j2 = 1; j2 <= groups; j2++)

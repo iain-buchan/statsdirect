@@ -36,6 +36,9 @@ internal static class Direct
         ChildGrowth();
         Worksheet.Run(Check);
         SavedFits.Run(Check);
+        ReportsBesideR.Run(Check);
+        RegressionZeros.Run(Check);
+        ReportZeros.Run(Check);
         Exception stopped = null;
         Thread windows = new(() => { try { Windows(); } catch (Exception ex) { stopped = ex; } });
         windows.SetApartmentState(ApartmentState.STA);

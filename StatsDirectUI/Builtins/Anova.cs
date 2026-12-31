@@ -1945,7 +1945,8 @@ namespace StatsDirect.Builtins
             double fcTotal = 0;
             for (int d = 0; d < frame.VariableCount; d++)
             {
-                double fa = ws[d] * (means[d] - xBar) * (means[d] - xBar);
+                double difference = Rounding.OrZero(means[d] - xBar, Rounding.Reach(Math.Max(Math.Abs(means[d]), Math.Abs(xBar))));
+                double fa = ws[d] * difference * difference;
                 double something = 1.0 - tnx[d] / variances[d] / wTot;
                 double fc = something * something / (tnx[d] - 1.0);
                 faTotal += fa;
