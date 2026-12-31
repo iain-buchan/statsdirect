@@ -42,6 +42,9 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Convert Units: the factors have up to nine figures. They were rounded to three to six, so that results were up to 0.1% off.
 - Crosstabs, Tabulate and the strata of survival tests: a blank last cell in a further column counts as missing, as a blank cell above it does. The selection was refused.
 - Continue in R for the paired t test and the variance ratio test: the script takes equal differences and equal variances as the report does.
+- Continue in R for the standardized mortality ratio leaves out a stratum without a rate or a person-time, and for the number needed to treat it takes the larger number of each pair as the total, as the reports do.
+- Continue in R for 2 by 2 tables and proportions also runs when a count typed in is not a whole number, and for a time series summary with one subject in a group.
+- Principal components of correlations: a variable that has the same value in every row is named. The report was empty.
 - Principal components and Cronbach's alpha: the items named as reversed are the ones that run against most of the others. It could be the others, or all of them.
 - Kappa from a typed table: the confidence level of kappa and the one of the simulated exact P are kept apart.
 - Probit and logit analysis with controls that responded no longer stops with "Convergent solution not reached" when the data have a solution.

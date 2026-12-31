@@ -574,6 +574,13 @@ namespace StatsDirect.Builtins
             nx = inx;
 
             // first do the pca to check for scale reversal like Stata alpha command without the asis subcommand
+            for (int i = 1; irv == 1 && nx > 0 && i <= n; i++)
+            {
+                int other = 2;   // the first row whose value is not that of the first row
+                while (other <= nx && x[i, other] == x[i, 1]) other++;
+                if (other > nx)
+                    throw new InvalidDataException(frame.Variables[i - 1].Title + " has the same value in every row, so it has no correlation with the other variables. Leave it out, or use the covariance matrix.");
+            }
             XPrincipal(n, nx, x, out xc, out xr, out double[,] u, out double[] w, out v, irv, ref ifault);
             bool signrev = false;
             string revlab = string.Empty;

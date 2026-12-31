@@ -177,6 +177,8 @@ internal static partial class Program
         double rNnt = Numbers(r, "^NNT \\[odds ratio\\] = (-?[0-9.]+)")[0], engineNnt = Found(output.ParameterBag, "or_treat")[0];
         Console.WriteLine($"      number needed to treat at an expected risk of 20%: engine from the odds ratio {engineNnt:G7}, R {rNnt:G7}");
         Check(script.Contains("brr <- 0.2") && r.Contains("Expected risk of event without treatment = 20%") && Near(rNnt, engineNnt, 1e-4), "R's number needed to treat from the odds ratio at the expected risk given gives the engine's");
+        (run, output) = Run("MiscNumberNeededToTreat", new() { ["cco"] = 0.95, ["nc"] = 30.0, ["xc"] = 100.0, ["nt"] = 15.0, ["xt"] = 100.0, ["brr"] = 0.2 });
+        Check(Rr(Script(run), Path.Combine(folder, "nnt-swapped")) == r && Found(output.ParameterBag, "or_treat")[0] == engineNnt, "the same results with each total and number of events typed the other way round");
         (run, output) = Run("MiscRelRisk", new() { ["scrap"] = new double[] { 72, 20, 684, 553 }, ["pe"] = 0.4, ["cco"] = 0.95 });
         script = Script(run);
         r = Rr(script, Path.Combine(folder, "relrisk"));

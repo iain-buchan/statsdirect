@@ -96,6 +96,12 @@ internal static class SavedFits
         ParameterBag events = Step("RptPoissonRegressionFit", PoissonBag(gap));
         foreach (string numbers in new[] { Numbers(influence, "*yfit", "index"), Numbers(influence, "*studentised", "index"), Numbers(influence, "*jackknife", "index"), Numbers(events, "*predictorValues", "idx"), Numbers(events, "*events", "idx"), Numbers(events, "*residuals", "idx"), Numbers(events, "*pearson", "idx") })
             check(numbers == "1 2 4 5 6 7 8 9 10 11 12", "a report of residuals names the records by their rows in the data: " + numbers);
+
+        // a variable that does not vary has no correlation with the others: the report was empty and did not say why
+        string said = null;
+        try { Step("RptPrincipalComponentsRegressionCorrelation", Bag(("data", V(Enumerable.Range(1, 8).Select(i => new double[] { i, 7.0, i * i }).ToArray(), 0, 1, 2)), ("correctForReversal", false))); }
+        catch (TargetInvocationException ex) { said = ex.InnerException.Message; }
+        check(said?.StartsWith("v1 has the same value in every row", StringComparison.Ordinal) == true, "principal components of correlations name a variable that does not vary: " + said);
     }
 
     private static DataFrame V(double[][] data, params int[] columns)

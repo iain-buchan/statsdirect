@@ -157,6 +157,16 @@ internal static partial class Program
         Replay("RateSmr-blank-label", "RateSmr", [Column("rates", .07, .09, .13), Column("times", 110, 100, 130)],
             new() { ["cco"] = .95, ["nunit"] = "1", ["dead"] = 25 }, "strata", rateLabels,
             bag => Labels(bag, "*groups", "c('North', 'stratum 2', 'South')", "age"));
+        Replay("RateSmr-blank-rate", "RateSmr", [Column("rates", .07, null, .09, .13), Column("times", 120, 110, null, 130)],
+            new() { ["cco"] = .95, ["nunit"] = "1", ["dead"] = 25 }, "strata", ["Label", "West", "North", "East", "South"],
+            bag => Labels(bag, "*groups", "c('West', 'South')", "age"));
+        foreach (object last in new object[] { null, "West" })   // a last row without data, with and without a name
+        {
+            Replay("MetaCorrelation-blank-end-" + (last ?? "blank"), "MetaCorrelation", [Column("r", .10, .3, .41, null), Column("n", 44, 36, 40, null)],
+                new() { ["gamma"] = .95 }, "studies", ["Label", "North", "South", "East", last], bag => Labels(bag, "*studies", "c('North', 'South', 'East')", "study"));
+            Replay("ProportionMeta-blank-end-" + (last ?? "blank"), "ProportionMeta", [Column("sn", 45, 36, 100, null), Column("sr", 10, 13, 43, null)],
+                new() { ["gamma"] = .95, ["method"] = "arcsine" }, "strata", ["Label", "North", "South", "East", last], bag => Labels(bag, "*proportions", "c('North', 'South', 'East')", "trial"));
+        }
         Replay("Stdrr-blank-label", "Stdrr",
             [Column("a", 7, 9, 11), Column("pt1", 110, 100, 130), Column("b", 8, 11, 9), Column("pt2", 100, 90, 120), Column("ref", 400, 420, 430)],
             new() { ["cco"] = .95, ["nunit"] = "1", ["model"] = "poisson" }, "strata", rateLabels,

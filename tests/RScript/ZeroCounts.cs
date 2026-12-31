@@ -28,7 +28,7 @@ internal static partial class Program
         {
             new double[] { 9, 6, 7, 12 }, new double[] { 6, 9, 12, 7 }, new double[] { 0, 9, 12, 7 }, new double[] { 6, 0, 12, 7 }, new double[] { 6, 9, 0, 7 }, new double[] { 6, 9, 12, 0 },
             new double[] { 0, 9, 12, 0 }, new double[] { 9, 0, 0, 12 }, new double[] { 6, 6, 9, 9 }, new double[] { 1, 500, 400, 2 }, new double[] { 500, 1, 2, 400 },
-            new double[] { 0, 0, 12, 7 }, new double[] { 6, 9, 0, 0 }, new double[] { 0, 9, 0, 7 }, new double[] { 6, 0, 12, 0 }
+            new double[] { 0, 0, 12, 7 }, new double[] { 6, 9, 0, 0 }, new double[] { 0, 9, 0, 7 }, new double[] { 6, 0, 12, 0 }, new double[] { 6.4, 9.3, 12.2, 7.4 }
         };
         void Tables(string set, string op, Func<double[], Dictionary<string, object>> answers) { foreach (double[] t in tables) Add(set, set + " " + string.Join(",", t), op, answers(t)); }
         foreach (string study in new[] { "casecontrol", "cohort", "neither" })

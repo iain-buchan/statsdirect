@@ -59,7 +59,7 @@ for (kind in c("raw", "standardized")) {
   x <- if (kind == "raw") q else as.data.frame(scale(q))
   a <- alpha(x)
   lower <- 1 - (1 - a) * qf(confidence, n - 1, (n - 1) * (k - 1))
-  if (lower < 0 || lower > a) lower <- 0
+  if (is.finite(lower) && (lower < 0 || lower > a)) lower <- 0
   cat("With", kind, "variables: Scale reliability alpha =", six(a),
       paste0("(", 100 * confidence, "% lower confidence limit ="), six(lower), ")\n")
   for (j in 1:k) {
