@@ -2,6 +2,11 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.36] Unreleased
+
+### Changed
+- StatsDirect is built with the newest releases of docx (9.23.0) and KaTeX (0.19.6).
+
 ##[v5.4.35] 2026-12-31
 
 ### Added
