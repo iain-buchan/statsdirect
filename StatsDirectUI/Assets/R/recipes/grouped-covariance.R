@@ -40,7 +40,7 @@ if (!all(residuals(separate) == 0)) {
 
 # The report's table to 6 places: the common slope, the difference between the
 # slopes, the residual about the separate lines and the within groups total
-six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
+six <- function(x) ifelse(is.na(x), "*", formatC(round(x, 6) + 0, digits = 6, format = "f", drop0trailing = TRUE))
 pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))

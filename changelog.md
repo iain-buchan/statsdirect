@@ -2,10 +2,22 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
-##[v5.4.36] Unreleased
+##[v5.4.36] 2026-12-31
 
 ### Changed
 - StatsDirect is built with the newest releases of docx (9.23.0) and KaTeX (0.19.6).
+
+### Fixed
+- The Begg-Mazumdar test for bias in meta-analyses treats studies at exactly the pooled effect as tied. Its P value was wrong for them before.
+- Effect size meta-analysis leaves out studies with fewer than two subjects in a group, and names them. In all meta-analyses the tests for bias need at least four studies that can be used.
+- Multiple regression with one predictor gives the multiple correlation coefficient (R) without a minus sign, with a confidence interval on the same scale. The interval is left out for a model without an intercept.
+- The model analysis of logistic regression says when the outcome does not vary, and leaves out the pseudo R-squares.
+- Results that are exactly zero are shown as 0 and no longer as a very small number such as 1.2E-16. This concerns tests of equal means, scores or odds ratios, log-rank tests, crossover trials, Spearman's rank correlation, kappa, Cuzick's test, Cronbach's alpha, skewness, principal components, the Gini coefficient and several regressions.
+- The plot of simple linear regression with its confidence interval no longer makes StatsDirect hang when every X is the same.
+- The message of the relative risk meta-analysis about wrong numbers now says that the number responding must not be more than the sample size.
+- Continue in R gives the results of the report for tied studies in the Begg-Mazumdar test, for one subject in both groups of a time series summary, for redundant predictors in Cox and conditional logistic regression, for perfect fits, for readings that do not vary and for direct standardization with a rate above 1.
+- Continue in R gives the results of every selected variable for weighted descriptive statistics and the Gini coefficient. It gave those of the first variable only.
+- Continue in R no longer stops with an error message of R when part of an analysis cannot be calculated. The script says what is left out and gives the rest.
 
 ##[v5.4.35] 2026-12-31
 

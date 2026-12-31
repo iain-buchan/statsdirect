@@ -2,7 +2,7 @@
 path <- commandArgs(TRUE)[1]
 stopifnot(requireNamespace("boot", quietly=TRUE))
 run <- function(x) {
-  e <- list2env(list(imr=x,weights=NULL,confidence=.95,boots=200L,seed=12L),parent=globalenv())
+  e <- list2env(list(samples=list(imr=x),weights=NULL,confidence=.95,boots=200L,seed=12L),parent=globalenv())
   lines <- capture.output(suppressWarnings(sys.source(path,envir=e)))
   cv <- as.numeric(sub(".*= ","",grep("^Variance coefficient", lines, value=TRUE)))
   stopifnot(length(cv)==1,is.finite(cv))

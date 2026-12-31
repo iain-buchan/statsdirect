@@ -24,7 +24,7 @@ r <- r[keep]
 n <- n[keep]
 k <- length(r)
 if (k == 0) stop("At least one study must have a correlation and sample size")
-study <- study[keep]
+study <- study[seq_along(keep)][keep]   # a study named below the last figures is not used
 if (is.null(study)) study <- paste("study", seq_len(k))
 blank <- is.na(study) | !nzchar(trimws(study))
 study[blank] <- paste("study", which(blank))

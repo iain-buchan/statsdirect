@@ -4,7 +4,7 @@ internal static partial class Program
 {
     private static async Task CheckClickInline()
     {
-        await view.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        await WaitForReportPaint();
         var zoom=view.Browser.ZoomFactor;
         view.Browser.ZoomFactor=1;
         int faults=0;

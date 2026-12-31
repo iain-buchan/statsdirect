@@ -43,7 +43,8 @@ namespace StatsDirect.Charting.Renderer
             double minpcon = double.MaxValue;
             if (options.pert != 0)
             {
-                for (double calcx = xs.Min; calcx <= xs.Max; calcx += (xs.Max - xs.Min) / 20.0)
+                double step = (xs.Max - xs.Min) / 20.0;
+                for (double calcx = xs.Min; calcx <= xs.Max; calcx += step)
                 {
                     double calcy = options.Slope * calcx + options.Intercept;
                     double sey = Math.Sqrt(options.ms * (1.0 + (1.0 / Convert.ToDouble(options.nx) + Math.Pow(calcx - options.sumx / Convert.ToDouble(options.nx), 2.0) / options.ssx)));
@@ -53,6 +54,8 @@ namespace StatsDirect.Charting.Renderer
                         maxpcon = pconu;
                     if (pconl < minpcon)
                         minpcon = pconl;
+                    if (!(calcx + step > calcx))   // every x is the same: there is no next place, and the axis says that it has no range
+                        break;
                 }
             }
 

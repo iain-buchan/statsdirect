@@ -19,8 +19,8 @@ if (isTRUE(zero_at_start) && !any(time == 0)) {
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 pct <- paste0(100 * confidence, "%")
 two <- function(x) {
-  formatC(sign(x) * floor(abs(x) * 100 + 0.5 + 1e-9) / 100, digits = 2, format = "f",
-          drop0trailing = TRUE)
+  ifelse(is.na(x), "*", formatC(sign(x) * floor(abs(x) * 100 + 0.5 + 1e-9) / 100 + 0, digits = 2, format = "f",
+                                drop0trailing = TRUE))
 }
 iqr <- function(x) diff(quantile(x, c(0.25, 0.75), type = 2))
 

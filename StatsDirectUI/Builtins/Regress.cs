@@ -642,7 +642,7 @@ namespace StatsDirect.Builtins
                             sum += term;
                             largest = Math.Max(largest, Math.Abs(term));
                         }
-                        if (largest > 0 && Math.Abs(sum) <= Rounding.Reach(largest))
+                        if (largest > 0 && Math.Abs(sum) <= n * Rounding.Reach(largest))
                             v[i, j] = 0;
                     }
             }
@@ -739,9 +739,9 @@ namespace StatsDirect.Builtins
                     wmax = w[j];
             Regress1.X_Eigsrt(w, v, n);
             // Centring nx complete records leaves at most nx - 1 independent directions.
-            // Keep the existing relative cutoff within that rank, even for very small data.
+            // Within that rank a component is nothing if it is no more than the rounding of the largest, however small the data.
             for (int j = 1; j <= n; j++)
-                if (j >= nx || w[j] < wmax * Constant.EPSNEG)
+                if (j >= nx || w[j] < wmax * 2 * n * Constant.EPSNEG)
                     w[j] = 0.0;
         }
 
@@ -1172,6 +1172,12 @@ namespace StatsDirect.Builtins
                     context.FV[i] = context.Y[i];
                     context.R[i] = 0.0;
                 }
+            }
+            else
+            {
+                // an observation that lies on the fitted line
+                for (int i = 1; i <= context.N; i++)
+                    context.R[i] = Rounding.OrZero(context.R[i], Rounding.Reach(sizes[i]));
             }
             if (saturated || perfect)
             {
@@ -2199,9 +2205,10 @@ namespace StatsDirect.Builtins
             // none when their sum does not vary; and 1, which rounding can miss, is 1, so that its lower limit is not taken for one out of range.
             static double Raw(int items, double parts, double whole) =>
                 items < 2 || whole == 0.0 ? Constant.MISSING :
-                Rounding.OrZero(whole - parts, Rounding.Reach(whole)) == 0 ? 0 : Settled(items / (items - 1.0) * (1.0 - parts / whole));
+                Rounding.OrZero(whole - parts, items * Rounding.Reach(whole)) == 0 ? 0 : Settled(items / (items - 1.0) * (1.0 - parts / whole));
             static double Standard(int items, double mean) =>
-                items < 2 || Math.Abs(1.0 + (items - 1.0) * mean) < 1e-12 ? Constant.MISSING : Settled(items * mean / (1.0 + (items - 1.0) * mean));
+                items < 2 || Math.Abs(1.0 + (items - 1.0) * mean) < 1e-12 ? Constant.MISSING :
+                Rounding.OrZero(mean, Rounding.Reach(1.0)) == 0 ? 0 : Settled(items * mean / (1.0 + (items - 1.0) * mean));
             static double Settled(double value) => Math.Abs(value - 1.0) < 1e-12 ? 1.0 : value;
             static double LowerLimit(double value, double f)
             {
@@ -2362,22 +2369,23 @@ namespace StatsDirect.Builtins
                 rowParameters.AddOutput("*res", resList);
                 for (int i = 1; i <= n; i++)
                 {
-                    double ps = 0.0, largest = 0.0;
+                    // How far rounding can have moved the score: a standardised value is as exact as the reading and the mean it comes from.
+                    double ps = 0.0, reach = 0.0;
                     for (int k = 1; k <= n; k++)
                     {
-                        double value = x[k, j];
+                        double value = x[k, j], size = value;
                         if (context.M == 1)
                         {
                             Debug.Assert(null != av && null != sd);
+                            size = Math.Max(Math.Abs(value), Math.Abs(av[k])) / sd[k];
                             value = (value - av[k]) / sd[k];
                         }
-                        double term = v[k, i] * value;
-                        ps += term;
-                        largest = Math.Max(largest, Math.Abs(term));
+                        ps += v[k, i] * value;
+                        reach += Math.Abs(v[k, i]) * Rounding.Reach(size);
                     }
                     ParameterBag resParameters = new();
                     resList.Add(resParameters);
-                    resParameters.AddOutput("res", Rounding.OrZero(ps, Rounding.Reach(largest)));
+                    resParameters.AddOutput("res", Rounding.OrZero(ps, reach));
                 }
             }
             return new StepOutput(outputParameters);
@@ -4694,6 +4702,9 @@ namespace StatsDirect.Builtins
             }
 
             parametersParameters.AddOutput("model", tx);
+            // When the intercept alone fits exactly, as it does for an outcome that does not vary, so does every other model.
+            if (devx == 0.0)
+                dev = 0.0;
             parametersParameters.AddOutput("aic", dev + 2 * totalCoefficients); // the parameters of THIS model; the full model's count made every sub-model look worse than it is
             double x2dev = Fall(devx, dev);
             double r2;
@@ -4704,7 +4715,7 @@ namespace StatsDirect.Builtins
             }
             else
             {
-                r2 = x2dev / devx;
+                r2 = devx == 0.0 ? Constant.MISSING : x2dev / devx;
             }
             parametersParameters.AddOutput("r2", r2);
             parametersParameters.AddOutput("scoef", significantCoefficients);

@@ -5,7 +5,7 @@ internal static partial class Program
     // WebView2 receives physical pointer gestures. No Windows clipboard and no external link activation.
     private static async Task CheckReportMouse()
     {
-        await view.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        await WaitForReportPaint();
         int wrong=0;
         double factor=1;
         string label="", baseline="";

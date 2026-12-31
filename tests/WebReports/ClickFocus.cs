@@ -4,7 +4,7 @@ internal static partial class Program
 {
     private static async Task CheckClickFocus()
     {
-        await view.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        await WaitForReportPaint();
         const string chart="<svg xmlns='http://www.w3.org/2000/svg' width='110' height='45' viewBox='0 0 110 45'><rect width='110' height='45' fill='navy'/></svg>";
         var zoom=view.Browser.ZoomFactor;
         int failures=0;

@@ -2041,7 +2041,7 @@ namespace StatsDirect.Builtins
                 // back from rho, and qix is the greatest that S can be, which belongs to rho of -1.  A large S is a low rho, so P(S >= ix) is
                 // the lower side of rho.
                 double nxs = nnx;
-                double dix = (1.0 - sr) * (nxs * (nxs * nxs - 1.0)) / 6.0;
+                double dix = Rounding.OrZero(1.0 - sr, Rounding.Reach(1.0)) * (nxs * (nxs * nxs - 1.0)) / 6.0;
                 outputParameters.AddOutput("ix", dix);
                 double qix = nxs * (nxs * nxs - 1.0) / 3.0;
                 int fault;

@@ -1,3 +1,4 @@
+using StatsDirect.Numerics;
 using StatsDirect.R;
 using StatsDirect.Templates;
 
@@ -271,5 +272,114 @@ internal static partial class Program
             continuity <- 0
             delay_cc <- FALSE
             """, "has('Bias assessment plot not drawn'), has('Pooled odds ratio = *'), has('Exact Fisher one sided P = *, two sided P = *')", "mantel");
+
+        // A study that is named below the last figures, and one between them without a correlation
+        Replay("13", "meta-correlation", """
+            r <- c(0.8, 0.4, NA, 0.5, 0.6)
+            n <- c(10, 11, 12, 13, 14)
+            study <- c("first", "second", "third", "fourth", "fifth", "sixth")
+            confidence <- 0.95
+            exact_meta <- FALSE
+            """, "has('fifth'), !has('third'), !has('sixth')");
+
+        // The plots of a Cox regression from which every predictor has been dropped: one curve, one for each stratum, and the same curve for both groups
+        Replay("14-flat", "cox-regression", """
+            time <- 1:6
+            censor <- rep(1, 6)
+            predictors <- list(flat = rep(2, 6))
+            stratum <- NULL
+            confidence <- 0.95
+            split <- NULL
+            use_tics <- TRUE
+            use_markers <- TRUE
+            """, "!length(sd_kept), curve_count == 1", "cox-regression-plots");
+
+        Replay("14-strata", "cox-regression", """
+            time <- 1:6
+            censor <- rep(1, 6)
+            predictors <- list(flat = rep(2, 6))
+            stratum <- rep(c("a", "b"), 3)
+            confidence <- 0.95
+            split <- NULL
+            use_tics <- FALSE
+            use_markers <- TRUE
+            """, "!length(sd_kept), curve_count == 2", "cox-regression-plots");
+
+        Replay("14-groups", "cox-regression", """
+            time <- 1:5
+            censor <- c(0, 0, 1, 1, 1)
+            predictors <- list(x = c(0, 0, 1, 1, 1))
+            stratum <- NULL
+            confidence <- 0.95
+            split <- NULL
+            use_tics <- FALSE
+            use_markers <- TRUE
+            """, "!length(sd_kept), curve_count == 2, identical(curves$surv[, 1], curves$surv[, 2])", "cox-regression-plots");
+
+        // A polynomial through every point, for an outcome that varies and for one that does not
+        Replay("15", "polynomial-regression", """
+            kwh <- c(0.02, 0.01, 0.02, 0.01)
+            size <- c(0.05, 0.03, 0.05, 0.03)
+            degree <- "3"
+            confidence <- 0.95
+            """, "has('Durbin-Watson test statistic = *'), has('Root MSE = 0'), has('F = Infinity'), has('R2 = 100%')");
+
+        Replay("15-flat", "polynomial-regression", """
+            kwh <- rep(0.1, 6)
+            size <- c(0.3, 0.1, 0.2, 0.6, 0.4, 0.7)
+            degree <- "2"
+            confidence <- 0.95
+            """, "has('Durbin-Watson test statistic = *'), has('F = *'), has('b1= 0 '), has('b0= 0.1 ')");
+
+        // Two equal means from summary figures: t is 0, and the standard error of their difference is still there
+        Replay("17", "unpaired-t-summary", """
+            n1 <- 2
+            xbar1 <- 2
+            s1 <- 2
+            n2 <- 2
+            xbar2 <- 2
+            s2 <- 9
+            confidence <- 0.95
+            """, "sum(grepl('Combined standard error = 6.519202 ', lines, fixed = TRUE)) == 2, !has('NaN')");
+
+        // Several variables in one run: the script gives the figures of every one of them, as the report does.
+        RecordCells several = new(
+            new object[] { "a", 3d, 1d, null, 5d, 2d, 8d, 6.5 }, new object[] { "b", .1, .1, .1, .1, .1, .1, .1 },
+            new object[] { "c", null, null, 4d, null, null, null, null }, new object[] { "d", -1.5, 1d, 2d, null, -1d, 1d, 3d },
+            new object[] { "e", 7d, 1d, 2d, 9d, 4d, 1d, 3d }, new object[] { "weight", 2d, 1d, 3d, 1d, null, 4d, 0d });
+        var (summaryRun, summaryOutput) = Run("WeightedUnivariateSummary", new()
+        {
+            ["data"] = Select539(several, 8, 0, 1, 2, 3, 4), ["weights"] = Select539(several, 8, 5), ["gamma"] = .9,
+            ["report-centile-type"] = "1", ["report-udca"] = .1, ["report-udcb"] = .8, ["output-to-frame"] = false
+        });
+        string summaryText = Replay539(summaryRun, "stopifnot(length(summary_results) == 5)", Path.Combine(folder, "16-summary"));
+        int compared = 0;
+        foreach (ParameterBag field in DeferredBags538(summaryOutput.ParameterBag).Where(bag => bag.ContainsKey("title") && bag.ContainsKey("*results")))
+        {
+            string title = Convert.ToString(field["title"].AsObject, inv);
+            var printed = System.Text.RegularExpressions.Regex.Matches(summaryText, "(?m)^" + System.Text.RegularExpressions.Regex.Escape(title) + @" (\S+)\s*$");
+            IList<ParameterBag> native = Rows539(field, "*results");
+            Check(printed.Count == 5 && native.Count == 5, "16 " + title + " is printed for every variable");
+            for (int k = 0; k < 5; k++)
+            {
+                string figure = printed[k].Groups[1].Value;
+                object value = native[k]["result"].AsObject;
+                bool none = value is string text ? text.Trim() == "*" : Convert.ToDouble(value, inv) == Constant.MISSING;
+                Check(none ? figure == "*" : figure != "*" && Math.Abs(double.Parse(figure, inv) - Num539(native[k], "result")) <= 5.1e-7,
+                    "16 " + title + " of variable " + (k + 1) + ": the script's " + figure + " is the report's " + Convert.ToString(value, inv));
+                compared++;
+            }
+        }
+        Check(compared == 110, "16 the script prints the 22 statistics of five variables, " + compared + " figures");
+
+        var (giniRun, giniOutput) = Run("Gini", new() { ["data"] = Select539(several, 8, 0, 1, 4), ["gamma"] = .95, ["boots"] = 200, ["seed"] = 7 });
+        string giniText = Replay539(giniRun, "stopifnot(length(samples) == 3)", Path.Combine(folder, "16-gini"));
+        var coefficients = System.Text.RegularExpressions.Regex.Matches(giniText, @"(?m)^Gini coefficient = (\S+)");
+        var unbiased = System.Text.RegularExpressions.Regex.Matches(giniText, @"(?m)^Unbiased estimator of population Gini coefficient = (\S+)");
+        IList<ParameterBag> giniNative = Rows539(giniOutput.ParameterBag, "*data");
+        Check(giniNative.Count == 3 && coefficients.Count == 3 && unbiased.Count == 3 && Enumerable.Range(0, 3).All(k =>
+            Math.Abs(double.Parse(coefficients[k].Groups[1].Value, inv) - Num539(giniNative[k], "gini")) <= 5.1e-7 &&
+            Math.Abs(double.Parse(unbiased[k].Groups[1].Value, inv) - Num539(giniNative[k], "gini-unbiased")) <= 5.1e-7),
+            "16 the script gives the Gini coefficients of all three variables");
     }
 }

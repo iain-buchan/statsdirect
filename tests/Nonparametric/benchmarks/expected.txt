@@ -1104,7 +1104,7 @@ RptSpearman|c0067|rho	0.99999999999999978
 RptSpearman|c0067|*ties.rows	0
 RptSpearman|c0067|*noci.rows	1
 RptSpearman|c0067|*results.rows	1
-RptSpearman|c0067|ix	4.4408920985006262e-15
+RptSpearman|c0067|ix	0
 RptSpearman|c0067|*results[1].*results[1].p_u	0.0083333333333333332
 RptSpearman|c0067|*results[1].*results[1].p_l	1
 RptSpearman|c0067|*results[1].*results[1].p_2	0.016666666666666666

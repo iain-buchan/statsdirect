@@ -39,6 +39,7 @@ internal static class Direct
         ReportsBesideR.Run(Check);
         RegressionZeros.Run(Check);
         ReportZeros.Run(Check);
+        MoreZeros.Run(Check);
         Exception stopped = null;
         Thread windows = new(() => { try { Windows(); } catch (Exception ex) { stopped = ex; } });
         windows.SetApartmentState(ApartmentState.STA);

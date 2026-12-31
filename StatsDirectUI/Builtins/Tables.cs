@@ -582,7 +582,7 @@ namespace StatsDirect.Builtins
                 peg += pik * (1.0 - pik);
             }
             pegama = peg / (g - 1.0);
-            gama = (po - pegama) / (1.0 - pegama);
+            gama = Rounding.OrZero(po - pegama, Rounding.Reach(pegama)) / (1.0 - pegama);
             // gama is Gwett's AC1 statistic and pegama is the chance-independent agreement with po as the observed agreement
             k = Rounding.OrZero(po - pe, Rounding.Reach(pe)) / (1.0 - pe);
             // standard error for the z test
@@ -684,7 +684,7 @@ namespace StatsDirect.Builtins
             spe = 0.0;
             for (int i = 0; i < g; i++)
                 spe += Math.Pow(crtot[i] / (gt * 2.0), 2.0);
-            spi = (po - spe) / (1.0 - spe);
+            spi = Rounding.OrZero(po - spe, Rounding.Reach(spe)) / (1.0 - spe);
             ierror = false;
         }
 
@@ -832,7 +832,7 @@ namespace StatsDirect.Builtins
             spe = 0.0;
             for (int i = 0; i < g; i++)
                 spe += Math.Pow(crtot[i] / (gt * 2.0), 2.0);
-            spi = (po - spe) / (1.0 - spe);
+            spi = Rounding.OrZero(po - spe, Rounding.Reach(spe)) / (1.0 - spe);
             ierror = false;
         }
 

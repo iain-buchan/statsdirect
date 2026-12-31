@@ -548,7 +548,7 @@ namespace StatsDirect.Builtins
             }
             delta /= fac;
             p = AgreementP(delta, edel, var, gam);
-            r = 1.0 - delta / edel;
+            r = Rounding.OrZero(1.0 - delta / edel, Rounding.Reach(1.0));
         }
 
 
@@ -649,7 +649,7 @@ namespace StatsDirect.Builtins
             edel = c11;
             var = c22;
             gam = c33 / Math.Sqrt(Math.Pow(var, 3.0));
-            rho = 1.0 - delta / edel;
+            rho = Rounding.OrZero(1.0 - delta / edel, Rounding.Reach(1.0));
 
             prob = AgreementP(delta, edel, var, gam);
         }

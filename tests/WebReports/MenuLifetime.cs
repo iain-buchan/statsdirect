@@ -26,7 +26,7 @@ internal static partial class Program
         async Task Load()
         {
             view.Notice += notices.Add;
-            await view.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+            await WaitForReportPaint();
             await view.CallAsync("load", new { entries });
         }
         async Task RightClick(int i)

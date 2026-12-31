@@ -270,15 +270,17 @@ namespace StatsDirect.Numerics
                     double m2 = 0.0;
                     double m3 = 0.0;
                     double m4 = 0.0;
+                    double cubes = 0.0;
                     for (int i = 1; i <= ValidData; i++)
                     {
                         double xd = (xo[i] - Mean - rest) / unit;
                         m2 += Math.Pow(xd, 2.0) * w[i];
                         m3 += Math.Pow(xd, 3.0) * w[i];
+                        cubes += Math.Abs(Math.Pow(xd, 3.0)) * w[i];
                         m4 += Math.Pow(xd, 4.0) * w[i];
                     }
                     m2 /= nnx;
-                    m3 /= nnx;
+                    m3 = Rounding.OrZero(m3, Rounding.Reach(cubes)) / nnx;
                     m4 /= nnx;
                     // Numerically consistent with R but not Stata
                     Skewness = m3 * Math.Pow(m2, -1.5);

@@ -4,7 +4,7 @@ internal static partial class Program
 {
     private static async Task CheckTypingBoundaries()
     {
-        await view.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        await WaitForReportPaint();
         view.Browser.ZoomFactor=1;
         var errors=new List<string>();
         const string chart="<svg xmlns='http://www.w3.org/2000/svg' width='100' height='50' viewBox='0 0 100 50'><rect width='100' height='50' fill='blue'/></svg>";

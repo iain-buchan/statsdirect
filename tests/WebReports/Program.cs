@@ -16,18 +16,22 @@ internal static partial class Program
     private static void Check(bool ok, string description) { if (!ok) throw new Exception(description); checks++; Console.WriteLine("PASS " + description); }
     private static async Task<JsonElement> Js(string script) => JsonDocument.Parse(await view.Browser.CoreWebView2.ExecuteScriptAsync(script)).RootElement.Clone();
     private static async Task<bool> True(string script) => (await Js(script)).ValueKind == JsonValueKind.True;
-    // Ready is signalled by the page script. The browser can still discard keys
+    // Ready is signalled by the page script. The browser can still discard keys and clicks
     // until it has drawn the document, especially on a busy machine.
-    private static async Task WaitForReportPaint()
+    private static async Task WaitForReportPaint(ReportView pane = null)
     {
-        await view.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        pane ??= view;
+        await pane.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        bool late = false;
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
-        while (!await True("performance.getEntriesByType('paint').length > 0"))
+        while (await pane.Browser.CoreWebView2.ExecuteScriptAsync("performance.getEntriesByType('paint').length > 0") != "true")
         {
+            late = true;
             if (elapsed.Elapsed >= TimeSpan.FromSeconds(45))
                 throw new TimeoutException("The report editor did not paint before the keyboard test.");
             await Task.Delay(25);
         }
+        if (late) Console.WriteLine($"     the report was drawn {elapsed.ElapsedMilliseconds} ms after its editor was ready");
     }
 
     [STAThread]
@@ -95,7 +99,7 @@ internal static partial class Program
         int from = int.Parse(System.Text.RegularExpressions.Regex.Match(cf, @"StartFragment:(\d+)").Groups[1].Value);
         int to = int.Parse(System.Text.RegularExpressions.Regex.Match(cf, @"EndFragment:(\d+)").Groups[1].Value);
         Check(Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(cf), from, to - from) == "<p>β ± café 😀</p>", "CF_HTML offsets are bytes, including non-ASCII characters");
-        await view.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        await WaitForReportPaint();
         Check(view.Browser.CoreWebView2.Source == ReportView.Origin + "/index.html", "bundled editor loads in the native WebView2 runtime");
         Check(await True("typeof StatsDirectReportEditor.command === 'function' && !document.getElementById('report-edit-toggle') && !document.getElementById('report-format-tools').hidden"), "editor starts with formatting controls available and no Edit report toggle");
         string svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 640 300'><defs><clipPath id='plotclip'><rect width='640' height='300'/></clipPath></defs><rect width='640' height='300' fill='white'/><path d='M50 30V250H610' stroke='#333' fill='none'/><g clip-path='url(#plotclip)' fill='#087f8c'><circle cx='170' cy='180' r='6'/><circle cx='320' cy='120' r='6'/><circle cx='470' cy='90' r='6'/></g><text x='320' y='285' text-anchor='middle'>Mean of measurements</text><text x='320' y='24' text-anchor='middle'>Agreement plot</text></svg>";
