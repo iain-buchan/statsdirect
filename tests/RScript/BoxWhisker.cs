@@ -151,6 +151,25 @@ internal static partial class Program
             for (int fences = 0; fences < 4; fences++)
                 ChartCase(BoxWhiskerOptions.BoxWhiskerMethod.MedianQuartilesRange, fences, zeroIqr, "ZeroIqr");
 
+            // Quartiles of 0.9 and 1.9 put the upper inner fence at 3.4, which comes out as 3.3999999999999995: the greatest value lies on
+            // the fence and not beyond it. In the second set the least value lies on the lower fence in the same way.
+            double[] onUpper = { 0.3, 0.9, 1.0, 1.4, 1.7, 1.9, 3.4 }, onLower = { 0.8, 3.2, 3.3, 4.1, 4.7, 4.8, 5.0 };
+            for (int fences = 0; fences < 4; fences++)
+            {
+                ChartCase(BoxWhiskerOptions.BoxWhiskerMethod.MedianQuartilesRange, fences, onUpper, "OnUpperFence");
+                ChartCase(BoxWhiskerOptions.BoxWhiskerMethod.MedianQuartilesRange, fences, onLower, "OnLowerFence");
+            }
+            BoxWhiskerOptions inside = null;
+            Run("BoxWhiskerPlot", new() { ["data"] = SheetFrame(Workbook, "Synthetic", 0, 0, ("On a fence", onUpper)) }, amend: fillable =>
+            {
+                inside = (BoxWhiskerOptions)((ChartDefinition)fillable).ChartOptions;
+                inside.Method = BoxWhiskerOptions.BoxWhiskerMethod.MedianQuartilesRange;
+                inside.UseInnerFence = inside.UseOuterFence = true;
+            });
+            Check(NativeBoxSummary(onUpper, inside)[5] == 3.4 && NativeBoxSummary(onLower, inside)[4] == 0.8
+                  && NativeBoxSummary(onUpper.Select(v => v == 3.4 ? 3.40000000001 : v).ToArray(), inside)[5] < 3.4,
+                "a value that only rounding sets apart from a fence lies on it, and one that is truly beyond it does not");
+
             BoxWhiskerOptions grouped = null;
             (run, _) = Run("BoxWhiskerPlot", new() { ["data"] = SheetFrame(Workbook, "Selected groups", 2, 0, ("Original first", sparse), ("Original second", michelson)) }, amend: fillable =>
             {

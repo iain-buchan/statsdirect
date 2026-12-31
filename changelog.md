@@ -12,6 +12,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
 ### Fixed
 - Wilcoxon signed ranks and squared ranks tests: differences that are equal but for rounding in the computer's arithmetic, such as 0.4 - 0.3 and 0.3 - 0.2, are now ranked as ties. Results for readings with decimals can change a little; those for whole numbers stay the same.
+- Box and whisker plots with quartiles: a value that lies exactly on a fence is no longer drawn as beyond it when only rounding in the computer's arithmetic sets the two apart.
 
 ##[v5.4.34] 2026-12-29
 
