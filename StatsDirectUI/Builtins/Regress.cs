@@ -1073,6 +1073,8 @@ namespace StatsDirect.Builtins
             // The fitted values and the residuals; and, beside the sum of the squares of the residuals, that of what rounding can have made of
             // them, from the size of the outcome and of the terms that are added up to fit it.
             double leftOver = 0.0, slack = 0.0;
+            double[] sizes = new double[context.N + 1];
+            bool near = true;    // each residual is small beside its own observation too, and not only beside the largest ones
             for (int i = 1; i <= context.N; i++)
             {
                 s = 0.0;
@@ -1086,22 +1088,27 @@ namespace StatsDirect.Builtins
                 context.R[i] = context.Y[i] - s;
                 leftOver += context.S[i] * context.R[i] * context.R[i];
                 slack += context.S[i] * Rounding.Reach(size) * Rounding.Reach(size);
+                sizes[i] = size;
+                near = near && (context.S[i] == 0.0 || Math.Abs(context.R[i]) <= Math.Max(1e-6 * size, Rounding.Reach(size)));
             }
             // A perfect fit has no error to test anything against: standard errors of 0, no t, and no diagnostics of its residuals.  Rounding
             // left small residuals, whose standard errors made some coefficients look certain and others not, by chance.
-            bool perfect = !saturated && leftOver <= slack;
+            bool perfect = !saturated && leftOver <= slack && near;
             // A coefficient that is no more than rounding can make of 0 is 0: an outcome with one value throughout has no slopes. The fit must be the
             // same without it, which it is not where closely related predictors make up for one another.
-            double outcome = 0.0;
-            for (int i = 1; i <= context.N; i++)
-                outcome += context.S[i] * context.Y[i] * context.Y[i];
+            // Only the observations that the predictor has a part in can tell.
             for (int j = 1; j <= P; j++)
             {
-                double share = 0.0;
+                double share = 0.0, whole = 0.0, reach = 0.0;
                 for (int i = 1; i <= context.N; i++)
-                    share += context.S[i] * Math.Pow(context.X[i, j] * context.B[j], 2.0);
-                if (share <= 1e-14 * outcome)
-                    context.B[j] = Rounding.OrZero(context.B[j], Math.Sqrt(covb[j, j] * slack));
+                    if (context.X[i, j] != 0.0)
+                    {
+                        share += context.S[i] * Math.Pow(context.X[i, j] * context.B[j], 2.0);
+                        whole += context.S[i] * sizes[i] * sizes[i];
+                        reach += context.S[i] * Rounding.Reach(sizes[i]) * Rounding.Reach(sizes[i]);
+                    }
+                if (share <= 1e-14 * whole)
+                    context.B[j] = Rounding.OrZero(context.B[j], Math.Sqrt(covb[j, j] * reach));
             }
             if (perfect)
             {

@@ -13,5 +13,9 @@ namespace StatsDirect.Data
 
         /// <summary>Whether the cells that matched are taken out of the selection, so that those below them move up, and not replaced.</summary>
         public bool Deletes { get; init; }
+
+        /// <summary>Whether each worksheet row with a cell that matched is taken out of all the columns, and not the cell alone. The columns may start
+        /// in different rows, so that a place in <see cref="Matched"/> is another row in each of them.</summary>
+        public bool DeletesRows { get; init; }
     }
 }

@@ -1968,8 +1968,8 @@ namespace StatsDirect.Builtins
         ///  <param name="x">counts (1 to k)</param>
         ///  <param name="p">p(k) probability of count in cell k</param>
         ///  <param name="k">cells</param>
-        ///  <param name="rounding">On return, more than the rounding of the sum can come to: 1 part in 10^12 of its terms and of the
-        ///  distances of the counts from what is expected of them.</param>
+        ///  <param name="rounding">On return, more than the rounding of the sum can come to: a few units in the last place, for each cell, of its
+        ///  terms and of the distances of the counts from what is expected of them.</param>
         private static double X2Gf(int[] x, double[] p, int k, out double rounding)
         {
             int nt = 0;
@@ -1982,7 +1982,7 @@ namespace StatsDirect.Builtins
                 x2 += (x[i] - xe) * (x[i] - xe) / xe;
                 distances += Math.Abs(x[i] - xe);
             }
-            rounding = 1e-12 * (x2 + distances);
+            rounding = (k + 8) * Math.Pow(2.0, -52) * (x2 + distances);
             return x2;
         }
 

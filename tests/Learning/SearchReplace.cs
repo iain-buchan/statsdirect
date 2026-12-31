@@ -93,6 +93,51 @@ partial class Program
             Fresh();
             Right(Search("A1:A11", "numeric", "gt", "1000", "replace-value", "0"), before, "nothing found");
 
+            // two columns that start in different rows: the blank cell under a heading belongs to the row of the 1, and is no value that was read
+            void Two(params object[][] columns) => On(sheet =>
+            {
+                sheet.Cells.Clear();
+                sheet.Cells["1:20"].EntireRow.Hidden = false;
+                for (int c = 0; c < columns.Length; c++)
+                    for (int r = 0; r < columns[c].Length; r++)
+                        if (columns[c][r] is string { Length: > 0 } text && text[0] == '=') sheet.Cells[r, c].Formula = text;
+                        else if (columns[c][r] is string words) sheet.Cells[r, c].Value = words;
+                        else if (columns[c][r] != null) sheet.Cells[r, c].Value = Convert.ToDouble(columns[c][r]);
+                return 0;
+            });
+            string Both() => Cells("A1:A6") + " | " + Cells("B1:B6");
+            string Refused(Func<string> what)
+            {
+                try { return "not refused: " + what(); }
+                catch (Exception ex) { return ex.GetBaseException().Message.Replace("the operation refused: ", ""); }
+            }
+            Two(new object[] { "Score", 1, -9, 3 }, new object[] { "Amount", null, 10, 20 });
+            Search("A1:B4", "numeric", "equal", "-9", "delete-rows");
+            Right(Both(), "'Score' 1 3 . . . | 'Amount' . 20 . . .", "rows deleted where one column starts with a blank cell");
+            Two(new object[] { "Score", null, null, -9, 4, 5 }, new object[] { "Amount", 7, -9, 8, 9 });
+            Search("A1:B6", "numeric", "equal", "-9", "delete-rows");
+            Right(Both(), "'Score' . 4 5 . . | 'Amount' 7 9 . . .", "rows deleted from two columns, both with matches");
+            On(sheet => { Commands(view).Undo(); return 0; });
+            Right(Both(), "'Score' . . -9 4 5 | 'Amount' 7 -9 8 9 .", "rows deleted and undone");
+            Search("A1:B6", "numeric", "equal", "-9", "delete-cells");
+            Right(Both(), "'Score' . . 4 5 . | 'Amount' 7 8 9 . .", "cells deleted from two columns");
+
+            // a formula that would have to move stays, and so does everything else; one that keeps its place does not matter
+            const string moves = "Cells with formulas would have to move up, and this command can not move them. Select columns without formulas below the cells to delete, or replace the values with \"\" instead of deleting them.";
+            Two(new object[] { -9, "=$C$1*2", 7 }, new object[] { 1, 2, 3 }, new object[] { 5 });
+            Right(Refused(() => Search("A1:A3", "numeric", "equal", "-9", "delete-cells")), moves, "a formula below a cell to delete");
+            Right(Refused(() => Search("A1:B3", "numeric", "equal", "-9", "delete-rows")), moves, "a formula below a row to delete");
+            Right(Both(), "-9 =10 7 . . . | 1 2 3 . . .", "nothing changed by what was refused");
+            Search("A1:A3", "numeric", "equal", "7", "delete-cells");
+            Right(Both(), "-9 =10 . . . . | 1 2 3 . . .", "a cell deleted below a formula");
+            Two(new object[] { "Score", 1, -9, 3 });
+            On(sheet => { sheet.Cells["A3:A4"].Merge(); return 0; });
+            Right(Refused(() => Search("A1:A4", "numeric", "equal", "-9", "replace-value", "2")), "The results would replace part of a merged cell. Choose other cells or unmerge the cells first.", "a merged cell");
+
+            // a number with more decimal places is not the one that is looked for, a difference that comes to it is
+            Two(new object[] { "Score", 1, 1.0000000001, "=5.3-4.3", "=5.3-4.1" });
+            Right(Search("A1:A5", "numeric", "equal", "1", "replace-value", "0"), "'Score' 0 1.0000000001 0 =1.2000000000000002 . . . . . . .", "numbers next to the one that is looked for");
+
             foreach (string line in wrong) Console.WriteLine("WRONG " + line);
 
             // what may be typed: words to look for and words to put in their place are no expressions

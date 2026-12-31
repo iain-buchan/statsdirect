@@ -522,10 +522,13 @@ namespace StatsDirect.Builtins
                 gestationalAgeVariable = (DoubleVariable)gestationalAgeFrame.Variables[0];
             }
 
-            double[] measure = measureVariable.Data;
-            double[] xvar = xvarVariable.Data;
-            string[] codedSex = sexVariable.Data;
-            double[] gestationalAge = gestationalAgeVariable?.Data;
+            // Whole columns reach down to the last used row of their sheet. No child is in the blank rows below the last number.
+            int children = parameters.RowsWithData("measure", "x", "gestational-age");
+            T[] Rows<T>(T[] all) => all.Length > children ? all[..children] : all;
+            double[] measure = Rows(measureVariable.Data);
+            double[] xvar = Rows(xvarVariable.Data);
+            string[] codedSex = Rows(sexVariable.Data);
+            double[] gestationalAge = gestationalAgeVariable == null ? null : Rows(gestationalAgeVariable.Data);
             bool[] isRowMissing = new bool[measure.Length];
             bool[] isMale = new bool[measure.Length];
 
@@ -619,44 +622,27 @@ namespace StatsDirect.Builtins
 
             // Data preparation: Where ages aren't in years, standardise to years.
             double[] ageInYears = new double[xvar.Length];
-            double[] tenThousandthsOfDay = new double[xvar.Length];
             if (null == ageUnit)
-            {
-                ageInYears = (double[])xvar.Clone();   // the correction for gestation changed the column that was read
-                for (int i = 0; i < xvar.Length; i++)
-                    tenThousandthsOfDay[i] = xvar[i] * 10000;
-            }
+                ageInYears = (double[])xvar.Clone();   // a length or a height; the column that was read stays as it is
             else
             {
                 switch (ageUnit)
                 {
                     case "year":
                         for (int i = 0; i < xvar.Length; i++)
-                        {
                             ageInYears[i] = xvar[i];
-                            tenThousandthsOfDay[i] = xvar[i] * 365.25 * 10000;
-                        }
                         break;
                     case "month":
                         for (int i = 0; i < xvar.Length; i++)
-                        {
                             ageInYears[i] = xvar[i] / 12.0;
-                            tenThousandthsOfDay[i] = xvar[i] * (365.25 / 12.0) * 10000;
-                        }
                         break;
                     case "week":
                         for (int i = 0; i < xvar.Length; i++)
-                        {
                             ageInYears[i] = xvar[i] / (365.25 / 7.0);
-                            tenThousandthsOfDay[i] = xvar[i] * 7.0 * 10000;
-                        }
                         break;
                     case "day":
                         for (int i = 0; i < xvar.Length; i++)
-                        {
                             ageInYears[i] = xvar[i] / 365.25;
-                            tenThousandthsOfDay[i] = xvar[i] * 10000;
-                        }
                         break;
                     default:
                         throw new Exception("Unknown age unit '" + ageUnit + "'");
@@ -671,7 +657,7 @@ namespace StatsDirect.Builtins
                     double gestationalAgeInWeeks = gestationalAge[i];
                     if (gestationalAgeInWeeks > maxGestationalAge)
                         maxGestationalAge = gestationalAgeInWeeks;
-                    ageInYears[i] += (gestationalAgeInWeeks - DEFAULT_GESTATIONAL_AGE_WEEKS) * 7.0 / 365.0;
+                    ageInYears[i] += (gestationalAgeInWeeks - DEFAULT_GESTATIONAL_AGE_WEEKS) * 7.0 / 365.25;
                 }
                 if (maxGestationalAge > 42)
                     host.Warning("Maximum value in your gestational age variable is " + maxGestationalAge + " weeks", "Anthropometric standardisation");
@@ -727,7 +713,7 @@ namespace StatsDirect.Builtins
                     continue;
                 }
 
-                uncorrectedZ[i] = ChildGrowthCalculateUncorrectedZ(isMale[i] ? maleTables : femaleTables, measure[i], ageInYears[i], tenThousandthsOfDay[i], out double lambda, out double mu, out double sigma);
+                uncorrectedZ[i] = ChildGrowthCalculateUncorrectedZ(isMale[i] ? maleTables : femaleTables, measure[i], ageInYears[i], out double lambda, out double mu, out double sigma);
                 correctedZ[i] = ChildGrowthCorrectZ(uncorrectedZ[i], zCorrectionMode, measure[i], lambda, mu, sigma);
                 if (includeCentiles)
                     centile[i] = Constant.MISSING == correctedZ[i] ? Constant.MISSING : PDF.alnorm(correctedZ[i]) * 100.0;
@@ -754,156 +740,61 @@ namespace StatsDirect.Builtins
             {
                 BmiCategoryTableRow candidate = table.Rows[i];
                 if (candidate.Age <= age && table.Rows[i + 1].Age >= age)
-                    return ChildGrowthCalculateBmiCategory(table.Rows[i], bmi, age);
+                    return ChildGrowthCalculateBmiCategory(candidate, bmi, (age - candidate.Age) / (table.Rows[i + 1].Age - candidate.Age));
             }
             // If we get here, no row matched
             return Formatting.MISSINGLABEL;
         }
 
-        private static string ChildGrowthCalculateBmiCategory(BmiCategoryTableRow tableRow, double bmi, double age)
+        /// <param name="place">Between this row (0) and the next one (1), half a year later</param>
+        private static string ChildGrowthCalculateBmiCategory(BmiCategoryTableRow tableRow, double bmi, double place)
         {
-            if (bmi < Interpolate(age, tableRow.Q16))
+            if (bmi < Interpolate(place, tableRow.Q16))
                 return "Grade 3 thinness";
-            if (bmi < Interpolate(age, tableRow.Q17))
+            if (bmi < Interpolate(place, tableRow.Q17))
                 return "Grade 2 thinness";
-            if (bmi < Interpolate(age, tableRow.Q18_5))
+            if (bmi < Interpolate(place, tableRow.Q18_5))
                 return "Grade 1 thinness";
-            if (bmi < Interpolate(age, tableRow.Q25))
+            if (bmi < Interpolate(place, tableRow.Q25))
                 return "Normal wt";
-            if (bmi < Interpolate(age, tableRow.Q30))
+            if (bmi < Interpolate(place, tableRow.Q30))
                 return "Overweight";
             return "Obese";
         }
 
-        private static LmsTable ToLmsTable(DataFrame frame)
+        // The tables have a key, the age (or length or height), lambda, mu and sigma, the last four each with the numbers of the row before and of the two rows after it.
+        // The key was rounded to three figures and is not used. The neighbours are taken from the rows themselves: at the end of a part those written beside them
+        // belong to the next part, which starts again at the same age. So the first and the last interval of each part are interpolated linearly, as the method was published.
+        private static LmsTable ToLmsTable(DataFrame frame) => new()
         {
-            // Assumption: Columns are xmrg, 4 x xvar, 4 x l, 4 x m, 4 x s.
-            // Assumption: l, m, s all have _pre, unnamed, _nx, _nx2 in that order.
-            LmsTable table = new() { Rows = new LambdaMuSigmaTableRow[frame.MinRows] };
-            double[] variable0 = ((DoubleVariable)frame.Variables[0]).Data;
-            double[] variable1 = ((DoubleVariable)frame.Variables[1]).Data;
-            double[] variable2 = ((DoubleVariable)frame.Variables[2]).Data;
-            double[] variable3 = ((DoubleVariable)frame.Variables[3]).Data;
-            double[] variable4 = ((DoubleVariable)frame.Variables[4]).Data;
-            double[] variable5 = ((DoubleVariable)frame.Variables[5]).Data;
-            double[] variable6 = ((DoubleVariable)frame.Variables[6]).Data;
-            double[] variable7 = ((DoubleVariable)frame.Variables[7]).Data;
-            double[] variable8 = ((DoubleVariable)frame.Variables[8]).Data;
-            double[] variable9 = ((DoubleVariable)frame.Variables[9]).Data;
-            double[] variable10 = ((DoubleVariable)frame.Variables[10]).Data;
-            double[] variable11 = ((DoubleVariable)frame.Variables[11]).Data;
-            double[] variable12 = ((DoubleVariable)frame.Variables[12]).Data;
-            double[] variable13 = ((DoubleVariable)frame.Variables[13]).Data;
-            double[] variable14 = ((DoubleVariable)frame.Variables[14]).Data;
-            double[] variable15 = ((DoubleVariable)frame.Variables[15]).Data;
-            double[] variable16 = ((DoubleVariable)frame.Variables[16]).Data;
-            for (int row = 0; row < frame.MinRows; row++)
+            Rows = Enumerable.Range(0, frame.MinRows).Select(row => new LambdaMuSigmaTableRow
             {
-                table.Rows[row] = new LambdaMuSigmaTableRow
-                {
-                    Xmrg = variable0[row],
-                    Xvars =
-                    {
-                        Previous = variable1[row],
-                        Value = variable2[row],
-                        Next = variable3[row],
-                        NextNext = variable4[row]
-                    },
-                    Lambdas =
-                    {
-                        Previous = variable5[row],
-                        Value = variable6[row],
-                        Next = variable7[row],
-                        NextNext = variable8[row]
-                    },
-                    Mus =
-                    {
-                        Previous = variable9[row],
-                        Value = variable10[row],
-                        Next = variable11[row],
-                        NextNext = variable12[row]
-                    },
-                    Sigmas =
-                    {
-                        Previous = variable13[row],
-                        Value = variable14[row],
-                        Next = variable15[row],
-                        NextNext = variable16[row]
-                    }
-                };
-            }
-            return table;
-        }
+                Xvars = Neighbours(frame, 2, row),
+                Lambdas = Neighbours(frame, 6, row),
+                Mus = Neighbours(frame, 10, row),
+                Sigmas = Neighbours(frame, 14, row)
+            }).ToArray()
+        };
 
-        private static BmiCategoryTable ToBmiCategoryTable(DataFrame frame)
+        // The age, and the limits that become a BMI of 16, 17, 18.5, 25 and 30 at the age of 18, each with its neighbours
+        private static BmiCategoryTable ToBmiCategoryTable(DataFrame frame) => new()
         {
-            // Assumption: Columns are age, 4 x 16, 4 x 17, 4 x 18.5, 4 x 25, 4 x 30.
-            // Assumption: The quads all have _pre, unnamed, _nx, _nx2 in that order.
-            BmiCategoryTable table = new() { Rows = new BmiCategoryTableRow[frame.MinRows] };
-            double[] variable0 = ((DoubleVariable)frame.Variables[0]).Data;
-            double[] variable1 = ((DoubleVariable)frame.Variables[1]).Data;
-            double[] variable2 = ((DoubleVariable)frame.Variables[2]).Data;
-            double[] variable3 = ((DoubleVariable)frame.Variables[3]).Data;
-            double[] variable4 = ((DoubleVariable)frame.Variables[4]).Data;
-            double[] variable5 = ((DoubleVariable)frame.Variables[5]).Data;
-            double[] variable6 = ((DoubleVariable)frame.Variables[6]).Data;
-            double[] variable7 = ((DoubleVariable)frame.Variables[7]).Data;
-            double[] variable8 = ((DoubleVariable)frame.Variables[8]).Data;
-            double[] variable9 = ((DoubleVariable)frame.Variables[9]).Data;
-            double[] variable10 = ((DoubleVariable)frame.Variables[10]).Data;
-            double[] variable11 = ((DoubleVariable)frame.Variables[11]).Data;
-            double[] variable12 = ((DoubleVariable)frame.Variables[12]).Data;
-            double[] variable13 = ((DoubleVariable)frame.Variables[13]).Data;
-            double[] variable14 = ((DoubleVariable)frame.Variables[14]).Data;
-            double[] variable15 = ((DoubleVariable)frame.Variables[15]).Data;
-            double[] variable16 = ((DoubleVariable)frame.Variables[16]).Data;
-            double[] variable17 = ((DoubleVariable)frame.Variables[17]).Data;
-            double[] variable18 = ((DoubleVariable)frame.Variables[18]).Data;
-            double[] variable19 = ((DoubleVariable)frame.Variables[19]).Data;
-            double[] variable20 = ((DoubleVariable)frame.Variables[20]).Data;
-            for (int row = 0; row < frame.MinRows; row++)
+            Rows = Enumerable.Range(0, frame.MinRows).Select(row => new BmiCategoryTableRow
             {
-                table.Rows[row] = new BmiCategoryTableRow
-                {
-                    Age = variable0[row],
-                    Q16 =
-                    {
-                        Previous = variable1[row],
-                        Value = variable2[row],
-                        Next = variable3[row],
-                        NextNext = variable4[row]
-                    },
-                    Q17 =
-                    {
-                        Previous = variable5[row],
-                        Value = variable6[row],
-                        Next = variable7[row],
-                        NextNext = variable8[row]
-                    },
-                    Q18_5 =
-                    {
-                        Previous = variable9[row],
-                        Value = variable10[row],
-                        Next = variable11[row],
-                        NextNext = variable12[row]
-                    },
-                    Q25 =
-                    {
-                        Previous = variable13[row],
-                        Value = variable14[row],
-                        Next = variable15[row],
-                        NextNext = variable16[row]
-                    },
-                    Q30 =
-                    {
-                        Previous = variable17[row],
-                        Value = variable18[row],
-                        Next = variable19[row],
-                        NextNext = variable20[row]
-                    }
-                };
-            }
-            return table;
+                Age = ((DoubleVariable)frame.Variables[0]).Data[row],
+                Q16 = Neighbours(frame, 2, row),
+                Q17 = Neighbours(frame, 6, row),
+                Q18_5 = Neighbours(frame, 10, row),
+                Q25 = Neighbours(frame, 14, row),
+                Q30 = Neighbours(frame, 18, row)
+            }).ToArray()
+        };
+
+        private static InterpolationQuad Neighbours(DataFrame frame, int column, int row)
+        {
+            double[] data = ((DoubleVariable)frame.Variables[column]).Data;
+            double At(int i) => i >= 0 && i < frame.MinRows ? data[i] : Constant.MISSING;
+            return new InterpolationQuad { Previous = At(row - 1), Value = At(row), Next = At(row + 1), NextNext = At(row + 2) };
         }
 
         private static double ChildGrowthCorrectZ(double rawZ, ChildGrowthZCorrectionMode zCorrectionMode, double y, double lambda, double mu, double sigma)
@@ -958,14 +849,13 @@ namespace StatsDirect.Builtins
 
         public class LmsTable
         {
-            public double XmrgLowerBound => Rows[0].Xmrg;
-            public double XmrgUpperBound => Rows[Rows.Length - 1].Xmrg;
+            public double First => Rows[0].Xvars.Value;
+            public double Last => Rows[Rows.Length - 1].Xvars.Value;
             public LambdaMuSigmaTableRow[] Rows { get; set; }
         }
 
         public class LambdaMuSigmaTableRow
         {
-            public double Xmrg;
             public InterpolationQuad Xvars;
             public InterpolationQuad Lambdas;
             public InterpolationQuad Mus;
@@ -995,34 +885,32 @@ namespace StatsDirect.Builtins
             public double NextNext;
         }
 
-        private static double ChildGrowthCalculateUncorrectedZ(ICollection<LmsTable> tables, double measure, double t, double tenThousandthsOfDay, out double lambda, out double mu, out double sigma)
+        /// <param name="t">The age in years after the correction for gestation, or the length or height in cm: the row is looked up by the number that the interpolation uses</param>
+        private static double ChildGrowthCalculateUncorrectedZ(ICollection<LmsTable> tables, double measure, double t, out double lambda, out double mu, out double sigma)
         {
+            // The ages of the tables are written with three or more decimals: 19.833 is 238 months.
+            const double WRITTEN = 0.0005;
             // Find the correct table to use. Tables are passed in order of preference, so simply use the first one that matches.
             foreach (LmsTable table in tables)
-                if (table.XmrgLowerBound <= tenThousandthsOfDay && table.XmrgUpperBound >= tenThousandthsOfDay)
-                    return ChildGrowthCalculateUncorrectedZ(table, measure, t, tenThousandthsOfDay, out lambda, out mu, out sigma);
+                if (table.First - WRITTEN <= t && t <= table.Last + WRITTEN)
+                    return ChildGrowthCalculateUncorrectedZ(table, measure, Math.Max(table.First, Math.Min(table.Last, t)), out lambda, out mu, out sigma);
             // If we get here, no table matched.
             lambda = mu = sigma = Constant.MISSING;
             return Constant.MISSING;
         }
 
-        private static double ChildGrowthCalculateUncorrectedZ(LmsTable table, double measure, double t, double tenThousandthsOfDay, out double lambda, out double mu, out double sigma)
+        private static double ChildGrowthCalculateUncorrectedZ(LmsTable table, double measure, double t, out double lambda, out double mu, out double sigma)
         {
-            // We already know the value is within the bounds of this table; it's just a case of finding which row.
-            // Use a row if the value being considered is at least the row's xmrg and less than the next row's xmrg.
-            for (int i = 0; i < table.Rows.Length; i++)
-            {
-                LambdaMuSigmaTableRow candidate = table.Rows[i];
-                if (candidate.Xmrg <= tenThousandthsOfDay && (i == table.Rows.Length - 1 || table.Rows[i + 1].Xmrg >= tenThousandthsOfDay))
-                    return ChildGrowthCalculateUncorrectedZ(table.Rows[i], measure, t, out lambda, out mu, out sigma);
-            }
-            // If we get here, no row matched despite the table having rows that must match.  Assume the final row.
-            return ChildGrowthCalculateUncorrectedZ(table.Rows[table.Rows.Length - 1], measure, t, out lambda, out mu, out sigma);
+            // We already know the value is within the bounds of this table; it's just a case of finding which row: the one that it is at or above, with the next one above it.
+            // The last row has none above it, so what is at the end of the table belongs to the row before.
+            int row = 0;
+            while (row < table.Rows.Length - 2 && table.Rows[row + 1].Xvars.Value <= t)
+                row++;
+            return ChildGrowthCalculateUncorrectedZ(table.Rows[row], measure, t, out lambda, out mu, out sigma);
         }
 
         private static double ChildGrowthCalculateUncorrectedZ(LambdaMuSigmaTableRow tableRow, double measure, double t, out double lambda, out double mu, out double sigma)
         {
-            // t is the corrected xvar - turned into years for any age, TODO: Not sure for ht/wt.
             lambda = Interpolate(t, tableRow.Xvars, tableRow.Lambdas);
             mu = Interpolate(t, tableRow.Xvars, tableRow.Mus);
             sigma = Interpolate(t, tableRow.Xvars, tableRow.Sigmas);
@@ -1031,43 +919,21 @@ namespace StatsDirect.Builtins
             return z;
         }
 
-        private static double Interpolate(double age, InterpolationQuad quad)
+        private static double Interpolate(double place, InterpolationQuad quad)
         {
             // If we have all values, cubic interpolation is appropriate.
             if (quad.Previous != Constant.MISSING && quad.Value != Constant.MISSING && quad.Next != Constant.MISSING && quad.NextNext != Constant.MISSING)
-                return CubicInterpolate(age, quad);
+            {
+                double a0 = (0.0 - quad.Previous) / 6.0 + quad.Value / 2.0 - quad.Next / 2.0 + quad.NextNext / 6.0;
+                double a1 = quad.Previous / 2.0 - quad.Value + quad.Next / 2.0;
+                double a2 = (0.0 - quad.Previous) / 3.0 - quad.Value / 2.0 + quad.Next - quad.NextNext / 6.0;
+                return ((a0 * place + a1) * place + a2) * place + quad.Value;
+            }
             // If we have current and next, linear interpolation is appropriate.
             if (quad.Value != Constant.MISSING && quad.Next != Constant.MISSING)
-                return LinearInterpolate(age, quad);
+                return quad.Value + place * (quad.Next - quad.Value);
             // If we're missing even these, there's not a lot we can do.
-            throw new NotImplementedException("The table you're aiming to use has an error for value " + age + ": there's not enough data for a cubic or linear interpolation.");
-        }
-
-        private static double LinearInterpolate(double age, InterpolationQuad quad)
-        {
-            const double ROW_AGE_SPAN = 0.5; // years
-            double ageInWholeYears = Math.Floor(age);
-            double halfYearAge = ageInWholeYears + (age - ageInWholeYears >= 0.5 ? 0.5 : 0);
-
-            double agefrac = (age - halfYearAge) / ROW_AGE_SPAN;
-            return quad.Value + agefrac * (quad.Next - quad.Value);
-        }
-
-        private static double CubicInterpolate(double age, InterpolationQuad quad)
-        {
-            const double ROW_AGE_SPAN = 0.5; // years
-
-            double ageInWholeYears = Math.Floor(age);
-            double halfYearAge = ageInWholeYears + (age - ageInWholeYears >= 0.5 ? 0.5 : 0);
-
-            double agefrac = (age - halfYearAge) / ROW_AGE_SPAN;
-            double agefrac2 = agefrac * agefrac;
-
-            double a0 = (0.0 - quad.Previous) / 6.0 + quad.Value / 2.0 - quad.Next / 2.0 + quad.NextNext / 6.0;
-            double a1 = quad.Previous / 2.0 - quad.Value + quad.Next / 2.0;
-            double a2 = (0.0 - quad.Previous) / 3.0 - quad.Value / 2.0 + quad.Next - quad.NextNext / 6.0;
-            double a3 = quad.Value;
-            return a0 * agefrac * agefrac2 + a1 * agefrac2 + a2 * agefrac + a3;
+            throw new NotImplementedException("The table you're aiming to use has an error: there's not enough data for a cubic or linear interpolation.");
         }
 
         private static double Interpolate(double t, InterpolationQuad xvar, InterpolationQuad lms)
@@ -1166,7 +1032,7 @@ namespace StatsDirect.Builtins
                     replacement = number;
             }
 
-            SearchedCells outputFrame = new() { Deletes = deletingCells || deletingRows };
+            SearchedCells outputFrame = new() { Deletes = deletingCells || deletingRows, DeletesRows = deletingRows };
             bool[] rowsToDelete = new bool[inputFrame.MaxRows];
             int matches = 0;
             object[] values = new object[1];
@@ -1224,8 +1090,6 @@ namespace StatsDirect.Builtins
                             vv.Data[outputLocation++] = vv.Data[i];
                     vv.TruncateDataToLength(outputLocation);
                 }
-                foreach (bool[] matched in outputFrame.Matched)
-                    Array.Copy(rowsToDelete, matched, matched.Length);
             }
 
             ParameterBag outputParameters = new();
@@ -1326,9 +1190,7 @@ namespace StatsDirect.Builtins
 
         public static double XSpr(double q)
         {
-            // TODO: This can never work as we're off the top of what double can represent.  Should we be using IsInfinity here?
-            double q1 = Math.Abs(q) > double.MaxValue ? Constant.MISSING : q;
-            return double.IsNaN(q) ? Constant.MISSING : q1;
+            return double.IsFinite(q) ? q : Constant.MISSING;
         }
 
         public static StepOutput ShtCombine(ParameterBag parameters)
@@ -1855,7 +1717,7 @@ namespace StatsDirect.Builtins
                         }
                         else
                         {
-                            throw new TemplateOperationCancelledException("TODO: Error description", "Pairwise");
+                            throw new TemplateOperationCancelledException("The confidence interval of the median slope can not be worked out at this level of confidence.", "Pairwise");
                         }
                     }
                     break;
@@ -2498,8 +2360,11 @@ namespace StatsDirect.Builtins
             DataFrame data = parameters["data"].AsDataFrame;
             bool isFindAndReplace = data.VariableCount > 1;
 
+            // Whole columns reach down to the last used row of their sheet. The blank rows below the last value hold no observation.
             if (isFindAndReplace)
             {
+                foreach (IVariable variable in data.Variables)
+                    variable.TruncateDataToLength(ParameterBag.RowsWithData(variable));
                 ExtractionOptions options = new() { DataFrame = data };
                 ParameterBag outputParameters = host.Amend(options, parameters);
                 return new StepOutput(outputParameters);
@@ -2510,6 +2375,9 @@ namespace StatsDirect.Builtins
                 string dtitle = dataVariable.Title;
 
                 DataFrame identifiersFrame = parameters["identifiers"].AsDataFrame;
+                int rows = parameters.RowsWithData("data", "identifiers");
+                foreach (IVariable variable in data.Variables.Concat(identifiersFrame.Variables))
+                    variable.TruncateDataToLength(Math.Min(variable.Length, rows));
 
                 int cols = identifiersFrame.VariableCount;
                 string l = string.Empty;

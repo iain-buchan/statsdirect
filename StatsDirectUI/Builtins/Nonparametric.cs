@@ -70,6 +70,27 @@ namespace StatsDirect.Builtins
         }
 
         /// <summary>
+        /// The sum over the columns of (rank sum - what is expected of it)^2 over the column's size: H without its constant factor. Ranks and the
+        /// middle rank are halves at most, so that the differences are exact and two different sums stay apart in large samples too.
+        /// </summary>
+        /// <param name="middle">The middle rank, (N + 1) / 2.</param>
+        private static double RankSumSpread(double[] w1, int[] l, int cols, double middle)
+        {
+            double sum = 0.0;
+            int last = 0;
+            for (int i = 1; i <= cols; i++)
+            {
+                double ranks = 0.0;
+                for (int j = last + 1; j <= last + l[i]; j++)
+                    ranks += w1[j];
+                last += l[i];
+                double off = ranks - l[i] * middle;
+                sum += off * off / l[i];
+            }
+            return sum;
+        }
+
+        /// <summary>
         /// H from the ranks w1 of the values, the columns following one another in the lengths l: 12 / (N (N + 1)) times the sum over
         /// the columns of the squared rank sum over the column's size, less 3 (N + 1). With ties H is divided by
         /// 1 - 12 t / (N^3 - N), which is 1 - (sum of t^3 - t) / (N^3 - N) with t the size of each set of tied values; it has no
@@ -2465,11 +2486,12 @@ namespace StatsDirect.Builtins
             // typed numbers by less than 5e-16 of that, and the rest is for values that were worked out themselves. The values behind
             // a column of differences are not known: they are taken to be up to some 100,000 times as large as the differences.
             double share = areDifferences ? 1e-10 : 2.5e-15;
+            double largest = Math.Max(Rounding.Largest(x, 1, n), Rounding.Largest(y, 1, n));
             int nz = 0;
             for (int i = 1; i <= n; i++)
             {
                 double delta = x[i] - y[i];
-                double moved = areDifferences ? 0.0 : share * Math.Max(Math.Abs(x[i]), Math.Abs(y[i]));
+                double moved = areDifferences ? 0.0 : share * Math.Max(Math.Abs(x[i]), Math.Abs(y[i])) + Rounding.Off(x[i], largest) + Rounding.Off(y[i], largest);
                 if (Math.Abs(delta) > moved)
                 {
                     ++nonzero;
@@ -3795,7 +3817,9 @@ namespace StatsDirect.Builtins
             int cols = frame.VariableCount;
             XPreprocessKwt(x, lx, l, cols, ref t, ref w1, out int _);
 
-            double atLeast = SquaredRankSums(w1, l, cols) * (1.0 - 1e-12);
+            // The part of H that an order of the ranks can change. A sample that ties with the observed one can differ from it by a few units in the last
+            // place, for the division by the size of each column.
+            double middle = (lx + 1.0) / 2.0, atLeast = RankSumSpread(w1, l, cols, middle) * (1.0 - 4.0 * (cols + 4) * Math.Pow(2.0, -53));
 
             int r = 0;
             MersenneTwister rnd = new(seed);
@@ -3806,7 +3830,7 @@ namespace StatsDirect.Builtins
                     if (progress.Update(iteration / (double)iterations))
                         break;
                 ShuffleValuesWithinArray(w1, rnd, 1, lx);
-                if (SquaredRankSums(w1, l, cols) >= atLeast)
+                if (RankSumSpread(w1, l, cols, middle) >= atLeast)
                     r += 1;
             }
             int actualIterations = iteration - 1;

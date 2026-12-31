@@ -16,6 +16,8 @@
         <frame>
           <name>data</name>
           <prompt>Select data to SPLIT BY GROUP</prompt>
+          <same-length-as>gids</same-length-as>
+          <preserve-row-alignment>true</preserve-row-alignment>
           <mode>NumericReplaceMissing</mode>
           <min-columns>1</min-columns>
           <max-columns>200</max-columns>

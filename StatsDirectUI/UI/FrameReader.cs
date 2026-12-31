@@ -42,6 +42,7 @@ namespace StatsDirect.UI
             object[][] settled = null;
             for (int i = 0; i < frame.VariableCount; i++)
             {
+                int place = i;
                 IVariable variable = frame.Variables[i];
                 ColumnPointer column = pointer.Columns[i];
                 object[] read = RunRecord.Values(variable);
@@ -70,6 +71,9 @@ namespace StatsDirect.UI
                         object[] own = RunRecord.Values(v);
                         if (RunRecord.Hash(own) == column.Hash) return own;
                         object[] taken = RunRecord.Settled(new[] { own })[0];
+                        if (RunRecord.Hash(taken) == column.Hash) return taken;
+                        // or beside the columns that it was selected with, as the analysis had it
+                        taken = RunRecord.Settled(frame.Variables.Select((beside, k) => k == place ? own : RunRecord.Values(beside)))[place];
                         return RunRecord.Hash(taken) == column.Hash ? taken : own;
                     }
                     int? found = ColumnLocator.Find(column, index =>

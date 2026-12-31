@@ -31,6 +31,8 @@ internal sealed class Host : ITemplateHost, IProgressBar
 
     /// <summary>What was answered, for a message.</summary>
     public List<string> Said { get; } = [];
+    /// <summary>What was chosen from the lists of options: operation, question and value</summary>
+    public readonly List<string> Choices = [];
 
     /// <summary>The names of the questions for columns.</summary>
     public HashSet<string> Asked { get; } = [];
@@ -42,6 +44,8 @@ internal sealed class Host : ITemplateHost, IProgressBar
     public bool Blanked { get; private set; }
 
     /// <param name="before">The one that answered the operation before, if this one follows it: more columns have to be as long as its.</param>
+    /// <param name="places">How far the decimal point is moved, or <see cref="Thirtieths"/> for whole numbers over 30: changes in the mean of three readings
+    /// with one decimal, which are no decimals themselves.</param>
     /// <param name="workedOut">Whether the readings are differences that a worksheet worked out, 5.3 - 4.1 for 1.2, in place of typed ones.</param>
     public Host(int seed, int places, bool blank, bool workedOut, Host before = null)
     {
@@ -56,13 +60,23 @@ internal sealed class Host : ITemplateHost, IProgressBar
         greatest = new[] { 2, 3, 5, 12, 40 }[draw.Next(5)];
     }
 
+    public const int Thirtieths = -30;
+
     /// <summary>The whole number with its decimal point moved: read from its text, as a cell is, so that 3 is 0.3 and not 3 * 0.1.</summary>
-    private double Reading(int whole) => double.Parse(whole.ToString(CultureInfo.InvariantCulture) + "E-" + places.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+    private double Reading(int whole) => places == Thirtieths ? whole / 30.0 : double.Parse(whole.ToString(CultureInfo.InvariantCulture) + "E-" + places.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
 
     /// <summary>The reading as it was typed, or as the difference of a reading after and one before.</summary>
     private double Cell(int whole)
     {
         if (before == null) return Reading(whole);
+        if (places == Thirtieths)
+        {
+            // three readings of 90 to 180 before, and after them three whose sum is that many tenths more
+            int[] first = { before.Next(900, 1800), before.Next(900, 1800), before.Next(900, 1800) };
+            int one = before.Next(-9, 10), two = before.Next(-9, 10);
+            static double Mean(int a, int b, int c) => (a / 10.0 + b / 10.0 + c / 10.0) / 3.0;
+            return Mean(first[0] + one, first[1] + two, first[2] + whole - one - two) - Mean(first[0], first[1], first[2]);
+        }
         int earlier = before.Next(100, 1000);
         return Reading(whole + earlier) - Reading(earlier);
     }
@@ -105,6 +119,11 @@ internal sealed class Host : ITemplateHost, IProgressBar
             }
             case OptionParameter option:
             {
+                ParameterBag Chose(ParameterBag answer)
+                {
+                    if (answer.ContainsKey(option.Name) && answer[option.Name] != null) Choices.Add($"{Operation.Name} {option.Name}={answer[option.Name].AsObject}");
+                    return answer;
+                }
                 ParameterBag chosen = option.AllDefaults(processor, context);
                 bool open = option.DefaultValue(processor, context) == null;   // nothing is chosen yet: the user has to
                 if (option.Options.Count > 0 && (open || draw.Next(2) == 0 && chosen.ContainsKey(option.Name) && chosen[option.Name] != null))
@@ -112,9 +131,9 @@ internal sealed class Host : ITemplateHost, IProgressBar
                     // (the coefficients of a polynomial of a degree above 5 keep fewer figures than are compared here)
                     object value = option.Options[draw.Next(option.Name == "degree" ? Math.Min(4, option.Options.Count) : option.Options.Count)].Value;
                     if (!open && chosen[option.Name].AsObject is int && int.TryParse((string)value, out int whole)) value = whole;
-                    return new ParameterBag(option.Name, FilledParameterFactory.Input(value));
+                    return Chose(new ParameterBag(option.Name, FilledParameterFactory.Input(value)));
                 }
-                return chosen;
+                return Chose(chosen);
             }
             case StringParameter text:
                 return new ParameterBag(text.Name, FilledParameterFactory.Input(text.Name == "expression" ? "X1*2" : text.DefaultValue(processor, context) ?? "text"));
@@ -132,6 +151,7 @@ internal sealed class Host : ITemplateHost, IProgressBar
                 double? usual = amount.DefaultValue(processor, context);
                 if (Operation.Name.StartsWith("Size", StringComparison.Ordinal) && usual == null)   // probabilities, a correlation or a ratio
                     usual = amount.Name switch { "p0" => 0.1 + 0.1 * draw.Next(3), "p1" or "ps" or "r1" => 0.5 + 0.1 * draw.Next(3), "r" or "rr" => 2, _ => null };
+                if (amount.Name == "target" && usual == null) usual = 0.1 * (2 + draw.Next(6));   // the proportion that the units of a funnel plot are compared with
                 double least = amount.MinimumValue(processor, context), most = amount.MaximumValue(processor, context);
                 if (Program.Readings.Contains(amount.Name) && (usual == null || draw.Next(2) == 0) && !(least == 0 && most == 1)) usual = Reading(1 + draw.Next(greatest));
                 double value = usual ?? Math.Min(most, Math.Max(least, 1 + draw.Next(greatest)));

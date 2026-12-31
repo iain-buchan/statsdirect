@@ -359,6 +359,25 @@ internal static partial class Program
             Check(after.Contains("NOTE: \"Change 1\" has changed in the workbook") && !after.Contains("NOTE: \"Change 2\""), "the replay names the edited column alone");
         });
 
+        // 5.3 - 4.1 and a third in one column of a pair: they are read as they were for the analysis when a column has come between the two.
+        await WithGrid(main, "Saved paired test, a column inserted", async grid =>
+        {
+            object[] before = Enumerable.Repeat((object)3.0, 2501).ToArray(), after = Enumerable.Repeat((object)4.0, 2501).ToArray();
+            (before[0], after[0], after[1]) = (1.2, 5.3 - 4.1, 1.0 / 3);
+            Fill(grid, 0, "Before", before);
+            Fill(grid, 1, "After", after);
+            var (run, _) = RunOnGrid(grid, "TPaired", new() { ["data"] = "A1:B2502", ["gamma"] = 0.95, ["doAgreement"] = false });
+            JsonElement record = JsonDocument.Parse(run.Record).RootElement.Clone();
+            Check(!record.TryGetProperty("data", out _), "5,002 paired values are saved pointer-only");
+            Fill(grid, 1, "Nines", Enumerable.Repeat((object)9.0, 2501));
+            Fill(grid, 2, "After", after);
+            FrameValues moved = FrameReader.Read(FramePointer.From(SavedInput(record, "data")));
+            Check(moved.Unavailable == null && moved.Columns.All(c => !c.Changed) && moved.Columns[1].Moved && moved.Columns[1].Values[0].Equals(1.2) && moved.Columns[1].Values[1].Equals(1.0 / 3),
+                "a pair is read as it was for the analysis, with a column between (" + Read(moved) + ")");
+            string script = RScriptWriter.Write(record, "Paired t test", FrameReader.Read).Text;
+            Check(!script.Contains("has changed in the workbook") && NotebookAccepted(record, "Paired t test"), "the script and the notebook take it without a change note");
+        });
+
         // Results without an end in decimals, the same number reached in two ways in two selections: X takes the numbers that Y had.
         await WithGrid(main, "Saved regression, logarithms worked out", async grid =>
         {
@@ -513,6 +532,9 @@ internal static partial class Program
         public ParameterBag FillParameter(ITemplateProcessor processor, Parameter parameter, ParameterBag context, bool shouldCombine)
         {
             if (parameter.HasAcquireIfTrue && !parameter.AcquireIfTrue(processor, context)) return new ParameterBag();
+            if (parameter.Name == null) return new ParameterBag();    // a text between the questions
+            if (parameter is FrameParameter { Data: not null } table) return new ParameterBag(parameter.Name, FilledParameterFactory.Input(table.Data.Frame));
+            if (parameter.CancelSkipsParameter != null && !answers.ContainsKey(parameter.Name)) return new ParameterBag();
             if (!answers.TryGetValue(parameter.Name, out object value)) throw new Exception($"the operation asked for {parameter.Name}, which these checks do not answer");
             if (parameter is FrameParameter frame && value is string address)
             {

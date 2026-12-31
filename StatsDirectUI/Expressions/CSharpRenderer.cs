@@ -58,6 +58,9 @@ namespace StatsDirect.Expressions
                 return "(" + Rule(pair.Left) + (pair.Operator == DyadicOperator.And ? " & " : " | ") + Rule(pair.Right) + ")";
             if (node is MonadicNode { Operator: MonadicOperator.Not } opposite)
                 return "(!" + Rule(opposite.Node) + ")";
+            if (node is DyadicNode { Operator: DyadicOperator.Equal or DyadicOperator.NotEqual } same
+                && same.Left.DataType(passedVariableTypes) == DataType.Boolean && same.Right.DataType(passedVariableTypes) == DataType.Boolean)
+                return "(" + (same.Operator == DyadicOperator.Equal ? "" : "!") + "SDMath.Same(" + Rule(same.Left) + ", " + Rule(same.Right) + "))";
             string condition = Render(node);
             if (node.DataType(passedVariableTypes) != DataType.Boolean)
                 condition = "Convert.ToBoolean(" + condition + ")";

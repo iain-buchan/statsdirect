@@ -67,10 +67,13 @@ internal static partial class Program
                     await TestFullReport(main);
                 }
                 else if (mode == "search-replace") await TestSearchAndReplace(main);
+                else if (mode == "first-row-blank") await TestFirstRowBlank(main);
                 else if (mode == "filtered-replay")
                 {
                     await TestFilteredReplay(main);
                     await TestSavedRunRereads(main);
+                    await TestSearchAndReplace(main);
+                    await TestFirstRowBlank(main);
                 }
                 else if (mode == "ai-connection")
                 {

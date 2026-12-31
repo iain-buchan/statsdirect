@@ -71,6 +71,8 @@ internal static class Program
 
     // the operations that have given a result, by themselves or after another
     private static readonly SortedSet<string> finished = [];
+    // whether an operation has given a figure with a choice from one of its lists
+    private static readonly Dictionary<string, bool> choices = [];
 
     // what stopped an operation without a message of its own: each kind of it, where, how often and with which data first
     private static readonly SortedDictionary<string, (int Count, string First)> crashes = [];
@@ -81,7 +83,7 @@ internal static class Program
     private static readonly CultureInfo inv = CultureInfo.InvariantCulture;
     private static readonly Dictionary<string, Operation> loaded = [];
 
-    private static Operation Load(string name)
+    internal static Operation Load(string name)
     {
         if (loaded.TryGetValue(name, out Operation operation)) return operation;
         using TextReader reader = File.OpenText(Path.Combine(Folder, name + ".xml"));
@@ -135,7 +137,7 @@ internal static class Program
         given[$"{prefix}.columns"] = j.ToString(inv);
     }
 
-    private static readonly string Folder = typeof(Program).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(a => a.Key == "Operations").Value;
+    internal static readonly string Folder = typeof(Program).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(a => a.Key == "Operations").Value;
 
     /// <summary>Whether an operation is offered after another one, whose results it needs.</summary>
     private static bool Follows(string name) => followers.Value.Contains(name);
@@ -174,6 +176,8 @@ internal static class Program
             if (output?.ParameterBag != null) Collect(prefix, output.ParameterBag, given);
             int f = 0;
             foreach (DataFrame frame in host.Frames) Collect($"{prefix}sheet{++f}", frame, given);
+            bool figures = given.Any(g => g.Key.StartsWith(prefix, StringComparison.Ordinal) && double.TryParse(g.Value, NumberStyles.Float, inv, out _));
+            foreach (string choice in host.Choices) choices[choice] = choices.GetValueOrDefault(choice) || figures;
             return output;
         }
         catch (Exception ex)
@@ -197,6 +201,7 @@ internal static class Program
                 string what = $"{name}: {Regex.Replace(inner.Message.Split('\n')[0], "[0-9][0-9.]*", "#")}";
                 crashes[what] = crashes.TryGetValue(what, out var earlier) ? (earlier.Count + 1, earlier.First) : (1, $"places {places}: {string.Join("; ", host.Said)}");
             }
+            foreach (string choice in host.Choices) choices.TryAdd(choice, false);
             given[prefix + "refused"] = (inner is Refusal or TemplateOperationCancelledException ? "" : inner.GetType().Name + ": ") + Regex.Replace(inner.Message.Split('\n')[0], "[0-9][0-9.]*", "#");
             return null;
         }
@@ -307,6 +312,14 @@ internal static class Program
                     foreach (string key in decimals.Keys.Union(differences.Keys).Where(key => decimals.GetValueOrDefault(key, "(none)") != differences.GetValueOrDefault(key, "(none)")).ToList())
                         Differs(key, decimals.GetValueOrDefault(key, "(none)"), differences.GetValueOrDefault(key, "(none)"), "worked out ");
                 }
+                // the same whole numbers as thirtieths, each worked out as the difference of the means of three readings after and three before
+                Dictionary<string, string> thirtieths = Run(name, Seed(name, set), Host.Thirtieths, false, []), changes = Run(name, Seed(name, set), Host.Thirtieths, false, [], true);
+                all.Add(thirtieths);
+                all.Add(changes);
+                compared++;
+                foreach (string key in thirtieths.Keys.Union(changes.Keys).ToList())
+                    if ((!infinite || key.EndsWith("refused", StringComparison.Ordinal)) && Comparable(key, thirtieths, changes) && !Same(thirtieths.GetValueOrDefault(key, "(none)"), changes.GetValueOrDefault(key, "(none)")))
+                        Differs(key, thirtieths.GetValueOrDefault(key, "(none)"), changes.GetValueOrDefault(key, "(none)"), "changes in means ");
                 // the same whole numbers with a row in which every cell is blank: the figures are those without the row
                 blanked = notAllowed = false;
                 Dictionary<string, string> gapped = Run(name, Seed(name, set), 0, true, []);
@@ -339,7 +352,11 @@ internal static class Program
         // an operation that never gave a result has not been tested
         List<string> never = only != null || of > 1 ? [] : [.. Directory.GetFiles(Folder, "*.xml").Select(Path.GetFileNameWithoutExtension).Where(n => !finished.Contains(n) && !leftOut.ContainsKey(n)).Order(StringComparer.Ordinal)];
         if (never.Count > 0) Console.WriteLine("NEVER A RESULT: " + string.Join(" ", never));
+        // nor has a choice from a list with which there was never a figure (few sets do not reach every choice; the funnel plot after a logistic regression
+        // has its figures in the chart: tests/RScript, funnel-plot)
+        List<string> without = sets < 100 ? [] : [.. choices.Where(c => !c.Value && !c.Key.StartsWith("LogisticRegressionFunnelPlot ", StringComparison.Ordinal)).Select(c => c.Key).Order(StringComparer.Ordinal)];
+        foreach (string choice in without) Console.WriteLine("NEVER A FIGURE WITH " + choice);
         Console.WriteLine($"{compared} comparisons, {finished.Count} operations gave results, {failed} with other figures, {crashes.Count} kinds of stop without a message of the program");
-        return direct + failed + crashes.Count + never.Count == 0 ? 0 : 1;
+        return direct + failed + crashes.Count + never.Count + without.Count == 0 ? 0 : 1;
     }
 }

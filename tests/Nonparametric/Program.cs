@@ -483,6 +483,13 @@ internal static class Program
         CheckSimulated("Chi-square goodness of fit, counts that are not whole numbers", fractions, exact, 200000);
         Say(fractions.GetValueOrDefault("p", "absent") == whole.GetValueOrDefault("p", "?"), $"the simulated P of the counts with fractions, {fractions.GetValueOrDefault("p", "absent")}, is that of the counts as rounded, {whole.GetValueOrDefault("p", "?")}");
         Say(fractions.GetValueOrDefault("rounded", "absent") == "; counts that are not whole numbers were rounded", $"the result says that the counts were rounded: \"{fractions.GetValueOrDefault("rounded", "absent")}\"");
+        // one 1 among 100,024 values in 25 groups: H is as great as observed when the 1 is in the only group of 4,000, in 4,000 of 100,024 draws, and only a
+        // part in 10^9 or so of it less when the 1 is in one of 4,001. The P came out as 1 when 1 part in 10^12 of the sum of squares passed for a tie.
+        string zeros = string.Join(",", Enumerable.Repeat("0", 4001)), single = "1," + string.Join(",", Enumerable.Repeat("0", 3999));
+        CheckSimulated("Kruskal-Wallis, 100,024 values", Report("RptKruskalSimulateExactP", $"data={single}|{string.Join("|", Enumerable.Repeat(zeros, 24))};iterations=1500;seed=13;ci=0.99"), 4000.0 / 100024, 1500);
+        // three categories whose expected shares differ in the 13th figure: one count in the least likely one has the greatest chi-square of the three
+        CheckSimulated("Chi-square goodness of fit, shares that are nearly the same", Report("RptChiGfSimulateExactP",
+            "observed=1,0,0;expected=10000000000000,10000000000001,10000000000001;iterations=200000;seed=17;ci=0.99;after=RptChiSquareGoodnessOfFit"), 1.0 / 3, 200000);
         Console.WriteLine($"{(failures == before ? "ok  " : "FAIL")}  the simulated exact P values");
     }
 

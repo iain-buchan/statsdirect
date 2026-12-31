@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
 
 namespace StatsDirect.Numerics
 {
@@ -87,6 +88,9 @@ namespace StatsDirect.Numerics
         private const int MostPlaces = 9;
         private static readonly double[] PowerOf10 = { 1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9 };
 
+        // The number of readings in a mean, up to 99, times the units of their last decimal place, up to the fourth
+        private static readonly double[] Divisors = (from n in Enumerable.Range(3, 97) from d in Enumerable.Range(0, 5) select n * PowerOf10[d]).Distinct().OrderBy(divisor => divisor).ToArray();
+
         /// <summary>
         /// Takes out of columns of readings what the computer's arithmetic put into those that were worked out in a worksheet. There 5.3 - 4.1 is
         /// 1.2000000000000002 and 0.3 - 0.2 is 0.09999999999999998, which are not the 1.2 and the 0.1 of a reading that was typed or that came
@@ -94,48 +98,104 @@ namespace StatsDirect.Numerics
         /// ties between them.
         /// </summary>
         /// <remarks>
-        /// A decimal of up to nine places stays as it is, whatever it stands beside. If all the other readings of a column are such decimals
-        /// but for rounding (1 part in 10^9 of the last place that the column has), they become those decimals. Otherwise, as with a
-        /// difference of logarithms or of means of three, a reading that is within 1 part in 10^12 of another becomes the same number. A
-        /// column most of whose readings have more than nine places and can all be written with 15 figures was typed so, and is left alone.
+        /// A reading that can be typed, with up to 15 figures, stays as it is, unless its binary figures show that it is what a subtraction left
+        /// (<see cref="Decimal"/>). Each other reading becomes the decimal that it is but for rounding, or the mean of decimals
+        /// (<see cref="MeanOfDecimals"/>). If all that are left of a column are decimals but for 1 part in 10^9 of the last place, as after a
+        /// difference that was multiplied, they become those too. Otherwise, as with differences of logarithms, readings that are the same size
+        /// but for rounding (<see cref="Off(double, bool, double, double)"/>) become the same number, with the sign that each has.
         /// </remarks>
         /// <param name="columns">The columns, which are changed.</param>
         /// <param name="earlier">Columns that were settled before, which are not changed, and which the readings may be the same as.</param>
         public static void SettleReadings(IReadOnlyList<double[]> columns, IEnumerable<double[]> earlier)
         {
-            Dictionary<double[], List<int>> left = new();
+            // for each column the places of the readings that are left, with how far rounding can have moved each
+            Dictionary<double[], List<(int place, double off)>> left = new();
             foreach (double[] column in columns.Distinct())
             {
-                List<int> others = OtherThanDecimals(column, out int places, out int readings);
-                if (others.Count > 0 && !(2 * others.Count > readings && others.All(i => CanBeTyped(column[i]))) && !TakeDecimals(column, others, places))
-                    left.Add(column, others);
+                double largest = 0.0;
+                List<(int place, bool typed)> longer = new();    // the readings with more than nine decimal places
+                for (int i = 0; i < column.Length; i++)
+                    if (IsReading(column[i]))
+                    {
+                        largest = Math.Max(largest, Math.Abs(column[i]));
+                        if (!IsShort(column[i]))
+                            longer.Add((i, CanBeTyped(column[i])));
+                    }
+                if (longer.Count == 0)
+                    continue;
+                // what the last binary figure of a result is worth in this column: the median, as single results have zeros at their ends by chance
+                bool allTyped = longer.All(reading => reading.typed);
+                double[] figures = longer.Where(reading => allTyped || !reading.typed || IsLeftOver(column[reading.place])).Select(reading => LastFigure(column[reading.place])).OrderBy(figure => figure).ToArray();
+                double grain = figures[(figures.Length - 1) / 2], zero = Zero(column, largest, grain);
+                List<(int place, double off)> results = new();
+                List<(int place, double settled)> typedResults = new();
+                int typedOnes = 0;
+                bool decimals = true;
+                foreach ((int i, bool typed) in longer)
+                {
+                    double value = column[i], settled = Decimal(value, zero, typed);
+                    if (typed)
+                    {
+                        // 15 figures can write some results by chance
+                        typedOnes++;
+                        if (settled == value && LastFigure(value) >= Math.Max(8.0 * LastPlace(value), grain / 16.0))
+                        {
+                            settled = MeanOfDecimals(value, Moved(value, largest, grain));
+                            if (settled != value || IsLeftOver(value))
+                                results.Add((i, Off(value, false, largest, grain)));
+                        }
+                        if (settled != value)
+                            typedResults.Add((i, settled));
+                        continue;
+                    }
+                    if (settled == value)
+                    {
+                        settled = MeanOfDecimals(value, Moved(value, largest, grain));
+                        decimals = decimals && settled == value && !double.IsNaN(NearDecimal(value));
+                        results.Add((i, Off(value, false, largest, grain)));
+                    }
+                    column[i] = settled;
+                }
+                // Where every reading can be typed and most of the long ones show no sign of a subtraction, the few that do have it by chance.
+                if (!allTyped || 2 * typedResults.Count > typedOnes)
+                    foreach ((int i, double settled) in typedResults)
+                        column[i] = settled;
+                if (allTyped || results.Count == 0)
+                    continue;
+                if (!decimals)
+                    left.Add(column, results);
+                else
+                    foreach ((int i, _) in results)
+                        if (NearDecimal(column[i]) is double near && !double.IsNaN(near))
+                            column[i] = near;
             }
             if (left.Count == 0)
                 return;
 
-            // the readings that are left take their places among those that stay as they are
-            List<double> value = new();
-            List<(double[] column, int place)> origin = new();    // without a column for one that stays
+            // the readings that are left take their places, by size, among those that stay as they are
+            List<double> size = new();
+            List<(double[] column, int place, double off)> origin = new();    // without a column for one that stays
             foreach (double[] column in columns.Concat(earlier).Distinct())
             {
-                List<int> others = left.GetValueOrDefault(column);
+                List<(int place, double off)> others = left.GetValueOrDefault(column);
                 for (int i = 0, k = 0; i < column.Length; i++)
                 {
-                    bool moves = others != null && k < others.Count && others[k] == i;
+                    bool moves = others != null && k < others.Count && others[k].place == i;
+                    if (IsReading(column[i]) && column[i] != 0.0)
+                    {
+                        size.Add(Math.Abs(column[i]));
+                        origin.Add(moves ? (column, i, others[k].off) : (null, i, 0.0));
+                    }
                     if (moves)
                         k++;
-                    if (!IsReading(column[i]))
-                        continue;
-                    value.Add(column[i]);
-                    origin.Add((moves ? column : null, i));
                 }
             }
-            double[] sorted = value.ToArray();
-            (double[] column, int place)[] from = origin.ToArray();
+            double[] sorted = size.ToArray();
+            (double[] column, int place, double off)[] from = origin.ToArray();
             Array.Sort(sorted, from);
             for (int first = 0, next; first < sorted.Length; first = next)
             {
-                for (next = first + 1; next < sorted.Length && sorted[next] - sorted[first] <= 1e-12 * Math.Abs(sorted[next]); next++) { }
+                for (next = first + 1; next < sorted.Length && sorted[next] - sorted[first] <= Math.Max(from[first].off, from[next].off); next++) { }
                 if (sorted[next - 1] == sorted[first])
                     continue;
                 // each takes the nearest of those that stay, or all of them the first if there is none
@@ -150,80 +210,185 @@ namespace StatsDirect.Numerics
                 stays = double.NaN;
                 for (int i = next - 1; i >= first; i--)
                 {
-                    if (from[i].column == null)
+                    (double[] column, int place, _) = from[i];
+                    if (column == null)
                     {
                         stays = sorted[i];
                         continue;
                     }
                     double below = nearest[i - first];
                     double taken = double.IsNaN(below) || stays - sorted[i] < sorted[i] - below ? stays : below;
-                    from[i].column[from[i].place] = double.IsNaN(taken) ? sorted[first] : taken;
+                    column[place] = Math.CopySign(double.IsNaN(taken) ? sorted[first] : taken, column[place]);
                 }
             }
         }
 
+        /// <summary>
+        /// Whether two numbers are the same but for the rounding of arithmetic: 1.4 - 1.1, which is 0.2999999999999998, and 0.3 are, and so are a third
+        /// and 0.1 / 0.3. Two numbers that can both be typed are the same only if they are equal.
+        /// </summary>
+        public static bool AreSame(double a, double b)
+        {
+            if (a == b)
+                return true;
+            if (!IsReading(a) || !IsReading(b))
+                return false;
+            double largest = Math.Max(Math.Abs(a), Math.Abs(b)), zero = largest <= 1e-13 ? 1e-13 : 1e-11 * largest;
+            bool typedA = CanBeTyped(a), typedB = CanBeTyped(b);
+            double settledA = IsShort(a) ? a : Decimal(a, zero, typedA), settledB = IsShort(b) ? b : Decimal(b, zero, typedB);
+            return settledA == settledB || !(typedA && typedB) && Math.Abs(a - b) <= Math.Max(Off(a, largest), Off(b, largest));
+        }
+
+        /// <summary>
+        /// How far rounding can have moved a reading from what it stands for: 0 if it was typed.
+        /// </summary>
+        /// <param name="largest">The largest of the readings that it stands with, without a sign.</param>
+        public static double Off(double value, double largest) =>
+            IsReading(value) && !IsShort(value) ? Off(value, CanBeTyped(value) && !IsLeftOver(value), largest, LastFigure(value)) : 0.0;
+
+        /// <remarks>
+        /// 1 part in 10^12 for any result, but no more than 1 in 10^9 of the unit (a tenth of a millisecond between two days with a time), or as much as
+        /// its binary figures show.
+        /// </remarks>
+        private static double Off(double value, bool typed, double largest, double grain) =>
+            typed ? 0.0 : Math.Max(Moved(value, largest, grain), Math.Min(1e-12 * Math.Abs(value), 1e-9));
+
+        /// <summary>How far rounding can have moved a result, by its binary figures.</summary>
+        /// <remarks>
+        /// The difference of two means of about 140 is a whole multiple of the last place of 140, 2.8E-14, and that is what its error is counted in,
+        /// however small the difference is: 122.7 - 122.66666666666667 is 0.03333333333333 and four figures more that have nothing to do with a
+        /// thirtieth. Its last binary figure shows how much that is.
+        /// </remarks>
+        /// <param name="grain">What the last binary figure of a result in the column is worth. One that is worth much more than that is so by
+        /// chance.</param>
+        private static double Moved(double value, double largest, double grain)
+        {
+            double figure = LastFigure(value), moved = 8.0 * LastPlace(value);
+            // a number of 24 binary figures or fewer comes from an instrument, or from a file with short numbers
+            return Math.Abs(value) >= 67108864.0 * figure ? Math.Max(moved, Math.Min(16.0 * Math.Min(figure, 16.0 * grain), 1e-9 * largest)) : moved;
+        }
+
+        /// <summary>
+        /// The mean of up to 99 decimals that a result is but for rounding, or the result itself: 0.03333333333330302, the difference of two means of three
+        /// readings, is a thirtieth. The simplest is taken, and only if hardly any number is so near to one of them by chance.
+        /// </summary>
+        /// <param name="moved">How far rounding can have moved the result.</param>
+        private static double MeanOfDecimals(double value, double moved)
+        {
+            foreach (double divisor in Divisors)
+            {
+                double units = value * divisor, whole = Math.Round(units);
+                if (moved * divisor > 1e-6 || Math.Abs(units) > 268435456.0)
+                    break;
+                if (Math.Abs(units - whole) <= moved * divisor && whole != 0.0)
+                    return whole / divisor;
+            }
+            return value;
+        }
+
+        /// <summary>Whether the reading has so few binary figures at its end, and so many before, that it must be what a subtraction left.</summary>
+        private static bool IsLeftOver(double value)
+        {
+            double figure = LastFigure(value);
+            return figure >= 1024.0 * LastPlace(value) && Math.Abs(value) >= 67108864.0 * figure;
+        }
+
+        /// <summary>
+        /// The size below which a reading that is a few units of its last binary figure is what a subtraction left of 0: 1 part in 10^11 of the largest
+        /// reading, or more if the results of the column are coarser. If there are others not much above that, as in a series of dilutions, the
+        /// small ones belong to them, and it is 0.
+        /// </summary>
+        /// <param name="grain">What the last binary figure of a result in the column is worth.</param>
+        private static double Zero(double[] column, double largest, double grain)
+        {
+            // nothing but 0 and what is left of it
+            if (largest <= 1e-13)
+                return 1e-13;
+            double zero = Math.Max(1e-11 * largest, Math.Min(64.0 * grain, 1e-9 * largest));
+            foreach (double value in column)
+                if (Math.Abs(value) > zero && Math.Abs(value) <= 1000.0 * zero)
+                    return 0.0;
+            return zero;
+        }
+
         private static bool IsReading(double value) => double.IsFinite(value) && value != Constant.MISSING;
+
+        /// <summary>Whether the number is a decimal of up to nine places and 15 figures, or a whole number.</summary>
+        private static bool IsShort(double value)
+        {
+            for (int d = 0; d <= MostPlaces; d++)
+                if (Math.Round(value * PowerOf10[d]) / PowerOf10[d] == value && (d == 0 || Math.Abs(value) * PowerOf10[d] < 1e15))
+                    return true;
+            return false;
+        }
 
         /// <summary>Whether 15 figures, the most that a worksheet takes from the keyboard, can write the number.</summary>
         private static bool CanBeTyped(double value) =>
             double.Parse(value.ToString("G15", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) == value;
 
-        /// <summary>The places in the column of the readings that are not decimals of up to nine places and 15 figures.</summary>
-        /// <param name="places">On return, the most decimal places that the others have.</param>
-        /// <param name="readings">On return, the number of readings that are not missing.</param>
-        private static List<int> OtherThanDecimals(double[] column, out int places, out int readings)
-        {
-            List<int> others = new();
-            places = readings = 0;
-            for (int i = 0; i < column.Length; i++)
-            {
-                double value = column[i];
-                if (!IsReading(value))
-                    continue;
-                readings++;
-                int d = 0;
-                while (d <= MostPlaces && !(Math.Round(value * PowerOf10[d]) / PowerOf10[d] == value && (d == 0 || Math.Abs(value) * PowerOf10[d] < 1e15)))
-                    d++;
-                if (d > MostPlaces)
-                    others.Add(i);
-                else
-                    places = Math.Max(places, d);
-            }
-            return others;
-        }
-
-        /// <summary>Gives the readings at these places as the decimals that they are but for rounding, if that is what they all are.</summary>
-        /// <param name="places">The decimal places of the other readings of the column.</param>
-        private static bool TakeDecimals(double[] column, List<int> others, int places)
-        {
-            for (int d = places; d <= MostPlaces; d++)
-            {
-                bool all = true;
-                foreach (int i in others)
-                {
-                    double units = column[i] * PowerOf10[d], whole = Math.Round(units);
-                    // with more than nine or ten figures the double itself is too coarse to tell
-                    if (Math.Abs(units) > 4294967296.0)
-                        return false;
-                    double reach = 1e-9 + 2.0 * (Math.BitIncrement(Math.Abs(units)) - Math.Abs(units));
-                    if (Math.Abs(units - whole) <= reach && (whole != 0.0 || IsLeftOfZero(column[i])))
-                        continue;
-                    all = false;
-                    break;
-                }
-                if (!all)
-                    continue;
-                foreach (int i in others)
-                    column[i] = Math.Round(column[i] * PowerOf10[d]) / PowerOf10[d];
-                return true;
-            }
-            return false;
-        }
+        /// <summary>What the last binary place of the number is worth.</summary>
+        private static double LastPlace(double value) => Math.BitIncrement(Math.Abs(value)) - Math.Abs(value);
 
         /// <summary>
-        /// Whether a very small number can be what a subtraction leaves of 0, such as 0.1 + 0.2 - 0.3. That is a small multiple of the last place
-        /// of the numbers behind it, so that the last binary figures of it are all 0; a small reading, such as a P of 1.2E-12, has others.
+        /// The decimal of up to nine places that a reading is but for rounding, or the reading itself if there is no proof of one. The proof is in the
+        /// number alone, so that it is settled in the same way whatever it stands beside.
         /// </summary>
-        private static bool IsLeftOfZero(double value) => (BitConverter.DoubleToInt64Bits(value) & 0x1FFFFFF) == 0;
+        /// <remarks>
+        /// A subtraction leaves a whole multiple of the last place of the numbers behind it. So all binary figures below that place are 0, and the
+        /// distance from the decimal is a few times what the last figure that is not 0 is worth: 100.3 - 100.1 is 0.2 + 0.2 of that. Minutes
+        /// or seconds that were worked out from days have up to 675 times as much, from the odd part of 86400. A reading that was typed has other
+        /// figures there.
+        /// </remarks>
+        /// <param name="zero">The size below which a few units of its last binary figure are what a subtraction left of 0.</param>
+        /// <param name="typed">Whether 15 figures can write it. If not, a few units of its own last place are proof enough.</param>
+        private static double Decimal(double value, double zero, bool typed)
+        {
+            double size = Math.Abs(value), place = LastPlace(value), figure = LastFigure(value);
+            if (size <= zero && size <= 16.0 * figure)
+                return 0.0;
+            for (int d = 0; d <= MostPlaces; d++)
+            {
+                double units = value * PowerOf10[d], whole = Math.Round(units);
+                // with more than nine or ten figures the double itself is too coarse to tell
+                if (Math.Abs(units) > 4294967296.0)
+                    break;
+                if (whole == 0.0)
+                    continue;
+                double nearest = whole / PowerOf10[d], off = Math.Abs(value - nearest);
+                if (off * PowerOf10[d] > 1e-6)
+                    continue;
+                if (off <= 4.0 * figure && figure <= 3.7252902984619140625e-9    // 2^-28: the numbers behind it were below 33 million
+                    || off <= 700.0 * figure && off > 4.0 * figure && figure >= 1024.0 * place && figure <= 1e-6
+                    || !typed && off <= 8.0 * place)
+                    return nearest;
+            }
+            return value;
+        }
+
+        /// <summary>The decimal of up to nine places that is within 1 part in 10^9 of its last place from the number, or NaN.</summary>
+        private static double NearDecimal(double value)
+        {
+            for (int d = 0; d <= MostPlaces; d++)
+            {
+                double units = value * PowerOf10[d], whole = Math.Round(units);
+                if (Math.Abs(units) > 4294967296.0)
+                    break;
+                if (whole != 0.0 && Math.Abs(units - whole) <= 1e-9)
+                    return whole / PowerOf10[d];
+            }
+            return double.NaN;
+        }
+
+        /// <summary>What the last binary figure of the number that is not 0 is worth.</summary>
+        private static double LastFigure(double value)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(value), figures = bits & 0xFFFFFFFFFFFFF;
+            int exponent = (int)((bits >> 52) & 0x7FF);
+            if (exponent == 0)
+                exponent = 1;
+            else
+                figures |= 1L << 52;
+            return Math.ScaleB(1.0, exponent - 1075 + BitOperations.TrailingZeroCount(figures));
+        }
     }
 }

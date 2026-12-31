@@ -10,16 +10,18 @@ namespace StatsDirect.Expressions
     {
         /// <summary>
         /// Compares two numbers of an expression: below 0 if the first is less, above 0 if it is greater, and 0 if they are the same but for the
-        /// rounding of arithmetic (1 part in 10^12), so that X2-X1>=0.3 holds for 1.4 - 1.1, which is 0.2999999999999998.
+        /// rounding of arithmetic (Rounding.AreSame), so that X2-X1>=0.3 holds for 1.4 - 1.1, which is 0.2999999999999998.
         /// </summary>
-        public static int Compare(double a, double b) =>
-            double.IsFinite(a - b) && Math.Abs(a - b) <= 1e-12 * Math.Max(Math.Abs(a), Math.Abs(b)) ? 0 : a.CompareTo(b);
+        public static int Compare(double a, double b) => Rounding.AreSame(a, b) ? 0 : a.CompareTo(b);
 
         public static int Compare(int a, int b) => a.CompareTo(b);
 
         public static int Compare(string a, string b) => a.CompareTo(b);
 
         public static int Compare(bool a, bool b) => a.CompareTo(b);
+
+        /// <summary>Whether two conditions of a rule are both true or both false; not known if one of them is not.</summary>
+        public static bool? Same(bool? a, bool? b) => a == null || b == null ? null : a == b;
 
         public static double Factorial(double n)
         {

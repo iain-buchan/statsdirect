@@ -80,7 +80,8 @@ namespace StatsDirect.R
                 return;
             object[][] settled = RunRecord.Settled(Columns.Select(c => c.Values ?? Array.Empty<object>()), earlier);
             for (int i = 0; i < settled.Length; i++)
-                if (Columns[i].Changed && Columns[i].Values != null)
+                // a reader that says so of the very values of the record has its own reason
+                if (Columns[i].Changed && Columns[i].Values != null && RunRecord.Hash(Columns[i].Values) != pointer.Columns[i].Hash)
                 {
                     Columns[i].Values = settled[i];
                     Columns[i].Changed = RunRecord.Hash(settled[i]) != pointer.Columns[i].Hash;

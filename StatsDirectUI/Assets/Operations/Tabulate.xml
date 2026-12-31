@@ -16,6 +16,7 @@
         <frame>
           <name>columns</name>
           <prompt>select data for SECOND CLASSIFIER(S) (COLUMNS)</prompt>
+          <same-length-as>rows</same-length-as>
           <mode>CategoryReplaceMissing</mode>
           <min-columns>1</min-columns>
           <max-columns>100</max-columns>

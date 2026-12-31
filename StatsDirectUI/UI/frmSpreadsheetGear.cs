@@ -569,40 +569,71 @@ namespace StatsDirect.UI
         /// </summary>
         private void ReplaceSearchedCells(SearchedCells searched)
         {
+            const string caption = "Search and Replace";
             workbookView.WithLock(() =>
             {
                 IWorksheet worksheet = workbookView.ActiveWorksheet;
                 List<(int row, int column, object value)> changes = new();
-                for (int v = 0; v < searched.VariableCount; v++)
+                // The visible rows of the values that were read, for each column
+                int[][] rows = searched.Variables.Select(v =>
                 {
-                    WorksheetOrigin origin = (WorksheetOrigin)searched.Variables[v].Origin;
+                    WorksheetOrigin origin = (WorksheetOrigin)v.Origin;
                     CellColumnSelection column = new(this) { ColumnIndex = origin.Column, RowIndex = origin.TopRow, RowCount = origin.Rows };
                     int first = origin.Mode == DataAcquisitionMode.TextNoTitles ? origin.TopRow : column.GridFirstDataRow;
-                    int[] rows = ((IGetCells)this).GetVisibleRowIndices(origin.Column, first, origin.TopRow + origin.Rows - 1);
+                    return ((IGetCells)this).GetVisibleRowIndices(origin.Column, first, origin.TopRow + origin.Rows - 1);
+                }).ToArray();
+                // Rows are deleted from the first one with a value in any of the columns: a blank cell under a heading moves with its row
+                HashSet<int> deleted = new();
+                int top = int.MaxValue, bottom = -1;
+                if (searched.DeletesRows)
+                    for (int v = 0; v < rows.Length; v++)
+                    {
+                        int read = searched.Matched[v].Length;
+                        if (read == 0)
+                            continue;
+                        top = Math.Min(top, rows[v][0]);
+                        bottom = Math.Max(bottom, rows[v][read - 1]);
+                        for (int i = 0; i < read; i++)
+                            if (searched.Matched[v][i])
+                                deleted.Add(rows[v][i]);
+                    }
+                for (int v = 0; v < rows.Length; v++)
+                {
+                    int columnIndex = ((WorksheetOrigin)searched.Variables[v].Origin).Column;
                     bool[] matched = searched.Matched[v];
                     if (!searched.Deletes)
                     {
                         for (int i = 0; i < matched.Length; i++)
                             if (matched[i])
-                                changes.Add((rows[i], origin.Column, searched.Variables[v].DataAsObject(i)));
+                                changes.Add((rows[v][i], columnIndex, searched.Variables[v].DataAsObject(i)));
                         continue;
                     }
+                    int[] places = searched.DeletesRows && deleted.Count > 0 ? ((IGetCells)this).GetVisibleRowIndices(columnIndex, top, bottom) : rows[v][..matched.Length];
                     int next = 0;
-                    for (int i = 0; i < matched.Length; i++)
+                    for (int i = 0; i < places.Length; i++)
                     {
-                        if (matched[i])
+                        if (searched.DeletesRows ? deleted.Contains(places[i]) : matched[i])
                             continue;
                         if (next != i)
-                            changes.Add((rows[next], origin.Column, worksheet.Cells[rows[i], origin.Column].Value));
+                        {
+                            IRange moving = worksheet.Cells[places[i], columnIndex];
+                            // A formula that moves can refer to cells that move with it or to others that stay: its number alone would replace it.
+                            if (moving.HasFormula)
+                                throw new TemplateOperationCancelledException("Cells with formulas would have to move up, and this command can not move them. "
+                                    + "Select columns without formulas below the cells to delete, or replace the values with \"\" instead of deleting them.", caption);
+                            changes.Add((places[next], columnIndex, moving.Value));
+                        }
                         next++;
                     }
-                    for (; next < matched.Length; next++)
-                        changes.Add((rows[next], origin.Column, null));
+                    for (; next < places.Length; next++)
+                        changes.Add((places[next], columnIndex, null));
                 }
                 if (changes.Count == 0)
                     return;
                 if (changes.Any(c => worksheet.Cells[c.row, c.column].HasArray))
-                    throw new TemplateOperationCancelledException("Cells of an array formula can not be changed one by one. Choose other cells.", "Search and Replace");
+                    throw new TemplateOperationCancelledException("Cells of an array formula can not be changed one by one. Choose other cells.", caption);
+                if (changes.Any(c => worksheet.Cells[c.row, c.column].MergeCells))
+                    throw new TemplateOperationCancelledException("The results would replace part of a merged cell. Choose other cells or unmerge the cells first.", caption);
                 IRange range = worksheet.Range[0, changes.Min(c => c.column), changes.Max(c => c.row), changes.Max(c => c.column)];
                 workbookView.ActiveCommandManager.Execute(new ReplaceSearchedCellsCommand(this, range, changes));
             });

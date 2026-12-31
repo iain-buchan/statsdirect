@@ -7,6 +7,7 @@ using StatsDirect.Data;
 using StatsDirect.Expressions;
 using StatsDirect.Numerics;
 using StatsDirect.Templates;
+using StatsDirect.Utilities;
 using StatsDirect.UI;
 
 /// <summary>
@@ -21,12 +22,17 @@ internal static class Direct
     public static int Run()
     {
         TypedReadingsStay();
+        TypedReadingsNextToEachOther();
         DifferencesBecomeDecimals();
         EqualButForRounding();
+        MeansOfThree();
         ReadAgain();
         Comparisons();
         Rules();
         Limits();
+        Analyses();
+        Selections();
+        ChildGrowth();
         Exception stopped = null;
         Thread windows = new(() => { try { Windows(); } catch (Exception ex) { stopped = ex; } });
         windows.SetApartmentState(ApartmentState.STA);
@@ -37,10 +43,16 @@ internal static class Direct
         return failures;
     }
 
+    private static readonly Dictionary<string, int> kinds = new();
+
     private static void Check(bool ok, string what)
     {
         checks++;
-        if (!ok && ++failures <= 20) Console.WriteLine("FAIL " + what);
+        // the first 6 of each kind
+        if (ok) return;
+        failures++;
+        string kind = what.Length > 24 ? what[..24] : what;
+        if ((kinds[kind] = kinds.GetValueOrDefault(kind) + 1) <= 6) Console.WriteLine("FAIL " + what);
     }
 
     private static string Text(IEnumerable<double> values) => string.Join(" ", values.Take(12).Select(v => v.ToString("R", inv)));
@@ -95,6 +107,71 @@ internal static class Direct
             // results with all their figures: none may move by more than 1 part in 10^12, and none that lies further apart at all
             double[] results = Enumerable.Range(0, n).Select(_ => Math.Exp(6 * draw.NextDouble() - 3)).ToArray();
             Stays("results with all their figures", results);
+        }
+    }
+
+    // readings that differ in their last figures only, small readings beside large ones, and readings that are whole binary figures
+    private static void TypedReadingsNextToEachOther()
+    {
+        Stays("1 and 1.0000000001", 1, 1.0000000001);
+        double[] first = { 1, 1.0000000001 }, second = { 1.00000000001, 1.00000000002 };
+        double[] a = (double[])first.Clone(), b = (double[])second.Clone();
+        Rounding.SettleReadings(new[] { a, b }, Enumerable.Empty<double[]>());
+        Check(a.SequenceEqual(first) && b.SequenceEqual(second), "typed readings with 11 places in two columns must stay");
+        Stays("doses in powers of 2 and a control", 0, 1 / 4294967296.0, 1 / 2147483648.0, 1 / 1073741824.0);
+        Stays("dilutions by halves", Enumerable.Range(0, 48).Select(k => Math.Pow(2, -k)).ToArray());
+        Stays("dilutions by halves from 1000", Enumerable.Range(0, 48).Select(k => 1000 * Math.Pow(2, -k)).ToArray());
+        Stays("days a millisecond apart", 45000, 45000.0000000116, 45001);
+        Stays("a file with short numbers", 5.300000190734863, 5.3000006675720215, 0.10000000149011612, 100000.1015625);
+        System.Random draw = new(35);
+        for (int set = 0; set < 3000; set++)
+        {
+            int places = 9 + draw.Next(6), n = (places == 14 ? 8 : 2) + draw.Next(12);
+            double from = draw.Next(1, 10), step = Math.Pow(10, -places);
+            Stays($"typed readings that differ in place {places}", Enumerable.Range(0, n).Select(_ => Typed(from + draw.Next(40) * step)).ToArray());
+            double[] times = Enumerable.Range(0, n).Select(_ => 45000.0 + draw.Next(3) + draw.Next(40) / 86400000.0).ToArray(), after = Settled(times);
+            Check(Same(times, after, (x, y) => x == y) && times.Zip(after).All(t => Math.Abs(t.First - t.Second) < 1e-9), $"days a millisecond apart: {Text(times)} became {Text(after)}");
+            double[] small = Enumerable.Range(0, n).Select(_ => Math.Exp(-40 * draw.NextDouble())).ToArray();
+            Stays("small P values", small);
+        }
+    }
+
+    // whether the same pairs of readings are the same before and after
+    private static bool Same<T, V>(T[] before, V[] after, Func<T, T, bool> same)
+    {
+        for (int i = 0; i < before.Length; i++)
+            for (int j = 0; j < i; j++)
+                if (same(before[i], before[j]) != after[i].Equals(after[j])) return false;
+        return true;
+    }
+
+    // changes in the mean of three readings with one decimal: the sums of the tenths say which of them are the same, the same but for the sign, or 0
+    private static void MeansOfThree()
+    {
+        System.Random draw = new(51);
+        foreach ((int least, int most) in new[] { (350, 420), (1200, 1600), (5, 120), (1, 1800), (20, 400), (10000, 13000), (999000, 1000999) })
+        {
+            int apart = 0;
+            string example = null;
+            for (int set = 0; set < 1500; set++)
+            {
+                int n = 2 + draw.Next(24);
+                double[] change = new double[n];
+                int[] tenths = new int[n];
+                for (int i = 0; i < n; i++)
+                {
+                    int[] before = { draw.Next(least, most), draw.Next(least, most), draw.Next(least, most) }, later = before.Select(r => Math.Max(1, r + draw.Next(-6, 7))).ToArray();
+                    static double Mean(int[] r) => (r[0] / 10.0 + r[1] / 10.0 + r[2] / 10.0) / 3.0;
+                    change[i] = Mean(later) - Mean(before);
+                    tenths[i] = later.Sum() - before.Sum();
+                }
+                double[] after = Settled(change);
+                if (Same(tenths, after, (x, y) => x == y) && Same(tenths, after.Select(Math.Abs).ToArray(), (x, y) => Math.Abs(x) == Math.Abs(y)) && tenths.Zip(after).All(t => t.First == 0 == (t.Second == 0)))
+                    continue;
+                apart++;
+                example ??= Text(after.OrderBy(v => v));
+            }
+            Check(apart == 0, $"changes in means of three readings between {least / 10.0} and {most / 10.0}: {apart} of 1500 sets have other ties, {example}");
         }
     }
 
@@ -169,6 +246,25 @@ internal static class Direct
         object[][] settled = RunRecord.Settled(columns);
         Check(settled[0].SequenceEqual(new object[] { 1.2, "1.2", null, true, 1.2 }) && settled[1].SequenceEqual(columns[1]) && settled[2].Length == 0, "text, blank cells and flags stay beside the numbers");
         Check(columns[0][0].Equals(5.3 - 4.1), "the columns that are given do not change");
+        // the mean of up to 99 decimals has all its figures again
+        System.Random mean = new(99);
+        for (int set = 0; set < 3000; set++)
+        {
+            int n = mean.Next(2, 100), places = mean.Next(0, 5);
+            double unit = Math.Pow(10, places);
+            double Mean(int[] r) => r.Sum(v => v / unit) / n;
+            (double change, double right)[] changes = Enumerable.Range(0, 12).Select(_ =>
+            {
+                int[] before = Enumerable.Range(0, n).Select(_ => mean.Next(500, 2000)).ToArray(), after = before.Select(b => b + mean.Next(-40, 41)).ToArray();
+                return (Mean(after) - Mean(before), (after.Sum() - before.Sum()) / (n * unit));
+            }).ToArray();
+            double[] got = Settled(changes.Select(c => c.change).ToArray());
+            int other = Array.FindIndex(got, v => v != changes[Array.IndexOf(got, v)].right);
+            Check(other < 0, $"changes in a mean of {n} readings with {places} places: {(other < 0 ? "" : $"{changes[other].change.ToString("R", inv)} became {got[other].ToString("R", inv)}, not {changes[other].right.ToString("R", inv)}")}");
+        }
+        // a reading is settled in the same way whatever it stands beside
+        Check(Settled(new[] { 1 / 3.0, 5.3 - 4.1, 1.2, 0.3 - 0.2 }).SequenceEqual(new[] { 1 / 3.0, 1.2, 1.2, 0.1 }), "a third among differences");
+        Check(Settled(new[] { 1 / 3.0, 5.3 - 4.1 }, new[] { 1.2, 9 }).SequenceEqual(Settled(new[] { 1 / 3.0, 5.3 - 4.1 })), "a column alone and beside another");
         Stopwatch(1_000_000, "a million differences", i => (i % 1000 + 317) / 10.0 - 31.7);
         System.Random draw = new(1);
         Stopwatch(1_000_000, "a million results", _ => Math.Exp(draw.NextDouble()));
@@ -224,6 +320,10 @@ internal static class Direct
         Takes("X1=1", 2, "11000", new double[] { 1, 1 });     // a column that ends with its last number
         Takes("X1", 1, "10010", new double[] { 1, 0, none, 2, 1 });
         Takes("X1-X2=0.1", 0, "10000", new[] { 0.3, 1, 1, 1, 1 }, new[] { 0.2, 1, 1, 1, 1 });
+        // two conditions are the same or not only if both are known, and an OR is known when one of its sides is true
+        Takes("(X1=1 OR X2>55)=(1=1)", 0, "11100", sex, age);
+        Takes("(X1=1 OR X2>55)<>(1=1)", 0, "00010", sex, age);
+        Takes("(X1=1)=(X2>40)", 2, "10000", sex, age);
 
         System.Random draw = new(7);
         for (int set = 0; set < 60; set++)
@@ -289,6 +389,193 @@ internal static class Direct
                     Check(GroupLimits.Quantile(sorted, n, i, k, false) == first && Math.Abs(GroupLimits.Quantile(sorted, n, i, k, true) - second) <= 1e-13 * second, $"{i} of {k} for {n}");
                 }
             }
+    }
+
+    private static void Analyses()
+    {
+        // a coefficient of 0.5 stands beside one of 9E14, and the third predictor is the sum of the others: there is no intercept
+        ParameterBag asked = new();
+        DataFrame predictors = new();
+        predictors.Variables.Add(new DoubleVariable(new double[] { 1, 1, 0, 0 }, "X1"));
+        predictors.Variables.Add(new DoubleVariable(new double[] { 0, 0, 1, 1 }, "X2"));
+        predictors.Variables.Add(new DoubleVariable(new double[] { 1, 1, 1, 1 }, "X3"));
+        asked.AddInput("outcome", new DataFrame(new DoubleVariable(new[] { 9e14, 9e14, 0, 1 }, "Y")));
+        asked.AddInput("predictors", predictors);
+        asked.AddInput("calculateIntercept", false);
+        object context = Regress.RptMultipleLinearRegression(asked).ParameterBag["context"].AsObject;
+        double Value(string name) => Convert.ToDouble(context.GetType().GetProperty(name).GetValue(context), inv);
+        double[] b = (double[])context.GetType().GetProperty("B").GetValue(context);
+        Check(b.SequenceEqual(new[] { 0, 9e14, 0.5, 0, 0 }) && Value("ResidualSS") == 0.5, "a small coefficient beside a large one: " + Text(b) + ", residual sum of squares " + Value("ResidualSS").ToString("R", inv));
+
+        // a code that was worked out as 2.9999999999999996 is the whole number 3 for what is allowed to be selected
+        Type validation = typeof(Rounding).Assembly.GetType("StatsDirect.TemplateProcessing.ValidationProcessor");
+        FrameParameter question = new() { Name = "codes", Operation = Program.Load("Gini") };
+        bool Allowed(params double[] codes)
+        {
+            ParameterBag selected = new();
+            selected.AddInput(question.Name, new DataFrame(new DoubleVariable(codes, "Code")));
+            object result = validation.GetMethod("Validate").Invoke(null, new object[] { null, "Integer", question, selected, null });
+            return result.GetType().GetProperty("Validity").GetValue(result).ToString() == "Valid";
+        }
+        Check(Allowed(1, 2, 3) && !Allowed(1, 2, 2.5) && Allowed(1, 2, 2.9999999999999996) && !Allowed(1, 2, 2.99999999), "whole numbers that were worked out are allowed");
+    }
+
+    // A blank cell below a heading keeps its row where rows matter: in a table, and in a column whose result is written beside it.
+    private static void Selections()
+    {
+        // their results do not stand beside the column: they are made of several rows, or of several columns one after the other
+        string[] apart = { "Combine", "PairMeans", "PairDifferences", "UnivariateSummaryToWorksheetOnly", "ExpandFrequencies", "ContractFrequencies", "SearchAndReplaceAdvanced" };
+        static IEnumerable<Step> All(IEnumerable<Step> steps) => steps.SelectMany(step => step switch
+        {
+            TestStep test => All(test.TrueSteps).Concat(All(test.FalseSteps)), IterationStep again => All(again.Steps), _ => new[] { step }
+        });
+        // more than one column; a number that depends on earlier answers is taken for more
+        static bool Several(FrameParameter question)
+        {
+            try { return question.MaximumColumns(null, new ParameterBag()) != 1; }
+            catch (Exception) { return true; }
+        }
+        foreach (string file in Directory.GetFiles(Program.Folder, "*.xml"))
+        {
+            string name = Path.GetFileNameWithoutExtension(file);
+            Step[] steps = All(Program.Load(name).Steps).ToArray();
+            bool writes = steps.OfType<OutputFrameStep>().Any() && !steps.OfType<ReportStep>().Any() && !apart.Contains(name);
+            // a question is matched to one that was asked before it, or, in the plots that follow a regression, to a question of that
+            List<string> asked = new();
+            foreach (Parameter question in steps.OfType<ParametersStep>().SelectMany(s => s.Parameters))
+            {
+                foreach (string other in (question as FrameParameter)?.SameLengthAsParameter ?? new List<string>())
+                    Check(asked.Contains(other) || other == "response" && name is "LogisticRegressionFunnelPlot" or "PoissonRegressionFunnelPlot", $"{name}: the question {question.Name} is matched to {other}, which was not asked");
+                asked.Add(question.Name);
+            }
+            foreach (FrameParameter question in steps.OfType<ParametersStep>().SelectMany(s => s.Parameters).OfType<FrameParameter>())
+                if (question.CanSelect && question.Data == null && question.SelectionMode is DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.NumericSkipMissing or DataAcquisitionMode.NumericCodingTextToDummies or DataAcquisitionMode.Variant)
+                    Check(!(writes && question.DataAcquisitionMode != DataAcquisitionMode.Variant) && !(question.ColumnsAreSameLength && (question.SameLengthAsParameter?.Count ?? 0) == 0 && Several(question)), $"{name}: the question {question.Name} does not keep the rows");
+        }
+    }
+
+    // Every measure that child growth offers with every standard offered for it, beside the published method worked out here from the rows of the tables:
+    // lambda, mu and sigma are interpolated by a cubic through four rows, but linearly in the first and in the last interval of each part of a standard.
+    private static void ChildGrowth()
+    {
+        Operation growth = Program.Load("ChildGrowth");
+        Parameter[] questions = growth.Steps.OfType<ParametersStep>().SelectMany(s => s.Parameters).ToArray();
+        FrameParameter[] tables = questions.OfType<FrameParameter>().Where(f => f.Data != null).ToArray();
+        MethodInfo calculate = typeof(Sheet).GetMethod("RptChildGrowth", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        double[] Numbers(FrameParameter table, int column) => ((DoubleVariable)table.Data.Frame.Variables[column]).Data;
+        DataFrame Asked(string choice, string standard, string unit, double[] measure, double[] at, string[] sex, double[] weeks)
+        {
+            ParameterBag asked = new();
+            foreach (FrameParameter table in tables) asked.AddInput(table.Name, table.Data.Frame);
+            asked.AddInput("standardisation", choice);
+            asked.AddInput("standard", standard);
+            if (choice.Split('|')[1] == "age") asked.AddInput("age-unit", unit);
+            asked.AddInput("sex-coding", "malefemale");
+            asked.AddInput("z-correction", "all");
+            asked.AddInput("include-centiles", true);
+            asked.AddInput("measure", new DataFrame(new DoubleVariable(measure, "measure")));
+            asked.AddInput("x", new DataFrame(new DoubleVariable(at, "x")));
+            asked.AddInput("sex", new DataFrame(new StringVariable(sex, "sex")));
+            if (weeks != null) asked.AddInput("gestational-age", new DataFrame(new DoubleVariable(weeks, "weeks")));
+            return ((StepOutput)calculate.Invoke(null, new object[] { null, asked })).ParameterBag["output"].AsDataFrame;
+        }
+        System.Random r = new(31);
+        int looked = 0;
+        foreach (string choice in questions.OfType<OptionParameter>().First(o => o.Name == "standardisation").Options.Select(o => o.Value))
+        {
+            string[] parts = choice.Split('|');
+            Check(parts.Length == 3, "child growth offers " + choice);
+            if (parts.Length != 3) continue;
+            foreach (string standard in parts[2].Split(','))
+                foreach (string sex in new[] { "male", "female" })
+                {
+                    // the part for the older children first: it is the one that holds at an age where two parts meet
+                    FrameParameter[] used = tables.Where(t => t.Name.StartsWith($"{parts[0]}-{parts[1]}-{standard}") && t.Name.Contains("-female") == (sex == "female")).OrderByDescending(t => t.Name, StringComparer.Ordinal).ToArray();
+                    Check(used.Length > 0, $"child growth: no table for {choice} with {standard}, {sex}");
+                    if (used.Length == 0) continue;
+                    double first = used.Min(t => Numbers(t, 2)[0]), last = used.Max(t => Numbers(t, 2)[^1]);
+                    // every row, the middle between two rows, and places at random
+                    double[] at = used.SelectMany(t => Numbers(t, 2).Concat(Numbers(t, 2).Zip(Numbers(t, 2).Skip(1), (a, b) => (a + b) / 2))).Concat(Enumerable.Range(0, 200).Select(_ => first + r.NextDouble() * (last - first))).ToArray();
+                    // half of the children were born early: the age since birth is the longer
+                    double[] weeks = parts[1] == "age" ? at.Select(_ => r.Next(2) == 0 ? 40 : 25.0 + r.Next(15)).ToArray() : null, since = at.Select((a, i) => weeks == null ? a : a - (weeks[i] - 40) * 7 / 365.25).ToArray();
+                    double[] sd = at.Select(_ => Math.Round(r.NextDouble() * 6 - 3, 2)).ToArray(), measure = new double[at.Length];
+                    for (int i = 0; i < at.Length; i++)
+                    {
+                        FrameParameter table = used.First(t => Numbers(t, 2)[0] <= at[i] && at[i] <= Numbers(t, 2)[^1]);
+                        double[] x = Numbers(table, 2);
+                        int row = Math.Min(x.Length - 2, Array.FindLastIndex(x, v => v <= at[i]));
+                        int[] near = row == 0 || row == x.Length - 2 ? new[] { row, row + 1 } : new[] { row - 1, row, row + 1, row + 2 };
+                        double Between(int column) => near.Sum(j => Numbers(table, column)[j] * near.Where(k => k != j).Aggregate(1.0, (p, k) => p * (at[i] - x[k]) / (x[j] - x[k])));
+                        double lambda = Between(6), mu = Between(10), sigma = Between(14);
+                        measure[i] = mu * Math.Pow(1 + lambda * sigma * sd[i], 1 / lambda);
+                    }
+                    int[] can = Enumerable.Range(0, at.Length).Where(i => double.IsFinite(measure[i]) && measure[i] > 0).ToArray();   // some skewed distributions do not reach 3 standard deviations
+                    DataFrame gave = Asked(choice, standard, "year", can.Select(i => measure[i]).ToArray(), can.Select(i => since[i]).ToArray(), can.Select(_ => sex).ToArray(), weeks == null ? null : can.Select(i => weeks[i]).ToArray());
+                    double[] z = ((DoubleVariable)gave.Variables[0]).Data, centile = ((DoubleVariable)gave.Variables[1]).Data;
+                    int wrong = Array.FindIndex(can, 0, i => { int j = Array.IndexOf(can, i); return !(Math.Abs(z[j] - sd[i]) < 1e-6); });
+                    Check(can.Length > at.Length * 0.9, $"child growth, {choice} with {standard}, {sex}: only {can.Length} of {at.Length} places");
+                    Check(wrong < 0, wrong < 0 ? "" : $"child growth, {choice} with {standard}, {sex}, at {at[can[wrong]].ToString("R", inv)}{(weeks == null ? "" : ", born in week " + weeks[can[wrong]])}: z {z[wrong].ToString("R", inv)} for {sd[can[wrong]]}; {can.Where((i, j) => !(Math.Abs(z[j] - sd[i]) < 1e-6)).Count()} of {can.Length} others");
+                    Check(can.Select((i, j) => Math.Abs(centile[j] - 100 * Normal(sd[i])) < 1e-4).All(ok => ok), $"child growth, {choice} with {standard}, {sex}: the centiles");
+                    looked += can.Length;
+                }
+        }
+        Check(looked > 10000, "child growth: " + looked + " places looked at");
+
+        // The example of the Help, worked out with the authors' own program: BMI, age and sex with the British 1990 reference
+        (double Bmi, double Age, string Sex, double Z, string Category)[] example =
+        {
+            (12.9836, 13.23, "male", -3.92786, "Grade 3 thinness"), (16.6044, 13.45, "male", -.9190669, "Normal wt"), (16.3571, 13.95, "male", -1.251696, "Grade 1 thinness"), (19.3618, 13.66, "female", .0688321, "Normal wt"),
+            (19.9865, 13.37, "male", .7128484, "Normal wt"), (23.9573, 13.91, "male", 1.752847, "Overweight"), (25.6782, 13.27, "male", 2.220984, "Overweight"), (18.1122, 13.39, "male", -.0810537, "Normal wt"),
+            (18.5931, 13.35, "female", -.168254, "Normal wt"), (31.8787, 13.72, "female", 2.89563, "Obese"), (18.5544, 13.95, "female", -.3408737, "Normal wt"), (21.7519, 13.67, "male", 1.223346, "Normal wt")
+        };
+        string bmiForAge = questions.OfType<OptionParameter>().First(o => o.Name == "standardisation").Options.Select(o => o.Value).First(v => v.StartsWith("BMI|"));
+        DataFrame twelve = Asked(bmiForAge, "uk1990", "year", example.Select(e => e.Bmi).ToArray(), example.Select(e => e.Age).ToArray(), example.Select(e => e.Sex).ToArray(), null);
+        double[] given = ((DoubleVariable)twelve.Variables[0]).Data;
+        string[] category = ((StringVariable)twelve.Variables[2]).Data;
+        for (int i = 0; i < example.Length; i++)
+            Check(Math.Abs(given[i] - example[i].Z) < 2e-5 && category[i] == example[i].Category, $"child growth, example {i + 1}: {given[i].ToString("R", inv)} {category[i]} for {example[i].Z.ToString(inv)} {example[i].Category}");
+
+        // The limits of the BMI categories at every half year from 2 to 18 and between: just below a limit is the category below it
+        string[] names = { "Grade 3 thinness", "Grade 2 thinness", "Grade 1 thinness", "Normal wt", "Overweight", "Obese" };
+        foreach (string sex in new[] { "male", "female" })
+        {
+            FrameParameter limits = tables.First(t => t.Name == "bmicat-" + sex);
+            double[] ages = Numbers(limits, 0);
+            List<double> bmi = new(), age = new();
+            List<string> right = new();
+            for (int row = 0; row < ages.Length; row++)
+                for (int limit = 0; limit < 5; limit++)
+                {
+                    double[] of = Numbers(limits, 2 + 4 * limit);
+                    void Add(double at, double value)
+                    {
+                        bmi.AddRange(new[] { value - 1e-6, value + 1e-6 });
+                        age.AddRange(new[] { at, at });
+                        right.AddRange(new[] { names[limit], names[limit + 1] });
+                    }
+                    Add(ages[row], of[row]);
+                    if (row == ages.Length - 1) continue;
+                    // half way to the next row: -1/16, 9/16, 9/16 and -1/16 of the four rows around it, or the mean of two at the ends
+                    Add(ages[row] + 0.25, row == 0 || row == ages.Length - 2 ? (of[row] + of[row + 1]) / 2 : (9 * (of[row] + of[row + 1]) - of[row - 1] - of[row + 2]) / 16);
+                }
+            string[] found = ((StringVariable)Asked(bmiForAge, "uk1990", "year", bmi.ToArray(), age.ToArray(), age.Select(_ => sex).ToArray(), null).Variables[2]).Data;
+            int off = Enumerable.Range(0, found.Length).FirstOrDefault(i => found[i] != right[i], -1);
+            Check(off < 0, off < 0 ? "" : $"child growth, BMI category of {bmi[off].ToString("R", inv)} at {age[off].ToString(inv)}, {sex}: {found[off]} for {right[off]}; {found.Where((f, i) => f != right[i]).Count()} of {found.Length} others");
+        }
+
+        // the ends of the tables in other units, and just outside them
+        double[] Z(string choice, string standard, string unit, params double[] at) => ((DoubleVariable)Asked(choice, standard, unit, at.Select(_ => 60.0).ToArray(), at, at.Select(_ => "male").ToArray(), null).Variables[0]).Data;
+        Check(Z("waist|age|uk1990", "uk1990", "month", 35, 36, 204, 205).Select(v => v == Constant.MISSING).SequenceEqual(new[] { true, false, false, true })
+            && Z("body-fat|age|uk1990", "uk1990", "month", 56, 57, 238, 239).Select(v => v == Constant.MISSING).SequenceEqual(new[] { true, false, false, true }), "child growth, the ends of the tables in months");
+    }
+
+    private static double Normal(double z)
+    {
+        // the integral of the density from 0 by Simpson's rule
+        const int parts = 2000;
+        double h = z / parts, sum = 0;
+        for (int i = 0; i <= parts; i++) sum += (i == 0 || i == parts ? 1 : i % 2 == 1 ? 4 : 2) * Math.Exp(-0.5 * i * h * i * h);
+        return 0.5 + sum * h / 3 / Math.Sqrt(2 * Math.PI);
     }
 
     // the windows themselves, not shown
@@ -383,6 +670,14 @@ internal static class Direct
             Find<TextBox>(form, "txtInterval").Text = 0.2.ToString();
         });
         Check(classes.Select((c, i) => c == Math.Max(1, i)).All(ok => ok), "classes from 150 by 0.2: " + Text(classes));
+        // two times that are a millisecond apart, 45000 and the next one, by a day from 44999
+        double[] days = Grouped(new[] { 45000, 45000.0000000116, 45001 }, "rdoUserDefined", form =>
+        {
+            Find<TextBox>(form, "txtMinimum").Text = "44999";
+            Find<TextBox>(form, "txtIntervals").Text = "2";
+            Find<TextBox>(form, "txtInterval").Text = "1";
+        });
+        Check(Text(days) == "1 2 2", "days with a time: " + Text(days));
         // ages in whole years: the groups start at their limits, as their names say, and a limit that was changed keeps that
         double[] ages = Enumerable.Range(0, 101).Select(v => (double)v).ToArray();
         foreach (var (choice, limits) in new[]
