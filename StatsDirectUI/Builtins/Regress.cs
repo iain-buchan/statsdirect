@@ -40,6 +40,38 @@ namespace StatsDirect.Builtins
             public int P { get; set; }
             public double[] R { get; set; }
             public double[,] R2 { get; set; }
+
+            /// <summary>The inverse of R, the triangular factor of the weighted design matrix; none after a fit by singular value decomposition.</summary>
+            public double[,] RInverse { get; set; }
+
+            /// <summary>
+            /// x'(X'WX)^-1 x, the variance of the fitted value at x (from 1) over the residual mean square.
+            /// </summary>
+            /// <remarks>
+            /// With R'R = X'WX it is the sum of the squares of the elements of x'R^-1.  Worked out with H, the inverse of X'WX itself, it loses twice
+            /// as many figures: a polynomial of the seventh degree kept only six.
+            /// </remarks>
+            public double VarianceAt(double[] x)
+            {
+                double sum = 0.0;
+                for (int j = 1; j <= P; j++)
+                {
+                    double s = 0.0;
+                    if (RInverse == null)
+                    {
+                        for (int k = 1; k <= P; k++)
+                            s += H[j, k] * x[k];
+                        sum += s * x[j];
+                    }
+                    else
+                    {
+                        for (int k = 1; k <= j; k++)
+                            s += RInverse[k, j] * x[k];
+                        sum += s * s;
+                    }
+                }
+                return sum;
+            }
             public int RANK { get; set; }
             /// <summary>
             /// The records of a logistic regression whose prior weight is positive, counted before the fit: the n of the Schwarz criterion.
@@ -173,19 +205,19 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("reg_sum", context.SSREG);
             outputParameters.AddOutput("reg_df", "1");
             outputParameters.AddOutput("reg_mean", context.SSREG);
-            outputParameters.AddOutput("res_sum", context.SSY - context.SSREG);
+            outputParameters.AddOutput("res_sum", context.ResidualSS);
             double resDf = context.NX - 2;
             outputParameters.AddOutput("res_df", resDf);
-            outputParameters.AddOutput("res_mean", (context.SSY - context.SSREG) / resDf);
+            outputParameters.AddOutput("res_mean", context.ResidualSS / resDf);
             outputParameters.AddOutput("tot_sum", context.SSY);
             double totDf = context.NX - 1;
             outputParameters.AddOutput("tot_df", totDf);
-            double vr = context.SSREG / ((context.SSY - context.SSREG) / resDf);
+            double vr = context.SSREG / (context.ResidualSS / resDf);
             outputParameters.AddOutput("f", vr);
             double prob = PDF.fvalp(vr, 1.0, resDf);
             outputParameters.AddOutput("p", prob);
             outputParameters.AddOutput("r", context.SSREG / context.SSY);
-            outputParameters.AddOutput("mse", Math.Sqrt((context.SSY - context.SSREG) / resDf));
+            outputParameters.AddOutput("mse", Math.Sqrt(context.ResidualSS / resDf));
             return new StepOutput(outputParameters);
         }
 
@@ -524,7 +556,15 @@ namespace StatsDirect.Builtins
             XPrincipal(n, nx, x, out xc, out xr, out double[,] u, out double[] w, out v, irv, ref ifault);
             bool signrev = false;
             string revlab = string.Empty;
-            XPscore1Corr(n, nx, x, v, irv, revx);
+            // The sign of a component is arbitrary: the direction of most of the items, or of the first if they are divided equally, is taken
+            // as that of the scale, and the items that run against it are reversed. (The sign as it came out was taken for it, which could name
+            // every item as reversed.) An item that goes neither way, as one that does not vary, stays as it is; and so do all of them if the first
+            // two components have the same variance, for there is no first component then, and rounding would choose one.
+            int[] way = n > 1 && w[1] - w[2] <= 1e-12 * w[1] ? new int[n + 1] : XPscore1Corr(n, nx, x, v, irv);
+            int balance = way.Sum();
+            int direction = Math.Sign(balance != 0 ? balance : way.FirstOrDefault(sign => sign != 0));
+            for (int i = 1; i <= n; i++)
+                revx[i] = way[i] == 0 || way[i] == direction;
             for (int i = 1; i <= n; i++)
             {
                 if (!revx[i])
@@ -655,14 +695,15 @@ namespace StatsDirect.Builtins
         }
 
         /// <summary>
-        /// For each variable, whether it correlates negatively with the scores on the first principal component.
+        /// For each variable, from element 1, the sign of its correlation with the scores on the first principal component: 0 if there is none.
         /// </summary>
         /// <remarks>
         /// The score of a record is the sum of the products of the first eigenvector with its values, which are standardised first if it was the
-        /// correlation matrix that was analysed (irv 1).  The caller reverses the sign of the variables for which negcorr is not set.
+        /// correlation matrix that was analysed (irv 1).
         /// </remarks>
-        private static void XPscore1Corr(int n, int nx, double[,] x, double[,] v, int irv, bool[] negcorr)
+        private static int[] XPscore1Corr(int n, int nx, double[,] x, double[,] v, int irv)
         {
+            int[] sign = new int[n + 1];
             double[] av = null; double[] sd = null;
 
             double[] ps = new double[nx + 1];
@@ -698,8 +739,10 @@ namespace StatsDirect.Builtins
             {
                 for (int j = 1; j <= nx; j++)
                     xx[j] = x[i, j];
-                negcorr[i] = MathDbl.corr(xx, ps, 1, nx, true) < 0.0;
+                double r = MathDbl.corr(xx, ps, 1, nx, true);   //  not a number for a variable that does not vary
+                sign[i] = r > 1e-12 ? 1 : r < -1e-12 && r != Constant.MISSING ? -1 : 0;
             }
+            return sign;
         }
 
         /// <summary>
@@ -1022,15 +1065,59 @@ namespace StatsDirect.Builtins
                 if (r[j, j] <= 0.0)
                     context.VIF[j] = Constant.MISSING;
             Regress1.rcovarb(P, r, 1.0, covb, ref ifault);
+            context.RInverse = new double[P + 1, P + 1];
+            Regress1.mxinv2(P, r, null, false, false, true, context.RInverse, out int _, ref ifault);
             for (int j = 1; j <= P; j++)
                 if (context.VIF[j] != Constant.MISSING)
                     context.VIF[j] *= covb[j, j];
-            if (saturated)
+            // The fitted values and the residuals; and, beside the sum of the squares of the residuals, that of what rounding can have made of
+            // them, from the size of the outcome and of the terms that are added up to fit it.
+            double leftOver = 0.0, slack = 0.0;
+            for (int i = 1; i <= context.N; i++)
+            {
+                s = 0.0;
+                double size = Math.Abs(context.Y[i]);
+                for (int j = 1; j <= P; j++)
+                {
+                    s += context.X[i, j] * context.B[j];
+                    size += Math.Abs(context.X[i, j] * context.B[j]);
+                }
+                context.FV[i] = s;
+                context.R[i] = context.Y[i] - s;
+                leftOver += context.S[i] * context.R[i] * context.R[i];
+                slack += context.S[i] * Rounding.Reach(size) * Rounding.Reach(size);
+            }
+            // A perfect fit has no error to test anything against: standard errors of 0, no t, and no diagnostics of its residuals.  Rounding
+            // left small residuals, whose standard errors made some coefficients look certain and others not, by chance.
+            bool perfect = !saturated && leftOver <= slack;
+            // A coefficient that is no more than rounding can make of 0 is 0: an outcome with one value throughout has no slopes. The fit must be the
+            // same without it, which it is not where closely related predictors make up for one another.
+            double outcome = 0.0;
+            for (int i = 1; i <= context.N; i++)
+                outcome += context.S[i] * context.Y[i] * context.Y[i];
+            for (int j = 1; j <= P; j++)
+            {
+                double share = 0.0;
+                for (int i = 1; i <= context.N; i++)
+                    share += context.S[i] * Math.Pow(context.X[i, j] * context.B[j], 2.0);
+                if (share <= 1e-14 * outcome)
+                    context.B[j] = Rounding.OrZero(context.B[j], Math.Sqrt(covb[j, j] * slack));
+            }
+            if (perfect)
+            {
+                rss = 0.0;
+                for (int i = 1; i <= context.N; i++)
+                {
+                    context.FV[i] = context.Y[i];
+                    context.R[i] = 0.0;
+                }
+            }
+            if (saturated || perfect)
             {
                 // No residual mean square, so no standard errors (they had been 0 or * by the sign of a rounding residual); H is the
                 // inverse of X'WX itself, which otherwise is the covariance divided by the residual mean square.
                 for (int i = 1; i <= P; i++)
-                    context.Se[i] = double.NaN;
+                    context.Se[i] = perfect ? 0.0 : double.NaN;
                 for (int i = 1; i <= P; i++)
                     for (int j = 1; j <= P; j++)
                         context.H[i, j] = covb[i, j];
@@ -1044,14 +1131,6 @@ namespace StatsDirect.Builtins
                 for (int i = 1; i <= P; i++)
                     for (int j = 1; j <= P; j++)
                         context.H[i, j] = covb[i, j] / rms;
-            }
-            for (int i = 1; i <= context.N; i++)
-            {
-                s = 0.0;
-                for (int j = 1; j <= P; j++)
-                    s += context.X[i, j] * context.B[j];
-                context.FV[i] = s;
-                context.R[i] = context.Y[i] - s;
             }
             // The sum of squares for regression: the squared length of R b, without the row of the constant
             context.SSREG = 0.0;
@@ -1365,7 +1444,7 @@ namespace StatsDirect.Builtins
             double rdf = Convert.ToDouble(context.N - 1 - (context.P - 1));
             double rss = context.ResidualSS;
             double rms = rss / rdf;
-            Regress1.x_ciyp(newx, context.H, context.P, rms, cit, out double cl, out double pl);
+            Regress1.x_ciyp(context.VarianceAt(newx), rms, cit, out double cl, out double pl);
             outputParameters.AddOutput("ci_pc", 100 * (1.0 - p0));
             outputParameters.AddOutput("ci_from", missingPredictor ? Constant.MISSING : newy - cl);
             outputParameters.AddOutput("ci_to", missingPredictor ? Constant.MISSING : newy + cl);
@@ -1641,11 +1720,13 @@ namespace StatsDirect.Builtins
                     for (int k = 1; k <= context.P; k++)
                     {
                         double term = context.H[j, k] * context.X[i, k];
-                        s += term;
                         terms += Math.Abs(term * context.X[i, j]);
                     }
-                    xcx += s * context.X[i, j];
                 }
+                double[] at = new double[context.P + 1];
+                for (int k = 1; k <= context.P; k++)
+                    at[k] = context.X[i, k];
+                xcx = context.VarianceAt(at);
                 sey[i] = Math.Sqrt(rms * xcx);
                 hi[i] = wt * xcx;
                 if (wt == 0.0 || hi[i] == 0.0 || IsFittedExactly(hi[i], wt * terms))
@@ -1660,13 +1741,15 @@ namespace StatsDirect.Builtins
                     // The variance of the residual is rms (1 - h) / w.  SI is the residual standard deviation of the fit without the record, which
                     // is found from the fit with it: the residual sum of squares loses (w r)^2 / (1 - h), and a degree of freedom.
                     double varer = (1.0 - hi[i]) / wt;
-                    double SI = Math.Sqrt((wt * (context.N - context.P) * rms - Math.Pow(wt * context.R[i], 2.0) / (1.0 - hi[i])) / (rdf - 1.0));
+                    // There is none if the fit without the record has no degree of freedom, or is perfect.
+                    double all = wt * rdf * rms, without = all - Math.Pow(wt * context.R[i], 2.0) / (1.0 - hi[i]);
+                    double SI = rdf > 1.0 && without > 1e-10 * all ? Math.Sqrt(without / (rdf - 1.0)) : Constant.MISSING;
                     //  jackknife (SAS calls it rstudent) - see Kleinbaum
-                    rstudent[i] = wt * context.R[i] / (SI * Math.Sqrt(1.0 - hi[i]));
+                    rstudent[i] = SI == Constant.MISSING ? Constant.MISSING : wt * context.R[i] / (SI * Math.Sqrt(1.0 - hi[i]));
                     //  studentised residual, standardised residual is er(i)/sqr(rms)
                     rstd[i] = context.R[i] / Math.Sqrt(rms * varer);
                     cd[i] = rstd[i] * rstd[i] * (hi[i] / (1.0 - hi[i])) / context.P;
-                    dff[i] = Math.Sqrt(hi[i] / (1.0 - hi[i])) * rstudent[i];
+                    dff[i] = SI == Constant.MISSING ? Constant.MISSING : Math.Sqrt(hi[i] / (1.0 - hi[i])) * rstudent[i];
                 }
             }
             ParameterBag outputParameters = new();
@@ -2060,42 +2143,53 @@ namespace StatsDirect.Builtins
             int N = context.N;
             double[,] x = context.X;
             double[,] r = context.R2;
-            double totvar = 0; double alpha; double cl;
+            double totvar = 0; double alpha;
+            // The coefficient of so many items, from the sum of their variances and the variance of their sum, or from their mean correlation.  There is
+            // none when their sum does not vary; and 1, which rounding can miss, is 1, so that its lower limit is not taken for one out of range.
+            static double Raw(int items, double parts, double whole) =>
+                items < 2 || whole == 0.0 ? Constant.MISSING : Settled(items / (items - 1.0) * (1.0 - parts / whole));
+            static double Standard(int items, double mean) =>
+                items < 2 || Math.Abs(1.0 + (items - 1.0) * mean) < 1e-12 ? Constant.MISSING : Settled(items * mean / (1.0 + (items - 1.0) * mean));
+            static double Settled(double value) => Math.Abs(value - 1.0) < 1e-12 ? 1.0 : value;
+            static double LowerLimit(double value, double f)
+            {
+                if (f == Constant.MISSING || value == Constant.MISSING)
+                    return Constant.MISSING;
+                double limit = 1.0 - (1.0 - value) * f;
+                return limit < 0.0 || limit > value ? 0.0 : limit;
+            }
             double cco = parameters["ci"].AsDouble;
             if (cco <= 0.0 || cco >= 1.0)
                 cco = 0.95;
 
             double[] qv = new double[k + 1];
+            double largest = 0.0;
             for (int i = 1; i <= N; i++)
             {
                 x[0, i] = 0.0;
+                double size = 0.0;
                 for (int j = 1; j <= k; j++)
+                {
                     x[0, i] = x[0, i] + x[j, i];
+                    size += Math.Abs(x[j, i]);
+                }
+                largest = Math.Max(largest, size);
             }
             for (int j = 0; j <= k; j++)
             {
                 Regress1.x_avsd(x, N, j, out double _, out qv[j]);
+                if (j == 0) qv[j] = Rounding.OrZero(qv[j], Rounding.Reach(largest));
                 qv[j] = qv[j] * qv[j];
                 if (j > 0)
                     totvar += qv[j];
             }
-            double talpha = Convert.ToDouble(k) / Convert.ToDouble(k - 1) * (1.0 - totvar / qv[0]);
+            double talpha = Raw(k, totvar, qv[0]);
             // Stata technical bulletin 56: SG 144
             double f = PDF.ffromp(Convert.ToDouble(k - 1) * Convert.ToDouble(N - 1), Convert.ToDouble(N - 1), 1.0 - cco);
-            if (f == Constant.MISSING)
-            {
-                cl = Constant.MISSING;
-            }
-            else
-            {
-                cl = 1.0 - (1.0 - talpha) * f;
-                if (cl < 0.0 || cl > talpha)
-                    cl = 0.0;
-            }
             ParameterBag outputParameters = new();
             outputParameters.AddOutput("raw_t", talpha);
             outputParameters.AddOutput("pc", cco * 100.0);
-            outputParameters.AddOutput("raw_cl", cl);
+            outputParameters.AddOutput("raw_cl", LowerLimit(talpha, f));
             IList<ParameterBag> rawList = new List<ParameterBag>();
             outputParameters.AddOutput("*raw", rawList);
             for (int l = 1; l <= k; l++)
@@ -2114,21 +2208,20 @@ namespace StatsDirect.Builtins
                     {
                         qv[j] = 0.0;
                         Regress1.x_avsd(x, N, j, out double _, out qv[j]);
+                        if (j == 0) qv[j] = Rounding.OrZero(qv[j], Rounding.Reach(largest));
                         qv[j] = qv[j] * qv[j];
                         if (j > 0)
                             totvar += qv[j];
                     }
                 }
-                alpha = k > 2
-                    ? (k - 1) / (double)(k - 2) * (1.0 - totvar / qv[0])
-                    : Constant.MISSING;
+                alpha = Raw(k - 1, totvar, qv[0]);
                 ParameterBag rawParameters = new();
                 rawList.Add(rawParameters);
                 rawParameters.AddOutput("lab", frame.Variables[l - 1].Title);
                 rawParameters.AddOutput("a", alpha);
-                if (alpha != Constant.MISSING && alpha - talpha > 0.1)
+                if (alpha != Constant.MISSING && talpha != Constant.MISSING && alpha - talpha > 0.1 + 1e-12)
                     rawParameters.AddOutput("x", Formatting.ASTERISK);
-                rawParameters.AddOutput("a-t", alpha - talpha);
+                rawParameters.AddOutput("a-t", alpha == Constant.MISSING || talpha == Constant.MISSING ? Constant.MISSING : alpha - talpha);
             }
             // FOR STANDARDIZED DATA (see SAS & SPSS)
             double rtot = 0.0;
@@ -2142,21 +2235,11 @@ namespace StatsDirect.Builtins
                 }
             }
             double rbar = rtot / ctr;
-            talpha = Convert.ToDouble(k) * rbar / (1.0 + (k - 1) * rbar);
+            talpha = Standard(k, rbar);
             // Stata technical bulletin 56: SG 144
             f = PDF.ffromp((k - 1) * (N - 1), N - 1, 1.0 - cco);
-            if (f == Constant.MISSING)
-            {
-                cl = Constant.MISSING;
-            }
-            else
-            {
-                cl = 1.0 - (1.0 - talpha) * f;
-                if (cl < 0.0 || cl > talpha)
-                    cl = 0.0;
-            }
             outputParameters.AddOutput("standard_t", talpha);
-            outputParameters.AddOutput("standard_cl", cl);
+            outputParameters.AddOutput("standard_cl", LowerLimit(talpha, f));
             IList<ParameterBag> standardList = new List<ParameterBag>();
             outputParameters.AddOutput("*standard", standardList);
             for (int L = 1; L <= k; L++)
@@ -2175,16 +2258,14 @@ namespace StatsDirect.Builtins
                     }
                 }
                 rbar = rtot / ctr;
-                alpha = k < 2
-                    ? Constant.MISSING
-                    : (k - 1) * rbar / (1.0 + (k - 2) * rbar);
+                alpha = Standard(k - 1, rbar);
                 ParameterBag standardParameters = new();
                 standardList.Add(standardParameters);
                 standardParameters.AddOutput("lab", frame.Variables[L - 1].Title);
                 standardParameters.AddOutput("a", alpha);
-                if (alpha != Constant.MISSING && alpha - talpha > 0.1)
+                if (alpha != Constant.MISSING && talpha != Constant.MISSING && alpha - talpha > 0.1 + 1e-12)
                     standardParameters.AddOutput("x", Formatting.ASTERISK);
-                standardParameters.AddOutput("a-t", alpha - talpha);
+                standardParameters.AddOutput("a-t", alpha == Constant.MISSING || talpha == Constant.MISSING ? Constant.MISSING : alpha - talpha);
             }
             return new StepOutput(outputParameters);
         }
@@ -2521,7 +2602,7 @@ namespace StatsDirect.Builtins
             MultipleLinearRegressionContext context = (MultipleLinearRegressionContext)parameters["context"].AsObject;
             double[,] xtxi = context.H;
             double[] bd = context.B;
-            double rss = context.SSY - context.SSREG;
+            double rss = context.ResidualSS;
             int nx = context.N;
             int p = context.P;
             double[] newx = new double[p + 1];
@@ -2551,7 +2632,7 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("y_res", newy);
             double rdf = nx - 1 - (p - 1);
             double rms = rss / rdf;
-            Regress1.x_ciyp(newx, xtxi, p, rms, cit, out double cl, out double pl);
+            Regress1.x_ciyp(context.VarianceAt(newx), rms, cit, out double cl, out double pl);
             outputParameters.AddOutput("pc", 100 * (1.0 - P0));
             outputParameters.AddOutput("from_conf", newy - cl);
             outputParameters.AddOutput("to_conf", newy + cl);
@@ -2573,7 +2654,7 @@ namespace StatsDirect.Builtins
             {
                 ParameterBag chartParameters = new();
                 chartList.Add(chartParameters);
-                chartParameters.AddOutput("chart", PlotPoly(parameters, mode, context.H, context.B, context.SSREG - context.SSY, context.N, context.P));
+                chartParameters.AddOutput("chart", PlotPoly(parameters, mode, context.H, context.B, context.ResidualSS, context.N, context.P));
             }
             return new StepOutput(outputParameters);
         }
@@ -2692,10 +2773,9 @@ namespace StatsDirect.Builtins
             MultipleLinearRegressionContext context = (MultipleLinearRegressionContext)parameters["context"].AsObject;
             int nx = context.N;
             int p = context.P;
-            double[,] xtxi = context.H;
             double[] yfit = context.FV;
             double[,] x = context.X;
-            double rss = context.SSY - context.SSREG;
+            double rss = context.ResidualSS;
             double rdf = Convert.ToDouble(nx - 1 - (p - 1));
             double rms = rss / rdf;
             double GAMMA = parameters["gamma"].AsDouble;
@@ -2706,18 +2786,13 @@ namespace StatsDirect.Builtins
             DoubleVariable vpl = new(nx, Formatting.XRound(100.0 * (1.0 - P0), 1) + "% Pred Limit");
             for (int k = 1; k <= nx; k++)
             {
-                double xcx = 0;
-                double s;
+                double[] at = new double[p + 1];
                 for (int i = 1; i <= p; i++)
-                {
-                    s = 0;
-                    for (int j = 1; j <= p; j++)
-                        s += xtxi[i, j] * x[k, j];
-                    xcx += s * x[k, i];
-                }
+                    at[i] = x[k, i];
+                double xcx = context.VarianceAt(at);
                 double sey = Math.Sqrt(rms * xcx);
                 double cl = cit * sey;
-                s = Math.Sqrt(rms * (1.0 + xcx));
+                double s = Math.Sqrt(rms * (1.0 + xcx));
                 double pl = cit * s;
                 vYFit.SetData(k - 1, yfit[k]);
                 vsey.SetData(k - 1, sey);
@@ -2751,8 +2826,6 @@ namespace StatsDirect.Builtins
             double[] yfit = context.FV;
             DataFrame fX = parameters["x"].AsDataFrame;
             DoubleVariable vX = (DoubleVariable)fX.Variables[0];
-            long cnt = 0; bool fault = false;
-            double lastdif = 0;
             double y = parameters["newy"].AsDouble;
             double yMax = yfit[1];
             double yMin = yfit[1];
@@ -2770,46 +2843,19 @@ namespace StatsDirect.Builtins
                 if (x < xMin)
                     xMin = x;
             }
-            if (y > yMax || y < yMin)
+            // The ends of the curve are calculated numbers: a Y that is at one of them but for rounding is on the curve. A level curve has no X
+            // that belongs to a Y (it used to give one near the least X)
+            double slack = 1e-9 * (yMax - yMin) + 1e-13 * Math.Max(Math.Abs(yMax), Math.Abs(yMin));
+            if (yMax - yMin <= 2 * slack)
+                throw new TemplateOperationCancelledException("X cannot be found from Y: the fitted curve has the same Y throughout.", "Polynomial Regression");
+            if (y > yMax + slack || y < yMin - slack)
                 throw new TemplateOperationCancelledException("Y must lie within the fitted curve (" + host.RoundU(yMin) + " to " + host.RoundU(yMax) + ")", "Polynomial Interpolation");
 
-            double inc = (xMax - xMin) / 10.0;
-            double yinc = (yMax - yMin) / 10.0;
-            double gotx = xMin - inc;
-            while (true)
-            {
-                while (true)
-                {
-                    cnt += 1;
-                    if (cnt > 10000)
-                    {
-                        fault = true;
-                        break;
-                    }
-                    gotx += inc;
-                    double goty = Regress1.polyfunc(gotx, bd, p);
-                    double dif = Math.Abs(goty - y);
-                    if (dif == lastdif)
-                        break;
-                    lastdif = dif;
-                    if (dif < Math.Abs(yinc * 10))
-                    {
-                        yinc /= 10.0;
-                        gotx -= inc;
-                        break;
-                    }
-                }
-                inc /= 10.0;
-                if (inc < Constant.EPSNEG * 10.0)
-                    break;
-                if (fault)
-                    break;
-            }
+            // The least X on the curve that has this Y. (A search in steps could stop short of a Y that the curve only touches, and find none.)
+            double gotx = Regress1.PolynomialAt(bd, p, y, xMin, xMax);
             ParameterBag outputParameters = new();
             outputParameters.AddOutput("y", Regress1.polyfunc(gotx, bd, p));
             outputParameters.AddOutput("x", gotx);
-            if (fault)
-                outputParameters.AddOutput("*error", new List<ParameterBag>() { new ParameterBag() });
             return new StepOutput(outputParameters);
         }
 
@@ -2908,6 +2954,12 @@ namespace StatsDirect.Builtins
         /// </summary>
         /// <param name="terms">The sum of the sizes of the terms that the leverage was added up from.  Its rounding error grows with them.</param>
         private static bool IsFittedExactly(double leverage, double terms = 1.0) => 1.0 - leverage < Math.Max(1e-12, 1e-14 * terms);
+
+        /// <summary>
+        /// The fall in deviance from a model to one that holds more: 0 if they fit as well as each other but for rounding, which had left a P of 1 or
+        /// none by chance.
+        /// </summary>
+        private static double Fall(double from, double to) => Rounding.OrZero(from - to, 1e-10 * (1.0 + Math.Abs(from)));
 
         /// <summary>The mark of a figure beyond its critical value.  A figure that is missing has none.</summary>
         private static string Mark(double figure, double critical) => figure != Constant.MISSING && Math.Abs(figure) > critical ? Formatting.ASTERISK : string.Empty;
@@ -3199,7 +3251,7 @@ namespace StatsDirect.Builtins
             double prob = df > 0 ? PDF.chivalp(deviance, df) : Constant.MISSING;
             outputParameters.AddOutput("p", prob);
             outputParameters.AddOutput("w", df > 0 && prob < 0.05 ? Formatting.ASTERISK : string.Empty);
-            double x2Dev = devx - deviance;
+            double x2Dev = Fall(devx, deviance);
             if (x2Dev < 0.0)
                 x2Dev = Constant.MISSING;
 
@@ -3974,6 +4026,9 @@ namespace StatsDirect.Builtins
                 if (ww > 0.0)
                     x2 += Math.Pow((y[i] - fvl[i]) * Math.Sqrt(ww), 2.0) / Math.Max(fvl[i], Constant.EPSNEG);
             }
+            // A perfect fit leaves the square of what rounding makes of residuals of 0, and no dispersion to scale by
+            if (x2 <= 1e-20 * Enumerable.Range(1, n).Sum(k => (weight ? wt[k] : 1.0) * y[k]))
+                x2 = 0;
 
             ParameterBag outputParameters = new();
             if (DoC)
@@ -3985,7 +4040,7 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("aka", dev + 2 * irank);
             outputParameters.AddOutput("sch", dev + irank * Math.Log(n));
             outputParameters.AddOutput("devx", devx);
-            double x2Dev = devx - dev;
+            double x2Dev = Fall(devx, dev);
             if (!DoC || devx == Constant.MISSING)
             {
                 x2Dev = Constant.MISSING;
@@ -4143,7 +4198,7 @@ namespace StatsDirect.Builtins
             // prior weight: one with none adds nothing to the likelihood (the Poisson model and multiple regression do not count it either)
             outputParameters.AddOutput("sch", dev + irank * Math.Log(context.PositiveWeightRecords));
             outputParameters.AddOutput("devx", devx);
-            double x2Dev = devx - dev;
+            double x2Dev = Fall(devx, dev);
             if (!DoC || devx == Constant.MISSING)
             {
                 x2Dev = Constant.MISSING;
@@ -4438,7 +4493,7 @@ namespace StatsDirect.Builtins
                 selectX[j] = true;
 
             double[] b = new double[p + 1];
-            double[] se = new double[n + 1];
+            double[] se = new double[p + 1];
             double[] cov = new double[(int)Math.Floor((double)p * (p + 1) / 2) + 1];
             double[] fv = new double[n + 1];
             double[] dr = new double[n + 1];
@@ -4486,7 +4541,7 @@ namespace StatsDirect.Builtins
                             break;
                         }
                         double aic = dev + 2 * (1 + m);
-                        if (aic < minAkaikeInformationSoFar)
+                        if (aic < minAkaikeInformationSoFar - 1e-7 * (1.0 + Math.Abs(aic)))   //  the first of predictors that do as well as each other, but for rounding
                         {
                             bestPredictorIndexSoFar = candidate;
                             minAkaikeInformationSoFar = aic;
@@ -4561,7 +4616,7 @@ namespace StatsDirect.Builtins
 
             parametersParameters.AddOutput("model", tx);
             parametersParameters.AddOutput("aic", dev + 2 * totalCoefficients); // the parameters of THIS model; the full model's count made every sub-model look worse than it is
-            double x2dev = devx - dev;
+            double x2dev = Fall(devx, dev);
             double r2;
             if (devx == Constant.MISSING)
             {
@@ -4772,7 +4827,7 @@ namespace StatsDirect.Builtins
             for (j = 1; j <= p; j++)
             {
                 isx[j] = true;
-                ob[j] = Formatting.SafeExp(b[j]);
+                ob[j] = Math.Exp(b[j]);
             }
             int gtot = 0;
             for (j = 1; j <= n; j++)
@@ -4783,6 +4838,7 @@ namespace StatsDirect.Builtins
             using IProgressBar progress = host.StartProgress("Bootstrapping " + boots.ToString() + " iterations", true);
             double[,] qo = new double[p + 1, boots + 1];
             double[] theta = new double[p + 1];
+            int[] counted = new int[p + 1];
             double[] ql = new double[p + 1];
             double[] qu = new double[p + 1];
             int booted = 0;
@@ -4824,7 +4880,7 @@ namespace StatsDirect.Builtins
                         rndwt[j] = wt[j];
                 }
                 b = new double[p + 1];
-                se = new double[n + 1];
+                se = new double[p + 1];
                 cov = new double[(int)Math.Floor((double)p * (p + 1) / 2) + 1];
                 fv = new double[n + 1];
                 dr = new double[n + 1];
@@ -4838,20 +4894,25 @@ namespace StatsDirect.Builtins
                     booted++;
                     for (j = 1; j <= p; j++)
                     {
-                        qo[j, booted] = Formatting.SafeExp(b[j]);
+                        qo[j, booted] = Math.Exp(b[j]);
                         if (qo[j, booted] < 1000.0 * ob[j])
+                        {
                             theta[j] += qo[j, booted];
+                            counted[j]++;
+                        }
                     }
                 }
             }
 
             // In the case of the bootstrap not running to its full iterations because the user cancelled, present results as far as it's got (#669)
             boots = i - 1;
+            if (booted == 0)
+                throw new TemplateOperationCancelledException("No limits can be given: the model could not be fitted to any of the re-samples.", "Logistic Regression");
 
             ParameterBag outputParameters = new();
 
             for (j = 1; j <= p; j++)
-                theta[j] /= booted;
+                theta[j] = counted[j] == 0 ? Constant.MISSING : theta[j] / counted[j];
             for (j = 1; j <= p; j++)
             {
                 double[] qq = new double[booted + 1];
@@ -4859,7 +4920,7 @@ namespace StatsDirect.Builtins
                 for (i = 1; i <= booted; i++)
                 {
                     qq[i] = qo[j, i];
-                    if (qq[i] <= ob[j])
+                    if (qq[i] <= ob[j] * (1.0 + 1e-7))   // a re-sample with the counts of the data has the same estimate but for the last figures
                         ctr += 1;
                 }
                 Array.Sort(qq, 1, booted);
@@ -4898,17 +4959,18 @@ namespace StatsDirect.Builtins
                     }
                     continue;
                 }
-                parametersParameters.AddOutput("obs", ob[i]);
+                static double Finite(double value) => double.IsFinite(value) ? value : Constant.MISSING;
+                parametersParameters.AddOutput("obs", Finite(ob[i]));
                 if (i > 1 || !mean)
                 {
-                    parametersParameters.AddOutput("bias", theta[i] - ob[i]);
-                    parametersParameters.AddOutput("lci", ql[i]);
-                    parametersParameters.AddOutput("uci", qu[i]);
+                    parametersParameters.AddOutput("bias", theta[i] == Constant.MISSING || !double.IsFinite(ob[i]) ? Constant.MISSING : theta[i] - ob[i]);
+                    parametersParameters.AddOutput("lci", Finite(ql[i]));
+                    parametersParameters.AddOutput("uci", Finite(qu[i]));
                 }
             }
             //  recalculate full model
             b = new double[p + 1];
-            se = new double[n + 1];
+            se = new double[p + 1];
             cov = new double[(int)Math.Floor((double)p * (p + 1) / 2) + 1];
             fv = new double[n + 1];
             dr = new double[n + 1];
@@ -5491,7 +5553,7 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("p_dev", prob);
             warn = df > 0 && prob < 0.05 ? Formatting.ASTERISK : string.Empty;
             outputParameters.AddOutput("w", warn);
-            double x2dev = devx - deviance;
+            double x2dev = Fall(devx, deviance);
             if (x2dev < 0.0)
                 x2dev = Constant.MISSING;
             outputParameters.AddOutput("x2", x2dev);
@@ -6287,6 +6349,11 @@ namespace StatsDirect.Builtins
             {
                 return;
             }
+            //  ***  A SINGLE LEVEL HAS NO SLOPE, WHICH ROUNDING COULD MAKE OF IT
+            if (d.Skip(1).Take(k).Distinct().Count() < 2)
+            {
+                return;
+            }
             //  ***  CHECK DOSE LEVELS ARE ALL POSITIVE
             ifault = 3;
             for (i = 1; i <= k; i++)
@@ -6381,6 +6448,11 @@ namespace StatsDirect.Builtins
                         pp = ((r[i] - 0.5) / s[i] - c) / (1.0 - c);
                     }
                 }
+                // Less than the natural response even so: such a group had no probit, and without one there was no start to improve upon
+                if (!(pp > 0.0))
+                {
+                    pp = 0.5 / s[i];
+                }
                 double z = model == ProbitModel.Probit ? PDF.gauinv(pp) : 0.5 * Math.Log(pp / (1.0 - pp));
                 pob[i] = z;
                 sumxz += z * x[i];
@@ -6390,7 +6462,8 @@ namespace StatsDirect.Builtins
             }
             xm = sumx / sm;
             double zm = sumz / sm;
-            b = (sumxz - xm * sumz) / (sumxx - xm * sumx);
+            // (level if the groups above the natural response have one dose)
+            b = x.Skip(j + 1).Take(k - j).Distinct().Count() < 2 ? 0.0 : (sumxz - xm * sumz) / (sumxx - xm * sumx);
             a = zm - b * xm;
             for (i = 1; i <= k; i++)
             {
@@ -6398,6 +6471,9 @@ namespace StatsDirect.Builtins
             }
             //  ***  CALCULATE THE EXPECTED PROBITS ITERATIVELY  *******************
             //  ***  CALCULATE WEIGHTS(W) AND AUXILIARY VARIATE(T)
+            double likelihood = ProbitLogLikelihood(model, k, a, b, c, x, s, r, nc, nrc), most = 1.0;   // most: of a step, that is taken
+            double[] step = new double[k + 1];
+            dsq = 0.0;
             do
             {
                 icount = 0;
@@ -6518,7 +6594,9 @@ namespace StatsDirect.Builtins
                 {
                     return;
                 }
+                double lastA = a, lastB = b, lastC = c, lastLikelihood = likelihood;
                 b = s2L / s1L;
+                dc = 0.0;
                 if (c > 0.0)
                 {
                     b = (s4L * s2L - s6L * s5) / dell;
@@ -6529,14 +6607,37 @@ namespace StatsDirect.Builtins
                 //  ***  ADD CHANGE in NATURAL MORTALITY TO ESTIMATE. COMPARE NEW EXPECTED
                 //  ***  PROBITS WITH OLD AND IF CHANGE > 1D-9 RETURN TO BEGINING OF
                 //  ***  ITERATIVE CYCLE
+                double lastDsq = dsq, along = 0.0, longest = 0.0;
                 dsq = 0.0;
                 for (i = 1; i <= k; i++)
                 {
-                    double t = a + b * x[i];
-                    dsq += (y[i] - t) * (y[i] - t);
-                    y[i] = t;
+                    double t = a + b * x[i] - y[i];
+                    dsq += t * t;
+                    along += t * step[i];
+                    longest = Math.Max(longest, Math.Abs(t));
+                    step[i] = t;
                 }
-                c += dc;
+                //  ***  A STEP AFTER WHICH THE DATA ARE LESS LIKELY IS TOO LONG, AND IS HALVED; AND SO ARE ALL THAT FOLLOW IF THEY GO BACK MOST OF
+                //  ***  THE WAY OF THE LAST ONE. (WITH A NATURAL RESPONSE THE FULL STEPS COULD GO ROUND AND ROUND, OR LEAVE THE RANGE FROM 0 TO 1,
+                //  ***  AND THE UNIT OF THE DOSE COULD DECIDE WHETHER THEY DID.)  NOR DOES A STEP CHANGE AN EXPECTED PROBIT BY MORE THAN 4: FROM A
+                //  ***  START FAR OFF IT COULD LEAP TO WHERE THE DOSES SAY NOTHING ABOUT THE LINE
+                if (along < 0.0 && dsq > 0.25 * lastDsq)
+                    most /= 2.0;
+                double stepA = a - lastA, stepB = b - lastB, share = longest > 4.0 ? Math.Min(most, 4.0 / longest) : most;
+                for (int halved = 0; ; halved++)
+                {
+                    a = lastA + share * stepA;
+                    b = lastB + share * stepB;
+                    c = lastC + share * dc;
+                    likelihood = ProbitLogLikelihood(model, k, a, b, c, x, s, r, nc, nrc);
+                    if (halved == 60 || likelihood >= lastLikelihood - 1e-11 * (1.0 + Math.Abs(lastLikelihood)))
+                        break;
+                    share /= 2.0;
+                }
+                for (i = 1; i <= k; i++)
+                {
+                    y[i] = a + b * x[i];
+                }
                 laps += 1;
                 if (laps > 300)
                 {
@@ -6550,6 +6651,11 @@ namespace StatsDirect.Builtins
             if (k - icount <= 2)
             {
                 return;
+            }
+            //  ***  WITHOUT A RESPONSE AMONG THE CONTROLS THE NATURAL MORTALITY CAN COME DOWN TO 0, TOWARDS WHICH THE STEPS ONLY CREEP
+            if (nrc == 0 && c < 1e-8)
+            {
+                c = 0.0;
             }
             //  ***  ADJUST P BY THE FINAL ESTIMATE OF NATURAL MORTALITY
             for (i = 1; i <= k; i++)
@@ -6571,6 +6677,25 @@ namespace StatsDirect.Builtins
                 return;
             }
             ifault = 0;
+        }
+
+        /// <summary>
+        /// The logarithm of the likelihood of the responses to the doses, and of the controls, but for its constant.
+        /// </summary>
+        private static double ProbitLogLikelihood(ProbitModel model, int k, double a, double b, double naturalResponse, double[] doses, double[] subjects, double[] responses, int controls,
+            int respondingControls)
+        {
+            static double Part(double count, double chance) => count <= 0.0 ? 0.0 : chance > 0.0 ? count * Math.Log(chance) : double.NegativeInfinity;
+            if (!(naturalResponse >= 0.0 && naturalResponse < 1.0))
+                return double.NegativeInfinity;
+            double sum = Part(respondingControls, naturalResponse) + Part(controls - respondingControls, 1.0 - naturalResponse);
+            for (int i = 1; i <= k; i++)
+            {
+                double eta = a + b * doses[i];
+                sum += Part(responses[i], naturalResponse + (1.0 - naturalResponse) * ProbitResponse(model, eta))
+                    + Part(subjects[i] - responses[i], (1.0 - naturalResponse) * ProbitResponse(model, -eta));
+            }
+            return sum;
         }
 
         private static bool RefreshProbitInformation(ProbitModel model, int k, int controlSubjects,

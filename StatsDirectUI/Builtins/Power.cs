@@ -116,7 +116,7 @@ namespace StatsDirect.Builtins
         /// <returns></returns>
         private static double nctpower( double alpha, double delta, double df ) 
         {
-            if ( !( df >= 1.0 ) || !double.IsFinite(df) || !double.IsFinite(delta) )
+            if ( !( df >= 1.0 - 0.00000001 ) || !double.IsFinite(df) || !double.IsFinite(delta) )
                 return Constant.MISSING;
             // Use the defining integral beyond the range of the finite recurrence.
             // Reconstructing the df from an allocation ratio can introduce a tiny

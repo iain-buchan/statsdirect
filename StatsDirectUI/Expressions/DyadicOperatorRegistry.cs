@@ -36,12 +36,12 @@ namespace StatsDirect.Expressions
                 new DyadicOperatorDefinition(DyadicOperator.Multiply,            "({0}) * ({1})",               new[] { ddd }),
                 new DyadicOperatorDefinition(DyadicOperator.Or,                  "({0}) || ({1})",              new[] { bbb }),
                 new DyadicOperatorDefinition(DyadicOperator.Subtract,            "({0}) - ({1})",               new[] { iii, ddd }),
-                new DyadicOperatorDefinition(DyadicOperator.Equal,               "({0}).CompareTo({1}) == 0",   new[] { bbb, bii, bdd, bss }),
-                new DyadicOperatorDefinition(DyadicOperator.GreaterThan,         "({0}).CompareTo({1}) > 0",    new[] { bii, bdd, bss }),
-                new DyadicOperatorDefinition(DyadicOperator.GreaterThanOrEqual,  "({0}).CompareTo({1}) >= 0",   new[] { bii, bdd, bss }),
-                new DyadicOperatorDefinition(DyadicOperator.LessThan,            "({0}).CompareTo({1}) < 0",    new[] { bii, bdd, bss }),
-                new DyadicOperatorDefinition(DyadicOperator.LessThanOrEqual,     "({0}).CompareTo({1}) <= 0",   new[] { bii, bdd, bss }),
-                new DyadicOperatorDefinition(DyadicOperator.NotEqual,            "({0}).CompareTo({1}) != 0",   new[] { bbb, bii, bdd, bss })
+                new DyadicOperatorDefinition(DyadicOperator.Equal,               "SDMath.Compare({0}, {1}) == 0",   new[] { bbb, bii, bdd, bss }),
+                new DyadicOperatorDefinition(DyadicOperator.GreaterThan,         "SDMath.Compare({0}, {1}) > 0",    new[] { bii, bdd, bss }),
+                new DyadicOperatorDefinition(DyadicOperator.GreaterThanOrEqual,  "SDMath.Compare({0}, {1}) >= 0",   new[] { bii, bdd, bss }),
+                new DyadicOperatorDefinition(DyadicOperator.LessThan,            "SDMath.Compare({0}, {1}) < 0",    new[] { bii, bdd, bss }),
+                new DyadicOperatorDefinition(DyadicOperator.LessThanOrEqual,     "SDMath.Compare({0}, {1}) <= 0",   new[] { bii, bdd, bss }),
+                new DyadicOperatorDefinition(DyadicOperator.NotEqual,            "SDMath.Compare({0}, {1}) != 0",   new[] { bbb, bii, bdd, bss })
             });
 
         }

@@ -1,11 +1,11 @@
 ﻿using System;
+using System.Linq;
 using System.Windows.Forms;
 
 using StatsDirect.Builtins;
 using StatsDirect.Data;
 using StatsDirect.Numerics;
 using StatsDirect.Templates;
-using StatsDirect.Expressions;
 
 namespace StatsDirect.UI
 {
@@ -56,75 +56,34 @@ namespace StatsDirect.UI
             DoubleVariable inputVariable = options.DataFrame.Variables[0] as DoubleVariable;
             int rows = inputVariable.Length;
   
-            string expressionWithOriginalNames = expression;
-            for (int k = 0; k < options.IdentifiersFrame.VariableCount; k++)
-                expressionWithOriginalNames = expressionWithOriginalNames.Replace("X" + (k + 1).ToString(), options.IdentifiersFrame.Variables[k].Title);
-    
-            expressionWithOriginalNames = dtitle + " {" + expressionWithOriginalNames + "}";
+            bool[] taken;
+            int undecided;
+            try
+            {
+                taken = SubsetRule.Rows(inputVariable, options.IdentifiersFrame, expression, out undecided);
+            }
+            catch (Exception ex)
+            {
+                // a rule that is not complete, or that names a column that was not selected
+                SdApplication.SoleInstance.Error("Invalid expression. " + ex.Message, "Extract variable");
+                return txtExpression;
+            }
+            int matches = taken.Count(row => row);
             if (!count)
             {
-                // Work out the calculations
-                DataType[] dataTypes = new DataType[cols];
-                for (int col = 0; col < cols; col++)
-                    dataTypes[col] = DataType.Double;
-                Calcit calcit = new(expression, dataTypes, false);
-
-                // We now know the output type; set up an output variable appropriately to handle it.
+                bool inPlace = chkKeepRowPositions.Checked;
+                double[] extracted = inPlace ? Enumerable.Repeat(Constant.MISSING, rows).ToArray() : new double[matches];
+                for (int n = 0, next = 0; n < rows; n++)
+                    if (taken[n])
+                        extracted[inPlace ? n : next++] = inputVariable.Data[n];
                 DataFrame outputFrame = new();
-                DoubleVariable outputVariable = new(rows, expressionWithOriginalNames);
-                outputFrame.Variables.Add(outputVariable);
-                int cnt = 0;
-                double[] x = new double[cols];
-                for (int n = 0; n < rows; n++)
-                {
-                    if (inputVariable.Data[n] != Constant.MISSING)
-                    {
-   
-                        // Put row into working array
-                        for (int j = 0; j < cols; j++)
-                            x[j] = (options.IdentifiersFrame.Variables[j] as DoubleVariable).Data[n];
-
-                        // See if expression is true
-                        if (calcit.Evaluate<bool>(x))
-                        {
-                            int rw = chkKeepRowPositions.Checked ? n : cnt;
-                            outputVariable.Data[rw] = inputVariable.Data[n];
-                            cnt++;
-                        }
-                        else
-                        {
-                            if (chkKeepRowPositions.Checked)
-                                outputVariable.Data[n] = Constant.MISSING;
-                        }
-                    }
-                }
-                if (!chkKeepRowPositions.Checked)
-                    outputVariable.TruncateDataToLength(cnt);
-
+                outputFrame.Variables.Add(new DoubleVariable(extracted, dtitle + " {" + SubsetRule.WithTitles(expression, options.IdentifiersFrame) + "}"));
                 outputParameters.AddOutput("extracted", outputFrame);
             }
             else
             {
-                int cnt = 0;
-                DataType[] dataTypes = new DataType[cols];
-                for (int col = 0; col < cols; col++)
-                    dataTypes[col] = DataType.Double;
-                Calcit calcit = new(expression, dataTypes, false);
-                double[] x = new double[cols];
-                for (int n = 0; n < rows; n++)
-                {
-                    if (inputVariable.Data[n] != Constant.MISSING)
-                    {
-                        // Put row into working array
-                        for (int j = 0; j < cols; j++)
-                            x[j] = (options.IdentifiersFrame.Variables[j] as DoubleVariable).Data[n];
-  
-                        // See if expression is true
-                        if (calcit.Evaluate<bool>(x))
-                            cnt++;
-                    }
-                }
-                lblMessage.Text = cnt + " data points out of " + rows + " match your expression.";
+                lblMessage.Text = matches + " data points out of " + rows + " match your expression." + (undecided == 0 ? string.Empty
+                    : undecided == 1 ? " One is left out for a blank identifier." : " " + undecided + " are left out for blank identifiers.");
             }
             return null;
         }

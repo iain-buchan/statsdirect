@@ -11,8 +11,32 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Help describes the methods in use for the chi-square, binomial, Poisson and non-central t distributions.
 
 ### Fixed
-- Wilcoxon signed ranks and squared ranks tests: differences that are equal but for rounding in the computer's arithmetic, such as 0.4 - 0.3 and 0.3 - 0.2, are now ranked as ties. Results for readings with decimals can change a little; those for whole numbers stay the same.
+- Wilcoxon signed ranks and squared ranks tests: differences that are equal but for rounding in the computer's arithmetic, such as 0.4 - 0.3 and 0.3 - 0.2, are now ranked as ties. P can change noticeably for readings with decimals, so results close to 0.05 are worth running again. Those for whole numbers stay the same.
+- Kruskal-Wallis and chi-square goodness of fit tests: the simulated exact P now counts every sample that ties with the observed one. In small samples it was too small.
+- Numbers worked out in the worksheet, such as 5.3 - 4.1, are analysed as 1.2 and not as 1.2000000000000002. Equal changes are now ties in rank tests, and equal times are ties in survival analyses, so P can change. Comparisons in expressions that you enter allow for such rounding too.
+- Categorise: the groups of age start at their limits, as their names say. An age of exactly 15 went into the group under 15. The choice of seven groups of age had two empty groups too many.
+- Categorise: with intervals of your own, or with deciles of some numbers of observations, rounding could move an observation on a limit into the wrong group.
+- Extract Subset of Data: a row is left out if the rule depends on an identifier that is blank. A rule such as X1<50 also took rows where X1 is blank. When the values of several columns are replaced, all other values are kept; they were left blank.
+- Search and Replace (Advanced): only the cells that match are changed. When a part of a column was selected, the rest of that column was lost. Headings could move, formulas became values, and a number that you entered as the replacement was stored as text.
+- Text to Numbers: a code can be any number, such as 0.5. If the top row is not a heading, it is coded with the rest.
 - Box and whisker plots with quartiles: a value that lies exactly on a fence is no longer drawn as beyond it when only rounding in the computer's arithmetic sets the two apart.
+- Results no longer depend on where the decimal point is in groups without variation, with equal means or variances, and in perfect fits. Rounding in the computer's arithmetic could leave a very large F or t there, or a P of 0, where there is no result. This applies to t tests, analysis of variance, equality of variance, regression, agreement, Cronbach's alpha, principal components, Cuzick's trend test and time series summaries.
+- Newman-Keuls: two means that are equal but for rounding no longer count as different ones, which could give a comparison the wrong P value.
+- Levene's test is no longer reported when every group has two observations. It cannot be calculated from them.
+- Gini coefficient and diversity: the bootstrap limits of readings with decimals are now those of the same readings in whole numbers.
+- Standardize: a blank cell no longer turns every value of its column into 0. Cumulative: the totals go on after a blank cell.
+- Log-rank and generalised Wilcoxon tests with strata: a blank cell in the column of strata no longer moves the names of the strata.
+- Tabulate, Detabulate, conditional logistic regression and agreement with a reference standard: blank cells are left out. They could add an empty category or stop the command.
+- Principal components and Cronbach's alpha: the items named as reversed are the ones that run against most of the others. It could be the others, or all of them.
+- Kappa from a typed table: the confidence level of kappa and the one of the simulated exact P are kept apart.
+- Probit and logit analysis with controls that responded no longer stops with "Convergent solution not reached" when the data have a solution.
+- Logistic regression: bootstrap intervals are also given when an odds ratio of a sample is too large for the computer's numbers.
+- Multiple regression without an intercept: a constant column that is made up from the other predictors is dropped, as other such predictors are.
+- Polynomial regression: the intervals of curves of a high degree are more accurate, and X can be found from a Y that the curve only just reaches.
+- Jackknife residuals and DFFITS are not given for an observation without which the fit is perfect.
+- ROC curves: of cut-offs that do equally well the first is always taken.
+- Continue in R and the notebook export no longer show a message for an empty column beside data that have moved.
+- Expand Frequencies names an observation with more responders than its total, instead of stopping without a reason.
 
 ##[v5.4.34] 2026-12-29
 

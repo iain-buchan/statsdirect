@@ -11,7 +11,7 @@ namespace StatsDirect.UI
 {
     public partial class ctlTextToNumbers : UserControl, IFillParameterBag
     {
-        private readonly Dictionary<string, int> textsToNumbers = new();
+        private readonly Dictionary<string, double> textsToNumbers = new();
         private DataFrame data;
         private readonly ParameterBag context;
 
@@ -22,32 +22,41 @@ namespace StatsDirect.UI
             FillFormFromOptions();
         }
 
-        private void FillOptionsFromForm()
+        /// <returns>false if a code is not a number: the user has been told, and its cell is the current one.</returns>
+        private bool FillOptionsFromForm()
         {
             textsToNumbers.Clear();
             for (int i = 0; i < gridNumbers.Rows.Count; i++)
             {
                 string text = gridNumbers.Rows[i].Cells[0].Value.ToString();
-                object val = gridNumbers.Rows[i].Cells[1].Value;
-                if (null != val)
+                string typed = gridNumbers.Rows[i].Cells[1].Value?.ToString().Trim();
+                if (string.IsNullOrEmpty(typed))
+                    continue; // text without a code becomes a missing value
+                double value = Parsing.Cdbl_Txt(typed);
+                if (value == Constant.MISSING)
                 {
-                    int value = Parsing.Cint_Txt((string)val);
-                    textsToNumbers[text] = value;
+                    gridNumbers.CurrentCell = gridNumbers.Rows[i].Cells[1];
+                    SdApplication.SoleInstance.Error("\"" + typed + "\" is not a number. Enter a number as the code for \"" + text + "\".", "Text to Numbers");
+                    return false;
                 }
+                textsToNumbers[text] = value;
             }
+            return true;
         }
 
         private void FillFormFromOptions()
         {
             textsToNumbers.Clear();
             MakeTable(context, !chkIgnoreTitle.Checked);
-            SortedDictionary<int, string> numbersToTexts = new();
-            foreach (KeyValuePair<string, int> pair in textsToNumbers)
+            SortedDictionary<double, string> numbersToTexts = new();
+            foreach (KeyValuePair<string, double> pair in textsToNumbers)
                 numbersToTexts.Add(pair.Value, pair.Key);
             gridNumbers.Rows.Clear();
+            if (numbersToTexts.Count == 0)
+                return;
             gridNumbers.Rows.Add(numbersToTexts.Count);
             int row = 0;
-            foreach (KeyValuePair<int, string> pair in numbersToTexts)
+            foreach (KeyValuePair<double, string> pair in numbersToTexts)
             {
                 gridNumbers.Rows[row].Cells[0].Value = pair.Value;
                 gridNumbers.Rows[row].Cells[1].Value = pair.Key.ToString();
@@ -62,19 +71,21 @@ namespace StatsDirect.UI
             for (int c = 0; c < data.VariableCount; c++)
             {
                 StringVariable v = (StringVariable)data.Variables[c];
-                DoubleVariable outputVariable = new(v.Length, v.Title);
+                // a top row that is no heading is the first of the data
+                int first = !chkIgnoreTitle.Checked && TopRowWasTakenAsHeading(v) ? 1 : 0;
+                DoubleVariable outputVariable = new(v.Length + first, first == 1 ? null : v.Title);
                 outputFrame.Variables.Add(outputVariable);
+                if (first == 1)
+                    outputVariable.Data[0] = Code(v.Title);
                 for (int r = 0; r < v.Length; r++)
-                {
-                    string tmp = v.Data[r];
-                    if (textsToNumbers.TryGetValue(tmp, out int value))
-                        outputVariable.Data[r] = value;
-                    else
-                        outputVariable.Data[r] = Constant.MISSING;
-                }
+                    outputVariable.Data[r + first] = Code(v.Data[r]);
             }
             outputParameters.AddOutput("output", outputFrame);
         }
+
+        private double Code(string text) => textsToNumbers.TryGetValue(text, out double value) ? value : Constant.MISSING;
+
+        private static bool TopRowWasTakenAsHeading(StringVariable v) => v.Origin is WorksheetOrigin { HasTitle: true } && !string.IsNullOrEmpty(v.Title);
 
         private void MakeTable(ParameterBag parameters, bool useTitle)
         {
@@ -84,10 +95,10 @@ namespace StatsDirect.UI
             {
                 StringVariable v = (StringVariable)data.Variables[c];
                 // get text codes and assign number codes
+                if (useTitle && TopRowWasTakenAsHeading(v))
+                    MaybeAssignCode(v.Title, ref nextValue);
                 foreach (string tmp in v.Data)
                     MaybeAssignCode(tmp, ref nextValue);
-                if (useTitle && !string.IsNullOrEmpty(v.Title))
-                    MaybeAssignCode(v.Title, ref nextValue);
             }
         }
 
@@ -100,7 +111,8 @@ namespace StatsDirect.UI
 
         public Control Fill(ParameterBag outputParameters, bool doValidation)
         {
-            FillOptionsFromForm();
+            if (!FillOptionsFromForm())
+                return gridNumbers;
             ProduceOutput(outputParameters);
             return null;
         }

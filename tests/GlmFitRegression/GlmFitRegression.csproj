@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../StatsDirectUI/Builtins/Regress1.cs" Link="Production/Regress1.cs" />
+    <Compile Include="../../StatsDirectUI/Numerics/Rounding.cs" Link="Production/Rounding.cs" />
   </ItemGroup>
 </Project>

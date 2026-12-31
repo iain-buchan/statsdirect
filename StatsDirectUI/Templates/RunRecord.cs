@@ -586,6 +586,21 @@ namespace StatsDirect.Templates
         }
 
         /// <summary>
+        /// Columns of a worksheet as the analyses take them: the rounding of the worksheet's arithmetic is taken out of the numbers
+        /// (Rounding.SettleReadings), everything else stays. The columns that are given are not changed.
+        /// </summary>
+        /// <param name="columns">Columns that are selected together, with null for a blank cell.</param>
+        /// <param name="earlier">Those that the analysis had before, if there are any.</param>
+        public static object[][] Settled(IEnumerable<object[]> columns, IEnumerable<object[]> earlier = null)
+        {
+            static double[] Numbers(object[] column) => column.Select(value => value is double number ? number : Constant.MISSING).ToArray();
+            object[][] given = columns.ToArray();
+            double[][] numbers = given.Select(Numbers).ToArray();
+            Rounding.SettleReadings(numbers, (earlier ?? Enumerable.Empty<object[]>()).Select(Numbers).ToList());
+            return given.Select((column, j) => column.Select((value, i) => value is double ? numbers[j][i] : value).ToArray()).ToArray();
+        }
+
+        /// <summary>
         /// The hash of a column's values, by which the two versions tell whether the data changed since a run: SHA-256 of the values
         /// as text joined by line feeds (numbers in round-trip form, a missing value as nothing, text as it is, dates in ISO 8601,
         /// TRUE or FALSE), the first 16 hexadecimal characters.

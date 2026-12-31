@@ -84,7 +84,8 @@ internal static partial class Program
                 DataFrame frame = new(new DoubleVariable(Enumerable.Range(0, k).Select(i => o[i, 0]).ToArray(), "C1"));
                 for (int j = 1; j < k; j++) frame.Variables.Add(new DoubleVariable(Enumerable.Range(0, k).Select(i => o[i, j]).ToArray(), "C" + (j + 1)));
                 bag.AddInput("responsesCrosstab", frame);
-                bag.AddInput("ci", 0.99);
+                bag.AddInput("ci", 0.5);   // that of the intervals of kappa, which the simulated P leaves alone
+                bag.AddInput("ciExactP", 0.99);
                 bag.AddInput("method", method.ToString());
                 bag.AddInput("iterations", 400000);
                 bag.AddInput("seed", 2468);

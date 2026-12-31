@@ -622,7 +622,7 @@ namespace StatsDirect.Builtins
             double[] tenThousandthsOfDay = new double[xvar.Length];
             if (null == ageUnit)
             {
-                ageInYears = xvar;
+                ageInYears = (double[])xvar.Clone();   // the correction for gestation changed the column that was read
                 for (int i = 0; i < xvar.Length; i++)
                     tenThousandthsOfDay[i] = xvar[i] * 10000;
             }
@@ -1142,7 +1142,7 @@ namespace StatsDirect.Builtins
             }
             Calcit searcher = new(searchExpression, new[] { inputType }, true);
             if (searcher.OutputType != DataType.Boolean)
-                throw new Exception("Please specify a valid search expression");
+                throw new TemplateOperationCancelledException("Please enter a search expression that can be true or false, such as X>16.", "Search and Replace");
 
             // Output
             bool counting = "count".Equals(action);
@@ -1155,7 +1155,18 @@ namespace StatsDirect.Builtins
             if (replacingWithExpression)
                 replacer = new Calcit(replaceExpression, new[] { inputType }, true);
 
-            DataFrame outputFrame = new();
+            // A value that was typed is a number if it reads as one, and otherwise text, with or without quotes; nothing empties the cell
+            object replacement = replaceExpression;
+            if (replacingWithValue)
+            {
+                string typed = (replaceExpression ?? string.Empty).Trim();
+                if (typed.Length > 1 && typed[0] == '"' && typed[^1] == '"')
+                    replacement = typed[1..^1].Replace("\"\"", "\"");
+                else if (double.TryParse(typed, NumberStyles.Float, CultureInfo.CurrentCulture, out double number))
+                    replacement = number;
+            }
+
+            SearchedCells outputFrame = new() { Deletes = deletingCells || deletingRows };
             bool[] rowsToDelete = new bool[inputFrame.MaxRows];
             int matches = 0;
             object[] values = new object[1];
@@ -1165,7 +1176,10 @@ namespace StatsDirect.Builtins
                 IVariable outputVariable = new VariantVariable();
                 outputVariable.EnsureLength(inputVariable.Length);
                 outputVariable.Title = inputVariable.Title;
+                outputVariable.Origin = inputVariable.Origin;
                 outputFrame.Variables.Add(outputVariable);
+                bool[] matched = new bool[inputVariable.Length];
+                outputFrame.Matched.Add(matched);
                 int outputIndex = 0;
                 for (int inputIndex = 0; inputIndex < inputVariable.Length; inputIndex++)
                 {
@@ -1177,11 +1191,12 @@ namespace StatsDirect.Builtins
                     bool isMatch = !isMissingNumber && searcher.EvaluateObject<bool>(values);
                     if (isMatch)
                     {
+                        matched[inputIndex] = true;
                         matches++; // In case counting - faster to just do this than branch and cause a bubble in the CPU pipeline.
                         // If deleting matching cells, do nothing - this avoids copying the value to the output, effectively deleting it.
                         rowsToDelete[inputIndex] = true; // In case deleting rows - probably faster to just do this than branch.
                         if (replacingWithValue)
-                            outputVariable.DataAsObject(outputIndex++, replaceExpression);
+                            outputVariable.DataAsObject(outputIndex++, replacement);
                         else if (replacingWithExpression)
                         {
                             // values still holds the value we need; we can simply re-use it.
@@ -1209,6 +1224,8 @@ namespace StatsDirect.Builtins
                             vv.Data[outputLocation++] = vv.Data[i];
                     vv.TruncateDataToLength(outputLocation);
                 }
+                foreach (bool[] matched in outputFrame.Matched)
+                    Array.Copy(rowsToDelete, matched, matched.Length);
             }
 
             ParameterBag outputParameters = new();
@@ -1250,22 +1267,9 @@ namespace StatsDirect.Builtins
             DataFrame data = parameters["data"].AsDataFrame;
             DoubleVariable inputVariable = (DoubleVariable)data.Variables[0];
             double[] inputData = inputVariable.Data;
-            double sum = 0;
-            int nx = 0;
-            foreach (double value in inputData)
-            {
-                if (value != Constant.MISSING)
-                {
-                    nx++;
-                    sum += value;
-                }
-            }
-            double mean = sum / nx;
-            double ssq = 0;
-            foreach (double value in inputData)
-            {
-                ssq += (value - mean) * (value - mean);
-            }
+            double[] present = Array.FindAll(inputData, value => value != Constant.MISSING);
+            int nx = present.Length;
+            Rounding.Spread(present, 0, nx, out double mean, out double ssq);
             double sd = Math.Sqrt(ssq / (nx - 1));
             // int lc = 1; 
             string pre = "Std (" + lab + "): ";
@@ -2401,15 +2405,10 @@ namespace StatsDirect.Builtins
             }
             if (index == 5)
             {
+                // a blank cell stays blank and the total goes on after it (every total after the first blank cell used to be missing)
+                double total = 0;
                 for (int n = 0; n < rows; n++)
-                {
-                    if (inputData[n] == Constant.MISSING)
-                        a[n] = Constant.MISSING;
-                    else if (n == 0)
-                        a[n] = inputData[n];
-                    else
-                        a[n] = a[n - 1] + inputData[n];
-                }
+                    a[n] = inputData[n] == Constant.MISSING ? Constant.MISSING : total += inputData[n];
                 return WrapDoubleVariable(a, "Cumulate: " + inputVariable.Title);
             }
             if (index == 6)
@@ -2775,7 +2774,11 @@ namespace StatsDirect.Builtins
                         int[] totalsPerGroup = ToIntArray(totalsVariable.Data, out totalOutputRows);
                         noPerGroup = new int[yesPerGroup.Length];
                         for (int i = 0; i < yesPerGroup.Length; i++)
+                        {
                             noPerGroup[i] = totalsPerGroup[i] - yesPerGroup[i];
+                            if (noPerGroup[i] < 0)
+                                throw new TemplateOperationCancelledException("The number responding can not be more than the total number: see observation " + (i + 1) + ".", "Expand Frequencies");
+                        }
                         labelsOrNull = null;
                         covariatesOrNull = parameters["covariates"].AsDataFrame;
                         hasResponses = true;

@@ -22,7 +22,7 @@
           <must-request>true</must-request>
         </integer>
         <confidence-interval>
-          <name>ci</name>
+          <name>ciExactP</name>
           <default-value>0.99</default-value>
           <must-request>true</must-request>
           <can-default>false</can-default>

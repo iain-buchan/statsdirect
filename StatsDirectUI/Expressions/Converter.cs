@@ -43,7 +43,13 @@ namespace StatsDirect.Expressions
         }
 
         /// <param name="invariantNotation">true for a formula that ships with the program, which is written with a decimal point whatever the regional settings</param>
-        public static string ConvertToCSharp(string expr, DataType[] passedVariableTypes, bool inputsAreObjects, out DataType resultType, bool invariantNotation = false)
+        public static string ConvertToCSharp(string expr, DataType[] passedVariableTypes, bool inputsAreObjects, out DataType resultType, bool invariantNotation = false) =>
+            new CSharpRenderer().Render(Parse(expr, invariantNotation), passedVariableTypes, inputsAreObjects, out resultType);
+
+        /// <summary>A rule that takes rows, as C# for true, false or null (CSharpRenderer.RenderRule).</summary>
+        public static string ConvertRuleToCSharp(string rule, DataType[] passedVariableTypes) => new CSharpRenderer().RenderRule(Parse(rule, false), passedVariableTypes);
+
+        private static INode Parse(string expr, bool invariantNotation)
         {
             AntlrInputStream input = new(expr);
             StatsDirectExpressionLexer lexer = new(input)
@@ -64,7 +70,7 @@ namespace StatsDirect.Expressions
                 throw new Exception("Couldn't parse your expression: syntax error near \"" + parser.CurrentToken.Text + "\"");
             if (null == retval || null == retval.node)
                 throw new Exception("Syntax error");
-            return new CSharpRenderer().Render(retval.node, passedVariableTypes, inputsAreObjects, out resultType);
+            return retval.node;
         }
 
         private static StatsDirectExpressionLexer.SeparatorStructure GetSeparatorStructure()

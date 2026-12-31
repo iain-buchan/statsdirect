@@ -486,6 +486,71 @@ internal static class Program
         Console.WriteLine($"{(failures == before ? "ok  " : "FAIL")}  the simulated exact P values");
     }
 
+    // Many small samples.  Arrangements that have the same statistic have it from sums that are rounded differently, and every one of them
+    // has to be counted: one of the samples above does not show that, as it depends on the sizes and the rank sums whether the last figure
+    // of two such sums is the same.  In the first two the P used to come out as 0.086 for 0.105 and as 0.811 for 0.836
+    private static void SimulatedSmall()
+    {
+        const int draws = 300000;
+        int before = failures;
+        Console.WriteLine("The simulated exact P values of many small samples against the count of every arrangement");
+        System.Random random = new(20261231);
+        string List(IEnumerable<double> values) => string.Join(",", values.Select(v => v.ToString("R", inv)));
+        void Compare(string what, IEnumerable<(string report, string data, double exact)> samples)
+        {
+            int count = 0, apart = 0;
+            double worst = 0;
+            foreach ((string report, string data, double exact) in samples)
+            {
+                var given = Report(report, $"{data};iterations={draws};seed={1 + random.Next(100000)};ci=0.99" + (report.StartsWith("RptChi") ? ";after=RptChiSquareGoodnessOfFit" : ""));
+                Number(given.GetValueOrDefault("p", "x"), out double simulated);
+                double se = Math.Sqrt(Math.Max(0, exact * (1 - exact)) / draws), off = Math.Abs(simulated - exact) / Math.Max(se, 1e-9);
+                count++;
+                worst = Math.Max(worst, off);
+                if (off <= 4.5) continue;
+                apart++;
+                Say(false, $"{what}, {data}: simulated P {given.GetValueOrDefault("p", given.GetValueOrDefault("refused", "absent"))} for an exact P of {exact:F6} (standard error {se:F6})");
+            }
+            Say(apart == 0, $"{what}: {count} samples, the furthest {worst:F2} standard errors from the count of every arrangement");
+            Console.WriteLine($"      {what}: {count} samples, the furthest {worst:F2} standard errors from the count of every arrangement");
+        }
+
+        List<double[][]> groups = new() { new[] { new double[] { 11, 12, 28 }, new double[] { 15, 34 }, new double[] { 4, 2 } }, new[] { new double[] { 6, 5 }, new double[] { 7, 3, 2 }, new double[] { 7, 1, 4 } } };
+        while (groups.Count < 60)
+        {
+            // three or four groups of two to four values, ten values at the most, half of the samples with ties
+            double[][] sample = Enumerable.Range(0, random.Next(3, 5)).Select(_ => new double[random.Next(2, 5)]).ToArray();
+            if (sample.Sum(g => g.Length) > 10) continue;
+            int highest = groups.Count % 2 == 0 ? 9 : 99;
+            foreach (double[] g in sample) for (int i = 0; i < g.Length; i++) g[i] = random.Next(1, highest + 1);
+            if (sample.SelectMany(g => g).Distinct().Count() > 1) groups.Add(sample);
+        }
+        Compare("Kruskal-Wallis", groups.Select(g => ("RptKruskalSimulateExactP", "data=" + string.Join("|", g.Select(v => List(v))), KruskalExact(g, out _))));
+
+        double[][] shares = { new double[] { 1, 1, 1 }, new double[] { 1, 2, 3 }, new double[] { 1, 1, 2 }, new double[] { 2, 3, 5 }, new double[] { 3, 3, 4 }, new double[] { 1, 1, 1, 1 }, new double[] { 1, 2, 3, 4 }, new double[] { 2, 2, 3, 3 }, new double[] { 1, 3, 3, 6 } };
+        List<(string, string, double)> tables = new();
+        for (int i = 0; i < 54; i++)
+        {
+            double[] share = shares[i % shares.Length];
+            int[] counts = new int[share.Length];
+            for (int left = random.Next(6, 25); left > 0; left--) counts[random.Next(counts.Length)]++;
+            tables.Add(("RptChiGfSimulateExactP", $"observed={string.Join(",", counts)};expected={List(share)}", GoodnessExact(counts, share.Select(s => s / share.Sum()).ToArray(), out _)));
+        }
+        Compare("Chi-square goodness of fit", tables);
+
+        List<double[][]> blocks = new();
+        while (blocks.Count < 40)
+        {
+            int k = random.Next(3, 5);
+            bool binary = blocks.Count % 4 == 0;
+            double[][] sample = Enumerable.Range(0, k == 3 ? random.Next(3, 6) : 3).Select(_ => Enumerable.Range(0, k).Select(_ => (double)(binary ? random.Next(2) : random.Next(1, 6))).ToArray()).ToArray();
+            if (sample.All(b => b.Distinct().Count() == 1) || !binary && sample.All(b => b.All(v => v < 2))) continue;
+            blocks.Add(sample);
+        }
+        Compare("Friedman and Cochran's Q", blocks.Select(b => ("RptFriedmanSimulateExactP", "data=" + string.Join("|", Enumerable.Range(0, b[0].Length).Select(j => List(b.Select(row => row[j])))), FriedmanExact(b, b.All(row => row.All(v => v == 0 || v == 1)), out _))));
+        Console.WriteLine($"{(failures == before ? "ok  " : "FAIL")}  the simulated exact P values of many small samples");
+    }
+
     // ---- the distribution of Kendall's score: the proportion of the orders of n things with each number of discordant pairs,
     // built up a thing at a time (the j-th thing is put among the j - 1 before it in one of j places, each equally likely, and
     // makes 0 to j - 1 new discordant pairs), which is the definition.  The program counts the orders up to 1000 observations
@@ -681,7 +746,7 @@ internal static class Program
         if (parts.Count == 0 || parts.Contains("bootstrap")) Bootstrap(folder);
         if (parts.Count == 0 || parts.Contains("gini-scale")) GiniScale();
         if (parts.Count == 0 || parts.Contains("shuffles")) Shuffles();
-        if (parts.Count == 0 || parts.Contains("simulated")) Simulated();
+        if (parts.Count == 0 || parts.Contains("simulated")) { Simulated(); SimulatedSmall(); }
         if (parts.Count == 0 || parts.Contains("series")) Series();
         if (parts.Count == 0 || parts.Contains("decimals")) DecimalPoint();
         Console.WriteLine();

@@ -39,12 +39,20 @@ namespace StatsDirect.UI
             if (frame == null || frame.VariableCount != pointer.Columns.Count)
                 return new FrameValues { Unavailable = $"sheet {pointer.Sheet} of {pointer.File} no longer gives {pointer.Columns.Count} columns at the recorded place" };
             FrameValues values = new();
+            object[][] settled = null;
             for (int i = 0; i < frame.VariableCount; i++)
             {
                 IVariable variable = frame.Variables[i];
                 ColumnPointer column = pointer.Columns[i];
-                bool moved = false;
-                if (column.Hash != null && RunRecord.Hash(variable) != column.Hash)
+                object[] read = RunRecord.Values(variable);
+                bool moved = false, changed = column.Hash != null && RunRecord.Hash(read) != column.Hash;
+                // the analysis had the column without the rounding of the worksheet's arithmetic
+                if (changed && RunRecord.Hash((settled ??= RunRecord.Settled(frame.Variables.Select(RunRecord.Values)))[i]) == column.Hash)
+                {
+                    read = settled[i];
+                    changed = false;
+                }
+                if (changed)
                 {
                     // not the values the analysis used: the column may have moved along the sheet since the record was written, by result
                     // columns the analysis wrote to its left or a column inserted or removed by hand; it is looked for by its hash and title
@@ -57,15 +65,24 @@ namespace StatsDirect.UI
                         }
                         catch (Exception) { return null; }
                     }
+                    object[] AsUsed(IVariable v)
+                    {
+                        object[] own = RunRecord.Values(v);
+                        if (RunRecord.Hash(own) == column.Hash) return own;
+                        object[] taken = RunRecord.Settled(new[] { own })[0];
+                        return RunRecord.Hash(taken) == column.Hash ? taken : own;
+                    }
                     int? found = ColumnLocator.Find(column, index =>
                     {
                         IVariable v = index == column.Column ? variable : ReadAt(index);
                         if (v == null) return null;
-                        return (v.Title, RunRecord.Hash(v));
+                        return (v.Title, RunRecord.Hash(AsUsed(v)));
                     });
                     if (found != null && found != column.Column)
                     {
                         variable = ReadAt(found.Value) ?? variable;
+                        read = AsUsed(variable);
+                        changed = RunRecord.Hash(read) != column.Hash;
                         column.Column = found.Value;   // the pointer now names the column's new place, which the script's comment gives
                         moved = true;
                     }
@@ -73,8 +90,8 @@ namespace StatsDirect.UI
                 values.Columns.Add(new ColumnValues
                 {
                     Title = string.IsNullOrEmpty(column.Title) ? variable.Title : column.Title,
-                    Values = RunRecord.Values(variable),
-                    Changed = column.Hash != null && RunRecord.Hash(variable) != column.Hash,
+                    Values = read,
+                    Changed = changed,
                     Moved = moved
                 });
             }

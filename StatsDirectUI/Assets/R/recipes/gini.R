@@ -24,7 +24,7 @@ if (abs(magnitude) > 400) imr <- imr / 2^min(1023, magnitude)
 gini <- function(x, i = seq_along(x)) {
   x <- sort(x[i])
   n <- length(x)
-  sum((2 * seq_len(n) - n - 1) * x) / (n * sum(x))
+  signif(sum((2 * seq_len(n) - n - 1) * x) / (n * sum(x)), 12)   # resamples with the coefficient of the data tie with it
 }
 G <- gini(imr)
 six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)

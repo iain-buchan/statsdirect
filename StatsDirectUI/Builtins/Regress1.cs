@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Globalization;
 using StatsDirect.Numerics;
@@ -21,7 +22,8 @@ namespace StatsDirect.Builtins
             double co = 0;
             for (int i = 1; i <= nx; i++)
                 co += (x[idx, i] - avx) * (x[idy, i] - avy);
-            xr = co / ((nx - 1.0) * sdx * sdy);
+            co = Rounding.OrZero(co, 1e-14 * (nx - 1.0) * sdx * sdy);   //  no correlation, but for rounding, which would choose the components
+            xr = Math.Clamp(co / ((nx - 1.0) * sdx * sdy), -1.0, 1.0);   //  rounding can take it just beyond 1 in size
             xc = co / (nx - 1.0);
         }
 
@@ -35,9 +37,13 @@ namespace StatsDirect.Builtins
         public static void x_avsd(double[,] x, int nx, int id, out double av, out double sd)
         {
             double sum = 0.0;
+            bool same = true;
             for (int j = 1; j <= nx; j++)
+            {
                 sum += x[id, j];
-            av = sum / nx;
+                same &= x[id, j] == x[id, 1];
+            }
+            av = same ? x[id, 1] : sum / nx;   //  the mean of one value throughout is that value, which rounding of the sum can miss
             double ep = 0;
             double var = 0;
             for (int j = 1; j <= nx; j++)
@@ -763,7 +769,7 @@ namespace StatsDirect.Builtins
                                 ldep = 1;
                         }
                     }
-                    else if (i > intp1)
+                    if (ldep == 0 && i > intp1)
                     {
                         double temp = 0.0;
                         k = intp1;
@@ -1043,7 +1049,7 @@ namespace StatsDirect.Builtins
                                 ldep = 1;
                         }
                     }
-                    else if (i > intp1)
+                    if (ldep == 0 && i > intp1)
                     {
                         double temp = 0.0;
                         k = intp1;
@@ -2139,20 +2145,11 @@ namespace StatsDirect.Builtins
         /// The half widths of the confidence interval and of the prediction interval about a fitted value.
         /// </summary>
         /// <remarks>
-        /// XV is the row of the design matrix at which the prediction is made, xtxi the inverse of X'X, rms the residual mean square and cit the
+        /// xcx is x'(X'X)^-1 x for the row x of the design matrix at which the prediction is made, rms the residual mean square and cit the
         /// quantile of Student's t.  cl = cit sqrt(rms x'(X'X)^-1 x), for the mean at x, and pl = cit sqrt(rms (1 + x'(X'X)^-1 x)), for a new record.
         /// </remarks>
-        public static void x_ciyp(double[] XV, double[,] xtxi, int P, double rms, double cit, out double cl, out double pl)
+        public static void x_ciyp(double xcx, double rms, double cit, out double cl, out double pl)
         {
-            double xcx = 0;
-
-            for (int i = 1; i <= P; i++)
-            {
-                double sLoop = 0.0;
-                for (int j = 1; j <= P; j++)
-                    sLoop += xtxi[i, j] * XV[j];
-                xcx += sLoop * XV[i];
-            }
             double sey = Math.Sqrt(rms * xcx);
             cl = cit * sey;
             double s = Math.Sqrt(rms * (1.0 + xcx));
@@ -2198,6 +2195,66 @@ namespace StatsDirect.Builtins
         ///  <param name="bd">The coefficients: bd[1] is the constant, and bd[j] goes with x^(j - 1).</param>
         ///  <param name="ip">The number of coefficients, which is one more than the degree.</param>
         ///  <returns>bd[1] + bd[2] x + ... + bd[ip] x^(ip - 1).</returns>
+        /// <summary>
+        /// The least x from one end to the other at which a polynomial has the value y, or comes nearest to it.
+        /// </summary>
+        /// <remarks>
+        /// Between neighbouring turning points the curve only rises or only falls, so that y lies between its values there if it is met, and halving
+        /// finds the place. A y that only rounding sets apart from the value at an end or at a turning point belongs to that point: the curve touches
+        /// y there, where a search for the crossing finds none, or stops short of it.
+        /// </remarks>
+        /// <param name="bd">The coefficients from element 1, the constant first.</param>
+        /// <param name="ip">The number of coefficients.</param>
+        public static double PolynomialAt(double[] bd, int ip, double y, double from, double to)
+        {
+            List<double> places = StretchesOf(bd, ip, from, to);
+            double[] above = places.ConvertAll(x => polyfunc(x, bd, ip) - y).ToArray();
+            double reach = 1e-12 * (above.Max() - above.Min()) + 1e-14 * Math.Abs(y);
+            for (int i = 0; i < above.Length; i++)
+            {
+                if (Math.Abs(above[i]) <= reach)
+                    return places[i];
+                if (i + 1 < above.Length && Math.Abs(above[i + 1]) > reach && above[i] > 0.0 != above[i + 1] > 0.0)
+                    return Crossing(x => polyfunc(x, bd, ip) - y, places[i], places[i + 1]);
+            }
+            return places[Enumerable.Range(0, above.Length).MinBy(i => Math.Abs(above[i]))];
+        }
+
+        /// <summary>The two ends, and between them the places where a polynomial turns, in ascending order.</summary>
+        private static List<double> StretchesOf(double[] bd, int ip, double from, double to)
+        {
+            List<double> places = [from];
+            if (ip > 2)
+            {
+                double[] slope = new double[ip];
+                for (int j = 1; j < ip; j++)
+                    slope[j] = j * bd[j + 1];
+                List<double> stretches = StretchesOf(slope, ip - 1, from, to);
+                for (int i = 1; i < stretches.Count; i++)
+                    if (polyfunc(stretches[i - 1], slope, ip - 1) > 0.0 != polyfunc(stretches[i], slope, ip - 1) > 0.0)
+                        places.Add(Crossing(x => polyfunc(x, slope, ip - 1), stretches[i - 1], stretches[i]));
+            }
+            places.Add(to);
+            return places;
+        }
+
+        /// <summary>The place between a and b where a function changes its sign, by halving until no number is left between them.</summary>
+        private static double Crossing(Func<double, double> function, double a, double b)
+        {
+            bool positive = function(a) > 0.0;
+            for (int i = 0; i < 2000; i++)
+            {
+                double middle = a + (b - a) / 2.0;
+                if (middle == a || middle == b)
+                    break;
+                if (function(middle) > 0.0 == positive)
+                    a = middle;
+                else
+                    b = middle;
+            }
+            return Math.Abs(function(a)) < Math.Abs(function(b)) ? a : b;
+        }
+
         public static double polyfunc(double x, double[] bd, int ip)
         {
             double pf;
@@ -3420,6 +3477,23 @@ namespace StatsDirect.Builtins
             }
         }
 
+        /// <summary>
+        /// x - log(1 + x), which is never less than 0: as a series when x is small, where the difference would keep few of its figures. A
+        /// deviance made of such differences was 2E-16 for a perfect fit, and its square root, the deviance residual, 1E-8.
+        /// </summary>
+        private static double Excess(double x)
+        {
+            if (Math.Abs(x) > 0.1)
+                return x - Math.Log(1.0 + x);
+            // with z = x / (2 + x), log(1 + x) = 2 (z + z^3 / 3 + z^5 / 5 + ...), and x - 2 z = x z
+            double z = x / (2.0 + x), square = z * z, power = z * square, sum = 0.0;
+            for (int k = 3; k <= 25; k += 2)
+            {
+                sum += power / k;
+                power *= square;
+            }
+            return x * z - 2.0 * sum;
+        }
         ///  <summary>
         ///  log Poisson deviance
         ///  </summary>
@@ -3433,7 +3507,7 @@ namespace StatsDirect.Builtins
             if (fit <= 0.0)
                 t = -1.0;
             else if (y > 0.0)
-                dev = y * Math.Log(y / fit) - (y - fit);
+                dev = y * Excess((fit - y) / y);
             else
                 dev = fit;
             if (dev < 0.0)
@@ -3464,7 +3538,7 @@ namespace StatsDirect.Builtins
             else
             {
                 if (y > 0.0 && y < t)
-                    dev = y * Math.Log(y / fit) + (t - y) * Math.Log((t - y) / (t - fit));
+                    dev = y * Excess((fit - y) / y) + (t - y) * Excess((y - fit) / (t - y));
             }
             if (dev < 0.0)
                 dev = 0.0;

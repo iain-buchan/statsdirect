@@ -441,7 +441,7 @@ namespace StatsDirect.Charting.Renderer
                         int d = seriesRecord.adata.Length - b;
                         double sens = a / (double)(a + c);
                         double spec = d / (double)(b + d);
-                        if (weight * sens + spec > maxss)
+                        if (weight * sens + spec > maxss + 1e-12)   // the first of equal ones, whatever rounding makes of the sums
                         {
                             maxss = weight * sens + spec;
                             seriesRecord.cutoff = cutoff;

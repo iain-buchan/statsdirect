@@ -20,6 +20,7 @@
 <title>Approximate equality of variance tests and adjusted ANOVA</title>
 
 <p>Levene's (W50) F = @{f:roundx}  (df = @df1, @df2)  <pval>@{pLevene:pval}</pval></p>
+<block name="noLevene"><p><warn>Levene's test cannot be calculated: within each group the observations are all equally far from the median.</warn></p></block>
 
 <p>Bartlett's chi-square = @{x2:roundx}  df = @df  <pval>@{pBartlett:pval}</pval></p>
 

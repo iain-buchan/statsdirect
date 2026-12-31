@@ -49,6 +49,27 @@ namespace StatsDirect.Builtins
         }
 
         /// <summary>
+        /// The sum over the columns of the squared rank sum over the column's size: the part of H that an order of the ranks can change.
+        /// </summary>
+        /// <param name="w1">1-based array of ranks, the columns following one another.</param>
+        /// <param name="l">1-based array of the lengths of the columns.</param>
+        /// <param name="cols">The number of columns.</param>
+        private static double SquaredRankSums(double[] w1, int[] l, int cols)
+        {
+            double sum = 0.0;
+            int last = 0;
+            for (int i = 1; i <= cols; i++)
+            {
+                double ranks = 0.0;
+                for (int j = last + 1; j <= last + l[i]; j++)
+                    ranks += w1[j];
+                last += l[i];
+                sum += ranks * ranks / l[i];
+            }
+            return sum;
+        }
+
+        /// <summary>
         /// H from the ranks w1 of the values, the columns following one another in the lengths l: 12 / (N (N + 1)) times the sum over
         /// the columns of the squared rank sum over the column's size, less 3 (N + 1). With ties H is divided by
         /// 1 - 12 t / (N^3 - N), which is 1 - (sum of t^3 - t) / (N^3 - N) with t the size of each set of tied values; it has no
@@ -63,24 +84,7 @@ namespace StatsDirect.Builtins
         /// <param name="t">Input correction factor from Rank</param>
         private static void XRunKwt(double[] w1, int lx, int[] l, int cols, out double h, ref double ha, double t)
         {
-            double rs = 0.0;
-            for (int i = 1; i <= cols; i++)
-            {
-                int l1 = 1;
-                if (i != 1)
-                {
-                    int i1 = i - 1;
-                    for (int j = 1; j <= i1; j++)
-                        l1 += l[j];
-                }
-                int l2 = l1 + l[i] - 1;
-                double rj = 0.0;
-                for (int j = l1; j <= l2; j++)
-                    rj += w1[j];
-                rj = rj * rj / Convert.ToDouble(l[i]);
-                rs += rj;
-            }
-
+            double rs = SquaredRankSums(w1, l, cols);
             double xn = lx;
             h = 12.0 * rs / (xn * (xn + 1.0)) - 3.0 * (xn + 1.0);
 
@@ -1079,10 +1083,25 @@ namespace StatsDirect.Builtins
                 ez += score[j] * Convert.ToDouble(gn[j]) / Convert.ToDouble(n);
                 varz += score[j] * score[j] * Convert.ToDouble(gn[j]) / Convert.ToDouble(n);
             }
-            varz -= ez * ez;
+            //  About the mean score: the sum of squares less the square of the mean leaves a little of nothing when every score is the
+            //  same, and that gave a trend with P = 0
+            double rest = 0, trend = 0;
+            for (int j = 0; j < frame.VariableCount; j++)
+                rest += (score[j] - ez) * gn[j] / n;
+            ez += rest;
+            varz = 0;
+            for (int j = 0; j < frame.VariableCount; j++)
+                varz += (score[j] - ez) * (score[j] - ez) * gn[j] / n;
+            varz = Rounding.SumOfSquares(varz, 1, Rounding.Reach(Rounding.Largest(score, 0, frame.VariableCount)));
+            count = 0;
+            for (int j = 0; j < frame.VariableCount; j++)
+                for (int k = 1; k <= gn[j]; k++)
+                    trend += r[++count] * (score[j] - ez);
+            if (varz == 0)
+                trend = 0;
             double et = Convert.ToDouble(n) / 2.0 * Convert.ToDouble(n + 1) * ez;
             double vart = Convert.ToDouble(n) * Convert.ToDouble(n) * Convert.ToDouble(n + 1) / 12.0 * varz;
-            double stat = (st - et) / Math.Sqrt(vart);
+            double stat = trend / Math.Sqrt(vart);
 
             ParameterBag outputParameters = new();
             outputParameters.AddOutput("groups", frame.VariableCount);
@@ -1110,8 +1129,8 @@ namespace StatsDirect.Builtins
                 ParameterBag tiesParameters = new();
                 IList<ParameterBag> tiesList = new List<ParameterBag> { tiesParameters };
                 outputParameters.AddOutput("*ties", tiesList);
-                vart *= (1.0 - tie * 12.0 / (Convert.ToDouble(n) * (Convert.ToDouble(n) * Convert.ToDouble(n) - 1.0)));
-                stat = (st - et) / Math.Sqrt(vart);
+                vart *= Rounding.OrZero(1.0 - tie * 12.0 / (Convert.ToDouble(n) * (Convert.ToDouble(n) * Convert.ToDouble(n) - 1.0)), 1e-12);
+                stat = vart > 0.0 ? trend / Math.Sqrt(vart) : double.NaN;   //  no test when all of the observations are the same
                 tiesParameters.AddOutput("varttie", vart);
                 tiesParameters.AddOutput("ztie", stat);
                 p = PDF.alnorm(-Math.Abs(stat));
@@ -1298,9 +1317,11 @@ namespace StatsDirect.Builtins
                     }
                     theta += simpsonb[i];
                     thetax += shannonb[i];
-                    if (simpsonb[i] <= simpson)
+                    //  not above the observed index by more than rounding: the same counts in another order can have a sum that is
+                    //  a little different
+                    if (simpsonb[i] - simpson <= 1e-12)
                         ctr += 1;
-                    if (shannonb[i] <= shannon)
+                    if (shannonb[i] - shannon <= 1e-12)
                         ctrx += 1;
                     if (i % bootsDivisor == 0)
                     {
@@ -3729,9 +3750,11 @@ namespace StatsDirect.Builtins
         /// <summary>
         /// The simulated exact P of the Kruskal-Wallis test: the ranks of the values are put into a random order among the groups
         /// (ShuffleValuesWithinArray) the number of times asked for, from the seed given, and P is the proportion of the orders
-        /// whose H (with the correction for ties when there are ties, which is the same for every order) is at least the observed
-        /// one, with a binomial confidence interval for it (binci) at the level asked for. A run that the progress bar stops
-        /// gives the proportion of the draws made, and says how many.
+        /// whose H is at least the observed one, with a binomial confidence interval for it (binci) at the level asked for. What is
+        /// compared is the part of H that the order can change (SquaredRankSums): H rises with it, and the correction for ties is
+        /// the same for every order. Orders that have the same H have it from sums that are rounded differently, so that an order
+        /// is also counted when it is short of the observed one by 1 part in 10^12. A run that the progress bar stops gives the
+        /// proportion of the draws made, and says how many.
         /// </summary>
         public static StepOutput RptKruskalSimulateExactP(IProgressBarHost host, ParameterBag parameters)
         {
@@ -3772,11 +3795,7 @@ namespace StatsDirect.Builtins
             int cols = frame.VariableCount;
             XPreprocessKwt(x, lx, l, cols, ref t, ref w1, out int _);
 
-            //  Without ties
-            double actualha = 0; //  With ties
-            XRunKwt(w1, lx, l, cols, out double actualh, ref actualha, t);
-
-            double actual = t != 0 ? actualha : actualh;
+            double atLeast = SquaredRankSums(w1, l, cols) * (1.0 - 1e-12);
 
             int r = 0;
             MersenneTwister rnd = new(seed);
@@ -3787,10 +3806,7 @@ namespace StatsDirect.Builtins
                     if (progress.Update(iteration / (double)iterations))
                         break;
                 ShuffleValuesWithinArray(w1, rnd, 1, lx);
-                double ha = 0;
-                XRunKwt(w1, lx, l, cols, out double h, ref ha, t);
-                double thisOne = t != 0 ? ha : h;
-                if (thisOne >= actual)
+                if (SquaredRankSums(w1, l, cols) >= atLeast)
                     r += 1;
             }
             int actualIterations = iteration - 1;
@@ -4378,8 +4394,8 @@ namespace StatsDirect.Builtins
                     }
                     ginib[i] = sumy / (rx * sumx);
                     theta += ginib[i];
-                    if (ginib[i] < gini)
-                        ctr++;   //  for the bias correction: the re-sampled coefficients below the observed one, ties excluded
+                    if (gini - ginib[i] > 1e-12)
+                        ctr++;   //  for the bias correction: the re-sampled coefficients below the observed one, ties excluded, those that only rounding sets apart too
                     if (i % bootsDivisor == 0)
                     {
                         if (progress.Update(i / (double)boots))

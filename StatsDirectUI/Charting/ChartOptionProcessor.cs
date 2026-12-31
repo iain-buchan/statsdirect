@@ -211,8 +211,9 @@ namespace StatsDirect.Charting
             {
                 DoubleSeries xs = (DoubleSeries)definition.XSeries[c];
                 DoubleSeries ys = (DoubleSeries)definition.YSeries[c];
-                pmn = xs.Sum / xs.Points;
-                amn = ys.Sum / ys.Points;
+                double[] present = Array.FindAll(xs.Data, value => value != Constant.MISSING), absent = Array.FindAll(ys.Data, value => value != Constant.MISSING);
+                pmn = Rounding.Mean(present.Length, i => present[i - 1]);
+                amn = Rounding.Mean(absent.Length, i => absent[i - 1]);
             }
 
             ROCOptions rocOptions = new(definition.XSeries)
@@ -225,7 +226,7 @@ namespace StatsDirect.Charting
                 ShowOptimumCutOff = true,
                 Weight = 1.0,
                 GAMMA = host.Preferences.DefaultConfidenceInterval,
-                Comparison = pmn > amn ? Comparison.GreaterEqual : Comparison.LessEqual
+                Comparison = Rounding.OrZero(pmn - amn, Rounding.Reach(Math.Max(Math.Abs(pmn), Math.Abs(amn)))) > 0 ? Comparison.GreaterEqual : Comparison.LessEqual
             };
 
             if (parameters.ContainsKey("GAMMA"))

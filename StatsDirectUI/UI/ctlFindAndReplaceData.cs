@@ -1,8 +1,7 @@
-﻿using System.Windows.Forms;
+﻿using System;
+using System.Windows.Forms;
 using StatsDirect.Builtins;
-using StatsDirect.Data;
 using StatsDirect.Expressions;
-using StatsDirect.Numerics;
 using StatsDirect.Templates;
 
 namespace StatsDirect.UI
@@ -24,37 +23,30 @@ namespace StatsDirect.UI
         private Control Extract(ParameterBag outputParameters)
         {
             string searchExpression = txtExpression.Text.Trim();
-            if (0 == searchExpression.Length || !Calcit.IsValid(searchExpression))
+            if (0 == searchExpression.Length)
                 return txtExpression;
-            DataType[] oneDouble = { DataType.Double };
-            Calcit finder = new(searchExpression, oneDouble, false);
             string replaceExpression = txtReplace.Text.Trim();
-            if (0 == replaceExpression.Length || !Calcit.IsValid(replaceExpression))
+            if (0 == replaceExpression.Length)
                 return txtReplace;
-            Calcit replacer = new(replaceExpression, oneDouble, false);
+            DataType[] oneDouble = { DataType.Double };
+            Calcit finder, replacer;
+            Control box = txtExpression;
+            try
+            {
+                finder = new(searchExpression, oneDouble, false);
+                box = txtReplace;
+                replacer = new(replaceExpression, oneDouble, false);
+            }
+            catch (Exception ex)
+            {
+                // an expression that is not complete, or that names more than the one value X
+                SdApplication.SoleInstance.Error("Invalid expression. " + ex.Message, "Extract variable");
+                return box;
+            }
 
             using (new WaitCursor())
             {
-                DataFrame outputFrame = new();
-                double[] x = new double[1];
-                foreach (IVariable source in options.DataFrame.Variables)
-                {
-                    int rows = source.Length;
-                    IVariable outputVariable = new VariantVariable(rows, source.Title);
-                    outputFrame.Variables.Add(outputVariable);
-                    double[] sourceData = ((DoubleVariable) source).Data;
-                    for (int n = 0; n < rows; n++)
-                    {
-                        if (sourceData[n] != Constant.MISSING)
-                        {
-                            x[0] = sourceData[n];
-                            if (finder.Evaluate<bool>(x))
-                                outputVariable.DataAsObject(n, replacer.Evaluate<object>(x));
-                        }
-                    }
-                }
-
-                outputParameters.AddOutput("extracted", outputFrame);
+                outputParameters.AddOutput("extracted", SubsetRule.Replace(options.DataFrame, finder, replacer));
                 return null;
             }
         }

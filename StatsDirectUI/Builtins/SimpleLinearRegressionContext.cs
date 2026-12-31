@@ -17,7 +17,7 @@ namespace StatsDirect.Builtins
         //     Slope       the sum of (x - mx)(y - my) over SSX;  YIntercept  my - Slope mx, so that the line passes through the means
         //     R           the correlation coefficient: the sum of (x - mx)(y - my) over sqrt(SSX SSY)
         //     SSREG       the sum of squares that the line accounts for: the square of the sum of (x - mx)(y - my), over SSX
-        //     MS          the residual mean square: (SSY - SSREG) / (NX - 2);  SeEst  its square root, or the missing value if it is not above 0
+        //     MS          the residual mean square: ResidualSS / (NX - 2);  SeEst  its square root, or the missing value if it is not above 0
         // and from CalcRcia:
         //     DF          the degrees of freedom of the residual mean square: NX - 2
         //     CIT, PERT   the deviate of Student's t on DF degrees of freedom for the confidence that was asked for
@@ -37,6 +37,8 @@ namespace StatsDirect.Builtins
         public double SSY { get; private set; }
         public double SDX { get; private set; }
         public double SSREG { get; private set; }
+        /// <summary>The sum of the squares of the vertical distances of the points from the line.</summary>
+        public double ResidualSS { get; private set; }
         public double MS { get; private set; }
         public double PERT { get; private set; }
         /// <summary>
@@ -99,34 +101,40 @@ namespace StatsDirect.Builtins
 
             // The sums of squares and products are taken about the means.  Taken about zero and corrected afterwards (the sum of x squared less
             // the square of the sum over n, and so on) they lose their leading figures when the values are large beside their spread.
-            SumX = 0.0;
-            double sumy = 0.0;
-            for (int n = 0; n < NX; n++)
-            {
-                SumX += X[n];
-                sumy += Y[n];
-            }
-            double meanX = SumX / NX;
-            double meanY = sumy / NX;
-            SSX = 0.0;
-            SSY = 0.0;
+            Rounding.Spread(X, 0, NX, out double meanX, out double ssx);
+            Rounding.Spread(Y, 0, NX, out double meanY, out double ssy);
+            SumX = meanX * NX;
+            SSX = ssx;
+            SSY = ssy;
             double xy = 0.0;
             for (int n = 0; n < NX; n++)
-            {
-                double dx = X[n] - meanX;
-                double dy = Y[n] - meanY;
-                SSX += dx * dx;
-                SSY += dy * dy;
-                xy += dx * dy;
-            }
+                xy += (X[n] - meanX) * (Y[n] - meanY);
             SDX = Math.Sqrt(SSX / (NX - 1));
+            // How far rounding can have moved a point from the line.  A slope that is no more than that makes of a level line is 0, and
+            // points that are no further than that from the line are on it.
+            double reach = Rounding.Reach(Rounding.Largest(Y, 0, NX)) + Rounding.Reach(Rounding.Largest(X, 0, NX)) * Math.Sqrt(SSY / SSX);
+            SSREG = Rounding.SumOfSquares(xy * xy / SSX, NX, reach);
+            if (SSREG == 0.0)
+                xy = 0.0;
             Slope = xy / SSX;
             YIntercept = meanY - Slope * meanX;
             R = xy / Math.Sqrt(SSX * SSY);
+            // The residual sum of squares is that of the distances from the line: taken from the total less the regression sum of squares
+            // it loses figures when the points are close to the line, and can be less than 0.
+            double ssres = 0.0;
+            for (int n = 0; n < NX; n++)
+            {
+                double distance = Y[n] - meanY - Slope * (X[n] - meanX);
+                ssres += distance * distance;
+            }
+            ResidualSS = Rounding.SumOfSquares(ssres, NX, reach);
+            if (ResidualSS == 0.0 && SSREG > 0.0)
+            {
+                SSREG = SSY;
+                R = Math.Sign(xy);
+            }
             IsPerfectCorrelation = Math.Abs(R) >= 1;
-            SSREG = xy * xy / SSX;
-            double ssres = SSY - SSREG;
-            MS = ssres / (NX - 2);
+            MS = ResidualSS / (NX - 2);
             SeEst = MS > 0.0 ? Math.Sqrt(MS) : Constant.MISSING;
             calculated = true;
         }

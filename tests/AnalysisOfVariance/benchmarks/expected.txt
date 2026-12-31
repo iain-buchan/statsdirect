@@ -1802,10 +1802,10 @@ RptEqualityOfVariance|c0069|fWelch	0.2692959998556283
 RptEqualityOfVariance|c0069|dfnWelch	2
 RptEqualityOfVariance|c0069|dfdWelch	13.705729597632326
 RptEqualityOfVariance|c0069|pWelch	0.76786647937691566
-RptEqualityOfVariance|c0070|f	Infinity
+RptEqualityOfVariance|c0070|f	missing
 RptEqualityOfVariance|c0070|df1	2
 RptEqualityOfVariance|c0070|df2	3
-RptEqualityOfVariance|c0070|pLevene	0
+RptEqualityOfVariance|c0070|pLevene	missing
 RptEqualityOfVariance|c0070|x2	3.2362474412494096
 RptEqualityOfVariance|c0070|df	2
 RptEqualityOfVariance|c0070|pBartlett	0.19827036089276265

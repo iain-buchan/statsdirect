@@ -299,6 +299,80 @@ internal static partial class Program
             CheckRead(legacy, new[] { 3000, 2400, 40 }, new[] { false, false, false }, "hashes of both unpadded values preserve both shorter lengths");
         });
 
+        // Changes that the worksheet worked out, 53.1 - 41.3 for 11.8: the analysis takes them as the decimals that they are, the record has the hash
+        // of those, and the script and the notebook find the same numbers in the worksheet again. A record of 5.4.34 or earlier has the hash of the
+        // worksheet's own numbers.
+        await WithGrid(main, "Saved rank test, changes worked out", async grid =>
+        {
+            (int After, int Before)[][] tenths =
+            {
+                Enumerable.Range(0, 2700).Select(k => (530 + k * 7 % 23, 410 + k * 5 % 11)).ToArray(),
+                Enumerable.Range(0, 2600).Select(k => (531 + k * 9 % 25, 410 + k * 3 % 13)).ToArray()
+            };
+            object[][] worked = tenths.Select(c => c.Select(t => (object)(t.After / 10.0 - t.Before / 10.0)).ToArray()).ToArray();
+            object[][] typed = tenths.Select(c => c.Select(t => (object)((t.After - t.Before) / 10.0)).ToArray()).ToArray();
+            for (int c = 0; c < 2; c++)
+            {
+                Fill(grid, c, "Change " + (c + 1), worked[c]);
+                Fill(grid, c + 3, "Typed " + (c + 1), typed[c]);
+                Fill(grid, c + 6, "Other " + (c + 1), typed[c].Reverse());
+            }
+            var (run, output) = RunOnGrid(grid, "MannWhitney", new() { ["data"] = "A1:A2701,B1:B2601", ["gamma"] = 0.95 });
+            var (_, same) = RunOnGrid(grid, "MannWhitney", new() { ["data"] = "D1:D2701,E1:E2601", ["gamma"] = 0.95 });
+            string[] figures = { "u", "u_prime", "theta", "p_2" };
+            Check(worked[0].Where((v, i) => !v.Equals(typed[0][i])).Count() > 500 && figures.All(f => Number(output.ParameterBag, f) == Number(same.ParameterBag, f)),
+                "a rank test of changes that were worked out gives the figures of the same changes typed");
+            JsonElement record = JsonDocument.Parse(run.Record).RootElement.Clone();
+            Check(!record.TryGetProperty("data", out _), "5,300 changes are saved pointer-only");
+            FrameValues reread = FrameReader.Read(FramePointer.From(SavedInput(record, "data")));
+            Check(reread.Unavailable == null && reread.Columns.Select((c, i) => !c.Changed && c.Values.SequenceEqual(typed[i])).All(ok => ok),
+                "the actual reread of changes that were worked out gives the decimals with their recorded hashes (" + Read(reread) + ")");
+            RScript script = RScriptWriter.Write(record, "Mann-Whitney test", FrameReader.Read);
+            Check(script.HasRecipe && !script.DataUnavailable && !script.Text.Contains("has changed in the workbook"), "the rank test replays without a change note");
+            await RunConversationR(script.Text, "saved-worked-out", "stopifnot(isTRUE(all.equal(c(U, Uprime, theta, 2 * min(lower, upper)), " +
+                Vector(figures.Select(f => Number(output.ParameterBag, f))) + ", tolerance = 1e-10)))\ncat('SAVED_WORKED_OUT_OK\\n')", "SAVED_WORKED_OUT_OK");
+            Notebook(record, "Mann-Whitney test", "the notebook export of changes that were worked out");
+
+            FramePointer Altered(Action<JsonObject, int> alter)
+            {
+                JsonObject copy = JsonNode.Parse(run.Record).AsObject();
+                JsonArray columns = copy["inputs"].AsArray().First(i => (string)i["name"] == "data")["columns"].AsArray();
+                for (int c = 0; c < 2; c++) alter(columns[c].AsObject(), c);
+                return FramePointer.From(SavedInput(JsonSerializer.SerializeToElement(copy), "data"));
+            }
+            FrameValues older = FrameReader.Read(Altered((column, c) => column["hash"] = RunRecord.Hash(worked[c])));
+            Check(older.Columns.Select((c, i) => !c.Changed && c.Values.SequenceEqual(worked[i])).All(ok => ok), "a record of an earlier version finds the worksheet's own numbers (" + Read(older) + ")");
+            FrameValues moved = FrameReader.Read(Altered((column, c) => column["column"] = c + 7));
+            Check(moved.Columns.Select((c, i) => !c.Changed && c.Moved && c.Values.SequenceEqual(typed[i])).All(ok => ok), "changes that were worked out are found at another column (" + Read(moved) + ")");
+            // scores that were worked out have one line each in a table, by the text of their cells
+            var (_, table) = RunOnGrid(grid, "Frequency", new() { ["data"] = "B1:B2601,E1:E2601", ["sortBy"] = "value", ["sortOrder"] = "asc" });
+            var lines = ((IList<ParameterBag>)table.ParameterBag["*variable"].AsObject).Select(v => string.Join(" ", ((IList<ParameterBag>)v["*bin"].AsObject).Select(b => b["x"].AsObject + ":" + Number(b, "fx")))).ToArray();
+            Check(lines[0] == lines[1] && lines[0].Split(' ').Length == typed[1].Distinct().Count(), "a frequency table has one line for each score that was worked out: " + lines[0]);
+            // the typed copies have the same values and would be taken for the columns, moved
+            for (int c = 0; c < 2; c++) Fill(grid, c + 3, "Other " + (c + 1), typed[c].Reverse());
+            ((IGrid)grid).SetValues(9, 0, new object[,] { { 99.5 } });
+            FramePointer place = FramePointer.From(SavedInput(record, "data"));
+            FrameValues edited = FrameReader.Read(place);
+            Check(edited.Columns[0].Changed && !edited.Columns[1].Changed && !NotebookAccepted(record, "Mann-Whitney test"),
+                "an edited change is still reported (" + Read(edited) + "; columns " + string.Join(", ", place.Columns.Select((c, i) => c.Column + (c.HasTitle ? " with its title" : "") + (edited.Columns[i].Moved ? " moved" : ""))) + ")");
+            string after = RScriptWriter.Write(record, "Mann-Whitney test", FrameReader.Read).Text;
+            Check(after.Contains("NOTE: \"Change 1\" has changed in the workbook") && !after.Contains("NOTE: \"Change 2\""), "the replay names the edited column alone");
+        });
+
+        // Results without an end in decimals, the same number reached in two ways in two selections: X takes the numbers that Y had.
+        await WithGrid(main, "Saved regression, logarithms worked out", async grid =>
+        {
+            (int A, int B)[] pairs = Enumerable.Range(0, 5200).Select(k => (1 + k * 7 % 12, 1 + k * 5 % 11)).ToArray();
+            Fill(grid, 0, "Difference", pairs.Select(p => (object)(Math.Log(p.A) - Math.Log(p.B))));
+            Fill(grid, 1, "Ratio", pairs.Select(p => (object)Math.Log((double)p.A / p.B)));
+            var (run, _) = RunOnGrid(grid, "SimpleLinearRegression", new() { ["y"] = new Chosen("A1:A5201"), ["x"] = new Chosen("B1:B5201"), ["gamma"] = 0.95 });
+            JsonElement record = JsonDocument.Parse(run.Record).RootElement.Clone();
+            Check(!record.TryGetProperty("data", out _), "5,200 logarithms are saved pointer-only");
+            RScript script = RScriptWriter.Write(record, "Simple linear regression", FrameReader.Read);
+            Check(!script.DataUnavailable && !script.Text.Contains("has changed in the workbook"), "logarithms in two selections replay without a change note");
+            Notebook(record, "Simple linear regression", "the notebook export of logarithms in two selections");
+        });
+
         // Raters whose columns are unequal, padded when the user accepts the warning that "the jagged ends of columns will be padded with
         // missing data": the padded rows are missing ratings, not ratings of the shorter column's first category (its id, 0, was the
         // padding). Kappa is then of the seven subjects both raters rated, as base R computes it from those pairs alone.
@@ -351,6 +425,9 @@ internal static partial class Program
     /// columns: the production acquisition and padding, without the warning's dialog. A legacy answer is as 5.3.5 and 5.3.6 padded it,
     /// without the flag 5.3.7 added; otherwise the flag stays, as the program now sets it.</summary>
     sealed record Padded(string Address, bool Legacy = true);
+
+    /// <summary>A frame answered as the user's selection of these ranges where the question clears an earlier selection first.</summary>
+    sealed record Chosen(string Address);
 
     static async Task WithGrid(frmMain main, string name, Func<frmSpreadsheetGear, Task> test)
     {
@@ -421,6 +498,7 @@ internal static partial class Program
         readonly frmSpreadsheetGear grid;
         readonly Dictionary<string, object> answers;
         internal OperationRun LastRun { get; private set; }
+        internal bool Writes { get; init; }
         internal SavedRunHost(frmSpreadsheetGear grid, Dictionary<string, object> answers) { this.grid = grid; this.answers = answers; }
         public Operation Operation { get; set; }
         public IDictionary<string, ParameterBag> SessionParametersPerOperation { get; } = new Dictionary<string, ParameterBag>();
@@ -441,6 +519,14 @@ internal static partial class Program
                 Select(grid, address);
                 return new GridSelectionProcessor(grid).FillFrameParameter(parameter, processor, context);
             }
+            if (parameter is FrameParameter cleared && value is Chosen chosen)
+            {
+                Select(grid, chosen.Address);
+                DataFrame taken = grid.GetCellArray(0, cleared.SelectionMode, cleared.MinimumColumns(processor, context), cleared.MaximumColumns(processor, context),
+                    cleared.Prompt(processor, context), null, false, false, out bool stopped, out bool turned, processor.NextOriginGroup());
+                if (taken == null || stopped || turned) throw new Exception("the selection was not taken: " + chosen.Address);
+                return new ParameterBag(parameter.Name, FilledParameterFactory.Input(taken));
+            }
             if (parameter is FrameParameter legacy && value is Padded padded)
             {
                 // the acquisition GetCellEqual makes and, on OK to its unequal-length warning, its padding of the jagged ends
@@ -457,7 +543,10 @@ internal static partial class Program
         }
         public void PrepareParameter(ITemplateProcessor processor, Parameter parameter, ParameterBag context) { }
         public IScriptEngine GetScriptEngine(string language) => ScriptEngine.CanHandle(language) ? new ScriptEngine() : null;
-        public void OutputFrame(DataFrame frame, bool keepSelection, bool isFormulae, string missingIndicator, PaneAndPosition preferredOutputLocation, RelativePosition defaultPosition) { }
+        public void OutputFrame(DataFrame frame, bool keepSelection, bool isFormulae, string missingIndicator, PaneAndPosition preferredOutputLocation, RelativePosition defaultPosition)
+        {
+            if (Writes) ((IGrid)grid).WriteDataFrame(frame, isFormulae, missingIndicator, defaultPosition);
+        }
         public object OutputReport(IRenderable renderable, Operation operation, object preferredOutputLocation, object run) { LastRun = run as OperationRun; return null; }
         public string pval(double p) => p.ToString("R", CultureInfo.InvariantCulture);
         public string pval_half(double p) => p.ToString("R", CultureInfo.InvariantCulture);

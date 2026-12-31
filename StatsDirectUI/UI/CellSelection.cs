@@ -13,6 +13,10 @@ namespace StatsDirect.UI
         /// </summary>
         public int LongestRowCount { get; set; }
 
+        /// <summary>Whether the columns are read again for a result, perhaps at several places in search of one that has moved: a column that does
+        /// not fit is then no mistake of the user's, and nothing is said about it.</summary>
+        internal bool ReadAgain { get; set; }
+
         public CellSelection()
         {
             Clear();

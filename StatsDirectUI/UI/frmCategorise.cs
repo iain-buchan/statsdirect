@@ -99,6 +99,8 @@ namespace StatsDirect.UI
                     rdoAge6Groups.Checked = true;
                 else if (7 == CAT_TYPE)
                     rdoUserDefined.Checked = true;
+                else if (8 == CAT_TYPE)
+                    rdoTertiles.Checked = true;
             }
             chkSaveKeyAndCounts.Checked = CAT_KEY;
         }
@@ -119,6 +121,8 @@ namespace StatsDirect.UI
                 CAT_TYPE = 5;
             else if (rdoAge6Groups.Checked)
                 CAT_TYPE = 6;
+            else if (rdoTertiles.Checked)
+                CAT_TYPE = 8;
             else // user-defined
                 CAT_TYPE = 7;
             CAT_MIN = Parsing.Cdbl_Txt(txtMinimum.Text);
@@ -130,82 +134,32 @@ namespace StatsDirect.UI
         private int reali;
         private double[] ao;
 
+        /// <summary>Whether the groups start at their limits, as the groups of age do: 15 belongs to 15-19. Otherwise a reading on a limit
+        /// belongs to the group below it, as in Stata's xtile.</summary>
+        private bool startsAtLimit;
+
         private void GetCounts(int k, double[] bin, DoubleVariable v)
         {
             gridCutoffs.ClearSelection();
             gridCutoffs.Rows.Clear();
-            int start = 1;
-            int i;
             gridCutoffs.Rows.Add(k + 1);
-            for (i = 1; i <= k + 1; i++)
+            int[] counts = new int[k + 2];
+            for (int i = 0; i < v.Length; i++)
             {
-                int count = 0;
-                if (i <= k)
-                {
-                    if (start <= reali)
-                    {
-                        int j;
-                        for (j = start; j <= reali; j++)
-                        {
-                            if (ao[j] <= bin[i])
-                                count++;
-                            else
-                                break;
-                        }
-                        start = j;
-                    }
-                    if (1 == i)
-                        gridCutoffs.Rows[i - 1].Cells[0].Value = "<= " + bin[i].ToString();
-                    else
-                        gridCutoffs.Rows[i - 1].Cells[0].Value = "> " + bin[i - 1].ToString() + "; <= " + bin[i].ToString();
-                }
-                else
-                {
-                    if (start <= reali)
-                    {
-                        int j;
-                        for (j = start; j <= reali; j++)
-                        {
-                            if (ao[j] > bin[k])
-                            {
-                                count++;
-                            }
-                            else
-                            {
-                                start = j + 1;
-                                break;
-                            }
-                        }
-                    }
-                    gridCutoffs.Rows[i - 1].Cells[0].Value = "> " + bin[k].ToString();
-                }
-                gridCutoffs.Rows[i - 1].Cells[1].Value = count;
-            }
-            for (i = 0; i < v.Length; i++)
-            {
-                int j;
-                for (j = 1; j <= k + 1; j++)
-                {
-                    if (1 == j)
-                    {
-                        if (v.Data[i] <= bin[j])
-                            break;
-                    }
-                    else if (j == k + 1)
-                    {
-                        if (v.Data[i] > bin[j - 1])
-                            break;
-                    }
-                    else
-                    {
-                        if (v.Data[i] > bin[j - 1] && v.Data[i] <= bin[j])
-                            break;
-                    }
-                }
                 if (Constant.MISSING == v.Data[i])
+                {
                     options.PassX[i] = Constant.MISSING;
-                else
-                    options.PassX[i] = j;
+                    continue;
+                }
+                int group = GroupLimits.Group(v.Data[i], bin, k, startsAtLimit);
+                counts[group]++;
+                options.PassX[i] = group;
+            }
+            string from = startsAtLimit ? ">= " : "> ", to = startsAtLimit ? "< " : "<= ";
+            for (int i = 1; i <= k + 1; i++)
+            {
+                gridCutoffs.Rows[i - 1].Cells[0].Value = i > k ? from + bin[k] : i == 1 ? to + bin[1] : from + bin[i - 1] + "; " + to + bin[i];
+                gridCutoffs.Rows[i - 1].Cells[1].Value = counts[i];
             }
         }
 
@@ -223,42 +177,7 @@ namespace StatsDirect.UI
                 return;
             for (int i = 1; i <= k; i++)
             {
-                double centile = i / (double)k;
-
-                switch (method)
-                {
-                    case CentileMethod.Method1:
-                        {
-                            // "Method 1" - non-Stata
-                            double index = centile * n;
-                            double cumsum = 0;
-                            int j;
-                            double lastcumsum = 0;
-                            for (j = 1; j <= n; j++)
-                            {
-                                cumsum += 1;
-                                if (cumsum > index)
-                                    break;
-                                lastcumsum = cumsum;
-                            }
-                            if (j > n)
-                                j = n;
-                            if (lastcumsum == index)
-                                q[i] = (ao[j - 1] + ao[j]) / 2.0;
-                            else
-                                q[i] = ao[j];
-                        }
-                        break;
-                    case CentileMethod.Method2:
-                        {
-                            double index = Math.Floor(centile * (n + 1));
-                            double h = centile * (n + 1) - index;
-                            int bottom = index < 1 ? 1 : index > n ? n : Convert.ToInt32(index);
-                            int top = index + 1 > n ? n : Convert.ToInt32(index) + 1;
-                            q[i] = (1.0 - h) * ao[bottom] + h * ao[top];
-                        }
-                        break;
-                }
+                q[i] = GroupLimits.Quantile(ao, n, i, k, method == CentileMethod.Method2);
             }
         }
 
@@ -353,6 +272,7 @@ namespace StatsDirect.UI
                 c = 8;
             else // user-defined
                 c = 7;
+            startsAtLimit = c >= 3 && c <= 6;
             int nbins;
             double[] bin;
             switch (c)
@@ -429,7 +349,7 @@ namespace StatsDirect.UI
                     bin[18] = 85;
                     break;
                 case 6:
-                    nbins = 8;
+                    nbins = 6;
                     bin = new double[nbins + 1];
                     bin[1] = 1;
                     bin[2] = 5;
@@ -442,13 +362,14 @@ namespace StatsDirect.UI
                     double xmin = Parsing.Cdbl_Txt(txtMinimum.Text);
                     nbins = Parsing.Cint_Txt(txtIntervals.Text);
                     double xint = Parsing.Cdbl_Txt(txtInterval.Text);
-                    bin = new double[nbins + 1];
-                    double pivot = xmin;
-                    for (int i = 1; i <= nbins; i++)
+                    if (nbins < 2 || xmin == Constant.MISSING || !(xint > 0))
                     {
-                        pivot += xint;
-                        bin[i] = Math.Round(pivot, 14);
+                        MessageBox.Show(this, "Enter a minimum, an interval above 0 and two or more intervals.", "Categorise", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                        return;
                     }
+                    bin = new double[nbins + 1];
+                    for (int i = 1; i <= nbins; i++)
+                        bin[i] = GroupLimits.Step(xmin, xint, i);
                     nbins--;
                     break;
                 case 8: // Tertiles

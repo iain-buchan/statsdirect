@@ -493,6 +493,8 @@ namespace StatsDirect.UI
 
                 if (size < 1)
                 {
+                    if (cellSelection.ReadAgain)
+                        return null;
                     using (new DefaultCursor())
                     {
                         SdApplication.SoleInstance.MsgboxX("You must select numerical data for this function", MessageBoxButtons.OK, MessageBoxIcon.Exclamation, "Worksheet Data Selection", true);

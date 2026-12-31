@@ -57,6 +57,19 @@ ParameterBag Pairs(double[] stratum, double[] outcome, params double[][] columns
     args.AddInput("show-counts", false);
     return RegressRpt.RptConditionalLogisticRegression(args).ParameterBag;
 }
+ParameterBag Logit(double[] dose, double[] subjects, double[] responders, int controls, int responding, bool log)
+{
+    ParameterBag args = new();
+    args.AddInput("dose", Numbers(dose));
+    args.AddInput("subjects", Numbers(subjects));
+    args.AddInput("responders", Numbers(responders));
+    args.AddInput("nc", controls);
+    args.AddInput("nrc", responding);
+    args.AddInput("calc-log10-doses", log);
+    args.AddInput("conf", 0.5);   // the slope of one of the sets is not significant enough for 95% limits
+    args.AddInput("qld", 90.0);
+    return Regress.RptLogit(args).ParameterBag;
+}
 ParameterBag Line(double[] x, params double[][] y)
 {
     ParameterBag args = new();
@@ -289,6 +302,30 @@ foreach (var comparison in new[] { Comparison.GreaterEqual, Comparison.GreaterTh
         var text = Report("roc", roc);
         Check(text.Split("(* to *)").Length - 1 == absent.Length, "rendered missing intervals at a tied cutoff");
     });
+Case("probit and logit analysis with controls", () =>
+{
+    // The controls respond as often as doses that kill, or more often than the lowest doses: each of these fits was refused, or was in one unit of the
+    // dose and not in another, because a step of the search went too far. a, b and the natural response are the maximum of the likelihood, found with
+    // a program apart from this one; the other figures follow from them.
+    foreach (var (log, dose, subjects, responders, controls, responding, a, b, natural) in new (bool, double[], double[], double[], int, int, double, double, double)[]
+    {
+        (false, [5, 8, 3, 3, 3, 3, 9, 3, 1], [13, 11, 6, 10, 5, 6, 11, 19, 4], [9, 11, 3, 4, 1, 1, 11, 4, 0], 5, 1, -2.71595246928, 0.61976771674, 0.13791896389),
+        (false, [7, 9, 7, 3, 8], [20, 9, 12, 20, 13], [17, 9, 12, 5, 12], 5, 2, -3.60145987508, 0.63757014556, 0.26491302399),
+        (true, [8, 2, 2, 4, 8, 9, 5], [15, 20, 5, 16, 19, 12, 16], [15, 4, 3, 5, 18, 11, 9], 6, 4, -6.01001269150, 8.02530679077, 0.33006667634),
+        (false, [7, 4, 2, 7, 4, 6, 4, 2], [18, 7, 13, 20, 6, 6, 13, 13], [14, 3, 2, 17, 2, 6, 7, 2], 3, 2, -2.11247017312, 0.41027797827, 0.19567738372),
+    })
+        foreach (int unit in new[] { 1, 10, 100 })
+        {
+            string label = $"logit analysis of {dose.Length} doses in 1/{unit}, {responding} of {controls} controls responding";
+            var fit = Logit(dose.Select(d => d / unit).ToArray(), subjects, responders, controls, responding, log);
+            Near(fit["b"].AsDouble / (log ? 1 : unit), b, label + ": slope", 1e-7);
+            Near(fit["a"].AsDouble - (log ? b * Math.Log10(unit) : 0), a, label + ": intercept", 1e-7);
+            object context = fit["context"].AsObject;
+            Near(((double[])context.GetType().GetProperty("Arg").GetValue(context))[18], natural, label + ": natural response", 1e-7);
+        }
+    try { Logit([0.6, 0.6, 0.6], [19, 13, 14], [15, 11, 11], 0, 0, true); Check(false, "a single dose has no slope"); }
+    catch (TemplateOperationCancelledException ex) { Check(ex.Message.Contains("Dose levels < 2"), "a single dose has no slope: " + ex.Message); }
+});
 Case("coefficients that may be infinite", () => InfiniteCoefficients.Check(DispatchProxy.Create<IFormatting, Host>(), Check));
 Console.WriteLine($"Regression in other units: {pass} passed, {fail} failed");
 return fail == 0 ? 0 : 1;

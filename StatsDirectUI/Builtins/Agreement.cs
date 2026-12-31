@@ -151,6 +151,8 @@ namespace StatsDirect.Builtins
                     ratersVariable.Groups[referenceGroupNumber].Id = oldReferenceGroupId;
                     for (int i = 0; i < ratersVariable.Data.Length; i++)
                     {
+                        if (ratersVariable.Data[i] == Constant.MISSING)
+                            continue;   // a measurement without an observer is left out below (it stopped the analysis here)
                         int val = Convert.ToInt32(ratersVariable.Data[i]);
                         if (val == 0)
                         {
@@ -332,7 +334,12 @@ namespace StatsDirect.Builtins
             else
                 AgreeAll(n, b, c, data, out delta, out edel, out var, out gam, out r, out p);
             if (edel == 0) r = Constant.MISSING;
-            if (var <= 0 || !double.IsFinite(gam)) gam = Constant.MISSING;
+            if (!Varies(edel, var))
+            {
+                var = 0;
+                gam = Constant.MISSING;
+            }
+            if (!double.IsFinite(gam)) gam = Constant.MISSING;
             static double Restore(double v, int shift)
             {
                 double x = Math.ScaleB(v, shift);
@@ -551,7 +558,10 @@ namespace StatsDirect.Builtins
         /// value is 1.
         /// </summary>
         private static double AgreementP(double delta, double edel, double var, double gam) =>
-            var > 1E-12 * edel * edel ? Pgamt((delta - edel) / Math.Sqrt(var), gam) : 1.0;
+            Varies(edel, var) ? Pgamt((delta - edel) / Math.Sqrt(var), gam) : 1.0;
+
+        // Whether delta varies from one arrangement of the measurements to another by more than rounding makes of a variance of 0
+        private static bool Varies(double edel, double var) => var > 1E-12 * edel * edel;
 
         ///  <summary>
         ///  Calculates the probability of a value of t being less than or equal to the observed value of t.
@@ -1079,8 +1089,15 @@ namespace StatsDirect.Builtins
             }
             double c0 = bc2 * kg;
             delta /= c0;
-            //  a little above the delta observed, so that a delta that differs from it by rounding alone counts as equal to it
-            double dx = delta * 1.000000000001;
+            //  a little above the delta observed, so that a delta that differs from it by rounding alone counts as equal to it: 1 part in
+            //  10^12, and what the rounding of the measurements can make of a distance, which counts when they are large beside it
+            double largest = 0.0;
+            for (i = 1; i <= kg; i++)
+                for (j = 1; j <= kb; j++)
+                    for (m = 1; m <= kr; m++)
+                        largest = Math.Max(largest, Math.Abs(data[i, j, m]));
+            double longer = Math.Pow(delta, 1.0 / v) + Math.Sqrt(kr) * Rounding.Reach(largest);
+            double dx = Math.Max(delta, Math.Pow(longer, v)) * 1.000000000001;
             mp = 0;
 
             using IProgressBar progress = host.StartProgress("Simulating exact P", true);
