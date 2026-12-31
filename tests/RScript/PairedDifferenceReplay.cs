@@ -40,6 +40,11 @@ internal static partial class Program
             Check(result.Contains("PAIRED_DIFFERENCE_OK") && !result.Contains("Limits of agreement") && result.Contains("Power (for " + (100 * (1 - confidence)).ToString("G6", inv) + "% significance)"), "one-column paired t test reproduces native results and selected-level power, with no agreement output");
         }
 
+        // Tenths: 105.2 - 104.9 and 104.8 - 104.5 are tied, although binary
+        // arithmetic sets them apart, in StatsDirect and in the recipe.
+        double[] tenths = { 0.3, 0.2, -0.3, 0.2, 0.5, 0.3, -0.1, 0.5, 0.3, 0.1, 0.4, -0.2 };
+        foreach (bool oneColumn in new[] { false, true }) SignedRanks(tenths, oneColumn, false, .95, "tenths");
+
         // Zeros and tied absolute differences exercise StatsDirect's advanced
         // conditional probabilities and Walsh limits, beyond a bare wilcox.test.
         double[] tied = { 2, 0, -1, 3, 1, 2, -1, 4, 1, -2, 3, 0 };
@@ -88,7 +93,7 @@ internal static partial class Program
             Check(script.HasRecipe && !script.DataUnavailable, "signed ranks exports complete paired data or a column of differences");
             ParameterBag bag = output.ParameterBag;
             double rankSum = double.Parse(Regex.Match(bag["sum"].AsObject.ToString(), @"(-?[0-9.]+)$").Value, inv);
-            string assertions = "\nstopifnot(identical(d," + Vec(expectedDifferences) + "),n==" + expectedDifferences.Length + "L)\n" +
+            string assertions = "\nstopifnot(isTRUE(all.equal(d," + Vec(expectedDifferences) + ",tolerance=1e-12)),length(unique(size))==" + expectedDifferences.Where(v => v != 0).Select(Math.Abs).Distinct().Count() + "L,n==" + expectedDifferences.Length + "L)\n" +
                 Compare("length(nz),Tplus,lower,upper,min(1,2*min(lower,upper))", new[] { Number(bag, "non_0"), rankSum, Number(bag, "p_l"), Number(bag, "p_u"), Number(bag, "p_2") });
             bool hasInterval = bag["*conf"].AsObject is IList<ParameterBag> intervals && intervals.Count > 0;
             if (hasInterval)

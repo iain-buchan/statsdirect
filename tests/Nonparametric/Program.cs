@@ -629,6 +629,50 @@ internal static class Program
         }
     }
 
+    // ---- the decimal point.  Readings in tenths, hundredths or thousandths have the ranks of the same readings as whole numbers. The
+    // differences of whole numbers are exact in binary; those of decimals are not, and equal ones used to be ranked apart
+    private static void DecimalPoint()
+    {
+        int before = failures, sets = 0, apart = 0;
+        Dictionary<string, (int n, int bad, string first)> kinds = new();
+        Console.WriteLine("The ranks of differences and deviations: decimals against the same readings as whole numbers");
+        System.Random random = new(20261231);
+        string[] signed = { "non_0", "sum", "p_l", "p_u", "p_2" }, spread = { "z", "p1", "p2", "x2", "p" };
+        for (int i = 0; i < 1200; i++)
+        {
+            decimal unit = new[] { 0.1m, 0.01m, 0.001m }[i % 3];
+            int n = 6 + random.Next(35), low = new[] { 20, 400, 100000 }[i / 3 % 3], reach = 3 + random.Next(20);
+            int[] a = Enumerable.Range(0, n).Select(_ => low + random.Next(500)).ToArray(), b = a.Select(v => v - 2 + random.Next(2 * reach) - reach).ToArray(), c = Enumerable.Range(0, n).Select(_ => low + random.Next(500)).ToArray();
+            string Whole(IEnumerable<int> v) => string.Join(",", v);
+            string Typed(IEnumerable<int> v) => string.Join(",", v.Select(k => (k * unit).ToString(inv)));
+            double Read(int k) => (double)(k * unit);
+            string Worked(IEnumerable<double> v) => string.Join(",", v.Select(k => k.ToString("R", inv)));
+            void Same(string what, string report, string decimals, string whole, string[] figures)
+            {
+                Dictionary<string, string> x = Report(report, decimals), y = Report(report, whole);
+                sets++;
+                string odd = figures.FirstOrDefault(f => !Agrees(f, x.GetValueOrDefault(f, "absent"), y.GetValueOrDefault(f, "absent")));
+                (int n, int bad, string first) k = kinds.GetValueOrDefault(what);
+                if (odd != null || y.ContainsKey("refused"))
+                    k = (k.n, k.bad + 1, k.first ?? $"{odd ?? "refused"} is {x.GetValueOrDefault(odd ?? "refused", "absent")}, as whole numbers {y.GetValueOrDefault(odd ?? "refused", "absent")}; {(decimals.Length > 160 ? decimals.Substring(0, 160) + "..." : decimals)}");
+                kinds[what] = (k.n + 1, k.bad, k.first);
+            }
+            const string level = "gamma=0.95;data=";
+            Same("signed ranks of two columns", "RptWilcoxon", level + Typed(a) + "|" + Typed(b), level + Whole(a) + "|" + Whole(b), signed);
+            if (a.Select((v, j) => Read(v) - Read(b[j])).Distinct().Count() > a.Select((v, j) => v - b[j]).Distinct().Count()) apart++;
+            Same("signed ranks of a column of differences", "RptWilcoxon", level + Worked(a.Select((v, j) => Read(v) - Read(b[j]))), level + Whole(a.Select((v, j) => v - b[j])), signed);
+            Same("signed ranks of means", "RptWilcoxon", level + Worked(a.Select((v, j) => (Read(v) + Read(b[j]) + Read(c[j])) / 3)) + "|" + Worked(a.Select((v, j) => (Read(c[j]) + Read(b[j] + 3) + Read(v - 1)) / 3)),
+                level + Whole(a.Select((v, j) => v + b[j] + c[j])) + "|" + Whole(a.Select((v, j) => v + b[j] + c[j] + 2)), signed);
+            Same("squared ranks", "RptSqRank", "confidence=0.95;data=" + Typed(a) + "|" + Typed(c) + (i % 2 == 0 ? "" : "|" + Typed(b)), "confidence=0.95;data=" + Whole(a) + "|" + Whole(c) + (i % 2 == 0 ? "" : "|" + Whole(b)), spread);
+        }
+        foreach ((string what, (int n, int bad, string first)) in kinds) Say(bad == 0, $"{what}: {bad} of {n} sets have other ranks than the same readings as whole numbers; the first: {first}");
+        Say(apart > 900, $"the readings are such that binary arithmetic sets equal differences apart: in {apart} of 1200 sets");
+        // typed numbers with many figures stay apart
+        Dictionary<string, string> fine = Report("RptWilcoxon", "gamma=0.95;data=1234567890.1234,1234567890.1235,1234567890.1237,1234567890.1241|1234567890.1233,1234567890.1233,1234567890.1233,1234567890.1233");
+        Say(fine.GetValueOrDefault("sum", "").EndsWith("= 10", StringComparison.Ordinal) && fine.GetValueOrDefault("p_u", "") == "0.0625", "four different differences in the fourteenth figure are not tied");
+        Console.WriteLine($"{(failures == before ? "ok  " : "FAIL")}  the decimal point: {sets} sets, binary arithmetic sets equal differences apart in {apart} of 1200");
+    }
+
     private static int Main(string[] args)
     {
         string folder = Path.Combine(AppContext.BaseDirectory, "benchmarks");
@@ -639,6 +683,7 @@ internal static class Program
         if (parts.Count == 0 || parts.Contains("shuffles")) Shuffles();
         if (parts.Count == 0 || parts.Contains("simulated")) Simulated();
         if (parts.Count == 0 || parts.Contains("series")) Series();
+        if (parts.Count == 0 || parts.Contains("decimals")) DecimalPoint();
         Console.WriteLine();
         Console.WriteLine(failures == 0 ? $"ALL {checks} CHECKS PASS" : $"{failures} OF {checks} CHECKS FAILED");
         return failures == 0 ? 0 : 1;

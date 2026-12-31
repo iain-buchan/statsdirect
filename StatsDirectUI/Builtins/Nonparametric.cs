@@ -2342,7 +2342,7 @@ namespace StatsDirect.Builtins
             int n1;
             try
             {
-                XWilcoxonSignedRanks(x, y, n, out w, out n1, out ned, out xf, out pl, out pu, out p2);
+                XWilcoxonSignedRanks(x, y, frame.VariableCount == 1, n, out w, out n1, out ned, out xf, out pl, out pu, out p2);
             }
             catch (Exception)
             {
@@ -2415,9 +2415,11 @@ namespace StatsDirect.Builtins
         /// lower side P(W &lt;= w), the upper P(W &gt;= w), each including w, found on whichever side of the middle w is from the
         /// symmetry of W about n1 (n1 + 1) / 4, and the two sided P twice the smaller. With more the sum of the signed ranks over
         /// the root of the sum of the squared ranks is taken as a normal deviate. A run of no differences that are not 0 is refused.
+        /// Differences that only rounding sets apart are tied (0.4 - 0.3 and 0.3 - 0.2), and one that only rounding makes is 0.
         /// </summary>
         /// <param name="x">1-based array of values</param>
         /// <param name="y">1-based array of values</param>
+        /// <param name="areDifferences">Whether x holds the differences themselves, and y zeros</param>
         /// <param name="n">Number of values in x and y</param>
         /// <param name="w">The sum of the ranks of the positive differences</param>
         /// <param name="nonzero">The number of differences that are not 0</param>
@@ -2426,7 +2428,7 @@ namespace StatsDirect.Builtins
         /// <param name="pLower">P(W &lt;= w)</param>
         /// <param name="pUpper">P(W &gt;= w)</param>
         /// <param name="p2">The two sided P</param>
-        private static void XWilcoxonSignedRanks(double[] x, double[] y, int n, out double w, out int nonzero, out double ned, out double xf, out double pLower, out double pUpper, out double p2)
+        private static void XWilcoxonSignedRanks(double[] x, double[] y, bool areDifferences, int n, out double w, out int nonzero, out double ned, out double xf, out double pLower, out double pUpper, out double p2)
         {
 
             if (n < 1)
@@ -2435,15 +2437,23 @@ namespace StatsDirect.Builtins
             //count the number of non-zero differences and record their signs and absolute values
             nonzero = 0;
             double[] d = new double[n + 1];
+            double[] reach = new double[n + 1];
             bool[] isPositiveDifference = new bool[n + 1];
+
+            // How far rounding can have moved a difference, as a share of the larger of its two values: it moves the difference of two
+            // typed numbers by less than 5e-16 of that, and the rest is for values that were worked out themselves. The values behind
+            // a column of differences are not known: they are taken to be up to some 100,000 times as large as the differences.
+            double share = areDifferences ? 1e-10 : 2.5e-15;
             int nz = 0;
             for (int i = 1; i <= n; i++)
             {
                 double delta = x[i] - y[i];
-                if (delta != 0.0)
+                double moved = areDifferences ? 0.0 : share * Math.Max(Math.Abs(x[i]), Math.Abs(y[i]));
+                if (Math.Abs(delta) > moved)
                 {
                     ++nonzero;
                     d[nonzero] = Math.Abs(delta);
+                    reach[nonzero] = areDifferences ? share * Math.Abs(delta) : moved;
                     isPositiveDifference[nonzero] = delta > 0.0;
                 }
                 else
@@ -2456,6 +2466,7 @@ namespace StatsDirect.Builtins
 
             //rank the non-zero differences and calculate the tie correction factor (ties^3-ties)/12
             double[] r = new double[nonzero + 1];
+            ExFortran.SettleTies(d, reach, 1, nonzero);
             ExFortran.Rank(d, r, 1, nonzero, 1, out xf);
 
             //compute the test statistic as a sum of ranks for positive differences
@@ -4049,13 +4060,13 @@ namespace StatsDirect.Builtins
 
         /// <summary>
         /// The squared ranks test for equal variances of the groups in the columns: each value less the mean of its group, without
-        /// its sign, is ranked among all the values. With two groups the statistic is the sum of the squared ranks of the first
-        /// group less its mean under equal variances, over its standard deviation, taken as a normal deviate, with the tail beyond
-        /// it as the one sided P and twice that two sided. With more groups the statistic is a sum over the groups of the squared
-        /// sums of the squared ranks over the group sizes, less N times the square of the mean squared rank, over the variance of
-        /// the squared ranks, tested against chi-square on k - 1 degrees of freedom; when it rejects at the level (the confidence
-        /// given, or 0.05 taken as a 5% test) the mean squared ranks of every two groups are compared with t on N - k degrees of
-        /// freedom, with the P of each difference.
+        /// its sign, is ranked among all the values, those that only rounding sets apart being tied. With two groups the statistic
+        /// is the sum of the squared ranks of the first group less its mean under equal variances, over its standard deviation,
+        /// taken as a normal deviate, with the tail beyond it as the one sided P and twice that two sided. With more groups the
+        /// statistic is a sum over the groups of the squared sums of the squared ranks over the group sizes, less N times the square
+        /// of the mean squared rank, over the variance of the squared ranks, tested against chi-square on k - 1 degrees of freedom;
+        /// when it rejects at the level (the confidence given, or 0.05 taken as a 5% test) the mean squared ranks of every two
+        /// groups are compared with t on N - k degrees of freedom, with the P of each difference.
         /// </summary>
         public static StepOutput RptSqRank(ParameterBag parameters)
         {
@@ -4066,6 +4077,7 @@ namespace StatsDirect.Builtins
             double confidence = XLevel(parameters["confidence"].AsDouble);
 
             double[] mean = new double[frame.VariableCount];
+            double[] largest = new double[frame.VariableCount];
             int[] l = new int[frame.VariableCount];
             double[] sj = new double[frame.VariableCount];
             int nx = 0;
@@ -4081,6 +4093,7 @@ namespace StatsDirect.Builtins
                         cnt += 1;
                         nx += 1;
                         sum += val;
+                        largest[d] = Math.Max(largest[d], Math.Abs(val));
                     }
                 }
                 l[d] = cnt;
@@ -4088,6 +4101,7 @@ namespace StatsDirect.Builtins
             }
             double[] x = new double[nx + 1];
             double[] r = new double[nx + 1];
+            double[] reach = new double[nx + 1];
 
             int qty = 0;
             for (int d = 0; d < frame.VariableCount; d++)
@@ -4099,10 +4113,13 @@ namespace StatsDirect.Builtins
                     {
                         qty += 1;
                         x[qty] = Math.Abs(val - mean[d]);
+                        // how far the rounding of the sum behind the mean, and of the values, can have moved it
+                        reach[qty] = (l[d] * 1.2e-16 + 2.5e-15) * largest[d];
                     }
                 }
             }
 
+            ExFortran.SettleTies(x, reach, 1, nx);
             ExFortran.Rank(x, r, 1, nx, 1, out double _);
 
             ParameterBag outputParameters = new();

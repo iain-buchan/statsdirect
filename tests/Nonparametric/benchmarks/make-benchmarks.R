@@ -101,9 +101,11 @@ mann_whitney(c(1, 2, 3, 4, 5), c(7)); mann_whitney(c(7), c(1, 2, 3, 4, 5))   # a
 # ---- Wilcoxon signed ranks: W is the sum of the ranks of the positive differences among the differences that are not 0; the
 # exact P values are from every assignment of signs (small samples), or from the distribution without ties (psignrank); the
 # interval of the median difference is of the averages of every two differences (each with itself among them), in order, with
-# k from the distribution for all n pairs, zero differences among them, as the program takes it
+# k from the distribution for all n pairs, zero differences among them, as the program takes it.  Differences that agree to ten
+# figures are tied, and one below 1e-13 of its two values is 0: binary arithmetic sets 0.4 - 0.3 and 0.3 - 0.2 apart
+ten <- function(v) signif(v, 10)
 exact_w <- function(d) {
-  d <- abs(d[d != 0]); r <- mid(d); n <- length(d)
+  d <- abs(d[d != 0]); r <- mid(ten(d)); n <- length(d)
   signs <- as.matrix(expand.grid(rep(list(c(0, 1)), n)))
   ws <- as.vector(signs %*% r)
   list(ws = ws)
@@ -111,10 +113,10 @@ exact_w <- function(d) {
 wilcoxon <- function(x, y = NULL, gamma = 0.95, .more = list()) {
   level <- gamma; gamma <- level_of(gamma)
   keep <- if (is.null(y)) !is.na(x) else !is.na(x) & !is.na(y)
-  d <- if (is.null(y)) x[keep] else x[keep] - y[keep]
-  n <- length(d); nz <- d[d != 0]; n1 <- length(nz); r <- mid(abs(nz)); w <- sum(r[nz > 0]); wmax <- n1 * (n1 + 1) / 2
+  d <- if (is.null(y)) x[keep] else ifelse(abs(x[keep] - y[keep]) < 1e-13 * pmax(abs(x[keep]), abs(y[keep])), 0, x[keep] - y[keep])
+  n <- length(d); nz <- d[d != 0]; n1 <- length(nz); r <- mid(ten(abs(nz))); w <- sum(r[nz > 0]); wmax <- n1 * (n1 + 1) / 2
   want <- list(non_0 = n1, sum = paste("Sum of ranks for positive differences =", fig(w)))
-  tied <- any(duplicated(abs(nz)))
+  tied <- any(duplicated(ten(abs(nz))))
   if (n1 <= 200) {
     if (tied) { ws <- exact_w(d)$ws; pl <- mean(ws <= w + 1e-9); pu <- mean(ws >= w - 1e-9) }
     else { pl <- psignrank(w, n1); pu <- 1 - psignrank(w - 1, n1) }
@@ -432,7 +434,7 @@ kw_multiple(kw_groups[[2]], 0); kw_multiple(kw_groups[[2]], 1)   # a level of 0%
 
 squared_ranks <- function(groups, confidence = 0.95, .more = list()) {
   groups <- lapply(groups, function(g) g[!is.na(g)]); k <- length(groups); n <- sapply(groups, length); N <- sum(n)
-  dev <- unlist(lapply(groups, function(g) abs(g - mean(g)))); r <- mid(dev); group <- rep(1:k, n)
+  dev <- unlist(lapply(groups, function(g) abs(g - mean(g)))); r <- mid(ten(dev)); group <- rep(1:k, n)
   sj <- tapply(r^2, group, sum); sbar <- sum(r^2) / N; r4 <- sum(r^4)
   want <- list()
   if (k > 2) {
@@ -601,6 +603,18 @@ refused("RptChiSquareGoodnessOfFit", list(observed = "30,70,5", expected = "0,0,
 refused("RptChiSquareGoodnessOfFit", list(observed = "30,70,5", expected = "1,1,1", names = "a,b"), "The column of category names must have the same number of rows as the observed counts.")
 # the simulated P of counts that all round to 0: nothing to draw (it used to be a P value of 0)
 refused("RptChiGfSimulateExactP", list(observed = "0.1,0.2,0.3", expected = "1,1,1", iterations = 2000, seed = 12345, ci = 0.95, after = "RptChiSquareGoodnessOfFit"), "The observed counts, rounded to whole numbers, add up to nothing: there are no tables to draw.")
+
+# ---- decimals: equal differences and equal deviations that binary arithmetic sets apart are tied (here, at the end, so that the
+# random numbers of the cases above stay as they are)
+tenths_x <- c(5.2, 4.8, 6.1, 5.5, 7.3, 4.9, 5.0, 6.6, 5.8, 4.4, 7.0, 5.3); tenths_y <- c(4.9, 4.5, 6.3, 5.0, 6.8, 5.1, 4.7, 6.1, 5.7, 4.7, 6.5, 5.3)
+wilcoxon(tenths_x, tenths_y); wilcoxon(tenths_x - tenths_y); wilcoxon(10 * tenths_x, 10 * tenths_y)
+wilcoxon(c(105.2, 104.8, 98.6, 101.1, 99.9, 103.4, 100.2), c(104.9, 104.5, 98.9, 100.9, 100.2, 103.1, 99.8))
+wilcoxon(c(105.2, 104.8, 98.6, 101.1, 99.9, 103.4, 100.2) - c(104.9, 104.5, 98.9, 100.9, 100.2, 103.1, 99.8))
+wilcoxon(c(0.4, 0.3, 0.2, 0.9, 0.8), c(0.3, 0.2, 0.1, 0.6, 1.0))
+# means worked out in a worksheet: the first and the third have no difference but rounding
+wilcoxon(c(4.9 + 4.2 + 8.3, 5.2 + 5.7 + 6.4, 6.4 + 7.7 + 3.3, 4.1 + 5.2 + 5.7, 6.3 + 6.6 + 7.5, 5.5 + 5.9 + 6.9) / 3, c(3.5 + 7.9 + 6.0, 5.1 + 5.6 + 6.3, 4.6 + 6.1 + 6.7, 4.4 + 5.1 + 5.2, 6.1 + 6.4 + 7.3, 5.6 + 6.1 + 7.2) / 3)
+squared_ranks(list(c(5.1, 5.3, 5.5, 5.7, 5.9, 6.2, 4.8), c(4.2, 4.6, 4.4, 4.8, 5.0, 4.0)))
+squared_ranks(list(c(5.1, 5.3, 5.5, 5.7, 5.9, 6.2, 4.8), c(4.2, 4.6, 4.4, 4.8, 5.0, 4.0), c(7.1, 9.7, 8.4, 5.8, 11.0)))
 
 writeLines(cases, args[1]); writeLines(expected, args[2])
 cat(length(cases), "cases,", length(expected), "figures\n")
