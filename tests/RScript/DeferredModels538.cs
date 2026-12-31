@@ -89,13 +89,17 @@ internal static partial class Program
             Verify("hl-tied-patterns-"+permutation,run,LogisticMatch(model)+oracle);
         }
 
-        // Pattern equality uses the actual doubles and retains first occurrence.
-        double[] exactX = { .1+.2,.3,1,2,3 }, exactY = {2,5,8,12,17};
-        var exactSheet = Sheet(("Outcome",exactY),("Total",Enumerable.Repeat(20d,5).ToArray()),("Prior",Enumerable.Repeat(1d,5).ToArray()),("Dose",exactX));
-        var (exactRun, exactOutput) = Run("LogisticRegression", LogisticAnswers(exactSheet));
-        ParameterBag exactModel = LogisticModel(exactOutput.ParameterBag);
-        Check(Num(exactModel,"idf")+Num(exactModel,"rank")==5,"native preserves distinct adjacent floating-point covariate patterns");
-        Verify("logistic-exact-patterns",exactRun,LogisticMatch(exactModel)+"stopifnot(n==5L,identical(predictors[[1]],"+Vec(exactX)+"))\n");
+        // Pattern equality uses the readings: two that were typed are two patterns however near they are, and .1+.2 is .3.
+        foreach ((double first, int patterns, string label) in new[]{(.3000000001,5,"native preserves distinct adjacent covariate patterns"),(.1+.2,4,"native takes a covariate that was worked out for the decimal that it is")})
+        {
+            double[] exactX = { first,.3,1,2,3 }, exactY = {2,5,8,12,17};
+            var exactSheet = Sheet(("Outcome",exactY),("Total",Enumerable.Repeat(20d,5).ToArray()),("Prior",Enumerable.Repeat(1d,5).ToArray()),("Dose",exactX));
+            var (exactRun, exactOutput) = Run("LogisticRegression", LogisticAnswers(exactSheet));
+            ParameterBag exactModel = LogisticModel(exactOutput.ParameterBag);
+            Check(Num(exactModel,"idf")+Num(exactModel,"rank")==patterns,label);
+            if (patterns == 4) exactX = new[]{.3,1,2,3};    // one row for both
+            Verify("logistic-exact-patterns-"+patterns,exactRun,LogisticMatch(exactModel)+"stopifnot(n=="+patterns+"L,identical(predictors[[1]],"+Vec(exactX)+"))\n");
+        }
 
         double[] dose = Enumerable.Range(0,12).Select(i=>1.5+i).ToArray(), total = Enumerable.Repeat(20d,12).ToArray();
         double[] response = {2,3,4,5,6,8,10,11,12,14,15,17}, weights = {1,2,1,2,1,2,1,2,1,2,1,2};

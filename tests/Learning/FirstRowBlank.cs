@@ -37,9 +37,105 @@ partial class Program
                 asked.Add(((System.Windows.Forms.Label)Field(main, "lblModalMessageText")).Text);
                 ((System.Windows.Forms.Button)Field(main, "cmdModalMessage1")).PerformClick();
             }
+            // a selection that was refused is asked for again: these tests give it once
+            if ((bool)Field(main, "selectingData")) ((System.Windows.Forms.Button)Field(main, "cmdCancel")).PerformClick();
         };
         timer.Start();
         return timer;
+    }
+
+    /// <summary>
+    /// Columns that are matched to a column of groups: each cell stays in the row of its group, or the selection is refused, whichever cells
+    /// are blank and however far the selection reaches below the data.
+    /// </summary>
+    static async Task TestMatchedToGroups(frmMain main)
+    {
+        await WithGrid(main, "Matched to groups", grid =>
+        {
+            List<string> asked = new(), wrong = new();
+            using var messages = AnswerMessages(main, asked);
+            var view = (SpreadsheetGear.Windows.Forms.WorkbookView)Field(grid, "workbookView");
+            string Cell(IVariable variable, int i) => variable switch
+            {
+                ClassifierVariable c => c.Data[i] == StatsDirect.Numerics.Constant.MISSING ? "." : c.Groups.First(g => g.Id == c.Data[i]).Label,
+                DoubleVariable d => d.Data[i] == StatsDirect.Numerics.Constant.MISSING ? "." : d.Data[i].ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                _ => variable.DataAsObject(i) is { } o && o.ToString().Length > 0 ? o.ToString() : "."
+            };
+            string Taken(FrameParameter first, FrameParameter then, int from, int to, int shift, params int[] blank)   // blank: 1 to 6 in the groups, 11 to 16 beside them
+            {
+                view.GetLock();
+                try
+                {
+                    var sheet = view.ActiveWorksheet;
+                    sheet.Cells.Clear();
+                    sheet.Cells[0, 0].Value = "group"; sheet.Cells[0, 1].Value = "value"; sheet.Cells[11, 3].Value = "a note";
+                    for (int i = 1; i <= 6; i++)
+                    {
+                        if (!blank.Contains(i)) sheet.Cells[i, 0].Value = "g" + (i + 1) / 2;
+                        if (!blank.Contains(10 + i)) sheet.Cells[i, 1].Value = 10 + i;
+                    }
+                    if (shift > 0) sheet.Cells[7, 1].Value = 17;
+                }
+                finally { view.ReleaseLock(); }
+                ITemplateProcessor processor = new TemplateProcessor(new SavedRunHost(grid, new()));
+                ParameterBag bag = new();
+                string Fill(FrameParameter question, string cells)
+                {
+                    bool clears = question.ShouldClearSelectionFirst;
+                    question.ShouldClearSelectionFirst = false;
+                    Select(grid, cells);
+                    try
+                    {
+                        foreach (var pair in new GridSelectionProcessor(grid).FillFrameParameter(question, processor, bag)?.Pairs ?? Enumerable.Empty<KeyValuePair<string, FilledParameter>>()) bag.AddInput(pair.Key, pair.Value.AsObject);
+                        if (!bag.ContainsKey(question.Name)) return "refused";
+                        IVariable variable = bag[question.Name].AsDataFrame.Variables[0];
+                        return string.Join(",", Enumerable.Range(0, variable.Length).Select(i => Cell(variable, i)));
+                    }
+                    catch (StatsDirect.Utilities.TemplateOperationCancelledException) { return "refused"; }
+                    finally { question.ShouldClearSelectionFirst = clears; }
+                }
+                string groups = Fill(first, $"A{from}:A{to}");
+                return groups == "refused" ? groups : groups + " | " + Fill(then, $"B{from + shift}:B{to + shift}");
+            }
+            int checks = 0;
+            foreach (Operation operation in TemplateFactory.Operations.Values.OrderBy(o => o.Name, StringComparer.Ordinal))
+            {
+                static IEnumerable<Parameter> Questions(IEnumerable<Step> steps) => steps.SelectMany(step => step switch
+                {
+                    ParametersStep asks => asks.Parameters,
+                    TestStep test => Questions(test.TrueSteps).Concat(Questions(test.FalseSteps)),
+                    _ => Enumerable.Empty<Parameter>()
+                });
+                FrameParameter[] frames = Questions(operation.Steps).OfType<FrameParameter>().Where(f => f.Name != null && f.CanSelect).ToArray();
+                foreach (FrameParameter then in frames)
+                    foreach (string name in (IEnumerable<string>)then.SameLengthAsParameter ?? Array.Empty<string>())
+                        if (frames.FirstOrDefault(f => f.Name == name) is { SelectionMode: DataAcquisitionMode.CategoryReplaceMissing or DataAcquisitionMode.CategoryCombineAllColumns or DataAcquisitionMode.GroupIdentifiers or DataAcquisitionMode.Text } first)
+                        {
+                            string At(string what, string gave) => operation.Name + " " + name + "/" + then.Name + " " + what + ": " + gave + (asked.Count > 0 ? "  [" + string.Join(" / ", asked.Where(a => !a.StartsWith("Does the top row"))) .Replace("\r\n", " ") + "]" : "");
+                            foreach (var (what, from, to, shift, blank) in new (string, int, int, int, int[])[]
+                            {
+                                ("complete", 1, 7, 0, Array.Empty<int>()), ("complete, whole columns", 1, 12, 0, Array.Empty<int>()),
+                                ("last value blank", 1, 7, 0, new[] { 16 }), ("last value blank, whole columns", 1, 12, 0, new[] { 16 }),
+                                ("first value blank", 1, 7, 0, new[] { 11 }), ("first value blank, whole columns", 1, 12, 0, new[] { 11 }),
+                                ("last group blank", 1, 7, 0, new[] { 6 }), ("last group blank, whole columns", 1, 12, 0, new[] { 6 }),
+                                ("first group blank", 1, 7, 0, new[] { 1 }), ("both last blank, whole columns", 1, 12, 0, new[] { 6, 16 }), ("one row out", 1, 7, 1, Array.Empty<int>())
+                            })
+                            {
+                                asked.Clear();
+                                string taken = Taken(first, then, from, to, shift, blank);
+                                string[] values = taken.Split(" | ")[^1].Split(',');
+                                bool refused = values[0] == "refused", inPlace = !refused && values.Select((v, i) => v == (i < 6 && !blank.Contains(11 + i) ? (11 + i).ToString() : ".")).All(right => right);
+                                // a selection that stops short of the others, by a blank cell at one of its ends, can be refused
+                                bool canStop = operation.Name is not ("GroupSplit" or "Tabulate" or "FunnelPlot" or "ConditionalLogisticRegression");
+                                if (!(what == "one row out" ? refused : inPlace || refused && canStop && blank.Length > 0)) wrong.Add(At(what, taken));
+                                checks++;
+                            }
+                        }
+            }
+            foreach (string line in wrong) Console.WriteLine("      " + line);
+            Check(wrong.Count == 0 && checks >= 187, $"columns that are matched to a column of groups stay in its rows or are refused ({checks} selections, {wrong.Count} wrong)");
+            return Task.CompletedTask;
+        });
     }
 
     /// <summary>
@@ -119,6 +215,9 @@ partial class Program
                 "output: x~Group=p .,3,5 | y~Group=p 1,3,. | x~Group=q 2,4 | y~Group=q 2,4", "split by group");
             Right(Ran("Sort", grouped, new() { ["data"] = "C1:C6", ["sort"] = "desc", ["link"] = true, ["linkdata"] = "B1:B6" }) + Asked(), "output: Sort: y (by x) 4,3,2", "sorted by another column");
             Right(Ran("Detabulate", new[] { R("a", "b"), R(2, null), R(1, 3), R(null, 1) }, new() { ["data"] = "A1:B4" }) + Asked(), "output: Row Category 1,1,2,2,2,2,3 | Column Category 1,1,1,2,2,2,2", "a table");
+            // the heading of the second column is blank, and the first column is shorter
+            Right(Ran("Detabulate", new[] { R("Count", null), R(1, 4), R(2, 5), R(null, 6) }, new() { ["data"] = "A1:B4" }) + Asked(),
+                Ran("Detabulate", new[] { R("Count", "Other"), R(1, 4), R(2, 5), R(null, 6) }, new() { ["data"] = "A1:B4" }), "a table with a blank heading");
             // a second preference that is not given is the first one again
             Dictionary<string, object> places = new() { ["seed"] = 5, ["capacities"] = "A1:A4", ["preferences"] = "B1:C5" };
             object[][] Choices(object second) => new[] { R("Places", "First", "Second"), R(1, 2, second), R(2, 1, 2), R(1, 3, 1), R(null, 2, 3) };
@@ -145,6 +244,23 @@ partial class Program
                 }
             narrow = null;
             Right(Ran("ExactChiRbyC", table, chi) + Asked(), "refused: Invalid data", "an r by c table");
+            // the same with the empty cells below the data, as where whole columns are selected and another column of the sheet is longer
+            object[][] Longer(object[][] rows, int columns) => rows.Concat(Enumerable.Range(0, 4).Select(i => new object[columns])).Append(Enumerable.Repeat((object)null, columns + 1).Append("a note").ToArray()).ToArray();
+            string Titles(string said) => said.Replace("Does the top row of your selection contain titles?", "");
+            object[][] full = { R("a", "b", "c"), R(12, 6, 7), R(5, 9, 8), R(3, 4, 11), R(6, 2, 5) };
+            Dictionary<string, object> Asks(Dictionary<string, object> answers, int from, int to) => answers.ToDictionary(p => p.Key, p => p.Value is string cells && cells.Contains(':') ? cells.Replace(from.ToString(invariant), to.ToString(invariant)) : p.Value);
+            foreach (var (operation, rows, columns, last, answers) in new (string, object[][], int, int, Dictionary<string, object>)[]
+            {
+                ("GroupSplit", grouped, 3, 6, new() { ["gids"] = "A1:A6", ["data"] = "B1:C6" }),
+                ("Sort", grouped, 3, 6, new() { ["data"] = "C1:C6", ["sort"] = "desc", ["link"] = true, ["linkdata"] = "B1:B6" }),
+                ("Detabulate", new[] { R("a", "b"), R(2, null), R(1, 3), R(null, 1) }, 2, 4, new() { ["data"] = "A1:B4" }),
+                ("Preferences", Choices(null), 3, 5, places),
+                ("ExactChiRbyC", full, 3, 5, chi),
+            })
+            {
+                string exact = Titles(Ran(operation, rows, answers) + Asked()), longer = Titles(Ran(operation, Longer(rows, columns), Asks(answers, last, last + 5)) + Asked());
+                Right(longer, exact, operation + " with empty cells below the data");
+            }
             return Task.CompletedTask;
         });
     }

@@ -122,6 +122,13 @@ partial class Program
             Search("A1:B6", "numeric", "equal", "-9", "delete-cells");
             Right(Both(), "'Score' . . 4 5 . | 'Amount' 7 8 9 . .", "cells deleted from two columns");
 
+            // the rows of the second column are not those of the first
+            Two(new object[] { "Score", 17, 20, 30 }, new object[] { "Amount", 999, 888, 40, 50, 60 });
+            Right(Refused(() => Search("A2:A4,B4:B6", "numeric", "equal", "17", "delete-rows")), "Rows can only be deleted if the same rows are selected in every column. Select the columns again.", "areas of different rows");
+            Right(Both(), "'Score' 17 20 30 . . | 'Amount' 999 888 40 50 60", "nothing changed by that either");
+            Search("A2:A4,B4:B6", "numeric", "equal", "20", "delete-cells");
+            Right(Both(), "'Score' 17 30 . . . | 'Amount' 999 888 40 50 60", "a cell deleted from areas of different rows");
+
             // a formula that would have to move stays, and so does everything else; one that keeps its place does not matter
             const string moves = "Cells with formulas would have to move up, and this command can not move them. Select columns without formulas below the cells to delete, or replace the values with \"\" instead of deleting them.";
             Two(new object[] { -9, "=$C$1*2", 7 }, new object[] { 1, 2, 3 }, new object[] { 5 });

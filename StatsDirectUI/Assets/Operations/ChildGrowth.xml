@@ -13227,6 +13227,7 @@ age,16Previous,16,16Next,16NextNext,17Previous,17,17Next,17NextNext,18.5Previous
       <frame>
         <name>gestational-age</name>
         <prompt>Select data for gestational age (weeks)</prompt>
+        <acquire-if-true>=parameters.ContainsKey("standardisation") &amp;&amp; null != parameters["standardisation"] &amp;&amp; "age".Equals(parameters["standardisation"].AsString.Split(new char[] { '|' })[1])</acquire-if-true>
         <preserve-row-alignment>true</preserve-row-alignment>
         <mode>NumericReplaceMissing</mode>
         <clear-selection-first>true</clear-selection-first>

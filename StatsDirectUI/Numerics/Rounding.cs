@@ -127,13 +127,18 @@ namespace StatsDirect.Numerics
                 bool allTyped = longer.All(reading => reading.typed);
                 double[] figures = longer.Where(reading => allTyped || !reading.typed || IsLeftOver(column[reading.place])).Select(reading => LastFigure(column[reading.place])).OrderBy(figure => figure).ToArray();
                 double grain = figures[(figures.Length - 1) / 2], zero = Zero(column, largest, grain);
+                // What a subtraction left of 0 is no coarser than the other readings. A P value of 1 in 2^31 has no more figures than that, but those
+                // that it stands beside have.
+                double[] finer = longer.Select(reading => (size: Math.Abs(column[reading.place]), figure: LastFigure(column[reading.place])))
+                    .Where(reading => reading.size > 16.0 * reading.figure).Select(reading => reading.figure).OrderBy(figure => figure).ToArray();
+                double coarsest = finer.Length == 0 ? double.PositiveInfinity : 1024.0 * finer[finer.Length / 2];
                 List<(int place, double off)> results = new();
                 List<(int place, double settled)> typedResults = new();
                 int typedOnes = 0;
                 bool decimals = true;
                 foreach ((int i, bool typed) in longer)
                 {
-                    double value = column[i], settled = Decimal(value, zero, typed);
+                    double value = column[i], settled = Decimal(value, LastFigure(value) > coarsest ? 0.0 : zero, typed);
                     if (typed)
                     {
                         // 15 figures can write some results by chance
@@ -157,9 +162,16 @@ namespace StatsDirect.Numerics
                     column[i] = settled;
                 }
                 // Where every reading can be typed and most of the long ones show no sign of a subtraction, the few that do have it by chance.
-                if (!allTyped || 2 * typedResults.Count > typedOnes)
+                // So have those that would pass another reading.
+                if (typedResults.Count > 0 && (!allTyped || 2 * typedResults.Count > typedOnes))
+                {
+                    double[] settledColumn = (double[])column.Clone();
                     foreach ((int i, double settled) in typedResults)
-                        column[i] = settled;
+                        settledColumn[i] = settled;
+                    if (InOrder(column, settledColumn))
+                        foreach ((int i, double settled) in typedResults)
+                            column[i] = settled;
+                }
                 if (allTyped || results.Count == 0)
                     continue;
                 if (!decimals)
@@ -286,6 +298,17 @@ namespace StatsDirect.Numerics
             return value;
         }
 
+        /// <summary>Whether the readings are still in the order that they had.</summary>
+        private static bool InOrder(double[] before, double[] after)
+        {
+            double[] sorted = (double[])before.Clone(), follows = (double[])after.Clone();
+            Array.Sort(sorted, follows);
+            for (int i = 1; i < follows.Length; i++)
+                if (follows[i] < follows[i - 1])
+                    return false;
+            return true;
+        }
+
         /// <summary>Whether the reading has so few binary figures at its end, and so many before, that it must be what a subtraction left.</summary>
         private static bool IsLeftOver(double value)
         {
@@ -313,9 +336,12 @@ namespace StatsDirect.Numerics
 
         private static bool IsReading(double value) => double.IsFinite(value) && value != Constant.MISSING;
 
-        /// <summary>Whether the number is a decimal of up to nine places and 15 figures, or a whole number.</summary>
+        /// <summary>Whether the number is a decimal of up to nine places and 15 figures, a whole number, or a whole number of 65536ths, as a clock
+        /// gives that counts 64 or 1024 times a second. A subtraction leaves so much only of numbers above 60 thousand million.</summary>
         private static bool IsShort(double value)
         {
+            if (LastFigure(value) >= 1.0 / 65536.0)
+                return true;
             for (int d = 0; d <= MostPlaces; d++)
                 if (Math.Round(value * PowerOf10[d]) / PowerOf10[d] == value && (d == 0 || Math.Abs(value) * PowerOf10[d] < 1e15))
                     return true;

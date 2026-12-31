@@ -22,6 +22,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Split Combined Groups, Detabulate, Preference Allocation, Bar or Column (Value) charts, Extract Subset of Data, Sort and the r by c chi-square test: a blank first cell keeps its row. The column moved up by one row, so that values could land in the wrong group or in the wrong row of the table.
 - Rank, Categorise, Normal Scores, Standardization and the transformations, such as logarithms: when the first cell of a column is blank, the results stand beside their own rows. They stood one row too high.
 - Growth charts: z scores of children born early now use the row of the growth table for their corrected age. For babies born before about 34 weeks and measured in their first months, some scores were far from the right ones.
+- Growth charts with the WHO standards: z scores near the ages at which two parts of a standard meet (the first two weeks, 2 years and 4 years) are right. They were 0 or missing, also for children born at term.
 - Growth charts: weight for height, weight for length and sitting height for age give results. They gave only missing values. The British 1990 standard for head circumference is offered, ages at the very end of a standard are accepted, and the BMI category is right at the exact half years.
 - Growth charts, effect size, meta-analysis of incidence rates, pyramid plots and text scatter plots: the columns that you select are checked to be from the same rows.
 - Text to Numbers: a code can be any number, such as 0.5. If the top row is not a heading, it is coded with the rest.
@@ -33,6 +34,8 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Standardize: a blank cell no longer turns every value of its column into 0. Cumulative: the totals go on after a blank cell.
 - Log-rank and generalised Wilcoxon tests with strata: a blank cell in the column of strata no longer moves the names of the strata.
 - Tabulate, Detabulate, conditional logistic regression and agreement with a reference standard: blank cells are left out. They could add an empty category or stop the command.
+- Crosstabs, Tabulate and the strata of survival tests: a blank last cell in a further column counts as missing, as a blank cell above it does. The selection was refused.
+- Continue in R for the paired t test and the variance ratio test: the script takes equal differences and equal variances as the report does.
 - Principal components and Cronbach's alpha: the items named as reversed are the ones that run against most of the others. It could be the others, or all of them.
 - Kappa from a typed table: the confidence level of kappa and the one of the simulated exact P are kept apart.
 - Probit and logit analysis with controls that responded no longer stops with "Convergent solution not reached" when the data have a solution.

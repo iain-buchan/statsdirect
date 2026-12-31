@@ -570,6 +570,9 @@ namespace StatsDirect.UI
         private void ReplaceSearchedCells(SearchedCells searched)
         {
             const string caption = "Search and Replace";
+            // Each column would lose the cells of rows that were not selected in it.
+            if (searched.DeletesRows && searched.Variables.Select(v => (WorksheetOrigin)v.Origin).Select(origin => (origin.TopRow, origin.Rows)).Distinct().Count() > 1)
+                throw new TemplateOperationCancelledException("Rows can only be deleted if the same rows are selected in every column. Select the columns again.", caption);
             workbookView.WithLock(() =>
             {
                 IWorksheet worksheet = workbookView.ActiveWorksheet;

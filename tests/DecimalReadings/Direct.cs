@@ -122,6 +122,11 @@ internal static class Direct
         Stays("dilutions by halves", Enumerable.Range(0, 48).Select(k => Math.Pow(2, -k)).ToArray());
         Stays("dilutions by halves from 1000", Enumerable.Range(0, 48).Select(k => 1000 * Math.Pow(2, -k)).ToArray());
         Stays("days a millisecond apart", 45000, 45000.0000000116, 45001);
+        Stays("a clock that counts 64 times a second", 1700000000, 1700000000 + 15 / 64.0, 1700000000.5, 1700000001);
+        Check(!Rounding.AreSame(1700000000, 1700000000 + 15 / 64.0) && !Rounding.AreSame(86400.25, 86400.25 + 1 / 1024.0), "two times of a clock must not be the same");
+        Stays("readings that would pass one another", 0.666666666666659, 0.666666666666660, 2, 2.0000005, 2.00000062584877);
+        Stays("P values, two of them of tests with all pairs one way", 0.0123456789012345, 0.512345678901234, Math.Pow(2, -31), 0.000123456789012345, Math.Pow(2, -40), 1, 0.05);
+        Check(Settled(new[] { 45000.7 - 45000.4, 45000.1 + 0.2 - 45000.3, 45001.9 - 45000.4 }).SequenceEqual(new[] { 0.3, 0.0, 1.5 }), "three differences of days with a time, one of them 0: " + Text(Settled(new[] { 45000.7 - 45000.4, 45000.1 + 0.2 - 45000.3, 45001.9 - 45000.4 })));
         Stays("a file with short numbers", 5.300000190734863, 5.3000006675720215, 0.10000000149011612, 100000.1015625);
         System.Random draw = new(35);
         for (int set = 0; set < 3000; set++)
@@ -554,6 +559,10 @@ internal static class Direct
                         right.AddRange(new[] { names[limit], names[limit + 1] });
                     }
                     Add(ages[row], of[row]);
+                    // a limit belongs to the category above it
+                    bmi.Add(of[row]);
+                    age.Add(ages[row]);
+                    right.Add(names[limit + 1]);
                     if (row == ages.Length - 1) continue;
                     // half way to the next row: -1/16, 9/16, 9/16 and -1/16 of the four rows around it, or the mean of two at the ends
                     Add(ages[row] + 0.25, row == 0 || row == ages.Length - 2 ? (of[row] + of[row + 1]) / 2 : (9 * (of[row] + of[row + 1]) - of[row - 1] - of[row + 2]) / 16);
@@ -562,6 +571,17 @@ internal static class Direct
             int off = Enumerable.Range(0, found.Length).FirstOrDefault(i => found[i] != right[i], -1);
             Check(off < 0, off < 0 ? "" : $"child growth, BMI category of {bmi[off].ToString("R", inv)} at {age[off].ToString(inv)}, {sex}: {found[off]} for {right[off]}; {found.Where((f, i) => f != right[i]).Count()} of {found.Length} others");
         }
+
+        // the weeks of pregnancy correct an age, and neither a length nor a height; and a child without a sex has no result
+        foreach (string choice in questions.OfType<OptionParameter>().First(o => o.Name == "standardisation").Options.Select(o => o.Value).Where(v => v.Split('|')[1] != "age"))
+            foreach (string standard in choice.Split('|')[2].Split(','))
+            {
+                double[] Weighed(double[] weeks) => ((DoubleVariable)Asked(choice, standard, null, new[] { 12.0, 12.0 }, new[] { 85.0, 85.0 }, new[] { "male", "female" }, weeks).Variables[0]).Data;
+                Check(Weighed(null).All(z => z != Constant.MISSING && Math.Abs(z) < 3) && Weighed(null).SequenceEqual(Weighed(new[] { 32.0, 32.0 })), $"child growth, {choice}, {standard}: the weeks of pregnancy must not change it: {Text(Weighed(null))} and {Text(Weighed(new[] { 32.0, 32.0 }))}");
+                looked++;
+            }
+        Check(looked > 0 && ((DoubleVariable)Asked("waist|age|uk1990", "uk1990", "year", new[] { 55.0, 55.0 }, new[] { 8.0, 8.0 }, new[] { "male" }, null).Variables[0]).Data is var ofTwo
+            && ofTwo[0] != Constant.MISSING && ofTwo.Skip(1).All(z => z == Constant.MISSING), "child growth, a child without a sex has no result");
 
         // the ends of the tables in other units, and just outside them
         double[] Z(string choice, string standard, string unit, params double[] at) => ((DoubleVariable)Asked(choice, standard, unit, at.Select(_ => 60.0).ToArray(), at, at.Select(_ => "male").ToArray(), null).Variables[0]).Data;

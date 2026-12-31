@@ -241,6 +241,9 @@ namespace StatsDirect.UI
                             break;
                     }
                 }
+                // The rows that were selected tell an empty heading beside the others, so this comes before a column is ended.
+                if (null != frame && frameParameter.SelectionMode is DataAcquisitionMode.NumericPreserveRows or DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows)
+                    NormalizePeerSelectedHeaders(frame, grid as IGetCells);
                 if (null != frame && !matched && frameParameter.PreserveRowAlignment)
                 {
                     // Where a blank cell is refused, the empty cells below the last value are not part of the data.
@@ -251,8 +254,6 @@ namespace StatsDirect.UI
                 }
                 if (null != frame)
                 {
-                    if (frameParameter.SelectionMode == DataAcquisitionMode.NumericPreserveRows || frameParameter.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows)
-                        NormalizePeerSelectedHeaders(frame, grid as IGetCells);
                     ParameterBag outputParameters = new();
                     if (!string.IsNullOrEmpty(frameParameter.AppendToFrame))
                     {

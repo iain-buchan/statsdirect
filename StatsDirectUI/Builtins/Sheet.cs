@@ -514,7 +514,7 @@ namespace StatsDirect.Builtins
             StringVariable sexVariable = (StringVariable)sexFrame.Variables[0];
             bool includeBmi = "BMI".Equals(dataIs);
 
-            bool hasGestationalAge = parameters.ContainsKey("gestational-age");
+            bool hasGestationalAge = ageUnit != null && parameters.ContainsKey("gestational-age");    // an age is corrected, not a length or a height
             DoubleVariable gestationalAgeVariable = null;
             if (hasGestationalAge)
             {
@@ -540,6 +540,8 @@ namespace StatsDirect.Builtins
             if (hasGestationalAge)
                 for (int i = 0; i < gestationalAge.Length; i++)
                     isRowMissing[i] |= gestationalAge[i] == Constant.MISSING;
+            for (int i = codedSex.Length; i < measure.Length; i++)
+                isRowMissing[i] = true;
 
             // Data preparation: Code sex to a boolean.  If we can't interpret it, set missing.
             switch (sexCoding)
@@ -739,7 +741,7 @@ namespace StatsDirect.Builtins
             for (int i = 0; i < table.Rows.Length - 1; i++)
             {
                 BmiCategoryTableRow candidate = table.Rows[i];
-                if (candidate.Age <= age && table.Rows[i + 1].Age >= age)
+                if (candidate.Age <= age && (table.Rows[i + 1].Age > age || i == table.Rows.Length - 2 && table.Rows[i + 1].Age == age))
                     return ChildGrowthCalculateBmiCategory(candidate, bmi, (age - candidate.Age) / (table.Rows[i + 1].Age - candidate.Age));
             }
             // If we get here, no row matched
@@ -921,6 +923,8 @@ namespace StatsDirect.Builtins
 
         private static double Interpolate(double place, InterpolationQuad quad)
         {
+            if (place == 1.0 && quad.Next != Constant.MISSING)
+                return quad.Next;    // as the table has it, without rounding
             // If we have all values, cubic interpolation is appropriate.
             if (quad.Previous != Constant.MISSING && quad.Value != Constant.MISSING && quad.Next != Constant.MISSING && quad.NextNext != Constant.MISSING)
             {
@@ -1344,22 +1348,15 @@ namespace StatsDirect.Builtins
         {
             DataFrame gidsFrame = parameters["gids"].AsDataFrame;
             ClassifierVariable gidsVariable = (ClassifierVariable)gidsFrame.Variables[0];
-            int rows = gidsVariable.Length;
-            int ng = gidsVariable.GroupCount;
-            string[] glabel = new string[ng];
-            double[] g = new double[ng];
-            for (int group = 0; group < ng; group++)
-            {
-                glabel[group] = gidsVariable.Title == "Group ID" 
-                    ? gidsVariable.Groups[group].Label 
-                    : gidsVariable.Title + "=" + gidsVariable.Groups[group].Label;
-                g[group] = gidsVariable.Groups[group].Label == Formatting.MISSINGLABEL 
-                    ? Constant.MISSING 
-                    : group;
-            }
-
             DataFrame data = parameters["data"].AsDataFrame;
             int cols = data.VariableCount;
+            // Whole columns reach below the data. The groups are in the order in which they come first; the rows without an identifier are one too.
+            int rows = parameters.RowsWithData("gids", "data");
+            double GroupOf(int row) => row < gidsVariable.Length ? gidsVariable.Data[row] : Constant.MISSING;
+            double[] g = Enumerable.Range(0, rows).Select(GroupOf).Distinct().ToArray();
+            int ng = g.Length;
+            string[] glabel = g.Select(id => (gidsVariable.Title == "Group ID" ? string.Empty : gidsVariable.Title + "=")
+                + (id == Constant.MISSING ? Formatting.MISSINGLABEL : gidsVariable.Groups[(int)id].Label)).ToArray();
 
             DataFrame outputFrame = new();
             int lc = 0;
@@ -1373,7 +1370,7 @@ namespace StatsDirect.Builtins
                 int outputRow = 0;
                 for (int r = 0; r < rows; r++)
                 {
-                    if (gidsVariable.Data[r] == g[j])
+                    if (GroupOf(r) == g[j])
                     {
                         for (int c = 0; c < cols; c++)
                             ((DoubleVariable)outputFrame.Variables[lc + c]).Data[outputRow] = r >= data.Variables[c].Length
