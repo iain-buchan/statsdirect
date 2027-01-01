@@ -58,6 +58,14 @@ internal static partial class Program
                     Check(Directory.GetFiles(runFolder, "selected-box-*.svg").Length == 1,
                           "the Cuzick worked-example recipe draws exactly one chart from the selected columns and recorded settings");
                 if (RRecipes.Find(op).File == "kruskal-wallis.R") output = KruskalWorkedFigures(output);
+                if (RRecipes.Find(op).File == "one-way-anova.R")
+                {
+                    // The four variable titles contain digits. Verify the actual headings as well as
+                    // every number in the preliminary table and the complete first worked example.
+                    string titles = string.Join(", ", example.GetProperty("list").EnumerateArray().Select(column => column.GetProperty("title").GetString()));
+                    Check(output.Replace("\r", "").Split('\n').Count(line => line == "Variables: " + titles) == 1
+                        && Figures(output).Split(' ').Length == 22, op + " prints the four selected groups and both ANOVA tables");
+                }
                 if (op == "PoissonRegressionFunnelPlot")
                 {
                     // The data and units are unchanged. Only the new rate heading repeats "per 1,000".
@@ -108,7 +116,16 @@ internal static partial class Program
     private static string WorkedReference(string path)
     {
         string script = File.ReadAllText(path).Replace("\r", "");
-        if (RRecipes.Find(Path.GetFileNameWithoutExtension(path)).File is not
+        string recipe = RRecipes.Find(Path.GetFileNameWithoutExtension(path)).File;
+        if (recipe == "kruskal-wallis.R") return KruskalWorkedReference(script);
+        if (recipe == "one-way-anova.R")
+        {
+            // The Help example names its groups "Expt 1" to "Expt 4". Print those
+            // independent labels where the report lists its selected variables.
+            script = script.Replace("a <- anova(fit)\n",
+                "a <- anova(fit)\ncat(\"Variables: \", paste(levels(group), collapse = \", \"), \"\\n\", sep = \"\")\n");
+        }
+        if (recipe is not
             ("agreement.R" or "grouped-covariance.R" or "grouped-linearity.R" or "latin-square.R" or
              "one-way-anova.R" or "replicate-two-way.R" or "two-way.R" or "two-way-nested.R"))
             return script;

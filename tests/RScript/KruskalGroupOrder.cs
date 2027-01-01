@@ -148,6 +148,24 @@ internal static partial class Program
         }
     }
 
+    // Use the independent worked example's T values and ranks, printing
+    // both probabilities at the report's precision alongside k, df and N.
+    private static string KruskalWorkedReference(string script)
+    {
+        const string original = """
+            cat(sprintf("T = %.6f   Adjusted for ties: T = %.6f   P = %.3g\n",
+                        T0, Tadj, pchisq(Tadj, k - 1, lower.tail = FALSE)))
+            """;
+        const string report = """
+            cat("Groups =", nlevels(g), "df =", nlevels(g) - 1, "Total observations =", length(y), "\n")
+            for (statistic in c(T0, Tadj))
+              cat(sprintf("%.6f", statistic), pv(pchisq(statistic, nlevels(g) - 1, lower.tail = FALSE)), "\n")
+            """;
+        string block = original.Replace("\r", "");
+        Check(script.Contains(block), "the independent example contains both Kruskal test statistics");
+        return script.Replace(block, report);
+    }
+
     // The worked reference prints only the four mean ranks. Verify their
     // group labels in order, then remove those labels alone before Figures().
     private static string KruskalWorkedFigures(string output)
@@ -155,6 +173,8 @@ internal static partial class Program
         const string row = @"(?m)^Method ([1-4]) +([0-9]+(?:\.[0-9]+)?) *(?=\r?$)";
         Check(Regex.Matches(output, row).Select(m => m.Groups[1].Value).SequenceEqual(new[] { "1", "2", "3", "4" }),
             "worked mean ranks show Method 1 through Method 4 in the selected order");
+        Check(Regex.IsMatch(output, @"(?m)^Groups = 4 +df = 3 +Total observations = 34\r?\nT = \S+ +P < 0\.0001\r?\nAdjusted for ties: T = \S+ +P < 0\.0001\r?$"),
+            "the worked example labels the group and observation counts and both P bounds");
         return Regex.Replace(output, row, "$2");
     }
 }
