@@ -20,6 +20,37 @@ internal static partial class Program
             Check(RunR(program, Path.Combine(folder, id)).Contains("verified"), "R " + id + " " + recipe);
         }
 
+        // Printing must not round the whole column to the scale of its largest entry.
+        // Check the actual residual line, independently of the follow-on report.
+        (string Recipe, string Inputs, int Df, double Rss)[] tables =
+        [
+            ("one-way-anova", "groups <- list(A=w, B=w+2e6)", 126, 7.5),
+            ("two-way", "blocks <- cbind(A=w,B=2e6+rev(w))", 63, 4d),
+            ("replicate-two-way", "data2d <- list(list(w,w+2e6),list(2*w,2*w+2e6))", 252, 37.5),
+            ("two-way-nested", "data2d <- list(list(w,2*w),list(w+2e6,2*w+2e6))", 252, 37.5),
+            ("latin-square", "position <- rep(1:4,4); rabbit <- rep(1:4,each=4); order <- (position+rabbit) %% 4; blister <- 2e6*position+rabbit+order+(1:16==1)", 6, 0.375),
+            ("simple-regression-anova", "x <- 1:10; y <- 2e6*x+(x==5)", 8, 148d / 165),
+            ("linearized-regression-anova", "model <- 2; x <- 1/(1:10); y <- 1/(2e6*(1:10)+(1:10==5))", 8, 148d / 165),
+            ("multiple-linear-regression", "outcome <- 2e6*(1:10)+(1:10==5); predictors <- list(X=1:10); weights <- NULL; intercept <- TRUE", 8, 148d / 165),
+            ("grouped-linearity", "dose <- 1:4; bd <- lapply(dose, function(x) 2e6*x+w/8)", 254, 0.234375),
+            ("grouped-covariance", "gcd <- list(c(list(A=1:4),lapply(1:4,function(x) 2e6*x+w/8)),c(list(B=1:4),lapply(1:4,function(x) 2000001*x+w/8)))", 508, 0.46875),
+            ("agreement", "raters <- list(A=2e6*(1:20),B=2e6*(1:20)+.125)", 20, 0.15625)
+        ];
+        foreach (var table in tables)
+        {
+            string prefix = "w <- c(rep(1, 4), rep(0, 60))\nconfidence <- .95\n";
+            Replay("table-" + table.Recipe, table.Recipe, prefix + table.Inputs, $$"""
+                local({
+                  row <- grep("^ *Residuals +[0-9]", lines, value=TRUE)[1]
+                  cols <- as.numeric(strsplit(trimws(row), "[[:space:]]+")[[1]][2:4])
+                  rss <- {{table.Rss.ToString("R", inv)}}
+                  df <- {{table.Df}}
+                  all(is.finite(cols)) && cols[1] == df &&
+                    abs(cols[2]/rss-1) < 1e-4 && abs(cols[3]*df/rss-1) < 1e-4
+                })
+                """);
+        }
+
         // Check both report templates and the script composed from the saved run.
         foreach (string method in new[] { "d", "m" })
         {

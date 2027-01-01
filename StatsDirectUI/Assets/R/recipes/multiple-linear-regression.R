@@ -123,18 +123,17 @@ if (perfect || adjusted) {
       fit_summary$r.squared <- ssreg / (ssreg + ssres)
       fit_summary$adj.r.squared <- 1 - (1 - fit_summary$r.squared) * (length(outcome) - as.integer(intercept)) / fit$df.residual
     }
-    print(fit_summary)
-    # print.anova can display nonzero residual sums and means as zero
-    # when the regression sum of squares is much larger.
-    cat(attr(a, "heading"), sep = "\n")
-    printCoefmat(a, cs.ind = NULL, tst.ind = which(names(a) == "F value"),
-                 zap.ind = integer(), has.Pvalue = TRUE, na.print = "")
   }
 } else {
   fit_summary <- summary(fit)
   a <- anova(fit)
+}
+if (!perfect) {
   print(fit_summary)
-  print(a)
+  # Keep small mean squares visible beside a large regression sum of squares.
+  cat(attr(a, "heading"), sep = "\n")
+  printCoefmat(a, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+               has.Pvalue = "Pr(>F)" %in% names(a), na.print = "")
 }
 
 # The report's lines to 6 places. The partial correlation r of each predictor is

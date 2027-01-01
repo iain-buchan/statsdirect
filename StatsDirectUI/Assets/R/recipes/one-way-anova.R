@@ -29,15 +29,10 @@ if (all(vapply(groups, function(x) length(unique(x)) <= 1L, logical(1)))) {
   a$"F value"[1] <- if (different) Inf else NA_real_
   a$"Pr(>F)"[1] <- if (different) 0 else NA_real_
 } else {
-  if (origin == 0) {
-    print(summary(fit))
-    a <- anova(fit)
-  } else {
-    a <- summary(fit)[[1L]]
-    # Keep a small within-group mean square visible beside a large contrast.
-    printCoefmat(a, cs.ind = NULL, tst.ind = which(names(a) == "F value"),
-                 zap.ind = integer(), has.Pvalue = TRUE, na.print = "")
-  }
+  a <- if (origin == 0) anova(fit) else summary(fit)[[1L]]
+  # Keep small mean squares visible beside a large contrast.
+  printCoefmat(a, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+               has.Pvalue = "Pr(>F)" %in% names(a), na.print = "")
 }
 
 # The report's lines to 6 places
