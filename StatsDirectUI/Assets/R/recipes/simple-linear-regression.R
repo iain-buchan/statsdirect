@@ -25,10 +25,14 @@ sy <- max(abs(Y))
 tiny <- sqrt(.Machine$double.neg.eps)
 x0 <- if (diff(range(X[, 2L])) <= tiny * sx) X[1L, 2L] else 0
 y0 <- if (x0 != 0 || diff(range(Y)) <= tiny * sy) Y[1L] else 0
+# With no spread on either axis, the correlation and its power are
+# undefined. A tiny QR residual must not supply a replacement t statistic.
+constant_axis <- diff(range(X[, 2L])) == 0 || diff(range(Y)) == 0
+if (constant_axis) x0 <- y0 <- 0
 prediction_fit <- fit
 perfect <- FALSE
 scaled <- sy >= 2^-400 && sy < 2^30 && max(abs(residuals(fit))) <= tiny * sy
-if (diff(range(Y)) > 0 && (x0 != 0 || y0 != 0 || scaled || (sy >= 2^30 && sy <= 2^53))) {
+if (!constant_axis && (x0 != 0 || y0 != 0 || scaled || (sy >= 2^30 && sy <= 2^53))) {
   X[, 2L] <- X[, 2L] - x0
   small <- Y - y0
   Q <- qr(X)
@@ -99,7 +103,9 @@ if (diff(range(Y)) > 0 && (x0 != 0 || y0 != 0 || scaled || (sy >= 2^30 && sy <= 
     }
   }
 }
-if (perfect) {
+if (constant_axis) {
+  cat("One variable is constant. Correlation, its power and slope tests are unavailable.\n")
+} else if (perfect) {
   cat("Exact linear fit. The residual variance is zero.\n")
   print(coef(fit))
 } else {
@@ -126,7 +132,7 @@ if (perfect) {
   ct$estimate[] <- sign(coef(fit)[2L])
   print(ct$estimate)
 } else {
-  if (length(weight) > 2L && fit$rank == 2L && (x0 != 0 || y0 != 0 ||
+  if (!constant_axis && length(weight) > 2L && fit$rank == 2L && (x0 != 0 || y0 != 0 ||
       isTRUE(abs(ct$estimate) > 1 - sqrt(.Machine$double.eps)))) {
     t_value <- reported$coefficients[2L, 3L]
     if (is.finite(t_value)) {
@@ -149,7 +155,7 @@ if (!exists("increase_title")) increase_title <- "increase"
 if (!exists("weight_title")) weight_title <- "weight"
 cat("Equation:", increase_title, "=", six(b[2]), weight_title, if (isTRUE(b[1] < 0)) "-" else "+", six(abs(b[1])), "\n")
 # no limits can be given when either variable has one value throughout
-limits <- if (!perfect && min(increase) < max(increase)) confint(fit, level = confidence)[2, ] else c(NA, NA)
+limits <- if (!perfect && !constant_axis) confint(fit, level = confidence)[2, ] else c(NA, NA)
 cat(pct, "CI for population value of slope =", six(limits[1]), "to", six(limits[2]), "\n")
 cat("R squared =", six(ct$estimate^2), "\n")
 
