@@ -50,6 +50,19 @@ internal static partial class Program
             string script = RScriptWriter.Write(record.RootElement, null, null).Text;
             string predictor = operation == "PolynomialRegression" ? "size" : "predictors[[1]]";
             int start = script.IndexOf("sd_text <- function", StringComparison.Ordinal);
+            if (operation is "LogisticRegressionModel" or "ConditionalLogisticRegression" or "MultipleLinearRegressionAnova")
+            {
+                // Retain the worksheet names for fitting. Escape only the displayed equation and warnings.
+                const string labels = "names(predictors)[1] <- 'Dose\\tA\\nB'\n" +
+                                      "predictors[['Copy\\tC\\nD']] <- predictors[[1]]\n";
+                string named = RunR(script.Insert(start, labels), Path.Combine(TemporaryRoot, "multiline-report", operation));
+                string[] rows = named.Replace("\r", "").Split('\n');
+                if (operation == "LogisticRegressionModel")
+                    Check(rows.Any(row => row.StartsWith("logit =") && row.Contains(@"Dose\tA\nB") && row.Contains("snoring")),
+                        "a multiline predictor stays on the logistic equation line");
+                Check(rows.Any(row => row.Contains(@"Copy\tC\nD") && row.Contains("drop")),
+                    operation + " keeps the whole predictor name in the dropped-variable warning");
+            }
             string scaled = script.Insert(start, $"{predictor} <- {predictor} * 1e8\n");
             string result = RunR(scaled, Path.Combine(TemporaryRoot, "scaled-report", operation));
             foreach (string term in terms)

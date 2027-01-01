@@ -224,7 +224,7 @@ if (perfect) {
 }
 slopes_all <- if (intercept) coef(fit)[-1] else coef(fit)
 dropped <- names(predictors)[is.na(slopes_all)]
-if (length(dropped)) cat(paste(dropped, collapse = ", "),
+if (length(dropped)) cat(paste(sd_text(dropped), collapse = ", "),
     "dropped from the model due to very high correlation with other variable(s) included.\n")
 # The same headings apply to the full model and a selected subset.
 sd_coefficients <- function(s, df, intercept) {

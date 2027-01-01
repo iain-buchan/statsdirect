@@ -96,7 +96,7 @@ if (length(estimated)) {
            "Standard error" = vapply(s[estimated, "se(coef)"], six, character(1)),
            z = vapply(s[estimated, "z"], six, character(1)), P = vapply(s[estimated, "Pr(>|z|)"], pv, character(1)))
 }
-for (name in c(names(predictors)[sd_flat], setdiff(lab, lab[estimated]))) cat(name, "* error: drop this variable *\n")
+for (name in c(names(predictors)[sd_flat], setdiff(lab, lab[estimated]))) cat(sd_text(name), "* error: drop this variable *\n")
 ci <- if (!all(sd_flat)) sd_align(sd_summary$conf.int)
 if (length(estimated)) {
   odds_text <- function(x) vapply(x, six, character(1))

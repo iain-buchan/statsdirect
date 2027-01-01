@@ -87,9 +87,9 @@ if (nrow(s)) {
 }
 if (!length(odds)) cat("No estimable odds ratios. ", 100 * confidence, "% confidence intervals unavailable.\n", sep = "")
 every <- if (intercept) c("(Intercept)", names(predictors)) else names(predictors)
-for (j in which(is.na(coef(fit)))) cat(every[j], "* error: drop this variable *\n")
+for (j in which(is.na(coef(fit)))) cat(sd_text(every[j]), "* error: drop this variable *\n")
 slopes <- if (intercept) s[-1, 1] else s[, 1]
-cat("logit =", if (intercept) six(s[1, 1]) else "", paste0(ifelse(slopes >= 0, "+", ""), six(slopes), " ", if (intercept) lab[-1] else lab, collapse = " "), "\n")
+cat("logit =", if (intercept) six(s[1, 1]) else "", paste0(ifelse(slopes >= 0, "+", ""), six(slopes), " ", sd_text(if (intercept) lab[-1] else lab), collapse = " "), "\n")
 
 # The model analysis. The report's log likelihood is the sum over the total of
 # log p or log(1 - p) (without the binomial coefficients that R's logLik adds), the
