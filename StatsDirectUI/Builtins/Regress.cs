@@ -947,9 +947,8 @@ namespace StatsDirect.Builtins
         }
 
         // A large trend can hide real residuals just as a large intercept can.
-        // Subtract a whole-number combination of the design columns only when
-        // every product, sum and difference is exact, and the remaining outcome
-        // is small. A second fit then has the same design and residuals.
+        // Remove it only when the remainder is small and can be calculated
+        // exactly or with a single rounding. Refit with the same design.
         private static double[] RemoveTrend(MultipleLinearRegressionContext context, int p, double[,] data, int response)
         {
             const double limit = 9007199254740992.0; // 2^53
@@ -957,15 +956,28 @@ namespace StatsDirect.Builtins
             // Only revisit fits where round-off can reach half a unit at six decimal places.
             if (scale > limit || Rounding.Reach(scale) < 5e-7) return null;
             double small = scale * Math.Sqrt(Constant.EPSNEG);
-            double[] shift = new double[p + 1];
+            return RemoveWholeTrend(context, p, data, response, small)
+                ?? RemoveDominantSlope(context, p, data, response, small);
+        }
+
+        private static double[] RemoveWholeTrend(MultipleLinearRegressionContext context, int p, double[,] data, int response, double small)
+        {
+            const double limit = 9007199254740992.0;
+            double[] shift = new double[p + 1], unit = new double[p + 1];
             for (int j = 1; j <= p; j++)
             {
-                // For x/2 choose a multiple of 2, and so on. A change of
-                // binary units must not manufacture a fractional product.
-                double unit = 1;
-                for (int i = 1; i <= context.N && unit < limit; i++)
-                    while (unit < limit && !double.IsInteger(context.X[i, j] * unit)) unit *= 2;
-                shift[j] = Math.Round(context.B[j] / unit) * unit;
+                // Find a common unit, including for predictors measured in
+                // multiples of 3 or halves. Verify each conversion below.
+                double step = 0;
+                for (int i = 1; i <= context.N; i++)
+                {
+                    double x = Math.Abs(context.X[i, j]);
+                    if (!double.IsFinite(x)) return null;
+                    while (x != 0) (step, x) = (x, step % x);
+                }
+                if (step == 0) return null;
+                unit[j] = step;
+                shift[j] = Math.Round(context.B[j] * step);
             }
             double[] rest = new double[context.N + 1];
             for (int i = 1; i <= context.N; i++)
@@ -973,7 +985,9 @@ namespace StatsDirect.Builtins
                 double trend = 0;
                 for (int j = 1; j <= p; j++)
                 {
-                    double x = context.X[i, j], term = x * shift[j];
+                    if (shift[j] == 0) continue;
+                    double x = context.X[i, j] / unit[j], term = x * shift[j];
+                    if (!double.IsInteger(x) || Math.FusedMultiplyAdd(x, unit[j], -context.X[i, j]) != 0) return null;
                     if (!double.IsInteger(term) || Math.Abs(term) > limit - Math.Abs(trend) ||
                         Math.FusedMultiplyAdd(x, shift[j], -term) != 0) return null;
                     trend += term;
@@ -984,7 +998,35 @@ namespace StatsDirect.Builtins
                 if (Math.Abs(rest[i]) > small ||
                     (Math.Abs(y) >= Math.Abs(trend) ? y - rest[i] != trend : rest[i] + trend != y)) return null;
             }
+            for (int j = 1; j <= p; j++)
+            {
+                shift[j] /= unit[j];
+                if (!double.IsFinite(shift[j])) return null;
+            }
             for (int i = 1; i <= context.N; i++) data[i, response] = rest[i];
+            return shift;
+        }
+
+        // When no exact common unit works, a single dominant slope may
+        // still be removed in one operation, rounding only the remainder.
+        private static double[] RemoveDominantSlope(MultipleLinearRegressionContext context, int p, double[,] data, int response, double small)
+        {
+            int found = 0;
+            for (int j = context.DoC ? 2 : 1; j <= p; j++)
+            {
+                int i = 1;
+                while (i <= context.N &&
+                    Math.Abs(Math.FusedMultiplyAdd(-context.B[j], context.X[i, j], context.Y[i])) <= small)
+                    i++;
+                if (i <= context.N) continue;
+                if (found != 0) return null;
+                found = j;
+            }
+            if (found == 0) return null;
+            double[] shift = new double[p + 1];
+            shift[found] = context.B[found];
+            for (int i = 1; i <= context.N; i++)
+                data[i, response] = Math.FusedMultiplyAdd(-shift[found], context.X[i, found], context.Y[i]);
             return shift;
         }
 

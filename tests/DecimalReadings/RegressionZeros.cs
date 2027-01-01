@@ -27,7 +27,7 @@ internal static class RegressionZeros
     // d² times one minus this diagonal as the residual sum of squares.
     private static void LargeTrends(Action<bool, string> check, Host host)
     {
-        foreach (double unit in new[] { 1.0, .5 })
+        foreach (double unit in new[] { 1.0, .5, 1e9, 3e9, 1e15, Math.ScaleB(1, 30), Math.ScaleB(1, -30) })
         foreach (double level in new[] { 1e13, 1e14, -1e14 })
         foreach (double delta in new[] { 0.0, .5, 1.0, 2.0 })
         foreach (bool polynomial in new[] { false, true })
@@ -50,6 +50,25 @@ internal static class RegressionZeros
                   Math.Abs(slope["val_b"].AsDouble / (level / unit) - 1) < 1e-12 &&
                   Math.Abs(analysis["tot_sum"].AsDouble / (82.5 * level * level) - 1) < 1e-12,
                   $"Large trend {level}, x unit {unit}, departure {delta}, quadratic {polynomial}: RSS {rss}, t {t}");
+        }
+
+        // Exact rational least squares on the stored doubles. The spacing
+        // in these predictors is not constant in binary floating point.
+        foreach ((double unit, double line, double curve) in new[] {
+            (1e-6, .2618610047455942, .2398758281279697),
+            (1e-9, .26079097002188817, .23862608332693172) })
+        foreach (bool polynomial in new[] { false, true })
+        {
+            double[] x = Enumerable.Range(1, 10).Select(i => i * unit).ToArray();
+            double[] y = Enumerable.Range(1, 10).Select(i => 1e14 * i + (i == 5 ? .5 : 0)).ToArray();
+            ParameterBag fit = polynomial
+                ? Regress.RptPolynomialRegression(Inputs(("degree", "2"), ("x", Frame(x)), ("y", Frame(y)))).ParameterBag
+                : Regress.RptMultipleLinearRegression(Inputs(("calculateIntercept", true),
+                    ("outcome", Frame(y)), ("predictors", Frame(x)))).ParameterBag;
+            fit.AddInput("ci", .95);
+            double rss = Regress.RptMultipleLinearRegressionAnova(host, fit).ParameterBag["res_sum"].AsDouble;
+            check(Math.Abs(rss - (polynomial ? curve : line)) < 1e-12,
+                  $"Fractional predictor {unit}, quadratic {polynomial}: RSS {rss}");
         }
 
         // Twice the weight at x = 0, where the trend contributes nothing.

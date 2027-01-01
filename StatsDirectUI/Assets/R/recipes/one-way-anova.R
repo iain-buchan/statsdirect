@@ -14,7 +14,9 @@ group <- factor(rep(names(groups), lengths(groups)), levels = names(groups))
 # A common offset keeps the small contrasts in the fit without changing
 # the response, fitted values or group labels to a different scale.
 limits <- range(worms)
-origin <- if (diff(limits) <= abs(limits[1]) * sqrt(.Machine$double.eps)) limits[1] else 0
+# Subtraction is exact for same-sign readings within a factor of two.
+# The gap between groups can dwarf the variation within either group.
+origin <- if (diff(limits) <= min(abs(limits))) limits[1] else 0
 fit <- if (origin == 0) aov(worms ~ group) else
   aov(worms ~ group, offset = rep(origin, length(worms)))
 # When every group is constant, the residual mean square is zero. The

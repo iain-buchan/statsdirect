@@ -28,8 +28,8 @@ span <- if (intercept) diff(range(outcome)) else max(abs(outcome))
 reach <- 4 * .Machine$double.eps * span
 # A large common baseline or fitted trend can mask small, real
 # residuals. Remove a design component, then reuse the same pivoted QR
-# decomposition on the remainder. Restrict trend removal to exact integer
-# products and sums, so it cannot introduce new rounding in the trend.
+# decomposition on the remainder. Try an exact whole-number trend first.
+remainder_fit <- NULL
 shift <- numeric(length(coef(fit)))
 if (intercept && span > 0 && abs(outcome[1]) * sqrt(.Machine$double.eps) > span) {
   shift[1] <- outcome[1]
@@ -63,10 +63,38 @@ if (intercept && span > 0 && abs(outcome[1]) * sqrt(.Machine$double.eps) > span)
         max(abs(outcome - drop(design %*% lead))) < span / 32)
       shift[] <- lead
   }
+  # The units of a predictor may prevent a small remainder with integer
+  # products. When one term dominates, recover its rounding error by
+  # splitting both factors (Dekker) before subtracting from the response.
+  scale_y <- max(abs(outcome))
+  if (scale_y >= 1e8 && scale_y <= 2^53 &&
+      max(abs(outcome - drop(design %*% shift))) > 32 * .Machine$double.eps * scale_y) {
+    split_high <- function(x) {
+      z <- (2^27 + 1) * x
+      z - (z - x)
+    }
+    for (h in which(is.finite(coef(fit)) & coef(fit) != 0)) {
+      xh <- design[, h]
+      bh <- unname(coef(fit)[h])
+      if (max(abs(xh), abs(bh)) > 1e140) next
+      product <- xh * bh
+      residual <- outcome - product
+      if (max(abs(residual)) > sqrt(.Machine$double.eps) * scale_y) next
+      high_x <- split_high(xh)
+      high_b <- split_high(bh)
+      low_x <- xh - high_x
+      low_b <- bh - high_b
+      correction <- ((high_x * high_b - product) + high_x * low_b + low_x * high_b) + low_x * low_b
+      remainder_fit <- residual - correction
+      shift[] <- 0
+      shift[h] <- bh
+      break
+    }
+  }
 }
 adjusted <- any(shift != 0)
 if (adjusted) {
-  small <- outcome - drop(model.matrix(fit) %*% shift)
+  small <- if (is.null(remainder_fit)) outcome - drop(model.matrix(fit) %*% shift) else remainder_fit
   wt <- sqrt(fit$weights)
   fit$coefficients[] <- qr.coef(fit$qr, small * wt) + shift
   fit$residuals[] <- qr.resid(fit$qr, small * wt) / wt
@@ -96,7 +124,11 @@ if (perfect || adjusted) {
       fit_summary$adj.r.squared <- 1 - (1 - fit_summary$r.squared) * (length(outcome) - as.integer(intercept)) / fit$df.residual
     }
     print(fit_summary)
-    print(a)
+    # print.anova can display nonzero residual sums and means as zero
+    # when the regression sum of squares is much larger.
+    cat(attr(a, "heading"), sep = "\n")
+    printCoefmat(a, cs.ind = NULL, tst.ind = which(names(a) == "F value"),
+                 zap.ind = integer(), has.Pvalue = TRUE, na.print = "")
   }
 } else {
   fit_summary <- summary(fit)

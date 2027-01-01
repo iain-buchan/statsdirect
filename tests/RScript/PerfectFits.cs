@@ -136,6 +136,31 @@ internal static partial class Program
                     $"10g crossover at {level}, sequence {sequence}");
             }
 
+            // Separation can exceed sqrt(eps) times the baseline while
+            // each group's spread is small enough to trigger t.test's guard.
+            double[] distant = up.Select(z => z + 2e6).ToArray();
+            var (twoLevels, _) = Run("TUnpaired", new() { ["data"] = Sheet(("Up", up), ("Distant", distant)), ["gamma"] = .95 });
+            Printed(twoLevels, "10j-t-" + sign, reference + """
+                stopifnot(delta == -2e6, all(high == base_value + w), all(low == base_value + 2e6 + w))
+                for (result in list(equal, unequal))
+                  stopifnot(near(result$stderr, sqrt(7.5 / 126 / 32)), result$statistic < -4e7,
+                            all(result$estimate == base_value + c(.0625, 2e6 + .0625)))
+                """);
+            var (levels, _) = Run("OneWay", new() { ["data"] = Sheet(("Up", up), ("Distant", distant)) });
+            Printed(levels, "10j-f-" + sign, reference + """
+                stopifnot(abs(a$"Sum Sq"[2] - 7.5) < 1e-6, all(model.response(model.frame(fit)) == worms))
+                """);
+            var (interaction, _) = Run("Crossover", new()
+            {
+                ["gamma"] = .95, ["group1drug"] = Sheet(("Drug 1", up)), ["group1placebo"] = Sheet(("Placebo 1", flatGroup)),
+                ["group2drug"] = Sheet(("Drug 2", distant)), ["group2placebo"] = Sheet(("Placebo 2", Enumerable.Repeat(level + 2e6, 64).ToArray())),
+                ["group1baseline"] = null, ["group2baseline"] = null
+            });
+            Printed(interaction, "10j-cross-" + sign, reference + """
+                stopifnot(near(r$stderr, sqrt(7.5 / 126 / 32)), r$statistic < -9e7,
+                          all(r$estimate == 2 * base_value + c(.0625,4e6 + .0625)))
+                """);
+
             double[] left = Enumerable.Range(0, 64).Select(i => level + (i % 2 == 0 ? -1 : 1)).ToArray();
             double[] right = Enumerable.Range(0, 64).Select(i => level + (i % 2 == 0 ? -1 : i < 12 ? 2 : 1)).ToArray();
             var (shifted, _) = Run("OneWay", new() { ["data"] = Sheet(("L", left), ("M", right)) });
@@ -150,6 +175,27 @@ internal static partial class Program
         // A perturbation of the fifth response leaves (1 - leverage[5]) times
         // its square as RSS. The exact leverages here are 17/165 and 37/165.
         double[] x = Enumerable.Range(1, 10).Select(i => (double)i).ToArray();
+        // Keep the same response and express the predictor in larger units.
+        // The slope may not be an exactly representable binary fraction.
+        foreach (double unit in new[] { Math.ScaleB(1, 30), 3e9, 1e15 })
+        {
+            double[] scaled = x.Select(v => v * unit).ToArray();
+            double[] perturbed = x.Select(v => 1e14 * v + (v == 5 ? .5 : 0)).ToArray();
+            var (line, _) = Run("MultipleLinearRegression", new()
+            {
+                ["ci"] = .95, ["calculateIntercept"] = true, ["useWeights"] = false,
+                ["outcome"] = Sheet(("Y", perturbed)), ["predictors"] = Sheet(("X", scaled))
+            });
+            var (curve, _) = Run("PolynomialRegression", new() { ["x"] = Sheet(("X", scaled)), ["y"] = Sheet(("Y", perturbed)), ["degree"] = "2" });
+            string output = Printed(line, $"10k-line-{unit}", "stopifnot(!perfect, abs(ssres - 37/165) < 1e-12)");
+            string[] residuals = output.Split('\n').Single(s => s.TrimStart().StartsWith("Residuals ", StringComparison.Ordinal))
+                .Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            Check(Math.Abs(double.Parse(residuals[2], inv) - 37d / 165) < 1e-5 &&
+                  Math.Abs(double.Parse(residuals[3], inv) - 37d / 1320) < 1e-5,
+                  $"10k printed ANOVA preserves the residual sum and mean squares at {unit}");
+            Printed(curve, $"10k-curve-{unit}", "stopifnot(!perfect, abs(ssres - 32/165) < 1e-12)");
+        }
+
         int trial = 0;
         foreach ((double slope, double baseline, double delta) in new[] {
             (1e13, 0d, 1d), (-1e13, 0d, 1d), (1e14, 0d, .5), (1e14, 0d, 1d), (1e14, 0d, 2d), (3d, 1e12, 1d) })

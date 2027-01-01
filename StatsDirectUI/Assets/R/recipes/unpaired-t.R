@@ -18,7 +18,9 @@ alpha <- 1 - confidence
 # A large common level can make t.test reject two varying samples. Subtract
 # it before calculating the tests, then report both means on the input scale.
 limits <- range(high, low)
-origin <- if (diff(limits) <= abs(limits[1]) * sqrt(.Machine$double.eps)) limits[1] else 0
+# Subtraction is exact for same-sign readings within a factor of two.
+# The gap between groups can dwarf the variation within either group.
+origin <- if (diff(limits) <= min(abs(limits))) limits[1] else 0
 high_diff <- high - origin
 low_diff <- low - origin
 both_constant <- var(high_diff) == 0 && var(low_diff) == 0
