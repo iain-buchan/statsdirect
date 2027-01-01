@@ -8,6 +8,8 @@
 # the sub-set, so the full model has a Cp of its number of coefficients
 candidates <- names(predictors)[!is.na(if (intercept) coef(fit)[-1] else coef(fit))]
 terms_of <- setNames(sd_terms, names(predictors))[candidates]
+if (is.null(kept)) cat("No required predictors were recorded. All subsets are considered.\n")
+if (is.null(selector)) cat("No selection criterion was recorded. Using minimum Mallows' Cp.\n")
 always <- which(as.logical(unlist(kept)))
 largest_f <- identical(selector, "maximumF")
 x <- model.matrix(fit)[, !is.na(coef(fit)), drop = FALSE]
@@ -43,17 +45,11 @@ if (is.null(best)) {
   print(subset_summary)
   s <- subset_summary$coefficients
   df <- subset_fit$df.residual
-  for (i in seq_len(nrow(s))) {
-    cat(rownames(s)[i], " b", if (intercept) i - 1 else i, " = ", six(s[i, 1]),
-        if (!intercept || i > 1) paste("  r =", six(s[i, 3] / sqrt(s[i, 3]^2 + df))) else "",
-        "  t = ", six(s[i, 3]), "  ", pv(s[i, 4]), "\n", sep = "")
-  }
+  sd_coefficients(s, df, intercept)
   k <- length(best$chosen)
   ssres <- sum(w * residuals(subset_fit)^2)
   ssreg <- total_ss - ssres
-  cat("Regression", six(ssreg), k, six(ssreg / k), "\n")
-  cat("Residual", six(ssres), df, six(ssres / df), "\n")
-  cat(if (intercept) "Total (corrected)" else "Total (uncorrected)", six(total_ss), df + k, "\n")
+  sd_regression_table(ssreg, ssres, total_ss, k, df, intercept)
   cat("Root MSE =", six(sqrt(ssres / df)), "\n")
   cat("F =", six(best$f), " ", pv(pf(best$f, k, df, lower.tail = FALSE)), "\n")
   cat("Multiple correlation coefficient (R) =", six(sqrt(best$r2)), "\n")

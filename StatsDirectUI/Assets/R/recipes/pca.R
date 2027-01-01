@@ -39,9 +39,8 @@ eig <- pc$sdev^2
 pct <- function(x) {
   paste0(formatC(100 * x, digits = 2, format = "f", drop0trailing = TRUE), "%")
 }
-for (i in seq_along(eig)) {
-  cat(i, six(eig[i]), pct(eig[i] / sum(eig)), pct(cumsum(eig)[i] / sum(eig)), "\n")
-}
+sd_table(Component = as.character(seq_along(eig)), Eigenvalue = six(eig),
+         Proportion = pct(eig / sum(eig)), Cumulative = pct(cumsum(eig) / sum(eig)))
 
 # Cronbach's alpha of the four items, from the raw scores and from the standardised
 # scores, its one-sided lower confidence limit (Feldt 1965: 1 - (1 - alpha)
@@ -62,8 +61,6 @@ for (kind in c("raw", "standardized")) {
   if (is.finite(lower) && (lower < 0 || lower > a)) lower <- 0
   cat("With", kind, "variables: Scale reliability alpha =", six(a),
       paste0("(", 100 * confidence, "% lower confidence limit ="), six(lower), ")\n")
-  for (j in 1:k) {
-    aj <- alpha(x[, -j, drop = FALSE])
-    cat("  Question", j, "dropped:", six(aj), " change", six(aj - a), "\n")
-  }
+  aj <- vapply(seq_len(k), function(j) alpha(x[, -j, drop = FALSE]), numeric(1))
+  sd_table("Variable dropped" = names(q), Alpha = six(aj), Change = six(aj - a))
 }

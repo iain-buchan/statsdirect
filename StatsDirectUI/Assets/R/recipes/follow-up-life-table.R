@@ -17,34 +17,63 @@
 pct <- paste0(100 * confidence, "%")
 six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
 star <- function(x) ifelse(is.na(x), "*", six(x))
-k <- length(year)
-closed <- 1:(k - 1)
-at_risk <- alive_at_start - c(0, cumsum(died + withdrawn)[-k])
-adj_at_risk <- at_risk - withdrawn / 2
-q <- died[closed] / adj_at_risk[closed]
+# The report omits an entire row if any of the three entries is missing.
+# Pool counts at equal whole starting times, including the open interval.
+keep <- complete.cases(year, died, withdrawn)
+if (!any(keep)) stop("There are no complete rows for the follow-up life table.")
+if (any(died[keep] < 0 | withdrawn[keep] < 0)) stop("Deaths and withdrawals must be non-negative.")
+leaving <- 0
+for (i in which(keep)) leaving <- leaving + (died[i] + withdrawn[i])
+if (alive_at_start < leaving) stop("The number alive at the start is less than the deaths and withdrawals.")
+starts <- floor(year[keep])
+time <- sort(unique(starts))
+counts <- rowsum(cbind(died[keep], withdrawn[keep]), match(starts, time))
+deaths <- counts[, 1]
+withdrawals <- counts[, 2]
+k <- length(time)
+closed <- seq_len(k - 1)
+interval <- paste(time, "up")
+if (k > 1) interval[closed] <- paste(time[closed], "to", time[-1])
+
+# Leave the final interval open. An interval with nobody left at risk
+# contributes no further deaths and does not change the survival estimate.
+at_risk <- numeric(k)
+at_risk[1] <- alive_at_start
+for (i in closed) at_risk[i + 1] <- at_risk[i] - deaths[i] - withdrawals[i]
+adj_at_risk <- at_risk[closed] - withdrawals[closed] / 2
+q <- numeric(k - 1)
+risk <- which(adj_at_risk > 0)
+q[risk] <- deaths[risk] / adj_at_risk[risk]
 p <- 1 - q
 lx <- cumprod(p)
-interval <- c(paste(year[closed], "to", year[-1]), paste(year[k], "up"))
 cat("Follow-up life table\n")
-print(data.frame(Interval = interval, Deaths = died, Withdrawn = withdrawn,
-                 "At risk" = at_risk, "Adj. at risk" = star(c(adj_at_risk[closed], NA)),
+print(data.frame(Interval = interval, Deaths = deaths, Withdrawn = withdrawals,
+                 "At risk" = at_risk, "Adj. at risk" = star(c(adj_at_risk, NA)),
                  "P(death)" = star(c(q, NA)), check.names = FALSE), row.names = FALSE)
 
-# Greenwood's formula gives the variance of lx, and the report's column "SD of lx%" is
-# 100 times its square root. The confidence interval is on the scale of log(-log(lx)),
-# the transformation of Kalbfleisch and Prentice (1980), so that its limits stay between
-# 0 and 100%. lx and its interval in each row are the survival to the start of the row.
-# These lines hold while some die and some survive in every closed interval (0 < q < 1),
-# as here; StatsDirect prints * for the cells that are not estimable otherwise
-var_lx <- lx^2 * cumsum(q / (adj_at_risk[closed] * p))
-s <- sqrt(var_lx) / (-lx * log(lx))
-z <- qnorm((1 + confidence) / 2)
-lower <- 100 * lx^exp(z * s)
-upper <- 100 * lx^exp(-z * s)
-ci <- c("* to *", paste(six(lower), "to", six(upper)))
+# Greenwood's variance and log-log limits are for survival to the start
+# of each interval. The report uses * when the variance is zero.
+increment <- numeric(k - 1)
+use <- which(p * adj_at_risk != 0)
+increment[use] <- q[use] / (adj_at_risk[use] * p[use])
+var_lx <- lx^2 * cumsum(increment)
+known <- which(var_lx > 0)
+sd_lx <- lower <- upper <- rep(NA_real_, k - 1)
+ci <- rep("* to *", k)
+if (length(known)) {
+  sd_lx[known] <- 100 * sqrt(var_lx[known])
+  s <- sqrt(var_lx[known]) / (-lx[known] * log(lx[known]))
+  z <- qnorm((1 + confidence) / 2)
+  lower[known] <- 100 * lx[known]^exp(z * s)
+  upper[known] <- 100 * lx[known]^exp(-z * s)
+  ci[known + 1] <- paste(six(lower[known]), "to", six(upper[known]))
+}
 survivors <- data.frame(Interval = interval, "P(survival)" = star(c(p, NA)),
                  "Survivors (lx%)" = six(100 * c(1, lx)),
-                 "SD of lx%" = star(c(NA, 100 * sqrt(var_lx))),
+                 "SD of lx%" = star(c(NA, sd_lx)),
                  ci = ci, check.names = FALSE)
 names(survivors)[5] <- paste(pct, "CI for lx%")
 print(survivors, row.names = FALSE)
+omitted <- sum(!keep)
+if (omitted == 1) cat("1 row with a blank cell was left out\n")
+if (omitted > 1) cat(omitted, "rows with a blank cell were left out\n")

@@ -74,6 +74,7 @@ pv <- function(p) {
 }
 ll <- tail(fit$loglik, 1)
 ll0 <- fit$loglik[1]
+cat("\nConditional logistic regression\n")
 cat("Deviance (-2 log likelihood) =", six(-2 * ll), "\n")
 cat("Deviance (likelihood ratio) chi-square =", six(2 * (ll - ll0)), " ",
     pv(if (all(sd_flat)) NA else pchisq(2 * (ll - ll0), sum(!is.na(coef(fit))), lower.tail = FALSE)), "\n")
@@ -90,13 +91,18 @@ sd_align <- function(table) {
 s <- if (!all(sd_flat)) sd_align(sd_summary$coefficients)
 lab <- rownames(s)
 estimated <- if (!all(sd_flat)) which(!is.na(s[, "coef"]))
-for (i in estimated) {
-  cat(lab[i], six(s[i, "coef"]), six(s[i, "se(coef)"]), " z =", six(s[i, "z"]), " ",
-      pv(s[i, "Pr(>|z|)"]), "\n")
+if (length(estimated)) {
+  sd_table(Label = lab[estimated], "Parameter estimate" = vapply(s[estimated, "coef"], six, character(1)),
+           "Standard error" = vapply(s[estimated, "se(coef)"], six, character(1)),
+           z = vapply(s[estimated, "z"], six, character(1)), P = vapply(s[estimated, "Pr(>|z|)"], pv, character(1)))
 }
 for (name in c(names(predictors)[sd_flat], setdiff(lab, lab[estimated]))) cat(name, "* error: drop this variable *\n")
 ci <- if (!all(sd_flat)) sd_align(sd_summary$conf.int)
-for (i in estimated) {
-  cat(lab[i], six(ci[i, 1]), six(ci[i, 3]), "to",
-      six(ci[i, 4]), "\n")
+if (length(estimated)) {
+  columns <- list(Label = lab[estimated], "Odds ratio" = vapply(ci[estimated, 1], six, character(1)),
+                  CI = paste(vapply(ci[estimated, 3], six, character(1)), "to", vapply(ci[estimated, 4], six, character(1))))
+  names(columns)[3] <- paste0(100 * confidence, "% confidence interval")
+  do.call(sd_table, columns)
+} else {
+  cat("No estimable odds ratios. ", 100 * confidence, "% confidence intervals unavailable.\n", sep = "")
 }

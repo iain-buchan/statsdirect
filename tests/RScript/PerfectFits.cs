@@ -35,21 +35,23 @@ internal static partial class Program
                 ("Alias", series.Select(v => v - 7).ToArray()))
         });
         string r = Printed(linear, "10a");
-        Check(r.Contains("b0 = 61  t = *") && r.Contains("b1 = -1  r = *  t = *") &&
-              r.Contains("b2 = 0  r = *  t = *  P = *") && r.Contains("R2 = 100%") &&
+        static string Unpad(string report) => System.Text.RegularExpressions.Regex.Replace(report, " +", " ");
+        Check(Unpad(r).Contains("b0 = 61 * P < 0.0001") && Unpad(r).Contains("b1 = -1 * * P < 0.0001") &&
+              Unpad(r).Contains("b2 = 0 * * P = *") && r.Contains("R2 = 100%") &&
               r.Contains("Durbin-Watson test statistic = *") && !r.Contains("t value"),
               "10a no finite t statistics from rounding of a perfect weighted regression");
 
         // 10b. The fitted mean count is 11. Changing just one count must restore the dispersion.
         foreach (int last in new[] { 11, 12 })
         {
-            var (poisson, _) = Run("PoissonRegression", new()
+            var (_, poissonResult) = Run("PoissonRegression", new()
             {
                 ["gamma"] = .95, ["intercept"] = false, ["has-exposure"] = "false", ["weights"] = true,
                 ["response"] = Sheet(("Count", Enumerable.Repeat(11.0, 15).Append((double)last).ToArray())),
                 ["weight"] = Sheet(("W", Enumerable.Repeat(38.0, 16).ToArray())),
                 ["predictors"] = Sheet(("X", Enumerable.Repeat(76.0, 16).ToArray()))
             });
+            var (poisson, _) = Run("PoissonRegressionModel", new(), poissonResult.ParameterBag);
             r = Printed(poisson, "10b-" + last);
             Check(last == 11 ? r.Contains("Deviance with all covariates = 0 ") && r.Contains("Scaled Deviance goodness of fit = *")
                               : r.Contains("Deviance with all covariates = 3.138874") && !r.Contains("Scaled Deviance goodness of fit = *"),
@@ -61,8 +63,8 @@ internal static partial class Program
         {
             var (oneWay, _) = Run("OneWay", new() { ["data"] = Sheet(("A", [3, 3]), ("B", [4, last])) });
             r = Printed(oneWay, "10c-" + last);
-            Check(last == 4 ? r.Contains("Within Groups 0 2 0") && r.Contains("F (variance ratio) = Infinity")
-                            : r.Contains("Within Groups 0.5 2 0.25") && r.Contains("F (variance ratio) = 9 "),
+            Check(last == 4 ? Unpad(r).Contains("Within Groups 0 2 0") && r.Contains("F (variance ratio) = Infinity")
+                            : Unpad(r).Contains("Within Groups 0.5 2 0.25") && r.Contains("F (variance ratio) = 9 "),
                   "10c one-way analysis with final reading " + last);
         }
 
@@ -111,7 +113,7 @@ internal static partial class Program
                               all(model.response(model.frame(fit)) == worms), near(a$"Sum Sq",c(.5,7.5)),
                               near(a$"F value"[1],8.4), near(a$"Pr(>F)"[1],p))
                     """);
-                Check(r.Contains("F (variance ratio) = 8.4 ") && r.Contains("Within Groups 7.5 126 "),
+                Check(r.Contains("F (variance ratio) = 8.4 ") && Unpad(r).Contains("Within Groups 7.5 126 "),
                     $"10f one way ANOVA at {level}, reverse {reverse}");
             }
 
@@ -220,7 +222,7 @@ internal static partial class Program
                     expected <- {{delta.ToString("R", inv)}}^2 * {{numerator}} / 165
                     stopifnot(!perfect, abs(deviance(fit) - expected) < 1e-12, abs(ssres - expected) < 1e-12)
                     """);
-                Check(r.Contains("Residual " + (delta * delta * numerator / 165).ToString("0.######", inv) + " "),
+                Check(Unpad(r).Contains("Residual " + (delta * delta * numerator / 165).ToString("0.######", inv) + " "),
                     $"{label} small residual under a large signal");
             }
         }

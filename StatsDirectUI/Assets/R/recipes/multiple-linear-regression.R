@@ -226,20 +226,29 @@ slopes_all <- if (intercept) coef(fit)[-1] else coef(fit)
 dropped <- names(predictors)[is.na(slopes_all)]
 if (length(dropped)) cat(paste(dropped, collapse = ", "),
     "dropped from the model due to very high correlation with other variable(s) included.\n")
-for (i in seq_len(nrow(s))) {
-  cat(rownames(s)[i], " b", if (intercept) i - 1 else i, " = ", six(s[i, 1]),
-      if (!intercept || i > 1) paste("  r =", six(s[i, 3] / sqrt(s[i, 3]^2 + df))) else "",
-      "  t = ", six(s[i, 3]), "  ", pv(s[i, 4]), "\n", sep = "")
+# The same headings apply to the full model and a selected subset.
+sd_coefficients <- function(s, df, intercept) {
+  if (!nrow(s)) return(invisible(NULL))
+  number <- seq_len(nrow(s)) - as.integer(intercept)
+  partial <- character(nrow(s))
+  t_values <- s[number > 0, 3]
+  partial[number > 0] <- six(t_values / sqrt(t_values^2 + df))
+  sd_table(Parameter = rownames(s), Coefficient = paste0("b", number, " = ", six(s[, 1])),
+           "Partial r" = partial, t = six(s[, 3]), P = vapply(s[, 4], pv, character(1)))
 }
+sd_coefficients(s, df, intercept)
 # ANOVA omits aliased predictors and ends with the residual row.
 regression <- head(a, -1)
 k <- sum(regression$Df)
 ssreg <- sum(regression$"Sum Sq")
 if (span == 0) ssreg <- 0
 ssres <- if (perfect) 0 else tail(a$"Sum Sq", 1)
-cat("Regression", six(ssreg), k, if (k > 0) six(ssreg / k) else "unavailable", "\n")
-cat("Residual", six(ssres), df, six(ssres / df), "\n")
-cat(if (intercept) "Total (corrected)" else "Total (uncorrected)", six(ssreg + ssres), df + k, "\n")
+sd_regression_table <- function(ssreg, ssres, total, k, df, intercept) {
+  sd_table("Source of variation" = c("Regression", "Residual", if (intercept) "Total (corrected)" else "Total (uncorrected)"),
+           "Sum of squares" = six(c(ssreg, ssres, total)), DF = as.character(c(k, df, df + k)),
+           "Mean square" = c(if (k > 0) six(ssreg / k) else "unavailable", six(ssres / df), ""))
+}
+sd_regression_table(ssreg, ssres, ssreg + ssres, k, df, intercept)
 if (intercept) {
   slopes <- if (nrow(s) > 1) paste("+", six(s[-1, 1]), rownames(s)[-1], collapse = " ") else ""
   cat("outcome =", six(s[1, 1]), slopes, "\n")

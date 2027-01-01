@@ -60,6 +60,7 @@ pv <- function(p) {
 }
 dev <- fit$deviance
 lr <- if (intercept) max(0, fit$null.deviance - dev) else NA_real_
+cat("\nLogistic regression\n")
 cat("Deviance goodness of fit chi-square =", six(dev), " df =", fit$df.residual, " ",
     pv(if (fit$df.residual > 0) pchisq(dev, fit$df.residual, lower.tail = FALSE) else NA_real_), "\n")
 # Without an intercept the report counts the df from the intercept-only model, as
@@ -71,9 +72,16 @@ s <- summary(fit)$coefficients
 position <- match(rownames(s), names(coef(fit)))
 lab <- (if (intercept) c("(Intercept)", names(predictors)) else names(predictors))[position]
 ci <- confint.default(fit, level = confidence)[rownames(s), , drop = FALSE] # only estimable coefficients
-for (i in if (intercept) seq_len(nrow(s))[-1] else seq_len(nrow(s))) {
-  cat(lab[i], "odds ratio =", six(exp(s[i, 1])), " (", six(exp(ci[i, 1])), "to",
-      six(exp(ci[i, 2])), ")  z =", six(s[i, 3]), " ", pv(s[i, 4]), "\n")
+odds <- if (intercept) seq_len(nrow(s))[-1] else seq_len(nrow(s))
+if (length(odds)) {
+  intervals <- paste(six(exp(ci[odds, 1])), "to", six(exp(ci[odds, 2])))
+  columns <- list(Parameter = lab[odds], "Odds Ratio" = six(exp(s[odds, 1])),
+                  CI = intervals, "Z Value" = six(s[odds, 3]),
+                  "P (>|Z|)" = vapply(s[odds, 4], pv, character(1)))
+  names(columns)[3] <- paste0(100 * confidence, "% CI")
+  do.call(sd_table, columns)
+} else {
+  cat("No estimable odds ratios. ", 100 * confidence, "% confidence intervals unavailable.\n", sep = "")
 }
 every <- if (intercept) c("(Intercept)", names(predictors)) else names(predictors)
 for (j in which(is.na(coef(fit)))) cat(every[j], "* error: drop this variable *\n")
@@ -86,6 +94,7 @@ cat("logit =", if (intercept) six(s[1, 1]) else "", paste0(ifelse(slopes >= 0, "
 # for the n rows of data), and the two pseudo R-squares are 1 minus the ratio of
 # the deviances and 1 minus the ratio of the log likelihoods (McFadden's). Rows
 # with a prior weight of zero add nothing to the likelihood, and are not in n
+cat("\nLogistic regression - model analysis\n")
 k <- fit$rank
 n <- if (is.null(weight)) length(total) else sum(weight > 0)
 p <- fitted(fit)
@@ -151,5 +160,7 @@ hl <- if (fit$df.residual > 0) sum((obs - mpi)^2 / (mpi * (1 - mpi / tot))) else
 hldf <- if (fit$df.residual > 0) nrow(sd_hl_totals) - 2L else 0L
 cat("Hosmer-Lemeshow test =", six(hl), " df =", hldf, " ",
     pv(if (hldf > 0 && fit$df.residual > 0) pchisq(hl, hldf, lower.tail = FALSE) else NA_real_), "\n")
-cat("Coefficients and standard errors:\n")
-for (i in seq_len(nrow(s))) cat(lab[i], six(s[i, 1]), six(s[i, 2]), "\n")
+if (nrow(s)) {
+  sd_table(Parameter = lab, Coefficient = six(s[, 1]), "Standard Error" = six(s[, 2]),
+           "Z Value" = six(s[, 3]), "P (>|Z|)" = vapply(s[, 4], pv, character(1)))
+}

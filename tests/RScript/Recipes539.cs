@@ -529,7 +529,7 @@ internal static partial class Program
             string text = Replay539(run, "stopifnot(confidence == " + used.ToString("R", inv) + ")\n" +
                 Equal539("exp(coef(fit)), exp(coef(fit) - qnorm((1 + confidence) / 2) * sqrt(diag(vcov(fit)))), exp(coef(fit) + qnorm((1 + confidence) / 2) * sqrt(diag(vcov(fit))))",
                     new[] { "ec", "ell", "eul" }.Select(key => Num539(hazard, key)), 1e-6), Path.Combine(folder, "CoxHazardRatios-" + confidence.ToString("R", inv)), setup: "pdf(NULL)\n");
-            Check(text.Contains(" " + (used * 100).ToString("G", inv) + "% CI ="), "the replayed Cox hazard ratios are labelled " + used * 100 + "%");
+            Check(Regex.Replace(text, " +", " ").Contains("Parameter Hazard Ratio " + (used * 100).ToString("G", inv) + "% CI"), "the replayed Cox hazard ratios are labelled " + used * 100 + "%");
         });
     }
 

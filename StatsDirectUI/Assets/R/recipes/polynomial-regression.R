@@ -234,18 +234,16 @@ if (perfect) {
   s[, 3] <- NA_real_
   s[, 4] <- ifelse(df > 0 & s[, 1] != 0, 0, NA_real_)
 }
-for (i in seq_len(nrow(s))) {
-  cat(lab[i], " b", i - 1, "= ", six(s[i, 1]),
-      if (i > 1) paste("  r =", six(s[i, 3] / sqrt(s[i, 3]^2 + df))) else "",
-      "  t = ", six(s[i, 3]), "  ", pv(s[i, 4]), "\n", sep = "")
-}
+partial <- c("", six(s[-1, 3] / sqrt(s[-1, 3]^2 + df)))
+sd_table(Parameter = lab, Coefficient = paste0("b", seq_len(nrow(s)) - 1, " = ", six(s[, 1])),
+         "Partial r" = partial, t = six(s[, 3]), P = vapply(s[, 4], pv, character(1)))
 cat("y =", six(s[1, 1]), paste(paste0(ifelse(s[-1, 1] >= 0, "+", ""), six(s[-1, 1]), " ", lab[-1]), collapse = " "), "\n")
 a <- suppressWarnings(anova(fit))
 ssreg <- if (constant) 0 else sum(head(a$"Sum Sq", -1))
 ssres <- if (perfect) 0 else tail(a$"Sum Sq", 1)
-cat("Regression", six(ssreg), terms, six(if (terms > 0) ssreg / terms else NA_real_), "\n")
-cat("Residual", six(ssres), df, six(ssres / df), "\n")
-cat("Total (corrected)", six(ssreg + ssres), df + terms, "\n")
+sd_table("Source of variation" = c("Regression", "Residual", "Total (corrected)"),
+         "Sum of squares" = six(c(ssreg, ssres, ssreg + ssres)), DF = as.character(c(terms, df, df + terms)),
+         "Mean square" = c(six(if (terms > 0) ssreg / terms else NA_real_), six(ssres / df), ""))
 cat("Root MSE =", six(sqrt(ssres / df)), "\n")
 f <- fit_summary$fstatistic
 if (is.null(f)) f <- rep(NA_real_, 3)

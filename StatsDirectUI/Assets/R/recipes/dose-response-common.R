@@ -1,5 +1,18 @@
 # Independent binomial likelihood, Fisher information and Fieller inversion.
 # hand-edited: shared by the self-contained probit and logit replay scripts.
+# Keep the usual six places unless they hide a nonzero estimate, turn a
+# probability into certainty, or make two different interval limits coincide.
+sd_dose_response_text <- function(x, probability = FALSE) {
+  text <- formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+  tiny <- is.finite(x) & x != 0 & text %in% c("0", "-0")
+  text[tiny] <- sprintf("%.12g", x[tiny])
+  if (probability && is.finite(x) && x < 1 && text == "1")
+    text <- sprintf("%.17g", x)
+  if (length(x) == 2L && all(is.finite(x)) && x[1L] != x[2L] && text[1L] == text[2L])
+    text <- sprintf("%.17g", x)
+  text
+}
+
 sd_dose_response_link <- function(model) {
   if (model == "probit") list(probability = pnorm, density = dnorm, quantile = qnorm, scale = 1) else
     list(probability = function(eta) plogis(2 * eta), density = function(eta) {

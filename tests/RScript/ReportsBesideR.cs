@@ -14,6 +14,7 @@ internal static partial class Program
             string body = RRecipes.Recipe(recipe + ".R");
             if (followOn != null) body += "\n" + RRecipes.Recipe(followOn + ".R");
             if (body.Contains("sd_begg(")) body = RRecipes.Recipe("begg-common.R") + "\n" + body;
+            if (body.Contains("sd_table")) body = RRecipes.Recipe("report-table.R") + "\n" + body;
             string program = "pdf(NULL)\n" + input + "\nlines <- capture.output({\n" + body +
                 "\n})\nhas <- function(text) any(grepl(text, lines, fixed = TRUE))\n" +
                 "stopifnot(" + assertions + ")\ncat('verified')\n";
@@ -206,7 +207,7 @@ internal static partial class Program
               "predictors4" = c(NA, 0.05, 0.03, 0.04, 0.02, 0.03, 0.01, 0.02))
             stratum <- c(NA, "group A", "group B", "group C", "group C", "group A", "group B", "group B")
             confidence <- NULL
-            """, "df == 2, has('predictors3, predictors4'), has('P = 0.1667'), has('predictors4 coefficient = *')");
+            """, "df == 2, has('predictors3, predictors4'), has('P = 0.1667'), any(gsub(' +',' ',lines) == 'predictors4 * *')");
 
         Replay("11-matched", "conditional-logistic", """
             stratum <- rep(1:4, each = 2)
@@ -222,7 +223,7 @@ internal static partial class Program
             predictors <- list(flat = rep(2, 6))
             stratum <- NULL
             confidence <- 0.95
-            """, "df == 0, has('Dropped predictors'), has('flat coefficient = *'), has('First baseline rows')");
+            """, "df == 0, has('Dropped predictors'), any(gsub(' +',' ',lines) == 'flat * *'), has('First baseline rows')");
 
         Replay("12a", "unpaired-t", """
             high <- c(1.6, 1.6, 1.6, 1.6)
@@ -399,7 +400,7 @@ internal static partial class Program
             size <- c(0.3, 0.1, 0.2, 0.6, 0.4, 0.7)
             degree <- "2"
             confidence <- 0.95
-            """, "has('Durbin-Watson test statistic = *'), has('F = *'), has('b1= 0 '), has('b0= 0.1 ')");
+            """, "has('Durbin-Watson test statistic = *'), has('F = *'), has('b1 = 0 '), has('b0 = 0.1 ')");
 
         // The centred outcome is orthogonal to all three columns of the quadratic design.
         Replay("15-origin", "polynomial-regression", """
@@ -599,7 +600,7 @@ internal static partial class Program
             kwh <- 100 + 2 * size
             degree <- "2"
             confidence <- .95
-            """, "perfect, ssres==0, has('b0= 100 '), has('b1= 2 '), has('F = Infinity')");
+            """, "perfect, ssres==0, has('b0 = 100 '), has('b1 = 2 '), has('F = Infinity')");
 
         Replay("10a-print", "multiple-linear-regression", """
             outcome <- 3000 + c(1,4,9,8,1,33,12,1)
@@ -615,7 +616,7 @@ internal static partial class Program
             kwh <- 1 + 2 * size
             degree <- "6"
             confidence <- .95
-            """, "perfect, max(abs(s[,1]-c(1,2,rep(0,5))))<1e-12, all(is.na(s[3:7,4])), has('b0= 1 ')");
+            """, "perfect, max(abs(s[,1]-c(1,2,rep(0,5))))<1e-12, all(is.na(s[3:7,4])), has('b0 = 1 ')");
 
         // All three draws for A have Gini below its observed value. BCa cannot be computed.
         Replay("gini-few", "gini", """

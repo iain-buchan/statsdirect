@@ -53,6 +53,17 @@ internal static partial class Program
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "lease-owner") { HoldWorkspace(); return 0; }
             CheckTemporaryCleanupIsolation();
             _ = typeof(StatsDirect.R.RScriptWriter).Assembly.GetType("StatsDirect.UI.SdApplication").GetProperty("SoleInstance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);   // the application object, whose making registers the engine's functions, as the program does at its start
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "report-tables")
+            {
+                CheckPoissonTables();
+                CheckFollowOnTables();
+                CheckDoseTablePrecision();
+                CheckKruskalGroupOrder();
+                CheckLifeTableNames();
+                Console.WriteLine($"PASS {checks} report checks");
+                return 0;
+            }
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "poisson-tables") { CheckPoissonTables(); Console.WriteLine($"PASS {checks} Poisson report checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "large-designs") { CheckLargeDesigns(); Console.WriteLine($"PASS {checks} large-design checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "recipe-units") { CheckRecipeUnits(); Console.WriteLine($"PASS {checks} checks of the R code in other units"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "r-isolation")
@@ -220,6 +231,11 @@ internal static partial class Program
             CheckThreshold();
             CheckHash();
             CheckRecipes();
+            CheckPoissonTables();
+            CheckFollowOnTables();
+            CheckDoseTablePrecision();
+            CheckKruskalGroupOrder();
+            CheckLifeTableNames();
             CheckScript();
             CheckTable();
             CheckRecipesAgainstHelp();

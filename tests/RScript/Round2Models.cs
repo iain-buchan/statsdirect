@@ -116,7 +116,7 @@ internal static partial class Program
                 string comparison = Round2CompareGlm(logistic, model, oracle)
                     .Replace("identical(is.na(coef(fit)), is.na(coef(oracle)))", "identical(unname(is.na(coef(fit))), unname(is.na(coef(oracle))))");
                 string output = Models539Verify(folder, id, run, comparison);
-                Check(Regex.IsMatch(output, "^" + label + @" \* error: drop this variable \*", RegexOptions.Multiline),
+                Check(Regex.IsMatch(output, "^" + label + @" +\* error: drop this variable \*", RegexOptions.Multiline),
                     id + ": replay names the unavailable coefficient");
             }
         }
@@ -254,7 +254,7 @@ internal static partial class Program
             ["predictors"] = Models539Select(legacy,2,3), ["strata"] = null, ["centre-continuous-covariates"] = false, ["useTimesAdjustment"] = false });
         string oldText = Models539Verify(folder, "cox-legacy-aliased", oldRun,
             "stopifnot(df==1L,is.na(coef(fit)[2]),abs(coef(fit)[1]+.7478852)<1e-7)\n");
-        Check(Regex.IsMatch(oldText, @"Treated\(2\).* b2 = \* +z = \* +P = \*"), "Cox replay reports an aliased coefficient as unavailable and finishes");
+        Check(Regex.IsMatch(oldText, @"Treated\(2\).* b2 = \* +\* +P = \*"), "Cox replay reports an aliased coefficient as unavailable and finishes");
     }
 
     private static void CheckRound2PoissonIncidence(string folder)
@@ -313,7 +313,7 @@ internal static partial class Program
             "group_half <- qnorm(.975)*sqrt(sum(vcov(fit)[c('Veteran','Dose'),c('Veteran','Dose')]))\n" +
             Models539Equal("exp(group_coef+c(0,-group_half,group_half))", new[] { "irr", "lci", "uci" }.Select(key => Models539Number(dose,key)));
         string replay = Models539Verify(folder, "irr-aliased-first", follow, oracle);
-        Check(replay.Contains("Veteran = 1: Dose") && replay.Contains("Veteran = 0: Dose") && !replay.Contains("Fixed = 1:"),
+        Check(new[] { 1, 0 }.All(group => Regex.IsMatch(replay, $@"Inference population: Veteran = {group}\r?\n(?:[^\r\n]*\r?\n){{1,4}}Dose +[-\d]")) && !replay.Contains("Inference population: Fixed = 1"),
             "both Veteran sub-populations replay after a leading alias");
         string refusal = Models5310Refused(() => Run("PoissonRegressionIRR", new() { ["gamma"] = .95, ["cov"] = new[] { true, false } }, main));
         Check(refusal?.Contains("selected sub-population is no longer available") == true, "native IRR refuses an old selection from a longer list");

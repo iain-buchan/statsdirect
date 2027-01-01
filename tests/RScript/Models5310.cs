@@ -87,10 +87,12 @@ internal static partial class Program
             Models539Equal("rbind(b, exp(b), exp(b - half), exp(b + half))", Models5310Figures(Models539Block(tables[0], "par"), "Fixed", figures)) +
             Models539Equal("b[2], exp(sum(b)), exp(sum(b) - both), exp(sum(b) + both)", Models5310Figures(new[] { among }, "Fixed", figures)) +
             "stopifnot(sum(is.na(coef(fit))) == 1L)\n";
-        string rendered = Models539Verify(folder, "poisson-aliased-ratios", run, oracle);
-        Check(Regex.IsMatch(rendered, @"^Fixed \* error: drop this variable \*", RegexOptions.Multiline) && Regex.IsMatch(rendered, @"^Veteran = 1: Fixed \* error: drop this variable \*", RegexOptions.Multiline),
+        var (irrRun, _) = Run("PoissonRegressionIRR", new() { ["gamma"] = .95, ["cov"] = new[] { true } }, output.ParameterBag);
+        string rendered = Models539Verify(folder, "poisson-aliased-ratios", irrRun, oracle);
+        rendered = Regex.Replace(rendered, " +", " ");
+        Check(Regex.Matches(rendered, @"^Fixed \* error: drop this variable \*", RegexOptions.Multiline).Count == 3,
             "the replay marks the aliased column in the incidence rate ratios, for the whole study and among the veterans");
-        Check(rendered.Contains("Veteran = 1: Dose " + Models539R(among, "est") + " " + Models539R(among, "irr") + " " + Models539R(among, "lci") + " to " + Models539R(among, "uci")),
+        Check(rendered.Split("Inference population: Veteran = 1")[1].Split("Inference population: Veteran = 0")[0].Contains("Dose " + Models539R(among, "est") + " " + Models539R(among, "irr") + " " + Models539R(among, "lci") + " to " + Models539R(among, "uci")),
             "the replay prints the native incidence rate ratio of the column beside it among the veterans");
 
         // the bootstrap that follows a logistic regression: its first row, labelled Constant, is the intercept
@@ -158,7 +160,7 @@ internal static partial class Program
                 Models539Equal("coef(m)", coefficients.Select(c => Models539Number(c, "val_b")), 1e-9) +
                 Models539Equal("sum((fitted(m) - mean(Y))^2), m$df.residual", new[] { Models539Number(anova, "reg_sum"), 0 }, 1e-9);
             string output = Models539Verify(folder, "polynomial-saturated-" + label, run, oracle);
-            Check(Regex.Matches(output, @"t = \*  P = \*").Count == degree + 1 && output.Contains("Root MSE = *") && Regex.IsMatch(output, @"F = \* +P = \*") && output.Contains("Ra2 = *%"),
+            Check(UnavailableRegressionTests(output, degree) && output.Contains("Root MSE = *") && Regex.IsMatch(output, @"F = \* +P = \*") && output.Contains("Ra2 = *%"),
                 "polynomial " + label + ": the replay prints * for each statistic that needs residual df");
             if (label != "three-points")
                 continue;
@@ -288,8 +290,9 @@ internal static partial class Program
             Check(Regex.IsMatch(rendered, "^" + Regex.Escape(string.Join(", ", powers.Select(power => "x" + power))) + " dropped from the model", RegexOptions.Multiline) &&
                 Regex.Matches(equation, " x").Count == left && equation.Contains(Models539R(coefficients[left], "val_b") + " x"),
                 "polynomial " + label + ": the replay names the dropped powers and prints the equation of the powers that are left");
-            Check(rendered.Contains("Regression " + Models539R(anova, "reg_sum") + " " + left.ToString(inv) + " " + Models539R(anova, "reg_mean") + " ") &&
-                rendered.Contains("Total (corrected) " + Models539R(anova, "tot_sum") + " " + (y.Length - 1).ToString(inv) + " "),
+            string rows = Regex.Replace(rendered, " +", " ");
+            Check(rows.Split('\n').Any(s => s.TrimEnd() == "Regression " + Models539R(anova, "reg_sum") + " " + left.ToString(inv) + " " + Models539R(anova, "reg_mean")) &&
+                rows.Split('\n').Any(s => s.TrimEnd() == "Total (corrected) " + Models539R(anova, "tot_sum") + " " + (y.Length - 1).ToString(inv)),
                 "polynomial " + label + ": the replay prints the native degrees of freedom and mean square of the regression");
             Check(rendered.Contains("AUC (polynomial function) = " + Models539R(area, "poly_auc") + " ") && rendered.Contains("AUC (by trapezoidal rule) = " + Models539R(area, "trap_auc") + " "),
                 "polynomial " + label + ": the replay reaches the areas under the curve and prints the native ones");

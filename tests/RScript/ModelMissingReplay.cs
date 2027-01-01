@@ -193,7 +193,7 @@ internal static partial class Program
                 Compare("hl,pchisq(hl,hldf,lower.tail=FALSE)", new[] { statistic, probability }) +
                 "cat('NATIVE_HL_OK\\n')\n";
             string result = RunR(script + assertions, Path.Combine(folder, "logistic-hl-" + label));
-            Check(result.Contains("NATIVE_HL_OK") && result.Contains("Coefficients and standard errors:"), "logistic HL " + label + " reproduces native statistic, df and P and completes the coefficient table");
+            Check(result.Contains("NATIVE_HL_OK") && System.Text.RegularExpressions.Regex.Replace(result, " +", " ").Contains("Parameter Coefficient Standard Error Z Value P (>|Z|)"), "logistic HL " + label + " reproduces native statistic, df and P and completes the coefficient table");
         }
 
         void VerifyLogistic(string label, Dictionary<string, object> answers, int expectedPatterns)

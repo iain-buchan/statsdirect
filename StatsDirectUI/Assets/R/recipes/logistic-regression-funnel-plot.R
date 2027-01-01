@@ -93,10 +93,11 @@ cat("Funnel plot:", if (proportion_plot) "risk-adjusted proportion against numbe
 cat("units =", length(cases), " cases =", sum(cases), " events =", sum(observed), " expected =", six(sum(expected)), "\n")
 cat("overall proportion =", six(overall), " target =", six(theta), "\n")
 if (isTRUE(overdispersion)) cat("over-dispersion: phi =", six(phi), " tau squared =", six(tau2), "\n")
-cat("unit, cases, observed, expected, observed/expected, risk-adjusted proportion, 95% limits, 99.8% limits\n")
-for (i in seq_along(cases))
-  cat(levels(units)[i], cases[i], observed[i], six(expected[i]), six(ratio[i]), six(adjusted[i]),
-      six(inner[i, 1]), six(inner[i, 2]), six(outer[i, 1]), six(outer[i, 2]), flag[i], "\n")
+unit_rows <- list(Unit = levels(units), Cases = cases, Observed = observed, Expected = six(expected),
+                  "Observed/expected" = six(ratio), "Risk-adjusted proportion" = six(adjusted))
+bounds <- function(m) paste(six(m[, 1]), "to", six(m[, 2]))
+cat("\n")
+do.call(sd_table, c(unit_rows, list("95% limits" = bounds(inner), "99.8% limits" = bounds(outer), Position = flag)))
 
 # The plot: the units, the target, and the 95% (dashed) and 99.8% limits across the range of the units.
 # Units with fewer cases than least_cases are left off the plot alone: they are in everything above.

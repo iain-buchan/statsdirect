@@ -91,10 +91,18 @@ cat("Funnel plot: ", if (rate_plot) paste0("risk-adjusted rate", per_text) else 
 cat("units =", length(observed), " events =", sum(observed), " expected =", six(sum(expected)), " target =", six(theta), "\n")
 if (timed) cat("exposure = ", plain(sum(exposed)), "  overall rate", per_text, " = ", six(overall), "\n", sep = "")
 if (isTRUE(overdispersion)) cat("over-dispersion: phi =", six(phi), " tau squared =", six(tau2), "\n")
-cat("unit,", if (timed) "exposure,", "observed, expected, observed/expected,", if (timed) "risk-adjusted rate,", "95% limits, 99.8% limits\n")
-for (i in seq_along(observed))
-  cat(levels(units)[i], if (timed) plain(exposed[i]), observed[i], six(expected[i]), six(ratio[i]), if (timed) six(adjusted[i]),
-      six(inner[i, 1]), six(inner[i, 2]), six(outer[i, 1]), six(outer[i, 2]), flag[i], "\n")
+unit_rows <- list(Unit = levels(units))
+if (timed) {
+  label <- if (nzchar(exposure_title)) exposure_title else "Exposure"
+  if (label %in% c("Unit", "Observed", "Expected", "Observed/expected", paste0("Risk-adjusted rate", per_text),
+                   "95% limits", "99.8% limits", "Position")) label <- paste("Exposure -", label)
+  unit_rows <- c(unit_rows, setNames(list(plain(exposed)), label))
+}
+unit_rows <- c(unit_rows, list(Observed = observed, Expected = six(expected), "Observed/expected" = six(ratio)))
+if (timed) unit_rows <- c(unit_rows, setNames(list(six(adjusted)), paste0("Risk-adjusted rate", per_text)))
+bounds <- function(m) paste(six(m[, 1]), "to", six(m[, 2]))
+cat("\n")
+do.call(sd_table, c(unit_rows, list("95% limits" = bounds(inner), "99.8% limits" = bounds(outer), Position = flag)))
 
 # The plot: the units, the target, and the 95% (dashed) and 99.8% limits across the range of the units
 grid <- seq(max(expected) / 2000, max(expected), length.out = 300)

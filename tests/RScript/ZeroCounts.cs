@@ -393,6 +393,7 @@ internal static partial class Program
             return numbers.Any(n => Math.Abs(n.value - v) <= 0.501e-6 + 1e-7 * Math.Abs(v) || (n.kind == 'P' && v >= 0 && v <= 1 && Math.Abs(n.value - v) <= 0.501e-4) || (n.kind == '%' && Math.Abs(n.value - v) <= 0.501e-2));
         }
         // the exact methods and the continuity correction of a meta-analysis are preferences of the program, not answers to its questions
+        Dictionary<string, List<(string prefix, string label)>> droppedPoisson = new();
         (bool exact, double correction, bool late) preferred = (MetaExact, MetaCC, DelayContinuityCorrection);
         (string set, string name, List<(string name, object value)> figures, string script, string refused)[] runs = cases.Select(c =>
         {
@@ -407,6 +408,13 @@ internal static partial class Program
                 var (run, output) = Run(c.op, c.answers, context);
                 if (output == null) return (c.set, c.name, figures, (string)null, "no report");
                 Figures(output.ParameterBag, "", figures);
+                if (c.op == "PoissonRegression" && output.ParameterBag["*pred"].AsObject is IList<ParameterBag> rows)
+                {
+                    droppedPoisson[c.name] = rows.Select((row, index) => (row, index))
+                        .Where(x => x.row["p"].AsObject is "* error: drop this variable *" &&
+                                    x.row["z"].AsDouble == Constant.MISSING)
+                        .Select(x => ($"*pred[{x.index + 1}].", x.row["lab"].AsString)).ToList();
+                }
                 RScript script = RScriptWriter.Write(Record(run), null, null);
                 return (c.set, c.name, figures, script.Text, (string)null);
             }
@@ -435,6 +443,17 @@ internal static partial class Program
             (double, char)[] numbers = Regex.Matches(printed[i], @"(P[a-z ]* = )?(?<![\w.])(-?\d+(?:\.\d+)?(?:e[-+]?\d+)?)(%|_[hb])?").Select(m => (double.Parse(m.Groups[2].Value, System.Globalization.NumberStyles.Float, inv), m.Groups[1].Success ? 'P' : m.Groups[3].Length > 0 ? m.Groups[3].Value[^1] : ' ')).ToArray();
             // not results: the scores of a trend, the count in a warning and the number of a coefficient; and R's own summary gives the standard error of a slope
             (string name, object value)[] figures = runs[i].figures.Where(f => Shown(runs[i].name, f.name) && !Regex.IsMatch(f.name, @"score\[\d+\]\.score$|warn\[\d+\]\.num$|col\[\d+\]\.b$|slope_err$")).ToArray();
+            // A dropped term's native coefficient/IRR placeholders are not
+            // estimates. Check the identified row and all its unavailable cells
+            // directly, rather than matching a zero or one elsewhere in the output.
+            if (droppedPoisson.TryGetValue(runs[i].name, out var dropped))
+                foreach (var (prefix, label) in dropped)
+                {
+                    string marker = @"(?m)^" + Regex.Escape(label) + @" +\* error: drop this variable \*( +\*){4} *$";
+                    if (!Regex.IsMatch(printed[i], marker)) failures.Add($"{runs[i].name}: missing unavailable row for {label}");
+                    figures = figures.Where(f => !f.name.StartsWith(prefix, StringComparison.Ordinal) ||
+                        f.name[prefix.Length..] is not ("res" or "irr" or "lci" or "uci")).ToArray();
+                }
             if (!left.ContainsKey(runs[i].set))
             {
                 left[runs[i].set] = figures.Where(f => !Has(printed[i], numbers, f.value)).Select(f => Place(f.name)).ToHashSet();

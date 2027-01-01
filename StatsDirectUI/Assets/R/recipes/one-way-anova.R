@@ -44,8 +44,9 @@ pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
-cat("Between Groups", six(a$"Sum Sq"[1]), a$Df[1], six(a$"Mean Sq"[1]), "\n")
-cat("Within Groups", six(a$"Sum Sq"[2]), a$Df[2], six(a$"Mean Sq"[2]), "\n")
-cat("Corrected Total", six(sum(a$"Sum Sq")), sum(a$Df), "\n")
+sd_table("Source of variation" = c("Between Groups", "Within Groups", "Corrected Total"),
+         "Sum of squares" = vapply(c(a$"Sum Sq", sum(a$"Sum Sq")), six, character(1)),
+         DF = as.character(c(a$Df, sum(a$Df))),
+         "Mean square" = c(vapply(a$"Mean Sq", six, character(1)), ""))
 cat("F (variance ratio) =", six(a$"F value"[1]), " ", pv(a$"Pr(>F)"[1]), "\n")
 

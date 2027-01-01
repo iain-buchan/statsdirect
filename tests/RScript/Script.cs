@@ -21,7 +21,7 @@ internal static partial class Program
             string xml = Regex.Replace(File.ReadAllText(Path.Combine(Metadata("Operations"), op + ".xml")), "<!--.*?-->", "", RegexOptions.Singleline);   // a parameter commented out is not asked, so no run records it
             HashSet<string> parameters = Regex.Matches(xml, "<name>([^<]+)</name>").Select(m => m.Groups[1].Value.Trim()).Skip(1).ToHashSet();
             parameters.UnionWith(new[] { "statsdirectOperation", "statsdirectRootOperation" });
-            parameters.UnionWith(Regex.Matches(xml, "<option name=\"([^\"]+)\"").Select(m => m.Groups[1].Value));   // the options of a set of options, which the dialog records one by one under their names
+            parameters.UnionWith(Regex.Matches(xml, "<option\\b[^>]*\\sname=\"([^\"]+)\"").Select(m => m.Groups[1].Value));   // the options of a set of options, which the dialog records one by one under their names
             // a follow-on operation continues an earlier run and may take that operation's parameters and frames
             JsonElement manifestEntry = recipeManifest.RootElement.GetProperty(op);
             if (manifestEntry.TryGetProperty("inherits", out JsonElement inheritedOperation))

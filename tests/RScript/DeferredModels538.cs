@@ -213,7 +213,7 @@ internal static partial class Program
                 string result=Verify("cox-confidence-"+headingNumber+"-"+confidence,follow,
                     Equal("exp(coef(fit)),exp(coef(fit)-qnorm((1+confidence)/2)*sqrt(diag(vcov(fit)))),exp(coef(fit)+qnorm((1+confidence)/2)*sqrt(diag(vcov(fit))))",new[]{Num(row,"ec"),Num(row,"ell"),Num(row,"eul")})+
                     "stopifnot(confidence=="+confidence.ToString("R",inv)+")\n");
-                Check(result.Contains((100*confidence).ToString("G",inv)+"% CI ="),"Cox hazard-ratio report labels selected confidence "+confidence);
+                Check(Regex.Replace(result," +"," ").Contains("Parameter Hazard Ratio "+(100*confidence).ToString("G",inv)+"% CI"),"Cox hazard-ratio report labels selected confidence "+confidence);
             }
         }
         double[] pair={1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10};
@@ -237,7 +237,8 @@ internal static partial class Program
             var(run,output)=Run(logistic?"LogisticRegression":"PoissonRegression",logistic?LogisticAnswers(sheet):PoissonAnswers(sheet,true,false));
             var model=Run(logistic?"LogisticRegressionModel":"PoissonRegressionModel",new(),output.ParameterBag).output.ParameterBag;
             Check(Num(model,"rank")==1&&Num(model,"x2df")==0&&Num(model,"x2p")==Constant.MISSING,"native aliased model has rank one and no LR probability "+logistic);
-            string rendered=Verify("aliased-glm-"+logistic,run,Equal("fit$rank,fit$df.residual,df_lr",new[]{Num(model,"rank"),Num(model,"idf"),Num(model,"x2df")})+
+            var diagnosticRun=logistic?run:Run("PoissonRegressionModel",new(),output.ParameterBag).run;
+            string rendered=Verify("aliased-glm-"+logistic,diagnosticRun,Equal("fit$rank,fit$df.residual,df_lr",new[]{Num(model,"rank"),Num(model,"idf"),Num(model,"x2df")})+
                 "stopifnot(fit$converged,!fit$boundary,is.na(coef(fit)[2]),all(is.finite(summary(fit)$coefficients)),all(summary(fit)$coefficients[,2]>0))\n");
             Check(Regex.IsMatch(rendered,@"Deviance \(likelihood ratio\) chi-square = [^\r\n]*df = 0[^\r\n]*P = \*")&&
                 Regex.IsMatch(rendered,@"Deviance with all covariates = [^\r\n]*rank = 1"),"R renders aliased rank and unavailable LR P "+logistic);
@@ -259,13 +260,13 @@ internal static partial class Program
                 Equal("fit$rank,fit$df.residual,df_lr",new[]{Num(model,"rank"),Num(model,"idf"),Num(model,"x2df")})+
                 Equal("exp(ci['Dose',])",expected,1e-7)+
                 "stopifnot(fit$converged,!fit$boundary,is.na(coef(fit)['Aliased']),all(is.finite(summary(fit)$coefficients)))\n");
-            string limits=logistic?@"^Dose odds ratio = [-+0-9.eE]+ +\( *([-+0-9.eE]+) to ([-+0-9.eE]+) *\)":
-                @"^Dose +[-+0-9.eE]+ +[-+0-9.eE]+ +([-+0-9.eE]+) to ([-+0-9.eE]+)";
+            string limits=logistic?@"^Dose +[-+0-9.eE]+ +([-+0-9.eE]+) to ([-+0-9.eE]+)":
+                @"^Dose +b2 = [-+0-9.eE]+ +[-+0-9.eE]+ +([-+0-9.eE]+) to ([-+0-9.eE]+)";
             Match line=Regex.Match(rendered,limits,RegexOptions.Multiline);
             Check(line.Success&&Math.Abs(double.Parse(line.Groups[1].Value,inv)-expected[0])<5.1e-7&&
                 Math.Abs(double.Parse(line.Groups[2].Value,inv)-expected[1])<5.1e-7,"rendered Dose Wald limits use the estimable coefficient's row "+logistic);
-            Check(Regex.IsMatch(rendered,@"^Aliased \* error: drop this variable \*",RegexOptions.Multiline) &&
-                !Regex.IsMatch(rendered,@"^Aliased (?:odds ratio =|b\d+ =|= 1:)",RegexOptions.Multiline),
+            Check(Regex.IsMatch(rendered,@"^Aliased +\* error: drop this variable \*",RegexOptions.Multiline) &&
+                !Regex.IsMatch(rendered,@"^Aliased +(?:[-+0-9.]|b\d+ =|= 1:)",RegexOptions.Multiline),
                 "the replay names the aliased predictor without an estimable result "+logistic);
         }
 
@@ -309,7 +310,8 @@ internal static partial class Program
             foreach(string key in new[]{"devx","x2dev","r2","r2i"})Check((Num(model,key)==Constant.MISSING)==!intercept,"saturated Poisson null comparison availability "+key+"-"+intercept);
             string assertions=Equal("ll,dev,coef(fit),summary(fit)$coefficients[,2]",new[]{Num(model,"ll"),Num(model,"dev")}.Concat(Block(model,"unscaled").Select(b=>Num(b,"coef"))).Concat(Block(model,"unscaled").Select(b=>Num(b,"err"))),1e-7)+
                 "stopifnot(fit$df.residual==0L,is.na(scale),is.na(lr)=="+(!intercept?"TRUE":"FALSE")+",is.na(r2)=="+(!intercept?"TRUE":"FALSE")+",is.na(r2i)=="+(!intercept?"TRUE":"FALSE")+")\n";
-            string rendered=Verify("poisson-saturated-availability-"+intercept,run,assertions);
+            var (analysis,_) = Run("PoissonRegressionModel",new(),output.ParameterBag);
+            string rendered=Verify("poisson-saturated-availability-"+intercept,analysis,assertions);
             Check(rendered.Contains("Deviance (likelihood ratio) chi-square = *")==!intercept && rendered.Contains("Over-dispersion scale parameter = *"),"rendered saturated Poisson keeps only defined diagnostics");
             Check(Num(model,"p_pearson")==Constant.MISSING&&Regex.IsMatch(rendered,@"Pearson goodness of fit = [^\r\n]*P = \*"),"saturated Poisson Pearson P is unavailable in native and R reports");
         }

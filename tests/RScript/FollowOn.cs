@@ -27,7 +27,10 @@ internal static partial class Program
         Check(inherited.GetProperty("columns").GetArrayLength() == 4 && inherited.GetProperty("columns")[0].GetProperty("values")[2].GetDouble() == 3, "the inherited frame holds the columns and values of the earlier run");
         string[] Body(RScript s) => s.Text.Split('\n').Skip(1).ToArray();   // all but the title line
         RScript parentScript = RScriptWriter.Write(parentRecord, null, null), followOnScript = RScriptWriter.Write(record, null, null);
-        string[] a = Body(parentScript), b = Body(followOnScript);
+        const string scope = "cat(\"Parent analysis only. See the StatsDirect report for the simulated exact P value.\", '\\n')";
+        Check(!Body(parentScript).Contains(scope) && Body(followOnScript).Count(line => line == scope) == 1,
+            "Friedman replay identifies the parent test and distinguishes the simulated exact P value");
+        string[] a = Body(parentScript), b = Body(followOnScript).Where(line => line != scope).ToArray();
         int differs = Enumerable.Range(0, Math.Max(a.Length, b.Length)).FirstOrDefault(i => i >= a.Length || i >= b.Length || a[i] != b[i], -1);
         if (differs >= 0) Console.WriteLine($"      the scripts differ at line {differs + 2}: parent \"{(differs < a.Length ? a[differs] : "(end)")}\", follow-on \"{(differs < b.Length ? b[differs] : "(end)")}\"");
         Check(followOnScript.HasRecipe && differs < 0, "the follow-on's script is the earlier run's script, the same recipe on the same data");

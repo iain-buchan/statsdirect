@@ -62,6 +62,7 @@ pv <- function(p) {
 ll <- rep_len(fit$loglik, 2)         # log likelihood without, then with, the covariates
 dev <- 2 * (ll[2] - ll[1])
 df <- sum(!is.na(coef(fit)))
+cat("\nCox (proportional hazards) regression\n")
 cat(fit$n, "subjects with", fit$nevent, "events\n")
 cat("Deviance (likelihood ratio) chi-square =", six(dev), " df =", df, " ",
     pv(if (df > 0) pchisq(dev, df, lower.tail = FALSE) else NA_real_), "\n")
@@ -72,16 +73,20 @@ if (length(sd_kept)) {
   s[sd_kept, ] <- estimates[, colnames(s), drop = FALSE]
   s[is.na(s[, "coef"]), ] <- NA_real_
 }
-for (i in seq_len(nrow(s))) cat(paste(rownames(s)[i], paste0("b", i, " =")), six(s[i, "coef"]), " z =", six(s[i, "z"]), " ", pv(s[i, "Pr(>|z|)"]), "\n")
+sd_table(Parameter = rownames(s), Coefficient = paste0("b", seq_len(nrow(s)), " = ", six(s[, "coef"])),
+         z = six(s[, "z"]), P = vapply(s[, "Pr(>|z|)"], pv, character(1)))
 
 # Hazard ratios: exp of the coefficient, with Wald limits on the log scale
-for (i in seq_len(nrow(s))) {
-  half <- qnorm((1 + confidence) / 2) * s[i, "se(coef)"]
-  cat(paste(rownames(s)[i], "hazard ratio ="), six(exp(s[i, "coef"])), paste0(" ", 100 * confidence, "% CI ="), six(exp(s[i, "coef"] - half)), "to", six(exp(s[i, "coef"] + half)), "\n")
-  cat(paste(rownames(s)[i], "coefficient ="), six(s[i, "coef"]), " standard error =", six(s[i, "se(coef)"]), "\n")
-}
+cat("\nCox regression - hazard ratios\n")
+half <- qnorm((1 + confidence) / 2) * s[, "se(coef)"]
+columns <- list(Parameter = rownames(s), "Hazard Ratio" = six(exp(s[, "coef"])),
+                CI = paste(six(exp(s[, "coef"] - half)), "to", six(exp(s[, "coef"] + half))))
+names(columns)[3] <- paste0(100 * confidence, "% CI")
+do.call(sd_table, columns)
+sd_table(Parameter = rownames(s), Coefficient = six(s[, "coef"]), "Standard Error" = six(s[, "se(coef)"]))
 
 # Model analysis: the log likelihoods and their deviance chi-square
+cat("\nCox regression - model analysis\n")
 cat("Log likelihood with no covariates =", six(ll[1]), "\n")
 cat("Log likelihood with all model covariates =", six(ll[2]), "\n")
 cat("Deviance (likelihood ratio) chi-square =", six(dev), " df =", df, " ",
@@ -97,7 +102,8 @@ cat("Deviance (likelihood ratio) chi-square =", six(dev), " df =", df, " ",
 if (is.null(stratum)) {   # the baseline of a stratified model is a curve for each stratum, which the report does not give
 base <- survfit(fit, newdata = as.data.frame(lapply(predictors, function(v) 0), optional = TRUE), stype = 1, ctype = 1)
 at_event <- base$n.event > 0
-cat("First baseline rows: time, survival probability, cumulative hazard\n")
-print(head(data.frame(time = base$time[at_event], survival = six(base$surv[at_event]),
-                 hazard = six(base$cumhaz[at_event])), 5), row.names = FALSE)
+cat("\nFirst baseline rows\n")
+shown <- head(which(at_event), 5)
+sd_table(Time = as.character(base$time[shown]), "Survival probability" = six(base$surv[shown]),
+         "Cumulative hazard" = six(base$cumhaz[shown]))
 }

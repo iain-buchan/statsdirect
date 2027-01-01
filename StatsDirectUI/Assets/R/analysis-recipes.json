@@ -639,6 +639,7 @@
   },
   "PoissonRegressionFitToWorksheet": {
     "file": "poisson-regression.R",
+    "after": "poisson-regression-worksheet.R",
     "detail": "Poisson regression of counts with an exposure, as the help shows it in R.",
     "inherits": "PoissonRegression"
   },
