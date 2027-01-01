@@ -93,10 +93,79 @@ internal static partial class Program
             var workArea = Screen.FromControl(main).WorkingArea;
             Check(workArea.Contains(picker.Bounds), "the integrated picker fits the workbook monitor's working area");
 
+            var above = (LinkLabel)Field(picker, "above");
+            var below = (LinkLabel)Field(picker, "below");
+            var help = (LinkLabel)Field(picker, "help");
+            var roomy = picker.Size;
+            var anchor = toolbar.RectangleToScreen(analyse.Bounds);
+            var analysis = results.Nodes[0];
+            Check(analysis.IsExpanded && results.SelectedNode == analysis && results.TopNode == analysis,
+                "Analyse opens at the expanded Analysis heading without selecting a method");
+            results.Refresh();
+            int overview = results.Nodes.Count + analysis.Nodes.Count;
+            int room = Math.Clamp(workArea.Bottom - anchor.Bottom, 0, workArea.Height);
+            if (room >= overview * results.ItemHeight + main.LogicalToDeviceUnits(120))
+                Check(results.VisibleCount >= overview && results.Nodes[0].Bounds.Top >= 0
+                    && results.Nodes[^1].Bounds.Bottom <= results.ClientSize.Height && !above.Visible && !below.Visible,
+                    "Analyse shows the expanded Analysis overview and remaining menus in full when there is room");
+
+            // A short second monitor to the left of the primary, with the toolbar
+            // near each edge. Exercise the real control with its current font and DPI.
+            int unit = results.ItemHeight;
+            var small = new Rectangle(-18 * unit, -2 * unit, 18 * unit, 15 * unit);
+            var button = new Rectangle(small.Left, small.Top, 4 * unit, 2 * unit);
+            void Fit(Rectangle at, Rectangle screen)
+            {
+                Call(picker, "FitToScreen", main, analyse, at, screen);
+                results.Refresh();
+            }
+            Fit(button, small);
+            Check(picker.Width <= small.Width && picker.Height <= small.Bottom - button.Bottom
+                && results.VisibleCount > 1 && results.VisibleCount < overview && !above.Visible && below.Visible,
+                "a short screen shows More below and fits between the button and work area edge");
+            var selected = results.SelectedNode;
+            Check((bool)Call(picker, "HandleKey", Keys.Tab) && results.Focused
+                && (bool)Call(picker, "HandleKey", Keys.Tab) && below.Focused
+                && !(bool)Call(picker, "HandleKey", Keys.Enter) && analysis.IsExpanded,
+                "Tab reaches More below and Enter is left to the link, without running a method");
+            int pageLeft = below.Left;
+            ((IButtonControl)below).PerformClick();
+            results.Refresh();
+            Check(above.Visible && below.Visible && below.Left == pageLeft && results.TopNode != analysis && results.SelectedNode == selected
+                && picker.Visible && SelectionAddress() == originalSelection, "More below pages without selecting or running a command");
+            results.Nodes[^1].EnsureVisible();
+            results.Refresh();
+            Check(above.Visible && !below.Visible, "the last visible row hides More below");
+            for (int i = 0; i < overview && above.Visible; i++)
+            {
+                ((IButtonControl)above).PerformClick();
+                results.Refresh();
+            }
+            Check(results.TopNode == analysis && !above.Visible && below.Visible, "More above returns to the first row");
+            search.Focus();
+            button.Y = small.Bottom - button.Height;
+            Fit(button, small);
+            Check(analyse.DropDownDirection == ToolStripDropDownDirection.AboveRight && picker.Height <= button.Top - small.Top,
+                "Analyse opens upwards when the toolbar is near the bottom");
+            Fit(anchor, workArea);
+            Check(picker.Size == roomy && analyse.DropDownDirection == ToolStripDropDownDirection.BelowRight,
+                "reopening with more space restores the ordinary size and direction");
+            analysis.Collapse();
+            results.Refresh();
+            Check(!above.Visible && !below.Visible, "no paging links when all categories fit");
+
+            search.Text = "analysis";
+            results.Refresh();
+            Check(below.Visible && help.Visible && results.SelectedNode!.IsVisible,
+                "long search results show the selected method and paging alongside Search Help");
+            Check((bool)Call(picker, "HandleKey", Keys.Shift | Keys.Tab) && help.Focused
+                && (bool)Call(picker, "HandleKey", Keys.Tab) && search.Focused, "Tab cycles back from Help to search");
             TreeNode FirstMatch() => WorksheetPickerLeaves(results.Nodes).First();
             search.Text = "paired t";
             Check(results.Nodes[0].Text == "Exact matches" && ReferenceEquals(Get(FirstMatch().Tag!, "Item"), paired)
                 && ReferenceEquals(results.SelectedNode, FirstMatch()), "exact Paired t ranks first and is ready to open");
+            Check(help.Visible && picker.Size == roomy && !above.Visible && !below.Visible,
+                "the Search Help link is available without moving the window for a short result list");
             search.Text = "mann whitney";
             Check(ReferenceEquals(Get(FirstMatch().Tag!, "Item"), OperationItem("MannWhitney")),
                 "search treats the hyphen in Mann-Whitney as a word boundary");
@@ -127,6 +196,8 @@ internal static partial class Program
                 && !(bool)Get(main, "InOperation"), "Escape returns to Analyse and preserves the selected cells");
 
             await OpenPicker();
+            Check(!results.Nodes[0].IsExpanded && results.SelectedNode == results.Nodes[0],
+                "the picker remembers when the user has collapsed Analysis");
             search.Text = "paired t";
             report.Activate();
             await Task.Delay(150);
