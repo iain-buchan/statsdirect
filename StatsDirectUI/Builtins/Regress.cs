@@ -1024,13 +1024,31 @@ namespace StatsDirect.Builtins
         private static (int, int) FitRegression(MultipleLinearRegressionContext context, bool polynomial)
         {
             int p = context.P;
-            if (!context.DoC || p < 2 || (!polynomial && p != 2) || context.N <= p)
+            if (!context.DoC || p < 2 || (!polynomial && (p != 2 || context.N <= p)))
                 return x_glin(context, p, context.M, polynomial);
             double origin = context.X[1, 2], span = 0;
             for (int i = 1; i <= context.N; i++)
                 span = Math.Max(span, Math.Abs(context.X[i, 2] - origin));
-            if (!(span > 0 && span <= Math.Abs(origin) * Math.Sqrt(Constant.EPSNEG)))
+            // A column of years, for example, can be well separated while its
+            // powers already lose rank or make the residual look like zero.
+            // CalcPoly sorts the pairs. Within a factor of two on either side
+            // of zero, subtraction of a common midpoint preserves the spacings.
+            bool localPowers = polynomial && p > 2 && span > 0 &&
+                span < Math.Min(Math.Abs(origin), Math.Abs(context.X[context.N, 2]));
+            if (!localPowers && !(span > 0 && span <= Math.Abs(origin) * Math.Sqrt(Constant.EPSNEG)))
                 return x_glin(context, p, context.M, polynomial);
+
+            int requested = p;
+            if (localPowers)
+            {
+                origin += span / 2;
+                // Repeated predictors identify only the first distinct-count
+                // powers, starting with the constant. Keep the usual warning.
+                int levels = 1;
+                for (int i = 2; i <= context.N && levels < p; i++)
+                    if (context.X[i, 2] != context.X[i - 1, 2]) levels++;
+                p = levels;
+            }
 
             // Nearby numbers subtract exactly. A binary unit keeps the
             // scaling exact as well, including for times recorded in days.
@@ -1045,6 +1063,9 @@ namespace StatsDirect.Builtins
             var result = x_glin(context, p, context.M, polynomial);
             if (result.P != p || result.ifault != 0 || context.RInverse == null)
                 throw new TemplateOperationCancelledException("The predictor values cannot distinguish all terms of this model. Check the measurements and the degree of the fitted model.", "Regression");
+            if (p < requested)
+                context.warn = string.Join(", ", context.Titles.Skip(p + 1).Take(requested - p)) +
+                    " dropped from the model due to very high correlation with other variable(s) included.";
             context.X = source;
             context.Local = new(origin, unit, context.B, context.H);
 
@@ -1072,8 +1093,9 @@ namespace StatsDirect.Builtins
                 for (int j = 1; j <= p; j++)
                     for (int k = Math.Max(i, j); k <= p; k++)
                         context.H[i, j] += factor[i, k] * factor[j, k];
-                context.Se[i] = Math.Sqrt(ms * context.H[i, i]);
-                if (!double.IsFinite(context.Se[i]) || !double.IsFinite(context.B[i]))
+                // A saturated fit has coefficients but no residual degrees of freedom.
+                if (context.N > p) context.Se[i] = Math.Sqrt(ms * context.H[i, i]);
+                if ((context.N > p && !double.IsFinite(context.Se[i])) || !double.IsFinite(context.B[i]))
                     throw new TemplateOperationCancelledException("Centre the predictor before fitting this model. The coefficients are outside the numerical range.", "Regression");
             }
             return result;
@@ -2962,7 +2984,7 @@ namespace StatsDirect.Builtins
             {
                 ParameterBag tableParameters = new();
                 tableList.Add(tableParameters);
-                tableParameters.AddOutput("lab", n == 1 ? "Intercept" : context.Titles[n - 1]);
+                tableParameters.AddOutput("lab", n == 1 ? "Intercept" : context.Titles[n]);
                 tableParameters.AddOutput("res", newx[n]);
             }
             outputParameters.AddOutput("y_lab", context.Titles[0]);
