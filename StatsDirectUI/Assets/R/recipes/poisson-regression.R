@@ -53,31 +53,10 @@ if (perfect) {
 }
 # Use summary(fit) for R's own coefficient summary. Keep the fitted object and the
 # unrounded model statistics available in the workspace for further analysis.
-six <- function(x) {
-  text <- formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
-  small <- is.finite(x) & x != 0 & text %in% c("0", "-0")
-  text[small] <- sprintf("%.7g", x[small])
-  text[is.na(x)] <- "*"
-  text
-}
+six <- sd_number
 pv <- function(p) ifelse(is.na(p), "*", ifelse(p < 0.0001, "<0.0001",
   formatC(p, digits = 4, format = "f", drop0trailing = TRUE)))
 p_line <- function(p) if (isTRUE(p < 0.0001)) "P < 0.0001" else paste("P =", pv(p))
-# Do not display a non-unit IRR as 1, or two distinct bounds as a point.
-irr_text <- function(x) {
-  text <- six(x)
-  near <- is.finite(x) & x != 1 & text == "1"
-  text[near] <- sprintf("%.17g", x[near])
-  text
-}
-interval <- function(lo, hi) {
-  a <- irr_text(lo)
-  b <- irr_text(hi)
-  narrow <- is.finite(lo) & is.finite(hi) & lo != hi & a == b
-  a[narrow] <- sprintf("%.17g", lo[narrow])
-  b[narrow] <- sprintf("%.17g", hi[narrow])
-  ifelse(is.na(lo) | is.na(hi), "*", paste(a, "to", b))
-}
 dev <- fit$deviance
 lr <- if (intercept) max(0, fit$null.deviance - dev) else NA_real_
 # Without an intercept the report uses the intercept-only model's degrees of freedom.
@@ -110,8 +89,8 @@ rows <- function(j, selected = NA_integer_, tests = FALSE) {
   }
   term <- if (tests) paste0("b", j - as.integer(intercept), " = ", six(b)) else six(b)
   columns <- list(Parameter = every[j], Coefficient = ifelse(is.na(i), dropped, term),
-                  IRR = irr_text(exp(est)))
-  columns[[paste(pct, "CI")]] <- interval(exp(lo), exp(hi))
+                  IRR = sd_ratio(exp(est)))
+  columns[[paste(pct, "CI")]] <- sd_interval(exp(lo), exp(hi))
   if (tests) columns <- c(columns, list(z = six(s[i, 3]), P = pv(s[i, 4])))
   do.call(sd_table, columns)
 }

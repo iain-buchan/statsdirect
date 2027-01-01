@@ -173,7 +173,7 @@ perfect <- constant || (max(abs(residuals(fit))) <= reach && sqrt(deviance(fit))
 # The report's lines to 6 places, as for multiple linear regression. With no
 # residual degrees of freedom (as many points as coefficients: a quadratic through
 # 3 points) R gives NaN for each test, which the report shows as *
-six <- function(x) ifelse(is.na(x), "*", formatC(round(x, 6) + 0, digits = 6, format = "f", drop0trailing = TRUE))
+six <- function(x) sd_number(x, round(x, 6) + 0)
 pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
@@ -191,6 +191,12 @@ if (perfect) fit_summary$r.squared <- if (constant) NA_real_ else 1
 if (perfect) fit_summary$adj.r.squared <- if (fit$df.residual > 0) fit_summary$r.squared else NA_real_
 s <- fit_summary$coefficients
 df <- fit$df.residual
+# Identify the recorded columns even in a reduced model that uses centred powers.
+if (exists("size_title", inherits = FALSE) && exists("kwh_title", inherits = FALSE)) {
+  cat("Polynomial regression\n")
+  if (nzchar(kwh_title)) cat("Outcome (y): ", sd_text(kwh_title), "\n", sep = "")
+  if (nzchar(size_title)) cat("Predictor (x): ", sd_text(size_title), "\n", sep = "")
+}
 axis_name <- "x"
 if ((half != 1 || middle != 0) && fit$rank < degree + 1) {
   # The original powers are not all estimable. Keep the fitted terms in
@@ -250,8 +256,10 @@ if (is.null(f)) f <- rep(NA_real_, 3)
 if (perfect) f[1] <- if (!constant && df > 0) Inf else NA_real_
 cat("F =", if (is.infinite(f[1])) "Infinity" else six(f[1]), " ", pv(pf(f[1], f[2], f[3], lower.tail = FALSE)), "\n")
 cat("Multiple correlation coefficient (R) =", six(sqrt(fit_summary$r.squared)), "\n")
-cat("R2 =", paste0(six(100 * fit_summary$r.squared), "%"), "\n")
-cat("Ra2 =", paste0(six(100 * fit_summary$adj.r.squared), "%"), "\n")
+# Keep percentages to six decimal places, including numerical noise at zero.
+percent <- function(x) paste0(six(round(100 * x, 6)), "%")
+cat("R2 =", percent(fit_summary$r.squared), "\n")
+cat("Ra2 =", percent(fit_summary$adj.r.squared), "\n")
 e <- residuals(fit)
 if (perfect) e[] <- 0
 cat("Durbin-Watson test statistic =", six(sum(diff(e)^2) / sum(e^2)), "\n")

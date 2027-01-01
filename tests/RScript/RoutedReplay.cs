@@ -23,6 +23,16 @@ internal static partial class Program
                 description + " retains its data and recipe after reopening");
             string output = RunBoxR(script.Text + "\n" + assertion + "\ncat('ROUTED_REPLAY_OK\\n')\n", Path.Combine(folder, (++id).ToString()));
             Check(output.Contains("ROUTED_REPLAY_OK"), description + " agrees with the native calculation in R");
+            if (record.GetProperty("operation").GetString() == "Ranv")
+            {
+                string report = output.Replace("\r", "");
+                Check(System.Text.RegularExpressions.Regex.IsMatch(report,
+                    @"(?m)^Source of variation +Sum Squares +DF +Mean Square *\nRegression +\S+ +1 +\S+ *\nResidual +\S+ +\d+ +\S+ *\nTotal, corrected +\S+ +\d+ *\nF = \S+ +P [=<] \S+ *\nR square = \S+ *\nRoot MSE = \S+ *$"),
+                    description + " prints the aligned StatsDirect ANOVA and summaries");
+                var row = System.Text.RegularExpressions.Regex.Match(report, @"(?m)^Residual +(\S+) +(\d+) +(\S+)");
+                Check(double.Parse(row.Groups[1].Value, inv) > 0 && double.Parse(row.Groups[3].Value, inv) > 0,
+                    description + " retains the nonzero residual sum and mean squares");
+            }
         }
         string Anova(ParameterBag output) => "stopifnot(isTRUE(all.equal(unname(regression_anova)," + Vec(new[] { "reg_sum", "res_sum", "tot_sum", "reg_df", "res_df", "tot_df", "f", "p", "r", "mse" }.Select(key => Num(output, key))) + ",tolerance=1e-9,check.attributes=FALSE)))\n";
         try

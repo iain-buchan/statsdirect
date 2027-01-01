@@ -99,8 +99,9 @@ if (length(estimated)) {
 for (name in c(names(predictors)[sd_flat], setdiff(lab, lab[estimated]))) cat(name, "* error: drop this variable *\n")
 ci <- if (!all(sd_flat)) sd_align(sd_summary$conf.int)
 if (length(estimated)) {
-  columns <- list(Label = lab[estimated], "Odds ratio" = vapply(ci[estimated, 1], six, character(1)),
-                  CI = paste(vapply(ci[estimated, 3], six, character(1)), "to", vapply(ci[estimated, 4], six, character(1))))
+  odds_text <- function(x) vapply(x, six, character(1))
+  columns <- list(Label = lab[estimated], "Odds ratio" = sd_ratio(ci[estimated, 1], odds_text),
+                  CI = sd_interval(ci[estimated, 3], ci[estimated, 4], odds_text))
   names(columns)[3] <- paste0(100 * confidence, "% confidence interval")
   do.call(sd_table, columns)
 } else {

@@ -202,7 +202,7 @@ if (!perfect) {
 # statistic is the sum of squared successive residual differences over the
 # residual sum of squares. With no residual degrees of freedom (as many rows as
 # parameters) R gives NaN for each test, which the report shows as *
-six <- function(x) ifelse(is.na(x), "*", formatC(round(x, 6) + 0, digits = 6, format = "f", drop0trailing = TRUE))
+six <- function(x) sd_number(x, round(x, 6) + 0)
 pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
@@ -249,20 +249,24 @@ sd_regression_table <- function(ssreg, ssres, total, k, df, intercept) {
            "Mean square" = c(if (k > 0) six(ssreg / k) else "unavailable", six(ssres / df), ""))
 }
 sd_regression_table(ssreg, ssres, ssreg + ssres, k, df, intercept)
-if (intercept) {
-  slopes <- if (nrow(s) > 1) paste("+", six(s[-1, 1]), rownames(s)[-1], collapse = " ") else ""
-  cat("outcome =", six(s[1, 1]), slopes, "\n")
-} else {
-  slopes <- if (nrow(s) > 0) paste("+", six(s[, 1]), rownames(s), collapse = " ") else "0"
-  cat("outcome =", slopes, "\n")
-}
+# Keep the minus sign with its coefficient, also in a model through the origin.
+terms <- seq_len(nrow(s))
+if (intercept) terms <- terms[-1]
+slope_text <- six(s[terms, 1])
+positive <- !startsWith(slope_text, "-") & (intercept | seq_along(terms) > 1)
+slope_text[positive] <- paste("+", slope_text[positive])
+equation <- if (length(terms)) paste(slope_text, sd_text(rownames(s)[terms])) else character()
+if (intercept) equation <- c(six(s[1, 1]), equation)
+cat("outcome =", if (length(equation)) paste(equation, collapse = " ") else "0", "\n")
 cat("Root MSE =", six(sqrt(ssres / df)), "\n")
 f <- fit_summary$fstatistic
 if (!is.null(f) && perfect) f[1] <- if (span > 0 && df > 0) Inf else NA_real_
 if (!is.null(f)) cat("F =", if (is.infinite(f[1])) "Infinity" else six(f[1]),
                      " ", pv(pf(f[1], f[2], f[3], lower.tail = FALSE)), "\n")
 cat("Multiple correlation coefficient (R) =", six(sqrt(fit_summary$r.squared)), "\n")
-cat("R2 =", paste0(six(100 * fit_summary$r.squared), "%"), "\n")
-cat("Ra2 =", paste0(six(100 * fit_summary$adj.r.squared), "%"), "\n")
+# Keep percentages to six decimal places, including numerical noise at zero.
+percent <- function(x) paste0(six(round(100 * x, 6)), "%")
+cat("R2 =", percent(fit_summary$r.squared), "\n")
+cat("Ra2 =", percent(fit_summary$adj.r.squared), "\n")
 e <- if (perfect) numeric(length(outcome)) else residuals(fit)
 cat("Durbin-Watson test statistic =", six(sum(diff(e)^2) / sum(e^2)), "\n")

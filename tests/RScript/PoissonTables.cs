@@ -84,7 +84,7 @@ internal static partial class Program
         Check(Regex.IsMatch(named, @"(?m)^Unit +Exposure - Risk-adjusted rate per 1,000 +Observed .*Risk-adjusted rate per 1,000 +95% limits"),
             "an exposure named after the calculated rate does not replace the rate column");
         string sensitive = Demo("PoissonRegression", variant: "small", extra: """
-            endpoints <- strsplit(interval(1-1e-10,1+1e-10), " to ")[[1]]
+            endpoints <- strsplit(sd_interval(1-1e-10,1+1e-10), " to ")[[1]]
             stopifnot(as.numeric(six(1e-25)) == 1e-25, as.numeric(six(5e-7)) > 0, as.numeric(endpoints[1]) < 1, as.numeric(endpoints[2]) > 1)
             """);
         Check(sensitive.Contains(@"Dose\tA\nB") && !sensitive.Contains("Dose\tA\nB"), "tabs and newlines stay inside their column");

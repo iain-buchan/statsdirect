@@ -22,6 +22,10 @@ internal static partial class Program
             at <- grep('^Coefficients and standard errors:',lines)+seq_len(nrow(s))
             stopifnot(length(at)==nrow(s))
             lines[at] <- paste(lines[at],sprintf('%.6f',s[,3]),sprintf('%.4f',pmax(s[,4],1e-4)))
+            # The predictor odds table explicitly lists the baseline test with no ratio.
+            first <- grep(' odds ratio =',lines,fixed=TRUE)[1]
+            stopifnot(is.finite(first))
+            lines <- append(lines,sprintf('%.6f %.4f',s[1,3],max(s[1,4],1e-4)),after=first-1L)
           }
           if (model_recipe!='poisson-regression.R') return(model_rendered_numbers(lines))
 

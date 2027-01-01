@@ -54,7 +54,7 @@ fit <- eval(bquote(coxph(.(model), data = sd_data, ties = "breslow")))
 if (length(sd_kept)) print(summary(fit, conf.int = confidence))
 
 # The report's lines to 6 places
-six <- function(x) ifelse(is.na(x), "*", formatC(round(x, 6) + 0, digits = 6, format = "f", drop0trailing = TRUE))
+six <- function(x) sd_number(x, round(x, 6) + 0)
 pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
@@ -79,8 +79,8 @@ sd_table(Parameter = rownames(s), Coefficient = paste0("b", seq_len(nrow(s)), " 
 # Hazard ratios: exp of the coefficient, with Wald limits on the log scale
 cat("\nCox regression - hazard ratios\n")
 half <- qnorm((1 + confidence) / 2) * s[, "se(coef)"]
-columns <- list(Parameter = rownames(s), "Hazard Ratio" = six(exp(s[, "coef"])),
-                CI = paste(six(exp(s[, "coef"] - half)), "to", six(exp(s[, "coef"] + half))))
+columns <- list(Parameter = rownames(s), "Hazard Ratio" = sd_ratio(exp(s[, "coef"]), six),
+                CI = sd_interval(exp(s[, "coef"] - half), exp(s[, "coef"] + half), six))
 names(columns)[3] <- paste0(100 * confidence, "% CI")
 do.call(sd_table, columns)
 sd_table(Parameter = rownames(s), Coefficient = six(s[, "coef"]), "Standard Error" = six(s[, "se(coef)"]))

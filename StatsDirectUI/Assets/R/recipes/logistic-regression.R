@@ -53,7 +53,7 @@ print(summary(fit))
 print(exp(cbind(OR = coef(fit), confint.default(fit, level = confidence))))
 
 # The report's lines to 6 places
-six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
+six <- sd_number
 pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
@@ -73,16 +73,19 @@ position <- match(rownames(s), names(coef(fit)))
 lab <- (if (intercept) c("(Intercept)", names(predictors)) else names(predictors))[position]
 ci <- confint.default(fit, level = confidence)[rownames(s), , drop = FALSE] # only estimable coefficients
 odds <- if (intercept) seq_len(nrow(s))[-1] else seq_len(nrow(s))
-if (length(odds)) {
-  intervals <- paste(six(exp(ci[odds, 1])), "to", six(exp(ci[odds, 2])))
-  columns <- list(Parameter = lab[odds], "Odds Ratio" = six(exp(s[odds, 1])),
-                  CI = intervals, "Z Value" = six(s[odds, 3]),
-                  "P (>|Z|)" = vapply(s[odds, 4], pv, character(1)))
+if (nrow(s)) {
+  # The intercept tests the baseline log odds. It is not a predictor odds ratio.
+  ratios <- intervals <- rep("n/a", nrow(s))
+  if (length(odds)) {
+    ratios[odds] <- sd_ratio(exp(s[odds, 1]))
+    intervals[odds] <- sd_interval(exp(ci[odds, 1]), exp(ci[odds, 2]))
+  }
+  columns <- list(Parameter = lab, "Odds Ratio" = ratios, CI = intervals,
+                  "Z Value" = six(s[, 3]), "P (>|Z|)" = vapply(s[, 4], pv, character(1)))
   names(columns)[3] <- paste0(100 * confidence, "% CI")
   do.call(sd_table, columns)
-} else {
-  cat("No estimable odds ratios. ", 100 * confidence, "% confidence intervals unavailable.\n", sep = "")
 }
+if (!length(odds)) cat("No estimable odds ratios. ", 100 * confidence, "% confidence intervals unavailable.\n", sep = "")
 every <- if (intercept) c("(Intercept)", names(predictors)) else names(predictors)
 for (j in which(is.na(coef(fit)))) cat(every[j], "* error: drop this variable *\n")
 slopes <- if (intercept) s[-1, 1] else s[, 1]

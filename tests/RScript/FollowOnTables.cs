@@ -35,6 +35,26 @@ internal static partial class Program
             Check(output.TrimStart().StartsWith("Parent ") && output.Contains(message),
                 operation + " labels a parent replay before printing any results");
         }
+        // A change of units must not make an effect vanish or collapse its limits.
+        foreach (var (operation, terms) in new (string, string[])[]
+        {
+            ("CoxHazardRatios", [@"^stage +9\.61\d+e-09 +3\.856\d+e-09", @"^stage +1\.000000009\d+ +1\.000000002\d+ to 1\.000000017\d+"]),
+            ("LogisticRegressionModel", [@"^smoking +-6\.77\d+e-10 +2\.78\d+e-09", @"^smoking +0\.999999999\d+ +0\.999999993\d+ to 1\.000000004\d+"]),
+            ("ConditionalLogisticRegression", [@"^black +1\.000000005\d+ +0\.999999993\d+ to 1\.000000017\d+"]),
+            ("MultipleLinearRegressionAnova", [@"^x1 +b1 = 2\.363\d+e-07", @"^outcome = .+ \+ 2\.363\d+e-07 x1 -0\.714675 x2"]),
+            ("PolynomialRegression", [@"^x +b1 = 2\.398\d+e-08", @"^x\^2 +b2 = -4\.500\d+e-20", @"^y = .+ \+2\.398\d+e-08 x -4\.500\d+e-20 x\^2"])
+        })
+        {
+            using var example = JsonDocument.Parse(File.ReadAllText(Path.Combine(Metadata("Examples"), operation + ".json")));
+            using var record = JsonDocument.Parse(RecordOf(example.RootElement));
+            string script = RScriptWriter.Write(record.RootElement, null, null).Text;
+            string predictor = operation == "PolynomialRegression" ? "size" : "predictors[[1]]";
+            int start = script.IndexOf("sd_text <- function", StringComparison.Ordinal);
+            string scaled = script.Insert(start, $"{predictor} <- {predictor} * 1e8\n");
+            string result = RunR(scaled, Path.Combine(TemporaryRoot, "scaled-report", operation));
+            foreach (string term in terms)
+                Check(Regex.IsMatch(result, term, RegexOptions.Multiline), operation + " retains the rescaled effect in " + term);
+        }
         const string anova = "Source of variation  Sum of squares  DF  Mean square";
         const string coefficients = "Parameter  Coefficient  Partial r  t  P";
         const string components = "Component  Eigenvalue  Proportion  Cumulative";
@@ -47,6 +67,15 @@ internal static partial class Program
             Check(script.HasRecipe && !script.DataUnavailable, operation + " generated a report recipe");
             string[] lines = RunR(script.Text, Path.Combine(TemporaryRoot, "follow-on-tables", operation))
                 .Replace("\r", "").Split('\n');
+            if (operation == "LogisticRegressionModel")
+                Check(lines.Any(line => Regex.IsMatch(line, @"^\(Intercept\) +n/a +n/a +-6\.253967 +P < 0\.0001")),
+                    "the logistic intercept has a Wald test and no odds ratio");
+            if (operation == "PolynomialRegression")
+                Check(lines.Contains("Outcome (y): kwh") && lines.Contains("Predictor (x): size"),
+                    "polynomial report identifies the recorded axes");
+            if (operation == "MultipleLinearRegressionAnova")
+                Check(lines.Any(line => line.StartsWith("outcome = ") && !line.Contains("+ -") && line.Contains("-0.")),
+                    "the multiple regression equation prints a negative slope with one sign");
             int from = 0;
             foreach (string heading in headings)
             {
