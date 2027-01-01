@@ -60,6 +60,8 @@ internal static partial class Program
                 CheckDoseTablePrecision();
                 CheckKruskalGroupOrder();
                 CheckLifeTableNames();
+                CheckExposureReports();
+                CheckRegressionReplay();
                 Console.WriteLine($"PASS {checks} report checks");
                 return 0;
             }
@@ -236,6 +238,8 @@ internal static partial class Program
             CheckDoseTablePrecision();
             CheckKruskalGroupOrder();
             CheckLifeTableNames();
+            CheckExposureReports();
+            CheckRegressionReplay();
             CheckScript();
             CheckTable();
             CheckRecipesAgainstHelp();

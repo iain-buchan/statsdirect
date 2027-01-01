@@ -36,6 +36,30 @@ internal static partial class Program
                 new double[] { 2, 1, 0, 3 }, -Math.Log(3), Math.Log(3 / scale));
         }
 
+        // The row with exposure 10^32 contributes 0 or approximately 1 to
+        // the score, despite its enormous working response. With predictor
+        // 10^-32, exp(b * 10^-32) rounds to one. Both orders must give
+        // the same rate and must not change the Wald test at the 5% level.
+        foreach (double contribution in new[] { 0.0, 1.0 })
+        foreach (bool reverse in new[] { false, true })
+        {
+            double[] counts = { 1, 23, 1, 1 }, times = { 1e32, 30, 1, 1 }, groups = { contribution * 1e-32, 1, 1, 1 };
+            if (reverse)
+            {
+                Array.Reverse(counts);
+                Array.Reverse(times);
+                Array.Reverse(groups);
+            }
+            CheckPoissonExposure($"unbalanced row, contribution {contribution}, reversed {reverse}",
+                counts, times, groups, null, Math.Log((25 - contribution) / 32));
+        }
+
+        // Equal exposures and counts on opposite contrasts give an exact
+        // zero coefficient. Roundoff alone would give z = 2 at this scale.
+        CheckPoissonExposure("balanced contrast below numerical resolution",
+            new double[] { 1, 1 }, new double[] { 1e32, 1e32 }, new double[] { 1, -1 },
+            null, 0, unstable: true);
+
         // The first row contributes a huge constant to deviance but nothing to the score.
         // The fitted total on the three informative rows must still equal three.
         CheckPoissonExposure("fixed row, no intercept", new double[] { 1, 1, 1, 1 },
@@ -43,7 +67,7 @@ internal static partial class Program
     }
 
     private static void CheckPoissonExposure(string label, double[] counts, double[] exposure, double[] predictor,
-        double[] prior, double slope, double? intercept = null)
+        double[] prior, double slope, double? intercept = null, bool unstable = false)
     {
         string title = "Poisson, " + label;
         int n = counts.Length, p = intercept.HasValue ? 2 : 1, df = 0, rank = 0;
@@ -63,6 +87,11 @@ internal static partial class Program
         string message = "";
         Regress1.X_Poisson_Regression(intercept.HasValue, true, prior != null, n, x, 1, new[] { false, true }, p, y, t, w,
             ref deviance, ref df, b, ref rank, se, cov, 1e-9, 200, fit, residual, leverage, offset, out int fault, ref message);
+        if (unstable)
+        {
+            Check(title + ": false significance refused", fault == 2 && message.Contains("unstable") ? 0 : 1, 0);
+            return;
+        }
         Check(title + ": convergence and rank " + message,
             fault == 0 && rank == p && df == w.Count(weight => weight > 0) - p ? 0 : 1, 0);
         double error = Math.Abs(b[p] - slope);

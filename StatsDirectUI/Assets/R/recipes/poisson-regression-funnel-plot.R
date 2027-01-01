@@ -38,6 +38,28 @@ sd_poisson_check <- function(fit) {
   if (any(away) && (all(away) || qr(x[!away, , drop = FALSE])$rank < fit$rank))
     return("Some coefficients may be infinite because a group has no events.")
   if (any(abs(change) > 0.1)) return("The fitted counts are still changing despite apparent convergence.")
+  # A large fixed contribution to deviance can conceal an unresolved slope.
+  # Check each fitted term, including the resolution of an almost zero contrast.
+  size <- drop(crossprod(abs(x), fit$prior.weights * (fit$y + fitted(fit))))
+  # summary.glm uses the preceding iteration's working weights. Compare
+  # their information with that at the final fitted counts before using SEs.
+  final_weight <- fit$prior.weights * fitted(fit)
+  drift <- drop(crossprod(x^2, abs(fit$weights - final_weight)))
+  information <- drop(crossprod(x^2, final_weight))
+  if (any(!is.finite(drift)) || any(!is.finite(information)) || any(drift > 1e-6 * information))
+    return("The standard errors still depend on the preceding iteration.")
+  # Whiten the final weighted design with the reported covariance. Its
+  # cross-product should be the identity, including for a small subgroup.
+  valid <- tryCatch({
+    whitened <- (x * sqrt(final_weight)) %*% t(chol(vcov(fit, complete = FALSE)))
+    isTRUE(max(abs(crossprod(whitened) - diag(ncol(x)))) <= 1e-6)
+  }, error = function(e) FALSE)
+  if (!valid) return("The fitted counts do not support the reported covariance.")
+  se <- sqrt(diag(vcov(fit, complete = FALSE)))
+  resolution <- .Machine$double.eps * size * se * se
+  if (any(!is.finite(resolution)) || any(resolution > 1e-4 * (se + abs(coef(fit)[colnames(x)]))) ||
+      any(abs(score) > 1e-6 * (1 + size)))
+    return("The coefficients are not reliable at this scale.")
   NULL
 }
 sd_caution <- sd_poisson_check(fit)
@@ -63,6 +85,8 @@ adjusted <- ratio * overall # the risk-adjusted rate
 
 # A risk-adjusted rate is observed / expected times the overall rate, so both plots have the same limits and place the units alike
 rate_plot <- timed && identical(plot, "rate")
+if (rate_plot && (!is.finite(overall) || overall <= 0))
+  stop("A risk-adjusted rate requires a positive overall rate.")
 scale <- if (rate_plot) overall else 1
 theta <- if (!rate_plot) 1 else if (identical(target_kind, "typed") && !is.null(target)) target else overall
 x <- expected

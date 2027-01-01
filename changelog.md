@@ -5,6 +5,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ##[v5.4.38] 2027-01-01
 
 ### Changed
+- Enlarged the Analyse menu to show more methods on the worksheet screen and indicate when scrolling reveals more.
 - Improved Continue in R for Poisson regression with aligned tables for deviance, coefficients, incidence rate ratios, confidence intervals and tests.
 - Added the selected Poisson fitted values and residuals to the worksheet follow-on in R.
 - Improved the layout of regression, analysis of variance, principal component and multiple comparison tables in R.
@@ -12,6 +13,9 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Changed the copyright dates in Help, About and the Windows installer to 1987–2027.
 
 ### Fixed
+- Kept the original regression model available after Best sub-set selection. Continue in R now uses the selected predictors for the sub-set analysis and its residuals.
+- Preserved worksheet order within tied predictor values for polynomial regression residuals and the Durbin–Watson statistic.
+- Corrected Poisson regression for widely differing exposures. Unreliable fits are flagged, and results from a failed fit cannot be saved as worksheet observations.
 - Corrected the ordering of group ranks in the Kruskal–Wallis test and its pairwise comparisons in R. Earlier scripts could give incorrect P values when group labels were out of order and group sizes differed.
 - Fixed Continue in R for follow-up life tables saved under either spelling of the analysis name.
 - Improved the display of small fitted effects, confidence limits close to one and very small predicted responses in R.

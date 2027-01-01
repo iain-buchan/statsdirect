@@ -6130,7 +6130,7 @@ namespace StatsDirect.Builtins
                 pearsonList.Add(pearsonParameters);
                 pearsonParameters.AddOutput("idx", context.RowOf[i] + 1);
                 ww = Weight ? wt[i] : 1;
-                double xi = fvl[i] == 0.0 ? Constant.MISSING : Math.Pow(y[i] - fvl[i], 2.0) / fvl[i];
+                double xi = fvl[i] == 0.0 ? Constant.MISSING : Math.Pow((y[i] - fvl[i]) / Math.Sqrt(fvl[i]), 2.0);
                 pearsonParameters.AddOutput("res", xi);
                 pearsonParameters.AddOutput("lev", hi[i]);
                 // IEB July 2009
@@ -6171,6 +6171,8 @@ namespace StatsDirect.Builtins
         public static StepOutput GridPoissonRegressionFit(ParameterBag parameters)
         {
             MultipleLinearRegressionContext context = (MultipleLinearRegressionContext)parameters["context"].AsObject;
+            if (!string.IsNullOrEmpty(context.PoissonFitWarning))
+                throw new TemplateOperationCancelledException(context.PoissonFitWarning + ". Fits and residuals were not saved.", "Poisson regression");
             double[] t = context.T;
             double[] y = context.Y;
             double[] fvl = context.FV;
@@ -6237,7 +6239,7 @@ namespace StatsDirect.Builtins
                         devianceResidualVariable.SetData(context.RowOf[i], dr[i]);
                     }
                     ww = Weight ? wt[i] : 1.0;
-                    double xi = fvl[i] == 0.0 ? Constant.MISSING : Math.Pow(y[i] - fvl[i], 2.0) / fvl[i];
+                    double xi = fvl[i] == 0.0 ? Constant.MISSING : Math.Pow((y[i] - fvl[i]) / Math.Sqrt(fvl[i]), 2.0);
                     if (pearsonResidual)
                     { // Pearson chi-square residuals
 

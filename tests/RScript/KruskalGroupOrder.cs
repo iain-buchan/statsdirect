@@ -57,7 +57,12 @@ internal static partial class Program
             invisible(verify(setNames(samples, c("Dose","Dose","A")), c("Dose [1]","Dose [2]","A")))
             invisible(verify(unname(samples), paste("Group", 1:3)))
             invisible(verify(setNames(samples, c("",NA,"M")), c("Group 1","Group 2","M")))
-            invisible(verify(list(Z = c(5,NA,7), A = c(4,5,6,NA,7), M = c(2,3,5)), names(samples)))
+            tied <- verify(list(Z = c(5,NA,7), A = c(4,5,6,NA,7), M = c(2,3,5)), names(samples))
+            stopifnot("Groups = 3 df = 2 Total observations = 9" %in% fit$output,
+                      "T = 7.000000 P = 0.0302" %in% fit$output,
+                      !any(startsWith(fit$output, "Adjusted for ties:")),
+                      sum(startsWith(tied$output, "T = ")) == 1L,
+                      sum(startsWith(tied$output, "Adjusted for ties: T = ")) == 1L)
             for (empty in list(numeric(), c(NA_real_, NA_real_))) {
               bad <- list(Z = 1:3, A = empty, M = 5:7)
               stopifnot(inherits(try(kruskal.test(bad), silent = TRUE), "try-error"),

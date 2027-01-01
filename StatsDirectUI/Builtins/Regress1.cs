@@ -2542,6 +2542,40 @@ namespace StatsDirect.Builtins
             X_Covariance_From_SVD(parameters, rank, decomposition, covariance, tmp);
             for (i = 1; i <= parameters; i++)
                 seBeta[i] = covariance[(int)Math.Floor((i * i + i) / 2.0)] > 0.0 ? Math.Sqrt(covariance[(int)Math.Floor((i * i + i) / 2.0)]) : 0.0;
+
+            // A stable total deviance need not imply a stationary likelihood for
+            // each predictor. Check the weighted score in the original row order
+            // before treating the fit as converged. A column supported only by
+            // vanishing means with no events is handled by the separation check.
+            {
+                int term = 0;
+                for (int j = useIntercept ? 0 : 1; j <= predictors; j++)
+                {
+                    if (j != 0 && !selectX[j]) continue;
+                    double score = 0, size = 0;
+                    for (i = 1; i <= records; i++)
+                    {
+                        if (useWeights && weight[i] == 0) continue;
+                        double a = (j == 0 ? 1 : x[i, j]) * (useWeights ? weight[i] : 1);
+                        score += a * (y[i] - fits[i]);
+                        size += Math.Abs(a) * (y[i] + fits[i]);
+                    }
+                    // Even a zero score may be inconclusive if rounding the fitted
+                    // counts by one relative step moves the coefficient materially
+                    // on the scale of its standard error. In particular, rounding
+                    // noise in a balanced contrast must not generate significance.
+                    double se = seBeta[++term];
+                    double resolution = (2 * Constant.EPSNEG * size) * se * se;
+                    if (!double.IsFinite(score) || !double.IsFinite(size) || !double.IsFinite(resolution) ||
+                        resolution > 1e-4 * (se + Math.Abs(beta[term])) ||
+                        (errLevel == 0 && Math.Abs(score) > 1e-7 * (1 + size)))
+                    {
+                        errLevel = 2;
+                        errMsg = "The Poisson fit is unstable. Check the predictors and exposures.";
+                        return;
+                    }
+                }
+            }
         }
 
         ///  <summary>
@@ -3210,6 +3244,31 @@ namespace StatsDirect.Builtins
                         {
                             decomposition[j, i] = working_weight[j] * decomposition[j, i];
                         }
+                    }
+                }
+                // A large working response on a row with a zero or tiny predictor can
+                // swamp the informative part of Q'z. Put a row with a large entry
+                // in each column on the diagonal before applying the reflections.
+                // Only permute this temporary least-squares system, never the data
+                // or the final fitted counts, which must remain in worksheet order.
+                if (model == 2 && !final)
+                {
+                    for (i = 1; i <= records; i++)
+                    {
+                        // Pivot when rounding a response could exceed the solver tolerance.
+                        if (Math.Abs(fit[i]) * (2 * Constant.EPSNEG) <= accuracy) continue;
+                        for (int col = 1; col <= parameters; col++)
+                        {
+                            int pivot = col;
+                            for (int row = col + 1; row <= records; row++)
+                                if (Math.Abs(decomposition[row, col]) > Math.Abs(decomposition[pivot, col]))
+                                    pivot = row;
+                            if (pivot == col) continue;
+                            (fit[col], fit[pivot]) = (fit[pivot], fit[col]);
+                            for (j = 1; j <= parameters; j++)
+                                (decomposition[col, j], decomposition[pivot, j]) = (decomposition[pivot, j], decomposition[col, j]);
+                        }
+                        break;
                     }
                 }
                 // W^(1/2) X = Q R.  R replaces the upper triangle, the vectors of the reflections go below it and their scalars into s_diagonals.
