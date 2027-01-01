@@ -58,6 +58,24 @@ if (!sd_unstable && (!fit$converged || any(!is.finite(sd_se) | sd_se <= 0))) {
   sd_unstable <- TRUE
   cat("Warning: R could not obtain a stable logistic fit and valid standard errors. Centre or rescale the predictors before using these results.\n")
 }
+# R can drop a genuinely varying predictor when its spread is tiny
+# relative to its origin. Test rank on the same positive-weight rows.
+# Do not replace the fit or suppress results for truly redundant columns.
+if (!sd_unstable && fit$rank < length(coef(fit))) {
+  check_design <- model.matrix(fit)[fit$prior.weights > 0, , drop = FALSE]
+  if (nrow(check_design)) {
+    for (j in seq_len(ncol(check_design))) {
+      v <- check_design[, j]
+      if (intercept && j > 1L) v <- v - v[1L]
+      size <- max(abs(v))
+      check_design[, j] <- if (is.finite(size) && size > 0) v / size else v
+    }
+    if (any(!is.finite(check_design)) || qr(check_design, tol = 1e-7)$rank > fit$rank) {
+      sd_unstable <- TRUE
+      cat("Warning: the logistic design has a different numerical rank after centring or rescaling. Fit statistics and estimates are unavailable. Check the predictor units.\n")
+    }
+  }
+}
 if (!sd_unstable && !nzchar(sd_unavailable) && fit$rank > 0) {
   active <- fit$prior.weights > 0
   extreme <- (fit$y == 0 & fit$linear.predictors < -22) |

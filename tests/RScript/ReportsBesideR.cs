@@ -215,7 +215,10 @@ internal static partial class Program
             x <- c(1, 0, 0, 1, 1, 0, 0, 1)
             predictors <- list(x = x, bySet = stratum, alias = 2*x + stratum)
             confidence <- 0.95
-            """, "identical(names(coef(fit)), 'x'), has('bySet * error: drop'), has('alias * error: drop'), is.na(s['alias','coef']), all(is.na(ci['alias',]))");
+            # This direct recipe test bypasses the writer. Supply its ordinary fit metadata.
+            sd_unavailable <- ""
+            sd_unstable <- FALSE
+            """, "!sd_unstable, !nzchar(sd_unavailable), identical(names(coef(fit)), 'x'), has('bySet * error: drop'), has('alias * error: drop'), is.na(s['alias','coef']), all(is.na(ci['alias',]))");
 
         Replay("11-flat", "cox-regression", """
             time <- 1:6

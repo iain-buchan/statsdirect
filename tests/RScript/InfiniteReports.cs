@@ -123,6 +123,30 @@ internal static partial class Program
             Replay(Record(mixed), "old-matched-joint", "stopifnot(sd_unstable, all(is.na(s)), all(is.na(ci)), is.na(ll))");
         }
 
+        // A replay must not silently substitute an intercept-only model for
+        // a varying clock predictor. A genuinely constant column stays aliased.
+        foreach (bool varying in new[] { true, false })
+        {
+            var rows = Enumerable.Range(0, 24).ToArray();
+            var counts = new[] { 1, 4, 7 };
+            var (run, _) = Run("LogisticRegression", new()
+            {
+                ["grouping"] = "individual", ["gamma"] = .95, ["intercept"] = true, ["weights"] = false,
+                ["response"] = Models539Frame(("Y", rows.Select(i => i % 8 < counts[i / 8] ? 1.0 : 0).ToArray())),
+                ["predictors"] = varying
+                    ? Models539Frame(("A", rows.Select(i => 46000 + (i / 8 - 1) / 86400000.0).ToArray()))
+                    : Models539Frame(("A", rows.Select(i => (double)(i / 8 - 1)).ToArray()),
+                        ("Fixed", Enumerable.Repeat(46000d, rows.Length).ToArray()))
+            });
+            string output = Replay(Record(run), "old-logistic-clock-" + varying,
+                varying ? "stopifnot(sd_unstable, is.na(dev), is.na(lr), all(is.na(s)))"
+                        : "stopifnot(!sd_unstable, fit$rank == 2L, is.finite(dev), abs(exp(s[2,1]) - 7) < 1e-6)");
+            Check(output.Contains("rank after centring") == varying &&
+                  output.Contains("Pearson chi-square goodness of fit") != varying &&
+                  output.Contains("Hosmer-Lemeshow test") != varying,
+                "An old clock predictor lost to numerical rank masks fit statistics, a true constant does not");
+        }
+
         // A missing native warning must not let a variance overflow or underflow
         // masquerade as evidence for or against the predictor.
         foreach (var (scale, low) in new[] { (1e-170, 1), (1e170, 2) })

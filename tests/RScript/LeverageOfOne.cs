@@ -44,6 +44,9 @@ internal static partial class Program
                 f <- std(glm(cbind(counts, trials - counts) ~ x + lone, binomial, control = control)); o <- function(v) ifelse(f$h == 1, NaN, v); bar <- f$p^2 * f$h / (1 - f$h)
                 show("spres", o(f$p / sqrt(1 - f$h))); show("deltac", o(bar)); show("deltabar", o(bar / (1 - f$h))); show("deltadev", o(f$d^2 + bar)); show("deltachi", o(bar / f$h))
                 fit <- glm(cbind(counts, trials - counts) ~ x + lone, binomial)
+                # The preceding fit has converged. The application writer normally supplies this flag.
+                stopifnot(fit$converged)
+                sd_unstable <- FALSE
 
                 """ + RRecipes.Recipe("logistic-regression-diagnostic-plots.R") + "\nd <- cbind(delta_beta, delta_beta_std, delta_deviance, delta_chi_square)\ncat('ALONE', all(is.na(d[12, ])), all(is.finite(d[-12, ])), '\\n')\n",
                 Path.Combine(TemporaryRoot, "leverage-" + scale.Replace(' ', '-')));

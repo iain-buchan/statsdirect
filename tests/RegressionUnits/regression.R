@@ -11,6 +11,11 @@ check <- function(label, expr) {
 }
 run <- function(name, ...) {
     e <- list2env(list(...), parent=globalenv())
+    if (name == "conditional-logistic.R") {
+        # Direct recipe runs need the ordinary fit fields set by RScriptWriter.
+        e$sd_unavailable <- ""
+        e$sd_unstable <- FALSE
+    }
     e$report <- capture.output(suppressWarnings(sys.source(file.path(recipes, name), envir=e)))
     e
 }
