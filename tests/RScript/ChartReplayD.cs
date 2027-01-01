@@ -31,6 +31,52 @@ internal static partial class Program
                 CheckChartBR(script, Path.Combine(folder, name + (pdf ? "-pdf" : "-svg")), chosen, assertions,
                     name + " actual native run replay", pdf: pdf, lazyDevice: pdf);
         }
+        // The manual chart accepts proportions, not percentages. Validate both
+        // acquisition and old reports, which may or may not have a curve snapshot.
+        {
+            Dictionary<string, object> ManualCurve() => new()
+            {
+                ["group-count"] = 1,
+                ["xdatNew"] = Frame("Time", 1, 2, 3, 4),
+                ["cdatNew"] = Frame("Event", 1, 1, 0, 1),
+                ["ydatNew"] = Frame("S", 1, .8, Constant.MISSING, 0),
+                ["ydatlNew"] = Frame("Lower", .9, .6, Constant.MISSING, 0),
+                ["ydatuNew"] = Frame("Upper", 1, .9, Constant.MISSING, .1)
+            };
+            var (valid, _) = Run("SurvivalPlot", ManualCurve());
+            string validScript = RScriptWriter.Write(Record(valid), null, null).Text;
+            string accepted = RunR("options(device=function(...)svg('bounds.svg',...))\n" + validScript +
+                "\ns <- survival_curves[[1]]\nstopifnot(s$y[1]==1,s$y[4]==0,is.na(s$y[3]),is.na(s$lower[3]),is.na(s$upper[3]))\ncat('BOUNDS_OK\\n')",
+                Path.Combine(folder, "survival-bounds"));
+            Check(accepted.Contains("BOUNDS_OK"), "survival proportions and limits retain endpoints and missing entries");
+            foreach (var (field, key, bad) in new[] { ("ydatNew", "y", 1.5), ("ydatNew", "y", -.01),
+                ("ydatlNew", "lower", -.01), ("ydatuNew", "upper", 1.01) })
+            {
+                var answers = ManualCurve();
+                answers[field] = Frame(key, .95, bad, .7, .55);
+                bool reachedChart = false;
+                string reason = Models5310Refused(() => Run("SurvivalPlot", answers, amend: _ => reachedChart = true));
+                Check(!reachedChart && reason?.Contains("group 1, row 2") == true && reason.Contains("between 0 and 1"),
+                    $"survival refuses {field} = {bad} before opening chart options");
+                foreach (bool snapshot in new[] { false, true })
+                {
+                    JsonNode old = JsonNode.Parse(valid.Record);
+                    var settings = old["parameters"]["chartSettings"].AsObject();
+                    if (snapshot)
+                        settings["curves"][0][key][1] = bad;
+                    else
+                    {
+                        settings.Remove("curves");
+                        old["data"][field].AsObject().Single().Value[1] = bad;
+                    }
+                    string script = RScriptWriter.Write(JsonDocument.Parse(old.ToJsonString()).RootElement, null, null).Text;
+                    string result = RunR("msg <- tryCatch({\n" + script +
+                        "\nNULL\n},error=function(e)conditionMessage(e))\nstopifnot(grepl('between 0 and 1',msg,fixed=TRUE))\ncat('RANGE_REFUSED\\n')",
+                        Path.Combine(folder, $"survival-{key}-{snapshot}-{(bad > 1 ? "high" : "low")}"));
+                    Check(result.Contains("RANGE_REFUSED"), $"R refuses saved {field} = {bad} with snapshot {snapshot}");
+                }
+            }
+        }
         foreach (bool limits in new[] { false, true })
         {
             SurvivalOptions selected = null;

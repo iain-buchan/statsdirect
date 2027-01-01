@@ -41,6 +41,9 @@ if (!length(sd_kept) && grouped) {   # no predictor is left in the model: the sa
   for (part in intersect(c("surv", "cumhaz", "std.err", "std.chaz", "lower", "upper"), names(curves)))
     curves[[part]] <- cbind(curves[[part]], curves[[part]])
 }
+# Apply the same exact endpoint as the direct baseline estimate to each
+# curve in turn. Keep the cumulative hazard and all partial events intact.
+curves$surv[curves$n.risk > 0 & curves$n.event == curves$n.risk] <- 0
 curve_count <- if (grouped) 2L else max(1L, length(curves$strata))
 curve_labels <- if (grouped) paste0(substr(split_by, 1, 20), "=", group_values) else if (!is.null(stratum)) paste("Stratum", seq_len(curve_count)) else NULL
 scale_suffix <- if (grouped) "(individual)" else "(baseline)"

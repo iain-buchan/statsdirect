@@ -1,5 +1,8 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using StatsDirect.R;
 using StatsDirect.Data;
 using StatsDirect.Numerics;
 using StatsDirect.Templates;
@@ -37,6 +40,109 @@ internal static partial class Program
             ["case-control"] = Models539Frame(("Case", Enumerable.Range(0, 24).Select(i => i % 2 == 0 ? 1.0 : 0).ToArray())),
             ["predictors"] = Models539Frame(("Vaccine", Enumerable.Range(0, 24).Select(i => i is 1 or 9 or 15 ? 1.0 : 0).ToArray()), ("Dose", dose)) },
             "when the cases that differ from their controls always differ in the same direction", output => output["*est"].AsParameterBagList[1]["b"].AsDouble);
+    }
+
+    private static void CheckLegacySeparation()
+    {
+        RRecipes.Folder = Metadata("Recipes");
+        // Earlier reports stored the model data but no coefficient warning or mask.
+        string Replay(JsonElement record, string label, string assertions)
+        {
+            var archived = JsonNode.Parse(record.GetRawText());
+            var values = archived["values"].AsObject();
+            foreach (string key in new[] { "regressionUnavailable", "regressionWarning", "regressionUnstable" })
+                values.Remove(key);
+            var recipe = RScriptWriter.Write(JsonSerializer.SerializeToElement(archived), null, null);
+            Check(recipe.HasRecipe && recipe.Text.Contains("sd_unavailable <- \"\"") &&
+                !recipe.Text.Contains("StatsDirect regression warning."), label + " replays a record without prior warnings");
+            string result = RunR(recipe.Text + "\n" + assertions + "\ncat('REPLAYED_OLD_FIT\\n')\n", Path.Combine(TemporaryRoot, label));
+            Check(result.Contains("REPLAYED_OLD_FIT"), label + " evaluates the archived fit");
+            return result;
+        }
+
+        foreach (bool separated in new[] { false, true })
+        {
+            int[] rows = Enumerable.Range(0, 24).ToArray();
+            int[] counts = { 2, 5, separated ? 0 : 1 };
+            var (run, result) = Run("LogisticRegression", new()
+            {
+                ["grouping"] = "individual", ["gamma"] = .95, ["intercept"] = true, ["weights"] = false,
+                ["response"] = Models539Frame(("Y", rows.Select(i => i % 8 < counts[i / 8] ? 1.0 : 0).ToArray())),
+                ["predictors"] = Models539Frame(("A", rows.Select(i => i / 8 == 1 ? 1.0 : 0).ToArray()),
+                    ("B", rows.Select(i => i / 8 == 2 ? 1.0 : 0).ToArray()))
+            });
+            var (model, _) = Run("LogisticRegressionModel", new(), result.ParameterBag);
+            foreach (var (name, record) in new[] { ("first", run), ("model", model) })
+            {
+                string text = Replay(Record(record), "old-logistic-" + name + separated,
+                    "stopifnot(abs(exp(s[2, 1]) - 5) < 1e-6, is.finite(s[2, 4]))\n" +
+                    (separated ? "stopifnot(sd_unavailable == '001', all(is.na(s[3, ])), all(is.na(ci[3, ])))"
+                               : "stopifnot(all(is.finite(s[3, ])), abs(exp(s[3,1]) - 3/7) < 1e-6)"));
+                Check(text.Contains("separation detected") == separated, "Earlier logistic fit and model retain only finite results");
+            }
+            var (matched, _) = Run("ConditionalLogisticRegression", new()
+            {
+                ["stratum"] = FunnelUnits("Pair", rows.Select(i => $"Pair {i / 2}").ToArray()),
+                ["case-control"] = Models539Frame(("Ill", rows.Select(i => i % 2 == 0 ? 1.0 : 0.0).ToArray())),
+                ["predictors"] = Models539Frame(("Treated", rows.Select(i => (i % 2 == 0) ^ (!separated && i < 2) ? 1.0 : 0.0).ToArray())),
+                ["show-counts"] = false, ["gamma"] = .95
+            });
+            string report = Replay(Record(matched), "old-matched-" + separated,
+                separated ? "stopifnot(sd_unavailable == '1', all(is.na(s)), all(is.na(ci)))"
+                          : "stopifnot(abs(ci[1,1] - 11) < 1e-6)");
+            Check(report.Contains("separation detected") == separated, "Old matched records flag an infinite odds ratio and retain a finite one");
+        }
+
+        // A large residual deviance can stop the iteration long before a
+        // separated group's linear predictor reaches a fixed threshold.
+        {
+            var (grouped, _) = Run("LogisticRegression", new()
+            {
+                ["grouping"] = "grouped", ["gamma"] = .95, ["intercept"] = true, ["weights"] = false,
+                ["response"] = Models539Frame(("Events", new[] { 900d, 100, 900, 0 })),
+                ["total"] = Models539Frame(("Total", new[] { 1000d, 1000, 1000, 8 })),
+                ["predictors"] = Models539Frame(("A", new[] { -1d, 0, 1, 0 }), ("B", new[] { 0d, 0, 0, 1 }))
+            });
+            Replay(Record(grouped), "old-logistic-deviance",
+                "stopifnot(sd_unavailable == '001', is.finite(s[2,4]), all(is.na(s[3,])), all(is.na(ci[3,])))");
+        }
+
+        // All three contrasts separate jointly. A is the only one that
+        // can be identified by looking at individual columns alone.
+        {
+            int[] indices = Enumerable.Range(0, 24).ToArray();
+            double[] Repeated(params double[] block) => indices.Select(i => block[i % block.Length]).ToArray();
+            var (mixed, _) = Run("ConditionalLogisticRegression", new()
+            {
+                ["stratum"] = FunnelUnits("Pair", indices.Select(i => $"Pair {i / 2}").ToArray()),
+                ["case-control"] = Models539Frame(("Ill", Repeated(1, 0))),
+                ["predictors"] = Models539Frame(("A", Repeated(1, 0, 0, 0, 0, 0)),
+                    ("B", Repeated(0, 0, 2, 0, -1, 0)), ("C", Repeated(0, 0, -1, 0, 2, 0))),
+                ["show-counts"] = false, ["gamma"] = .95
+            });
+            Replay(Record(mixed), "old-matched-joint", "stopifnot(sd_unstable, all(is.na(s)), all(is.na(ci)), is.na(ll))");
+        }
+
+        // A missing native warning must not let a variance overflow or underflow
+        // masquerade as evidence for or against the predictor.
+        foreach (var (scale, low) in new[] { (1e-170, 1), (1e170, 2) })
+        {
+            var rows = Enumerable.Range(0, 24).ToArray();
+            var counts = new[] { low, 4, 8 - low };
+            var (run, _) = Run("LogisticRegression", new()
+            {
+                ["grouping"] = "individual", ["gamma"] = .95, ["intercept"] = true, ["weights"] = false,
+                ["response"] = Models539Frame(("Y", rows.Select(i => i % 8 < counts[i / 8] ? 1.0 : 0).ToArray())),
+                ["predictors"] = Models539Frame(("X", rows.Select(i => (i / 8 - 1) * scale).ToArray()))
+            });
+            string label = "extreme-coefficient-" + scale.ToString("R", inv);
+            string assertion = "stopifnot(sd_unstable, is.na(lr), all(is.na(s)), all(is.na(ci)))";
+            string legacy = Replay(Record(run), label, assertion);
+            string actual = Models539Verify(TemporaryRoot, label + "-current", run, assertion);
+            Check(legacy.Contains("valid standard errors") && actual.Contains("StatsDirect regression warning.") &&
+                  !legacy.Contains("logit =") && !actual.Contains("logit ="),
+                label + " suppresses invalid inference with and without saved warnings");
+        }
     }
 
     private static void CheckMatchedSeparation()

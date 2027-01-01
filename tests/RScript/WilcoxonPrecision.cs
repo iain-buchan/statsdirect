@@ -13,7 +13,7 @@ internal static partial class Program
 
         // Supply the intended signed differences independently of the subtraction.
         // Count every assignment of signs to the mid-ranks for these small samples.
-        void Verify(string label, double[] first, double[] second, double[] expected, bool settled = false)
+        void Verify(string label, double[] first, double[] second, double[] expected, bool settled = false, bool checkGaps = false)
         {
             var frame = new DataFrame();
             frame.Variables.Add(Column("First", first));
@@ -44,6 +44,7 @@ internal static partial class Program
             double[] x = Read(0), y = second == null ? null : Read(1);
             if (settled) Check(x[0] == 46000 && y[0] == 46000, "The clock pair is equal on acquisition");
             double[] raw = x.Select((v, i) => v - (y?[i] ?? 0)).ToArray();
+            if (checkGaps) Check(raw.SequenceEqual(expected), $"Signed ranks {label}: recorded differences after acquisition");
             double[] averages = raw.SelectMany((v, i) => raw.Skip(i).Select(u => (v + u) / 2)).Order().ToArray();
             int k = raw.Length == 6 ? 1 : 3;
             double median = (averages[(averages.Length - 1) / 2] + averages[averages.Length / 2]) / 2;
@@ -91,11 +92,26 @@ internal static partial class Program
             Verify($"{steps} binary steps", new[] { 1e14 + small, 1e14 + 1, 1e14 + 2, 1e14 + 3, 1e14 + 4, 1e14 + 5 },
                 Enumerable.Repeat(1e14, 6).ToArray(), new[] { steps <= 8 ? 0 : small, 1, 2, 3, 4, 5 });
         }
-        foreach (double gap in new[] { 0, 1e-9, 1e-8 })
+        foreach (double gap in new[] { 0, 1e-11, 1e-10, 1e-9, 1e-8 })
         {
             double[] raw = { 1, -2, 2 + gap, 3, 4, 5, 6 };
-            Verify($"one column, gap {gap}", raw, null, raw);
-            Verify($"vs zero, gap {gap}", raw, new double[7], raw);
+            Verify($"one column, gap {gap}", raw.ToArray(), null, raw, checkGaps: true);
+            Verify($"vs zero, gap {gap}", raw.ToArray(), new double[7], raw, checkGaps: true);
+        }
+        foreach (double scale in new[] { .125, 1, 1024 })
+        foreach (double gap in new[] { 1e-10, 1e-11, Math.ScaleB(1, -36), Math.ScaleB(1, -48) })
+        {
+            // Acquisition recognises the short decimal 2 in the two tiny binary
+            // perturbations, except for 2^-36 at the largest scale.
+            double[] raw = { 1, -2, 2 + gap, 3, 4, 5, 6 };
+            double[] input = raw.Select(v => v * scale).ToArray();
+            double[] acquired = input.ToArray();
+            if (gap == Math.ScaleB(1, -48) || (gap == Math.ScaleB(1, -36) && scale != 1024))
+                acquired[2] = 2 * scale;
+            string label = $"scale {scale}, gap {gap}";
+            Verify("single " + label, input.ToArray(), null, acquired, checkGaps: true);
+            Verify("paired " + label, input.ToArray(), new double[7], acquired, checkGaps: true);
+            Verify("reverse " + label, new double[7], input.ToArray(), acquired.Select(v => -v).ToArray(), checkGaps: true);
         }
         Verify("decimal tie", new[] { .4, .2, 1, 2, 3, 4, 5 }, new[] { .3, .3, 0, 0, 0, 0, 0 },
             new[] { .1, -.1, 1, 2, 3, 4, 5 });

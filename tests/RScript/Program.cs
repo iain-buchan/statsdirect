@@ -53,10 +53,17 @@ internal static partial class Program
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "lease-owner") { HoldWorkspace(); return 0; }
             CheckTemporaryCleanupIsolation();
             _ = typeof(StatsDirect.R.RScriptWriter).Assembly.GetType("StatsDirect.UI.SdApplication").GetProperty("SoleInstance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);   // the application object, whose making registers the engine's functions, as the program does at its start
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "legacy-regression")
+            {
+                CheckLegacySeparation();
+                Console.WriteLine($"PASS {checks} earlier regression records");
+                return 0;
+            }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "separated-models")
             {
                 CheckCoxSeparation();
                 CheckMatchedSeparation();
+                CheckLegacySeparation();
                 CheckLogisticSeparation();
                 CheckWilcoxonPrecision();
                 CheckRound2Models(Path.Combine(TemporaryRoot, "separation"), "infinite");
@@ -74,6 +81,7 @@ internal static partial class Program
                 CheckSeparatedPoisson();
                 CheckCoxSeparation();
                 CheckMatchedSeparation();
+                CheckLegacySeparation();
                 CheckLogisticSeparation();
                 CheckWilcoxonPrecision();
                 CheckRegressionReplay();
@@ -259,6 +267,7 @@ internal static partial class Program
             CheckSeparatedPoisson();
             CheckCoxSeparation();
             CheckMatchedSeparation();
+            CheckLegacySeparation();
             CheckLogisticSeparation();
             CheckWilcoxonPrecision();
             CheckRegressionReplay();

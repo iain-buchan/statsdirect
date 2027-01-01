@@ -53,9 +53,35 @@ if (length(sd_unit) > 1) {
 }
 model <- reformulate(c(sd_terms[!sd_flat][sd_kept],
                        paste0("strata(", encodeString(sd_own[1], quote = "`"), ")")), as.name(sd_own[2]))
-fit <- clogit(model, data = lowbwt)
+sd_warned <- FALSE
+fit <- withCallingHandlers(clogit(model, data = lowbwt), warning = function(w) sd_warned <<- TRUE)
 if (!all(sd_flat)) {
   sd_summary <- summary(fit, conf.int = confidence, scale = unname(1 / sd_unit))
+  if (!nzchar(sd_unavailable) && !sd_unstable) {
+    # Older saved reports did not record separation. A predictor cannot
+    # have a finite estimate if all discordant pairs favour one direction.
+    lost <- rep(FALSE, length(predictors))
+    for (j in which(!sd_flat)[sd_kept]) {
+      v <- lowbwt[[j]]
+      limits <- vapply(sd_groups, function(i) {
+        ill <- lowbwt[[sd_own[2]]][i] == 1
+        z <- v[i]
+        c(min(z[ill]) - max(z[!ill]), max(z[ill]) - min(z[!ill]))
+      }, numeric(2))
+      lost[j] <- all(limits[1, ] >= 0) || all(limits[2, ] <= 0)
+    }
+    if (any(lost)) {
+      sd_unavailable <- paste0(as.integer(lost), collapse = "")
+      cat("Warning: separation detected in the matched sets. Coefficients may be infinite for ",
+          paste(sd_text(names(predictors)[lost]), collapse = ", "), ". Affected estimates and tests are unavailable.\n", sep = "")
+    }
+    # A named separating term need not explain a failure to converge.
+    # Other terms can separate jointly even if each changes direction.
+    if (sd_warned) {
+      sd_unstable <- TRUE
+      cat("Warning: R reported a problem fitting the conditional logistic model. Estimates and tests are unavailable.\n")
+    }
+  }
   if (!nzchar(sd_unavailable) && !sd_unstable) print(sd_summary)
 }
 

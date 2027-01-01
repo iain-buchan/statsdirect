@@ -8,34 +8,59 @@
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 pct <- paste0(100 * confidence, "%")
 if (is.null(second)) {
-  d <- first[!is.na(first)]                 # one column already contains differences
-  retain <- d != 0
-  reach <- ifelse(d == trunc(d), 0, 1e-10 * abs(d))
+  x <- first[!is.na(first)]                 # one column already contains differences
+  y <- numeric(length(x))
 } else {
   keep <- complete.cases(first, second)
   x <- first[keep]
   y <- second[keep]
-  d <- x - y
-  # The larger reading sets the binary step. At most eight steps can cancel
-  # a difference and four per observation can account for a tie. Whole
-  # readings are exact. Keep the original differences for the Walsh limits.
-  scale <- pmax(abs(x), abs(y))
+}
+d <- x - y
+binary_step <- function(scale) {
   exponent <- floor(log2(scale))
   exponent <- exponent - (2^exponent > scale)
-  four_steps <- 4 * 2^pmax(-1074, exponent - 52)
-  bound <- ifelse(x == trunc(x) & y == trunc(y), 0, 2.5e-15 * scale)
-  retain <- abs(d) > pmin(bound, 2 * four_steps)
-  reach <- pmin(bound, four_steps)
+  2^pmax(-1074, exponent - 52)
 }
+# Only genuine pairs can cancel. Keep the original differences for the
+# signs and Walsh limits. Whole readings are exact.
+scale <- pmax(abs(x), abs(y))
+four_steps <- 4 * binary_step(scale)
+bound <- ifelse(x == trunc(x) & y == trunc(y), 0, 2.5e-15 * scale)
+supplied <- x == 0 | y == 0
+retain <- d != 0 & (supplied | abs(d) > pmin(bound, 2 * four_steps))
+reach <- pmin(bound, four_steps)
 n <- length(d)
 nz <- d[retain]
 if (!length(nz)) stop("All differences are zero; at least one non-zero difference is required.")
 
-# Settle only differences within reach of the first in each group. This
-# keeps 0.4 - 0.3 and 0.3 - 0.2 tied without rounding every rank to a fixed
-# number of digits. Use the smallest reach for each repeated magnitude.
 size <- abs(nz)
 reach <- reach[retain]
+# A supplied difference can be the result of worksheet subtraction. Use
+# its last set bit to recover a short decimal solely for ranking.
+ix <- which(supplied[retain] & size != trunc(size) & size <= 2^32)
+if (length(ix)) {
+  m <- size[ix]
+  figure <- binary_step(m)
+  bits <- m / figure
+  for (j in 1:52) {
+    even <- bits %% 2 == 0
+    if (!any(even)) break
+    bits[even] <- bits[even] / 2
+    figure[even] <- 2 * figure[even]
+  }
+  for (power in 10^(0:9)) {
+    units <- m * power
+    nearest <- round(units) / power
+    off <- abs(m - nearest)
+    recover <- units <= 2^32 & nearest != 0 & off <= pmin(1e-10, 1e-10*m) & off < 2*figure
+    m[recover] <- nearest[recover]
+  }
+  size[ix] <- m
+  reach[ix] <- ifelse(m == trunc(m), 0, pmin(2.5e-15*m, 4*binary_step(m)))
+}
+
+# Use the smallest reach for a repeated magnitude. Compare each further
+# difference with the first in its group.
 ordered <- order(size, reach)
 distinct <- ordered[!duplicated(size[ordered])]
 group <- distinct

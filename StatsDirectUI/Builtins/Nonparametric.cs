@@ -2465,6 +2465,27 @@ namespace StatsDirect.Builtins
             return new StepOutput(outputParameters);
         }
 
+        // A supplied difference may have been subtracted in the worksheet. Its last set bit
+        // indicates the resolution of that subtraction. Recover a short decimal only within
+        // that resolution and both movement limits, solely for ranking. Keep the original
+        // difference for its sign, zero test and Walsh averages.
+        private static double DifferenceRankKey(double magnitude)
+        {
+            int trailing = System.Numerics.BitOperations.TrailingZeroCount(BitConverter.DoubleToUInt64Bits(magnitude));
+            double figure = Math.ScaleB(Math.BitIncrement(magnitude) - magnitude, Math.Min(52, trailing));
+            double limit = Math.Min(1e-10, 1e-10 * magnitude);
+            for (double power = 1; power <= 1e9; power *= 10)
+            {
+                double units = magnitude * power;
+                if (units > 4294967296.0) break;
+                double nearest = Math.Round(units) / power;
+                double off = Math.Abs(magnitude - nearest);
+                if (nearest != 0 && off <= limit && off < 2 * figure)
+                    return nearest;
+            }
+            return magnitude;
+        }
+
         /// <summary>
         /// Wilcoxon signed ranks: the differences x - y that are not 0 are ranked without their signs, tied differences sharing the
         /// mean of the ranks that they take up, and w is the sum of the ranks of the positive differences. With up to 200
@@ -2500,8 +2521,8 @@ namespace StatsDirect.Builtins
 
             // A common origin (for example, a serial day) can dwarf a measured difference. Allow at most
             // eight binary steps for cancellation. Each observation contributes four steps to a tie.
-            // Whole readings need neither allowance. With differences alone, the original readings are
-            // unknown, so retain the relative allowance for ties and discard only actual zeroes.
+            // Whole readings need neither allowance. A supplied difference and the same reading
+            // against zero have the same rank key. Only an actual zero is excluded in that case.
             var smallestReach = new Dictionary<double, double>();
             for (int i = 1; i <= n; i++)
             {
@@ -2511,8 +2532,12 @@ namespace StatsDirect.Builtins
                 double allowance = 0.0;
                 if (x[i] != Math.Truncate(x[i]) || y[i] != Math.Truncate(y[i]))
                 {
-                    if (areDifferences)
-                        allowance = 1e-10 * magnitude;
+                    if (areDifferences || x[i] == 0.0 || y[i] == 0.0)
+                    {
+                        magnitude = DifferenceRankKey(magnitude);
+                        if (magnitude != Math.Truncate(magnitude))
+                            allowance = Math.Min(2.5e-15 * magnitude, Rounding.Reach(magnitude));
+                    }
                     else
                     {
                         double scale = Math.Max(Math.Abs(x[i]), Math.Abs(y[i]));

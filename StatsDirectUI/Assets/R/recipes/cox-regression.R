@@ -117,6 +117,10 @@ if (any(sd_held)) {
   cat("Baseline survival and hazard estimates are unavailable for this fit.\n")
 } else if (is.null(stratum)) {   # the baseline of a stratified model is a curve for each stratum, which the report does not give
 base <- survfit(fit, newdata = as.data.frame(lapply(predictors, function(v) 0), optional = TRUE), stype = 1, ctype = 1)
+# With direct survival (stype 1), the curve ends at zero if the entire
+# remaining risk set has the event. The iterative solver can leave a small
+# positive remainder, which would also give a spurious finite log-log point.
+base$surv[base$n.risk > 0 & base$n.event == base$n.risk] <- 0
 at_event <- base$n.event > 0
 cat("\nFirst baseline rows\n")
 shown <- head(which(at_event), 5)

@@ -25,6 +25,9 @@ survival_curves <- lapply(survival_curves, function(s) {
   s <- lapply(s[c("x", "y", "lower", "upper", "event")], survival_numbers)
   if (length(s$x) != length(s$y) || length(s$x) != length(s$event))
     stop("Each survival group must have equally long time, event and proportion columns.")
+  bounds <- c(s$y, s$lower, s$upper)
+  if (any(!is.na(bounds) & (!is.finite(bounds) | bounds < 0 | bounds > 1)))
+    stop("Survival proportions and confidence limits must be between 0 and 1.")
   s
 })
 survival_labels <- sd_chart_strings(sd_chart_get("seriesTitles", seq_along(survival_curves)))

@@ -3658,14 +3658,47 @@ namespace StatsDirect.Builtins
             if (mean && constantOutcome)
                 deviance = devx = llx = 0.0;
 
-            bool[] unbounded = Regress1.UnboundedGlmCoefficients(mean, useWeights, records, x, predictors, selectX, p, y, t, wt, fit, covariance);
-            // A deliberately dropped column has zero SE. If the reported rank
-            // does not cover even the remaining columns, no individual Wald
-            // test is supported, e.g. for a clock predictor far from its origin.
+            // Check apparent aliases with columns on comparable scales. Changing
+            // units by powers of two cannot restore a genuinely redundant column.
+            // This is a rank check only, never a replacement fit.
+            bool ScalingRestoresRank()
+            {
+                if (rank >= p)
+                    return false;
+                var scaled = new double[records + 1, predictors + 1];
+                int observations = 0;
+                for (int i = 1; i <= records; i++)
+                    if ((!useWeights || wt[i] > 0) && t[i] > 0)
+                        observations++;
+                for (int j = 1; j <= predictors; j++)
+                {
+                    double largest = 0;
+                    for (int i = 1; i <= records; i++)
+                        if ((!useWeights || wt[i] > 0) && t[i] > 0)
+                            largest = Math.Max(largest, Math.Abs(x[i, j]));
+                    if (largest == 0)
+                        continue;
+                    int shift = -Math.ILogB(largest);
+                    for (int i = 1; i <= records; i++)
+                        scaled[i, j] = Math.ScaleB(x[i, j], shift);
+                }
+                return Regress1.EstimableGlmCoefficients(mean, useWeights, records, scaled, predictors, selectX, p,
+                    wt, t, observations, out _).Length > rank;
+            }
+
+            // A deliberately dropped column has zero SE. An overflow or
+            // underflow of the covariance must not masquerade as a dropped
+            // column or yield a Wald P value of 1.
+            bool invalidVariance = covariance.Any(value => !double.IsFinite(value));
+            for (int i = 1; i <= p; i++)
+                invalidVariance |= !double.IsFinite(beta[i]) || !double.IsFinite(seBeta[i]) ||
+                    (seBeta[i] == 0 && beta[i] != 0) || double.IsSubnormal(covariance[i * (i + 1) / 2]);
+            bool[] unbounded = invalidVariance ? new bool[p + 1] :
+                Regress1.UnboundedGlmCoefficients(mean, useWeights, records, x, predictors, selectX, p, y, t, wt, fit, covariance);
             // A saturated fit can return fault 3 without a diagnostic. A rank
             // change or iteration limit has a diagnostic even if the final rank is full.
             bool failed = fault == 3 && errMsg.Length > 0;
-            bool unstable = failed || rank < seBeta.Skip(1).Count(error => error != 0);
+            bool unstable = failed || invalidVariance || rank != seBeta.Skip(1).Count(error => error != 0) || ScalingRestoresRank();
             string warning = AddInfiniteCoefficientWarning(warnList, unbounded, labels, seBeta, mean,
                 "when a predictor separates those with the outcome from those without it: for example, nobody in a group has the outcome",
                 !unstable && mean && idfx > df);
@@ -3673,7 +3706,9 @@ namespace StatsDirect.Builtins
             {
                 string diagnostic = failed
                     ? errMsg.TrimEnd('.') + ". Do not rely on these results."
-                    : "The fitted model is not of full rank. Do not rely on these results. Centre or rescale the predictors and check for closely correlated variables.";
+                    : rank < p
+                        ? "The fitted model is not of full rank. Do not rely on these results. Centre or rescale the predictors and check for closely correlated variables."
+                        : "The coefficient uncertainties cannot be calculated reliably at this scale. Rescale the predictors before using this model.";
                 warnList.Add(new ParameterBag().AddOutput("warn", Formatting.WRNCOLON + diagnostic));
                 warning = warning == null ? diagnostic : diagnostic + " " + warning;
                 Array.Fill(unbounded, true, 1, p);

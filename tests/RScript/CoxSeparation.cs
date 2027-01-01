@@ -124,5 +124,23 @@ internal static partial class Program
         var code = RScriptWriter.Write(Record(plots), null, null).Text;
         string text = RunR("pdf(NULL)\n" + code + "\nstopifnot(grouped, !any(keep))\n", Path.Combine(TemporaryRoot, "cox-empty-loglog"));
         Check(text.Contains("Log-log plot unavailable"), "Cox plots omit only the empty log-log panel");
+
+        // Everyone fails at one time. Iterative direct survival can stop just
+        // above zero, which would create a finite point on the log-log plot.
+        foreach (bool all in new[] { true, false })
+        {
+            double[] eventsAtEnd = Enumerable.Repeat(1.0, 12).ToArray();
+            if (!all) eventsAtEnd[0] = eventsAtEnd[1] = 0;
+            var (_, tied) = Run("CoxRegression", Inputs(Enumerable.Repeat(3d, 12).ToArray(), eventsAtEnd,
+                Models539Frame(("Group", group))));
+            var (chart, _) = Run("CoxHazardPlots", Plot(), tied.ParameterBag);
+            string recipe = RScriptWriter.Write(Record(chart), null, null).Text;
+            string test = all ? "stopifnot(all(base$surv == 0), all(curves$surv == 0), !any(keep))"
+                : "stopifnot(all(base$surv > 0), all(curves$surv > 0), all(keep))";
+            string printed = RunR("pdf(NULL)\n" + recipe + "\n" + test + "\ncat('ENDPOINT_CHECKED\\n')\n",
+                Path.Combine(TemporaryRoot, "cox-tied-end-" + all));
+            Check(printed.Contains("ENDPOINT_CHECKED") && printed.Contains("Log-log plot unavailable") == all,
+                "Direct Cox survival reaches zero only when the full risk set has the event");
+        }
     }
 }

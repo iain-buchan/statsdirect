@@ -49,9 +49,55 @@ if (fit$converged && !fit$boundary) {
   refined <- update(fit, start = refit_start, control = glm.control(epsilon = refit_epsilon, maxit = 100))
   if (refined$converged && !refined$boundary && refined$rank == fit$rank) fit <- refined
 }
+# Some older records have no warning or list of unbounded terms. Check
+# the information left after removing pure rows at a fitted boundary.
+# A coefficient is unidentified there if removing it leaves that rank unchanged.
+sd_summary <- summary(fit)
+sd_se <- sd_summary$coefficients[, 2]
+if (!sd_unstable && (!fit$converged || any(!is.finite(sd_se) | sd_se <= 0))) {
+  sd_unstable <- TRUE
+  cat("Warning: R could not obtain a stable logistic fit and valid standard errors. Centre or rescale the predictors before using these results.\n")
+}
+if (!sd_unstable && !nzchar(sd_unavailable) && fit$rank > 0) {
+  active <- fit$prior.weights > 0
+  extreme <- (fit$y == 0 & fit$linear.predictors < -22) |
+             (fit$y == 1 & fit$linear.predictors > 22)
+  # A high residual deviance can stop iteration well before the fitted
+  # probabilities approach 0 and 1. Also check the observed support.
+  # A separating direction leaves the likelihood of rows on its boundary
+  # unchanged, so those rows can still identify other coefficients.
+  yes <- active & fit$y > 0
+  no <- active & fit$y < 1
+  if (any(yes) && any(no) && any(active & !(yes & no))) {
+    for (x in predictors) {
+      for (v in list(x, -x)) {
+        lo <- max(v[no])
+        hi <- min(v[yes])
+        if (intercept && lo <= hi)
+          extreme <- extreme | (yes & v > lo) | (no & v < hi)
+        if (!intercept && lo <= 0 && hi >= 0)
+          extreme <- extreme | (active & v != 0)
+      }
+    }
+  }
+  if (any(active & extreme)) {
+    kept <- which(!is.na(coef(fit)))
+    design <- model.matrix(fit)[active & !extreme, kept, drop = FALSE]
+    remaining_rank <- function(x) if (!nrow(x) || !ncol(x)) 0L else qr(x, tol = 1e-10)$rank
+    remaining <- remaining_rank(design)
+    if (remaining < length(kept)) {
+      lost <- rep(FALSE, length(coef(fit)))
+      lost[kept] <- vapply(seq_along(kept), function(j)
+        remaining_rank(design[, -j, drop = FALSE]) == remaining, logical(1))
+      sd_unavailable <- paste0(as.integer(lost), collapse = "")
+      cat("Warning: separation detected in the logistic fit. Coefficients may be infinite for ",
+          paste(sd_text(names(coef(fit))[lost]), collapse = ", "), ". Affected estimates and tests are unavailable.\n", sep = "")
+    }
+  }
+}
 # Preserve fit for inspection. A finite last iterate does not establish an estimate.
 if (!nzchar(sd_unavailable) && !sd_unstable) {
-  print(summary(fit))
+  print(sd_summary)
   print(exp(cbind(OR = coef(fit), confint.default(fit, level = confidence))))
 }
 
@@ -76,7 +122,7 @@ cat("Deviance goodness of fit chi-square =", six(dev), " df =", fit$df.residual,
 df_lr <- fit$df.null - fit$df.residual - as.integer(!intercept)
 cat("Deviance (likelihood ratio) chi-square =", six(lr), " df =", df_lr, " ",
     pv(if (df_lr > 0) pchisq(lr, df_lr, lower.tail = FALSE) else NA_real_), "\n")
-s <- summary(fit)$coefficients
+s <- sd_summary$coefficients
 position <- match(rownames(s), names(coef(fit)))
 lab <- (if (intercept) c("(Intercept)", names(predictors)) else names(predictors))[position]
 ci <- confint.default(fit, level = confidence)[rownames(s), , drop = FALSE] # only estimable coefficients

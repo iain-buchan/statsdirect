@@ -160,6 +160,43 @@ internal static partial class Program
             }
         }
 
+        // Changing units cannot remove the slope. At extreme scales the numerical
+        // fit can lose the column, or its variance alone can overflow or underflow.
+        foreach (var (scale, first, intercept) in new[]
+        {
+            (1e-170, 1, true), (1e170, 2, true), (1e-16, 1, true),
+            (1e-160, 1, false), (1e170, 2, false),
+            (1e-6, 1, true), (1.0, 2, true), (1e6, 2, false)
+        })
+        {
+            var answers = Inputs(new[] { first, 4, 8 - first }, new[] { -scale, 0, scale }, false);
+            answers["intercept"] = intercept;
+            var (run, output) = Run("LogisticRegression", answers);
+            var fit = output.ParameterBag;
+            var values = Record(run).GetProperty("values");
+            var model = Run("LogisticRegressionModel", new(), fit).output.ParameterBag;
+            var slope = Models539Block(model, "parameters").Last();
+            if (scale >= 1e-6 && scale <= 1e6)
+            {
+                var probabilities = ((DoubleVariable)Save(fit).Variables[2]).Data;
+                Check(!values.TryGetProperty("regressionWarning", out _) &&
+                    Close(Models539Number(slope, "p_var"), first == 1 ? .010047299972372858 : .0570598203655166, 1e-7) &&
+                    Close(probabilities[0], first / 8.0, 1e-8) && Close(probabilities[8], .5, 1e-8) &&
+                    Close(probabilities[16], 1 - first / 8.0, 1e-8), $"logistic regression retains the finite fit at scale {scale}");
+            }
+            else
+            {
+                Check(values.TryGetProperty("regressionUnstable", out var flag) && flag.GetBoolean() &&
+                    values.GetProperty("regressionUnavailable").GetString() == (intercept ? "11" : "1") &&
+                    values.GetProperty("regressionWarning").GetString() == model["regressionWarning"].AsString &&
+                    OddsWithheld(Models539Block(fit, "var").Last()) && Missing(slope, "coef", "err", "z", "p_var") &&
+                    Missing(model, "p", "p_good", "p_hl", "x2p") &&
+                    Models5310Refused(() => Save(fit))?.Contains(model["regressionWarning"].AsString) == true &&
+                    RScriptWriter.Write(Record(run), null, null).Text.Contains("sd_unstable <- TRUE"),
+                    $"a lost slope or variance at scale {scale}, intercept {intercept}, cannot supply inference or fitted probabilities");
+            }
+        }
+
         // An explicitly dropped column does not invalidate a full-rank fit of the others.
         var alias = Inputs(new[] { 1, 4, 7 }, new[] { -1.0, 0, 1 }, false);
         var predictors = (DataFrame)alias["predictors"];
@@ -172,5 +209,11 @@ internal static partial class Program
             Missing(dropped, "or", "z") && Missing(Models539Block(dropped, "ci").Single(), "lci", "uci") &&
             Close(Models539Number(Models539Block(aliasFit, "var")[1], "or"), 7, 1e-8) && Save(aliasFit).Variables.Count == 11,
             "dropping a redundant constant keeps the finite fit, its warning and worksheet export");
+        var pair = Inputs(new[] { 1, 4, 7 }, new[] { -1.0, 0, 1 }, false);
+        ((DataFrame)pair["predictors"]).Variables.Add(Column("TwiceA", Enumerable.Range(0, 24).Select(i => 2.0 * (i / 8 - 1)).ToArray()));
+        var redundant = Run("LogisticRegression", pair).output.ParameterBag;
+        Check(!redundant.ContainsKey("regressionUnstable") && Models539Warnings(redundant).Any(message => message.Contains("dropped")) &&
+            Close(Models539Number(Models539Block(redundant, "var")[1], "or"), 7, 1e-8) && Save(redundant).Variables.Count == 11,
+            "a genuinely collinear predictor leaves the independent slope and fitted values available");
     }
 }
