@@ -5,6 +5,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ##[v5.4.37] 2027-01-01
 
 ### Fixed
+- The worksheet flags very small formula results that may be left over from subtraction before they can change the sign count in a signed-rank test. The cells and original measurements are unchanged.
 - Ranks, Spearman correlation and the Mann–Whitney test keep distinct calculated timestamps apart when trailing binary zeroes previously caused false ties.
 - One-way analysis of variance, its follow-up comparisons, Welch’s test and crossover trials retain small differences between large readings. The Begg test for differences uses the spread of the effects when they share a large baseline.
 - Regression retains small intercepts and residuals in more cases. Principal components in different units keep their independent variance. Spearman’s test uses the rank differences directly when there are no ties.

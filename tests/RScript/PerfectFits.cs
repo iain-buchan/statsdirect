@@ -147,9 +147,14 @@ internal static partial class Program
                             all(result$estimate == base_value + c(.0625, 2e6 + .0625)))
                 """);
             var (levels, _) = Run("OneWay", new() { ["data"] = Sheet(("Up", up), ("Distant", distant)) });
-            Printed(levels, "10j-f-" + sign, reference + """
+            string table = Printed(levels, "10j-f-" + sign, reference + """
                 stopifnot(abs(a$"Sum Sq"[2] - 7.5) < 1e-6, all(model.response(model.frame(fit)) == worms))
                 """);
+            string[] within = table.Split('\n').Single(s => s.TrimStart().StartsWith("Residuals ", StringComparison.Ordinal))
+                .Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            Check(Math.Abs(double.Parse(within[2], inv) - 7.5) < .0001 &&
+                  Math.Abs(double.Parse(within[3], inv) - 7.5 / 126) < .00001,
+                  $"10j printed one-way ANOVA preserves the within-group sum and mean squares at {level}");
             var (interaction, _) = Run("Crossover", new()
             {
                 ["gamma"] = .95, ["group1drug"] = Sheet(("Drug 1", up)), ["group1placebo"] = Sheet(("Placebo 1", flatGroup)),

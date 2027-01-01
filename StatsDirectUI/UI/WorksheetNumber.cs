@@ -3,6 +3,7 @@ using StatsDirect.Utilities;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace StatsDirect.UI;
 
@@ -11,11 +12,54 @@ internal enum WorksheetNumberIssue
     None,
     InvalidGrouping,
     SeparatorText,
-    OutOfRange
+    OutOfRange,
+    UncertainDifference
 }
 
 internal static class WorksheetNumber
 {
+    // Near cancellation a subtraction can leave a few units of the last
+    // binary place. Use the same shape as Rounding.Decimal (at most 16
+    // times the last set bit) below its clock unit. The shape alone is
+    // never a reason to change a value, or to reject a literal reading.
+    internal static bool PossibleResidue(double value) =>
+        Math.Abs(value) < 1.0 / 65536.0 && double.IsNormal(value)
+        && (BitConverter.DoubleToUInt64Bits(value) & ((1UL << 49) - 1)) == 0;
+
+    // A direct power, product or ratio can deliberately have just those
+    // bits. Recognise these from numbers or single cells of this sheet.
+    // Never evaluate text, follow links to other books or expand a range.
+    private const string Factor = @"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6}";
+    private static readonly Regex Factors = new(
+        @"\A=\s*[+-]?\s*(?:\(\s*)*(?:" + Factor + @")(?:\s*[*/^]\s*[+-]?\s*(?:" + Factor + @"))*\s*\)*\s*\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex References = new(
+        @"(?<![0-9.])\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})", RegexOptions.CultureInvariant);
+    private static readonly Regex Power = new(
+        @"\A=POWER\(\s*[0-9]+\s*,\s*-[0-9]+\s*\)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal static bool UncertainDifference(SpreadsheetGear.IRange cell)
+    {
+        if (cell.HasArray) return true;
+        if (!cell.HasFormula) return false;
+        string formula = cell.Formula;
+        if (Power.IsMatch(formula)) return false;
+        if (!Factors.IsMatch(formula)) return true;
+        var cells = cell.Worksheet.Cells;
+        foreach (Match reference in References.Matches(formula))
+        {
+            int column = 0;
+            foreach (char c in reference.Groups[1].Value)
+                column = column * 26 + char.ToUpperInvariant(c) - 'A' + 1;
+            int row = int.Parse(reference.Groups[2].Value, CultureInfo.InvariantCulture);
+            if (column > cells.ColumnCount || row > cells.RowCount) return true;
+            var source = cells[row - 1, column - 1];
+            if (source.HasFormula || source.HasArray) return true;
+        }
+        return false;
+    }
+
     private const NumberStyles GroupedNumber = NumberStyles.Float | NumberStyles.AllowThousands;
 
     internal static double Read(object value, int row, int column, bool validate = true)
@@ -132,7 +176,7 @@ internal static class WorksheetNumber
     }
 }
 
-// Map each misplaced separator from its visible-row index to its physical worksheet row.
+// Map each issue from its visible-row index to its physical worksheet row.
 internal readonly record struct WorksheetNumericValues(double[] Values, int VisibleRows,
     Dictionary<int, (int PhysicalRow, WorksheetNumberIssue Issue)> Misplaced = null)
 {
@@ -154,8 +198,11 @@ internal readonly record struct WorksheetNumericValues(double[] Values, int Visi
 
 internal sealed class WorksheetNumberFormatException(int row, int column, WorksheetNumberIssue issue) : InvalidOperationException(
     $"Cell {Formatting.ToExcelColumnName(column)}{(row + 1).ToString(CultureInfo.InvariantCulture)} " +
-    (issue == WorksheetNumberIssue.OutOfRange
-        ? "contains a number outside the supported range. Check the value and its exponent."
-        : "has a misplaced number separator. Check the decimal and thousands separators for your regional settings, or enter the value as a number."))
+    (issue switch
+    {
+        WorksheetNumberIssue.UncertainDifference => "has a formula result close to zero that may be a rounding error. Check the calculation and use ROUND at the intended precision or select the original measurements.",
+        WorksheetNumberIssue.OutOfRange => "contains a number outside the supported range. Check the value and its exponent.",
+        _ => "has a misplaced number separator. Check the decimal and thousands separators for your regional settings, or enter the value as a number."
+    }))
 {
 }
