@@ -100,6 +100,52 @@ if (intercept && span > 0 && abs(outcome[1]) * sqrt(.Machine$double.eps) > span)
       break
     }
   }
+  # A change of response units can put the same departure below the
+  # absolute rounding threshold. Check a dominant line on a binary scale.
+  if (intercept && is.null(weights) && length(predictors) == 1L && fit$rank == 2L &&
+      scale_y >= 2^-400 && scale_y < 2^30 && max(abs(design[, 2L]), abs(coef(fit)[2L])) <= 1e140) {
+    xx <- design[, 2L]
+    slope <- unname(coef(fit)[2L])
+    factor_y <- 2^(49 - floor(log2(scale_y)))
+    for (candidate in unique(c(round(slope * factor_y) / factor_y, slope))) {
+      product <- xx * candidate
+      origin <- round(mean(range(outcome - product)) * factor_y) / factor_y
+      if (max(abs((outcome - product) - origin)) > sqrt(.Machine$double.neg.eps) * scale_y) next
+      # Recover the rounding error in each product by splitting the factors.
+      split_high <- function(v) {
+        w <- (2^27 + 1) * v
+        w - (w - v)
+      }
+      hx <- split_high(xx)
+      hb <- split_high(candidate)
+      lx <- xx - hx
+      lb <- candidate - hb
+      error <- ((hx * hb - product) + hx * lb + lx * hb) + lx * lb
+      # Keep the low bits of both subtractions, including observations
+      # much smaller than the fitted intercept.
+      difference_error <- function(a, b, d) {
+        low <- d - a
+        (a - (d - low)) - (b + low)
+      }
+      centred <- outcome - origin
+      rest <- centred - product
+      reduced <- rest + (difference_error(outcome, origin, centred) +
+                         difference_error(centred, product, rest) - error)
+      # Keep the original decision unless a departure exceeds four
+      # local binary steps both after fitting and against the end points.
+      step <- 2^(floor(log2(abs(outcome))) - 50)
+      l <- which.min(xx)
+      r <- which.max(xx)
+      along <- (xx - xx[l]) / (xx[r] - xx[l])
+      gap <- reduced - reduced[l] - along * (reduced[r] - reduced[l])
+      if (!any(abs(qr.resid(fit$qr, reduced)) > step) ||
+          !any(abs(gap) > pmax(step, (1 - along) * step[l] + along * step[r]))) next
+      remainder_fit <- reduced
+      shift[] <- 0
+      shift[1:2] <- c(origin, candidate)
+      break
+    }
+  }
 }
 adjusted <- any(shift != 0)
 if (adjusted) {

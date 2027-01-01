@@ -126,27 +126,27 @@ namespace StatsDirect.Builtins
             // mean inaccurate if evaluated as intercept + slope * x.
             double x0 = CloseOrigin(X);
             double y0 = CloseOrigin(Y);
-            if (x0 != 0 && y0 == 0 && ExactDifferences(Y)) y0 = Y[0];
             double[] x = x0 == 0 ? X : Array.ConvertAll(X, value => value - x0);
             double[] y = y0 == 0 ? Y : Array.ConvertAll(Y, value => value - y0);
             Fit(x, y);
             double scale = Rounding.Largest(y, 0, NX);
-            double trend = 0;
-            if (SSX > 0 && Slope != 0 && double.IsFinite(Slope) &&
-                scale <= 9007199254740992.0 && Rounding.Reach(scale) >= 5e-7)
+            double trend = 0, level = 0;
+            double factor = TrendScale(scale, NX, i => x[i], i => y[i]);
+            if (SSX > 0 && Slope != 0 && double.IsFinite(Slope) && factor != 0)
             {
-                // Removing an exact multiple of the predictor leaves the
-                // residuals and intercept unchanged. Round only the remainder.
+                // Removing a line changes neither the residuals nor their
+                // variance. A large slope and intercept can occur together.
                 double small = scale * Math.Sqrt(Constant.EPSNEG);
-                trend = Math.Round(Slope);
-                if (trend == 0 || !SmallRemainder(x, y, trend, small))
-                    trend = SmallRemainder(x, y, Slope, small) ? Slope : 0;
-                if (trend != 0)
+                trend = Math.Round(Slope * factor) / factor;
+                if (trend == 0 || !SmallRemainder(x, y, trend, factor, small, out level))
+                    trend = SmallRemainder(x, y, Slope, factor, small, out level) ? Slope : 0;
+                if (trend == 0) level = 0;
+                else
                 {
                     double total = SSY;
                     double[] rest = new double[NX];
                     for (int i = 0; i < NX; i++)
-                        rest[i] = Math.FusedMultiplyAdd(-trend, x[i], y[i]);
+                        rest[i] = RemoveLine(x[i], y[i], trend, level);
                     Fit(x, rest, detrended: true);
                     SSY = total;
                     SSREG = Math.Max(0, total - ResidualSS);
@@ -156,7 +156,7 @@ namespace StatsDirect.Builtins
             }
             if (x0 != 0 || y0 != 0 || trend != 0)
             {
-                LocalLine = new LocalFit(x0, y0, SumX / NX, trend, Slope, YIntercept);
+                LocalLine = new LocalFit(x0, y0, SumX / NX, trend, level, Slope, YIntercept);
                 SumX += NX * x0;
                 Slope += trend;
                 YIntercept = LocalLine.Value(0);
@@ -180,32 +180,63 @@ namespace StatsDirect.Builtins
             return first;
         }
 
-        private static bool ExactDifferences(double[] y)
+        // Small changes of unit should not turn a measurable lack of fit into
+        // a perfect line. For smaller responses check the chord first. Keep
+        // the usual decimal allowance unless a point departs by more than
+        // four local steps and two steps at the largest reading.
+        internal static double TrendScale(double scale, int n, Func<int, double> x, Func<int, double> y)
         {
-            foreach (double v in y)
+            if (!(scale > 0 && scale <= 9007199254740992.0) || n < 3) return 0;
+            if (Rounding.Reach(scale) >= 5e-7) return 1;
+            int lo = 0, hi = 0;
+            for (int i = 1; i < n; i++)
             {
-                double d = v - y[0];
-                if (Math.Abs(v) >= Math.Abs(y[0]) ? v - d != y[0] : d + y[0] != v) return false;
+                if (x(i) < x(lo)) lo = i;
+                if (x(i) > x(hi)) hi = i;
             }
-            return true;
+            double width = x(hi) - x(lo);
+            if (!(width > 0 && double.IsFinite(width))) return 0;
+            bool departed = false;
+            double lower = Rounding.Reach(scale) / 2, upper = scale * Math.Sqrt(Constant.EPSNEG);
+            for (int i = 0; i < n; i++)
+            {
+                double u = (x(i) - x(lo)) / width;
+                double difference = Math.Abs(y(i) - Math.FusedMultiplyAdd(u, y(hi) - y(lo), y(lo)));
+                if (!(difference <= upper)) return 0;
+                if (difference > Math.Max(lower, Rounding.Reach(y(i)))) departed = true;
+            }
+            double factor = Math.ScaleB(1, 49 - Math.ILogB(scale));
+            return departed && double.IsFinite(factor) ? factor : 0;
         }
 
-        private static bool SmallRemainder(double[] x, double[] y, double slope, double bound)
+        private static double RemoveLine(double x, double y, double slope, double level)
         {
+            // Recover any part of y - level lost in the first subtraction.
+            // In particular y may itself be a tiny measurement near zero.
+            double d = y - level;
+            double low = Math.Abs(y) >= Math.Abs(level) ? (y - d) - level : y - (d + level);
+            return Math.FusedMultiplyAdd(-slope, x, d) + low;
+        }
+
+        private static bool SmallRemainder(double[] x, double[] y, double slope, double factor, double bound, out double level)
+        {
+            level = Math.FusedMultiplyAdd(-slope, x[0], y[0]);
+            level = Math.Abs(level) <= bound ? 0 : Math.Round(level * factor) / factor;
+            if (!double.IsFinite(level)) return false;
             for (int i = 0; i < x.Length; i++)
-                if (Math.Abs(Math.FusedMultiplyAdd(-slope, x[i], y[i])) > bound) return false;
+                if (!(Math.Abs(RemoveLine(x[i], y[i], slope, level)) <= bound)) return false;
             return true;
         }
 
         // Keep just the fitted coordinates for interpolation and interval plots.
         // No copy of either column is retained with the report.
         [Serializable]
-        internal sealed record LocalFit(double X0, double Y0, double MeanX, double Trend, double Correction, double Offset)
+        internal sealed record LocalFit(double X0, double Y0, double MeanX, double Trend, double Level, double Correction, double Offset)
         {
             internal double Difference(double x, double y) =>
-                Math.FusedMultiplyAdd(-Trend, x - X0, y - Y0) - Math.FusedMultiplyAdd(Correction, x - X0, Offset);
+                RemoveLine(x - X0, y - Y0, Trend, Level) - Math.FusedMultiplyAdd(Correction, x - X0, Offset);
             internal double Value(double x) =>
-                Y0 + Math.FusedMultiplyAdd(Trend, x - X0, Math.FusedMultiplyAdd(Correction, x - X0, Offset));
+                Y0 + (Math.FusedMultiplyAdd(Trend, x - X0, Level) + Math.FusedMultiplyAdd(Correction, x - X0, Offset));
             internal double Distance(double x) => (x - X0) - MeanX;
         }
 
@@ -213,7 +244,7 @@ namespace StatsDirect.Builtins
         internal double Predicted(double x) => LocalLine?.Value(x) ?? Slope * x + YIntercept;
         internal double Distance(double x) => LocalLine?.Distance(x) ?? x - SumX / NX;
         internal double AtResponse(double y) => LocalLine == null ? (y - YIntercept) / Slope :
-            LocalLine.X0 + ((y - LocalLine.Y0) - LocalLine.Offset) / Slope;
+            LocalLine.X0 + (((y - LocalLine.Y0) - LocalLine.Level) - LocalLine.Offset) / Slope;
 
         private void Fit(double[] x, double[] y, bool detrended = false)
         {

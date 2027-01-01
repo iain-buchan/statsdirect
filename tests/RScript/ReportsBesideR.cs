@@ -474,6 +474,43 @@ internal static partial class Program
         }
 
 
+        // The slope and intercept must be removed together. Reversing the
+        // input order and negating either axis preserves the residual sum.
+        foreach (string recipe in new[] { "simple-linear-regression", "simple-regression-anova",
+            "linearized-estimates", "linearized-regression-anova" })
+        {
+            string data = recipe switch
+            {
+                "simple-linear-regression" => "i <- 1:10; weight <- i+4; increase <- 1e14*i+.5*(i==5); confidence <- .95",
+                "simple-regression-anova" => "i <- 10:1; x <- i-5; y <- -(1e14*i+.5*(i==5))",
+                "linearized-estimates" => "i <- 10:1; model <- 2; size <- -1/(i+4); kwh <- 1/(2^47*(i-5)+.5*(i==5))",
+                _ => "i <- 1:10; model <- 2; x <- 1/i; y <- -1/(2^47*(i-5)+.5*(i==5))"
+            };
+            Replay(recipe + "-two-origins", recipe, data, "abs(deviance(fit)-37/165)<1e-12");
+        }
+
+        // Rescaling the observations by a power of two does not erase
+        // the eight-step departure in the fifth observation.
+        foreach (int bits in new[] { 30, 48 })
+        foreach (string recipe in new[] { "simple-linear-regression", "simple-regression-anova",
+            "multiple-linear-regression", "polynomial-regression", "linearized-estimates", "linearized-regression-anova" })
+        {
+            string data = $"""
+                i <- 1:10
+                weight <- size <- x <- i
+                increase <- kwh <- outcome <- y <- (1e14*i+.5*(i==5))/2^{bits}
+                confidence <- .95
+                predictors <- list(X=x)
+                degree <- 2
+                intercept <- TRUE
+                weights <- NULL
+                """;
+            if (recipe.StartsWith("linearized", StringComparison.Ordinal))
+                data += $"\nmodel <- 2; size <- x <- 1/i; kwh <- y <- 2^{bits}/(2^46*i+.5*(i==5))";
+            string fraction = recipe == "polynomial-regression" ? "32/165" : "37/165";
+            Replay(recipe + "-units-" + bits, recipe, data, $"!perfect, abs(deviance(fit)*2^{2 * bits}-{fraction})<1e-12");
+        }
+
         // Residuals of +/-.5 around a large exactly representable trend remain measurable.
         Replay("15-large-slope", "polynomial-regression", """
             size <- 1:8

@@ -53,6 +53,9 @@ namespace StatsDirect.Charting.Renderer
         protected PenDescriptor AxisPen { get; private set; }
         private BrushDescriptor axisBrush;
 
+        // Subtract a distant linear baseline before scaling to pixels.
+        // Adding a very large offset after scaling can merge adjacent points.
+        private double xScaleMinimum, yScaleMinimum;
         private bool isXAxisReversed;
         private bool isYAxisReversed;
         /// <summary>
@@ -267,6 +270,13 @@ namespace StatsDirect.Charting.Renderer
             };
 
             Size extraSizeForAxes = CalculateAxisSizes(title, x, y, useCalculatedScalesEvenWithDefinition);
+            if (!IsAscii && x.ScaleType == ScaleType.Linear && DataMaxX > DataMinX &&
+                Math.Abs(DataMinX) > int.MaxValue * (DataMaxX - DataMinX))
+            {
+                // The end labels may need the full precision of the readings.
+                plotAreaMargins.Right += DefaultXGap;
+                plotAreaMargins.Left += DefaultXGap / 2;
+            }
 
             if (IsAscii)
                 DefaultAsciiAxes();
@@ -482,6 +492,7 @@ namespace StatsDirect.Charting.Renderer
 
             DataMinX = xAxisScale.MinimumDataValue;
             DataMaxX = xAxisScale.MaximumDataValue;
+            xScaleMinimum = xAxisScale.MinimumScaleValue;
             DivX = Transform(xAxisScale.MaximumScaleValue, scaleType) - Transform(xAxisScale.MinimumScaleValue, scaleType);
             OffX = -(Transform(xAxisScale.MinimumScaleValue, scaleType) / DivX * XExtCanvas) + XAxisCanvas;
 
@@ -603,6 +614,7 @@ namespace StatsDirect.Charting.Renderer
             IAxisScale yAxisScale = QAxisOrFromDefinition(DataMinY, DataMinGreaterThanZeroY, DataMaxY, true, scaleType, useCalculatedScalesEvenWithDefinition);
             DataMinY = yAxisScale.MinimumDataValue;
             DataMaxY = yAxisScale.MaximumDataValue;
+            yScaleMinimum = yAxisScale.MinimumScaleValue;
             DivY = Transform(yAxisScale.MaximumScaleValue, scaleType) - Transform(yAxisScale.MinimumScaleValue, scaleType);
             OffY = -(Transform(yAxisScale.MinimumScaleValue, scaleType) / DivY * YExtCanvas) + YAxisCanvas;
 
@@ -1077,10 +1089,10 @@ namespace StatsDirect.Charting.Renderer
 
         protected double ToCanvasX(double chartX, ScaleType scaleType)
         {
-            double width = ToCanvasWidth(chartX, scaleType);
-            if (isXAxisReversed)
-                return XExtCanvas + XAxisCanvas + XAxisCanvas - (OffX + width);
-            return OffX + width;
+            double position = scaleType == ScaleType.Linear && Math.Abs(OffX) > int.MaxValue
+                ? XAxisCanvas + (chartX - xScaleMinimum) / DivX * XExtCanvas
+                : OffX + ToCanvasWidth(chartX, scaleType);
+            return isXAxisReversed ? XExtCanvas + XAxisCanvas + XAxisCanvas - position : position;
         }
 
         protected double FromCanvasWidth(double canvasWidth)
@@ -1128,10 +1140,10 @@ namespace StatsDirect.Charting.Renderer
 
         protected double ToCanvasY(double chartY, ScaleType scaleType)
         {
-            double height = ToCanvasHeight(chartY, scaleType);
-            if (isYAxisReversed)
-                return YExtCanvas + YAxisCanvas + YAxisCanvas - (OffY + height);
-            return OffY + height;
+            double position = scaleType == ScaleType.Linear && Math.Abs(OffY) > int.MaxValue
+                ? YAxisCanvas + (chartY - yScaleMinimum) / DivY * YExtCanvas
+                : OffY + ToCanvasHeight(chartY, scaleType);
+            return isYAxisReversed ? YExtCanvas + YAxisCanvas + YAxisCanvas - position : position;
         }
 
         protected double FromCanvasHeight(double canvasHeight)

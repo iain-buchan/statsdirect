@@ -166,6 +166,17 @@ namespace Layout.AxisLabelers
             decimal dmax = (decimal)options.DataRange.Max;
             decimal dmin = (decimal)options.DataRange.Min;
 
+            // Conversion from double to decimal normally keeps 15 digits.
+            // Adjacent readings on a large baseline may need all 17.
+            if (options.DataRange.Max > options.DataRange.Min &&
+                Math.Abs(options.DataRange.Min) > int.MaxValue * (options.DataRange.Max - options.DataRange.Min))
+            {
+                // Allow room for long, closely spaced labels.
+                if (options.Direction == AxisDirection.Horizontal)
+                    density = Math.Min(density, 4.0 / space);
+                dmax = decimal.Parse(options.DataRange.Max.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
+                dmin = decimal.Parse(options.DataRange.Min.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
+            }
             if (dmax <= dmin)
                 return null;
 
@@ -196,17 +207,20 @@ namespace Layout.AxisLabelers
                         for (int z = (int)Math.Ceiling(Math.Log10((double)delta)); z < int.MaxValue; z++)
                         {
                             decimal step = j * q * Pow10(z);
+                            if (step == 0) continue;
                             double cm = MaxCoverage(dataRange, step * (k - 1));
 
                             if (Weight(sm, cm, dm, 1) < bestScore)
                                 break;
 
-                            int minStart = (int)Math.Floor(dmax / step) * j - (k - 1) * j;
-                            int maxStart = (int)Math.Ceiling(dmin / step) * j;
+                            // A short interval on a date axis can be billions of ticks
+                            // from zero. Keep the integer tick index exact throughout.
+                            decimal minStart = (Math.Floor(dmax / step) - (k - 1)) * j;
+                            decimal maxStart = Math.Ceiling(dmin / step) * j;
                             if (minStart > maxStart)
                                 continue;
 
-                            for (int start = minStart; start <= maxStart; start++)
+                            for (decimal start = minStart; start <= maxStart; start++)
                             {
                                 decimal lmin = start * step / j;
                                 decimal lmax = lmin + step * (k - 1);
@@ -221,12 +235,18 @@ namespace Layout.AxisLabelers
                                 Axis option = options.DefaultAxis();
 
                                 List<decimal> stepSequence = Enumerable.Range(0, k).Select(x => lmin + x * step).ToList();
+                                // Two decimal ticks must not map to the same binary position.
+                                if (stepSequence.Select(value => (double)value).Distinct().Count() < k) continue;
                                 // Decimal steps can carry a scale such as 25.0; that is not meaningful axis precision.
                                 // One notation labels the whole axis, as R labels its axes: plain decimals, or scientific for every tick when a plain
                                 // label would need more than six decimals.
                                 bool scientific = stepSequence.Any(value => value != 0 && Decimals(Plain(value)) > 6);
                                 List<Tuple<decimal, string>> newlabels = stepSequence.Select(value => new Tuple<decimal, string>(value, scientific && value != 0 ? Scientific(value) : Plain(value))).ToList();
 
+                                // A short scientific format can round consecutive
+                                // labels to the same text on a very narrow interval.
+                                if (scientific && newlabels.Select(label => label.Item2).Distinct().Count() < k)
+                                    newlabels = stepSequence.Select(value => new Tuple<decimal, string>(value, Plain(value))).ToList();
                                 option.Labels = newlabels;
                                 option.Density = d;
                                 option.Coverage = c;

@@ -1039,16 +1039,16 @@ namespace StatsDirect.Builtins
         // exactly or with a single rounding. Refit with the same design.
         private static double[] RemoveTrend(MultipleLinearRegressionContext context, int p, double[,] data, int response)
         {
-            const double limit = 9007199254740992.0; // 2^53
             double scale = Rounding.Largest(context.Y, 1, context.N);
-            // Only revisit fits where round-off can reach half a unit at six decimal places.
-            if (scale > limit || Rounding.Reach(scale) < 5e-7) return null;
+            double factor = SimpleLinearRegressionContext.TrendScale(scale, context.N,
+                i => context.X[i + 1, context.DoC ? 2 : 1], i => context.Y[i + 1]);
+            if (factor == 0) return null;
             double small = scale * Math.Sqrt(Constant.EPSNEG);
-            return RemoveWholeTrend(context, p, data, response, small)
+            return RemoveWholeTrend(context, p, data, response, small, factor)
                 ?? RemoveDominantSlope(context, p, data, response, small);
         }
 
-        private static double[] RemoveWholeTrend(MultipleLinearRegressionContext context, int p, double[,] data, int response, double small)
+        private static double[] RemoveWholeTrend(MultipleLinearRegressionContext context, int p, double[,] data, int response, double small, double factor)
         {
             const double limit = 9007199254740992.0;
             double[] shift = new double[p + 1], unit = new double[p + 1];
@@ -1065,7 +1065,7 @@ namespace StatsDirect.Builtins
                 }
                 if (step == 0) return null;
                 unit[j] = step;
-                shift[j] = Math.Round(context.B[j] * step);
+                shift[j] = Math.Round(context.B[j] * step * factor);
             }
             double[] rest = new double[context.N + 1];
             for (int i = 1; i <= context.N; i++)
@@ -1080,6 +1080,7 @@ namespace StatsDirect.Builtins
                         Math.FusedMultiplyAdd(x, shift[j], -term) != 0) return null;
                     trend += term;
                 }
+                trend /= factor;
                 double y = context.Y[i];
                 rest[i] = y - trend;
                 // Recover the smaller addend (FastTwoSum) to check that no bits were lost.
@@ -1088,7 +1089,7 @@ namespace StatsDirect.Builtins
             }
             for (int j = 1; j <= p; j++)
             {
-                shift[j] /= unit[j];
+                shift[j] = (shift[j] / factor) / unit[j];
                 if (!double.IsFinite(shift[j])) return null;
             }
             for (int i = 1; i <= context.N; i++) data[i, response] = rest[i];

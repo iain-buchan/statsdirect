@@ -129,6 +129,68 @@ internal static class RegressionZeros
             }
         }
 
+        // A large trend with a substantial departure uses the original fit.
+        // A rejected trial line must not contribute its intercept to a prediction.
+        foreach (double scale in new[] { 1e14, -1e14 })
+        {
+            double[] x = Enumerable.Range(1, 10).Select(i => 1e14 + i).ToArray();
+            double[] y = Enumerable.Range(1, 10).Select(i => i * scale + (i == 5 ? 1e10 : 0)).ToArray();
+            var fit = Regress.RptSimpleLinearRegression(Inputs(("x", Frame(x)), ("y", Frame(y)), ("gamma", .95))).ParameterBag;
+            fit.AddInput("xa", x[4]);
+            fit.AddInput("reggamma", .95);
+            var ci = Regress.RptCiMeanY(fit).ParameterBag;
+            check(Math.Abs(ci["var_y"].AsDouble - (5 * scale + 1e10 * 17 / 165)) < 1,
+                $"No retained level after declining to remove a trend, slope {scale}");
+        }
+
+        // The same line translated along either axis or both. A small
+        // departure is still real where the trend passes through zero.
+        foreach (int shiftX in new[] { -5, 0, 4 })
+        foreach (int shiftY in new[] { -5, 0, 4 })
+        foreach (double slope in new[] { 1e14, -1e14 })
+        foreach (double d in new[] { 0d, .5, 1, 2 })
+        {
+            double[] x = Enumerable.Range(1, 10).Select(i => i + (double)shiftX).ToArray();
+            double[] y = Enumerable.Range(1, 10).Select(i => (i + shiftY) * slope).ToArray();
+            y[4] += d;
+            if (slope < 0) { Array.Reverse(x); Array.Reverse(y); }
+            ParameterBag data = Inputs(("x", Frame(x)), ("y", Frame(y)), ("gamma", .95));
+            var fit = Regress.RptSimpleLinearRegression(data).ParameterBag;
+            double rss = Regress.RptRanv(fit).ParameterBag["res_sum"].AsDouble;
+            double exact = d * d * 148 / 165;
+            fit.AddInput("xa", 5d + shiftX);
+            fit.AddInput("reggamma", .95);
+            var ci = Regress.RptCiMeanY(fit).ParameterBag;
+            double expected = (5 + shiftY) * slope + d * 17 / 165;
+            check(Math.Abs(rss - exact) < 1e-12 &&
+                Math.Abs(ci["ci_y"].AsDouble - Math.Sqrt(exact / 8 * 17 / 165)) < 1e-12 &&
+                Math.Abs(ci["var_y"].AsDouble - expected) < 1e-12,
+                $"Translated fit {shiftX}, {shiftY}, {slope}, {d}: RSS {rss}, prediction {ci["var_y"].AsDouble}");
+        }
+
+        // Eight steps at the fifth reading remain eight steps after
+        // binary rescaling. This also exercises a crossing at y = 0.
+        foreach (int exponent in new[] { 0, -30, -48 })
+        foreach (int shift in new[] { -5, 0 })
+        {
+            double[] x = Enumerable.Range(1, 10).Select(i => (double)i).ToArray();
+            double[] y = x.Select(i => Math.ScaleB(1e14 * (i + shift) + (i == 5 ? .5 : 0), exponent)).ToArray();
+            var fit = Regress.RptSimpleLinearRegression(Inputs(("x", Frame(x)), ("y", Frame(y)), ("gamma", .95))).ParameterBag;
+            double rss = Regress.RptRanv(fit).ParameterBag["res_sum"].AsDouble;
+            check(Math.Abs(Math.ScaleB(rss, -2 * exponent) - 37d / 165) < 1e-12,
+                $"Rescaled simple line {exponent}, offset {shift}: RSS {rss}");
+            foreach (bool curve in new[] { false, true })
+            {
+                var model = curve
+                    ? Regress.RptPolynomialRegression(Inputs(("degree", "2"), ("x", Frame(x)), ("y", Frame(y)))).ParameterBag
+                    : Regress.RptMultipleLinearRegression(Inputs(("calculateIntercept", true), ("outcome", Frame(y)), ("predictors", Frame(x)))).ParameterBag;
+                model.AddInput("ci", .95);
+                double residual = Regress.RptMultipleLinearRegressionAnova(host, model).ParameterBag["res_sum"].AsDouble;
+                check(Math.Abs(Math.ScaleB(residual, -2 * exponent) - (curve ? 32d : 37d) / 165) < 1e-12,
+                    $"Rescaled regression {exponent}, offset {shift}, quadratic {curve}: RSS {residual}");
+            }
+        }
+
         // Translation must not change which side of .05 the test is on.
         foreach (var (slope, jump, probability) in new[] {
             (12, 132, .05034604722274077), (24, 262, .04888811831874923) })
