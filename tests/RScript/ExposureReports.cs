@@ -51,6 +51,26 @@ internal static partial class Program
             Check(!text.Contains("NEEDS_CAUTION") || text.Contains("Do not rely on these R results"), label + " warns on unreliable R inference");
         }
 
+        // A high predictor on a zero-count row drives its expected count
+        // below the range of a double. The remaining observations still
+        // give a finite rate of 6/60 and a Pearson statistic of one.
+        foreach (double last in new[] { 305.0, 310.0, 450.0 })
+        {
+            var (_, zero) = Fit(new double[] { 1, 2, 3, 0 }, new double[] { 20, 20, 20, 1 }, new double[] { 1, 1, 1, last });
+            var model = Run("PoissonRegressionModel", new(), zero).output.ParameterBag;
+            var diagnostic = Run("PoissonRegressionFitToReport", new(), zero).output.ParameterBag;
+            double count = Models539Number(Models539Block(diagnostic, "events").Last(), "fit");
+            Check(Close(Models539Number(Models539Block(model, "unscaled").Single(), "coef"), -Math.Log(10), 1e-8)
+                  && Close(Models539Number(model, "x2_pearson"), 1, 1e-8)
+                  && Close(Models539Number(model, "ll"), 6 * Math.Log(2) - 6 - Math.Log(12), 1e-8),
+                  $"zero-event row at {last} preserves the fitted rate, likelihood and goodness of fit");
+            var tail = Models539Block(diagnostic, "pearson").Last();
+            Check((last == 450 ? count == 0 : Math.Abs(count / Math.Pow(10, -last) - 1) < 1e-6)
+                  && Models539Number(tail, "res") == count && double.IsFinite(Models539Number(tail, "sres"))
+                  && Math.Abs(Models539Number(tail, "sres")) < 1e-145,
+                  $"zero-event row at {last} retains representable tiny means and finite residuals");
+        }
+
         var ones = Enumerable.Repeat(1.0, 4).ToArray();
         var (_, overflow) = Fit(ones, Enumerable.Repeat(Math.Exp(500), 4).ToArray(), new double[] { 1, 1, 1, -1 });
         var report = Run("PoissonRegressionFitToReport", new(), overflow).output.ParameterBag;

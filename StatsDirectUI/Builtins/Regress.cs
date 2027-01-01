@@ -188,6 +188,14 @@ namespace StatsDirect.Builtins
             return Numerics.Utilities.RemoveMissingRows(new[] { vy.Data, vx.Data }, 0, vy.Length, 0);
         }
 
+        private static double PoissonPearsonContribution(double observed, double mean)
+        {
+            if (observed == 0) return mean;
+            if (mean == 0) return Constant.MISSING;
+            double residual = (observed - mean) / Math.Sqrt(mean);
+            return residual * residual;
+        }
+
         private static void AddPoissonFitWarning(ParameterBag parameters, ParameterBag output)
         {
             string warning = GetMultipleLinearRegressionContext(parameters).PoissonFitWarning;
@@ -3752,7 +3760,7 @@ namespace StatsDirect.Builtins
             for (i = 1; i <= n; i++)
             {
                 double ww = useWeights ? wt[i] : 1.0;
-                if (ww == 0.0)
+                if (ww == 0.0 || (y[i] == 0.0 && fvl[i] == 0.0))
                     continue; // 0 * log(0) is NaN, not a likelihood contribution.
                 ll += ww * y[i] * Math.Log(fvl[i]) - ww * fvl[i] - ww * PDF.alogam(y[i] + 1.0);
             }
@@ -4366,7 +4374,7 @@ namespace StatsDirect.Builtins
             for (i = 1; i <= n; i++)
             {
                 double ww = weight ? wt[i] : 1.0;
-                if (ww > 0.0)
+                if (ww > 0.0 && fvl[i] > 0.0)
                 {
                     double z = (y[i] - fvl[i]) * Math.Sqrt(ww) / Math.Sqrt(fvl[i]);
                     x2 += z * z;
@@ -6115,7 +6123,7 @@ namespace StatsDirect.Builtins
                 residualsParameters.AddOutput("idx", context.RowOf[i] + 1);
                 residualsParameters.AddOutput("yr", y[i] - fvl[i]);
                 ww = Weight ? wt[i] : 1.0;
-                double ftr = fvl[i] <= 0.0
+                double ftr = fvl[i] == 0 && y[i] == 0 ? 0 : fvl[i] <= 0.0
                     ? Constant.MISSING
                     : Math.Sqrt(y[i]) * Math.Sqrt(ww) + Math.Sqrt(y[i] + 1.0) * Math.Sqrt(ww) - Math.Sqrt(4.0 * fvl[i] + 1.0) * Math.Sqrt(ww);
                 residualsParameters.AddOutput("ftr", ftr);
@@ -6130,15 +6138,14 @@ namespace StatsDirect.Builtins
                 pearsonList.Add(pearsonParameters);
                 pearsonParameters.AddOutput("idx", context.RowOf[i] + 1);
                 ww = Weight ? wt[i] : 1;
-                double xi = fvl[i] == 0.0 ? Constant.MISSING : Math.Pow((y[i] - fvl[i]) / Math.Sqrt(fvl[i]), 2.0);
+                double xi = PoissonPearsonContribution(y[i], fvl[i]);
                 pearsonParameters.AddOutput("res", xi);
                 pearsonParameters.AddOutput("lev", hi[i]);
                 // IEB July 2009
                 double xis;
                 if (fvl[i] == 0.0)
                 {
-                    // xi = Constant.MISSING; never used
-                    xis = Constant.MISSING;
+                    xis = y[i] == 0 && !IsFittedExactly(hi[i]) ? 0 : Constant.MISSING;
                 }
                 else
                 {
@@ -6227,7 +6234,7 @@ namespace StatsDirect.Builtins
                     { // Freeman-Tukey
 
                         ww = Weight ? wt[i] : 1.0;
-                        double ftr = fvl[i] <= 0.0
+                        double ftr = fvl[i] == 0 && y[i] == 0 ? 0 : fvl[i] <= 0.0
                                          ? Constant.MISSING
                                          : Math.Sqrt(y[i]) * Math.Sqrt(ww) + Math.Sqrt(y[i] + 1.0) * Math.Sqrt(ww) -
                                            Math.Sqrt(4.0 * fvl[i] + 1.0) * Math.Sqrt(ww);
@@ -6239,7 +6246,7 @@ namespace StatsDirect.Builtins
                         devianceResidualVariable.SetData(context.RowOf[i], dr[i]);
                     }
                     ww = Weight ? wt[i] : 1.0;
-                    double xi = fvl[i] == 0.0 ? Constant.MISSING : Math.Pow((y[i] - fvl[i]) / Math.Sqrt(fvl[i]), 2.0);
+                    double xi = PoissonPearsonContribution(y[i], fvl[i]);
                     if (pearsonResidual)
                     { // Pearson chi-square residuals
 
@@ -6253,7 +6260,7 @@ namespace StatsDirect.Builtins
                     if (stdPearsonResidual)
                     { // Standardised Pearson residual
 
-                        xi = (y[i] - fvl[i]) * Math.Sqrt(ww) / Math.Sqrt(fvl[i]);
+                        xi = fvl[i] == 0 && y[i] == 0 ? 0 : (y[i] - fvl[i]) * Math.Sqrt(ww) / Math.Sqrt(fvl[i]);
                         double xis = !IsFittedExactly(hi[i]) ? xi / Math.Sqrt(1.0 - hi[i]) : Constant.MISSING;
                         stdPearsonResidualVariable.SetData(context.RowOf[i], xis);
                     }

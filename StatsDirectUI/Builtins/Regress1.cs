@@ -3382,7 +3382,11 @@ namespace StatsDirect.Builtins
                         // on halving, including the very first step from zero.
                         bool outside = false;
                         for (i = 1; i <= records; i++)
-                            outside |= !double.IsFinite(eta[i]) || eta[i] < -708 || eta[i] > 709;
+                            // With no events a finite log mean may go below
+                            // the range of exp. Its score and deviance then
+                            // tend to zero. It must not stop the other rows
+                            // moving towards their maximum likelihood fit.
+                            outside |= !double.IsFinite(eta[i]) || (eta[i] < -708 && y[i] != 0) || eta[i] > 709;
                         if (outside)
                         {
                             if (halvings == 60)
@@ -3658,11 +3662,12 @@ namespace StatsDirect.Builtins
         ///  log Poisson deviance
         ///  </summary>
         ///  <remarks>
-        ///  One observation's share of the deviance: 2 (y log(y / mu) - (y - mu)), which is 2 mu when y is zero.  A fitted value that is not positive cannot
-        ///  be used: t is set to -1 to tell the caller, and the share is returned as zero.
+        ///  One observation's share of the deviance: 2 (y log(y / mu) - (y - mu)), which is 2 mu when y is zero,
+        ///  including the limit at mu = 0. For a positive count a non-positive fit sets the error flag t to -1.
         ///  </remarks>
         internal static double PoissonDeviance(double fit, double y, ref double t)
         {
+            if (fit == 0 && y == 0) return 0;
             double dev = 0.0;
             if (fit <= 0.0)
                 t = -1.0;
@@ -3859,16 +3864,10 @@ namespace StatsDirect.Builtins
         ///  <remarks>Not the variance but the reciprocal of the standard deviation of y: 1 / sqrt(mu).  Zero for an observation of zero weight.</remarks>
         private static void X_Poisson_Variance(int records, double[] fit, double[] variance_std, double[] weight, int observations)
         {
-            if (records != observations)
-            {
-                for (int i = 1; i <= records; i++)
-                    variance_std[i] = weight[i] == 0.0 ? 0.0 : 1.0 / Math.Sqrt(fit[i]);
-            }
-            else
-            {
-                for (int i = 1; i <= records; i++)
-                    variance_std[i] = 1.0 / Math.Sqrt(fit[i]);
-            }
+            // Both weighted sides tend to zero when an event-free row's
+            // fitted count underflows. Avoid forming 0 times infinity.
+            for (int i = 1; i <= records; i++)
+                variance_std[i] = fit[i] == 0 || (records != observations && weight[i] == 0) ? 0 : 1.0 / Math.Sqrt(fit[i]);
         }
 
         ///  <summary>
