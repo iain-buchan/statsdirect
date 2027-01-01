@@ -733,16 +733,19 @@ namespace StatsDirect.Builtins
             for (int i = 1; i <= n; i++)
                 w[i] = 1.0;
             Regress1.X_SVDCP(u, n, n, w, v, ref ifault);
-            double wmax = w[1];
-            for (int j = 1; j <= n; j++)
-                if (wmax < w[j])
-                    wmax = w[j];
             Regress1.X_Eigsrt(w, v, n);
             // Centring nx complete records leaves at most nx - 1 independent directions.
-            // Within that rank a component is nothing if it is no more than the rounding of the largest, however small the data.
+            // Compare the variance with the scale of this component. An unrelated variable
+            // measured in larger units cannot make a nonzero component vanish.
+            double[,] matrix = irv == 1 ? xr : xc;
             for (int j = 1; j <= n; j++)
-                if (j >= nx || w[j] < wmax * 2 * n * Constant.EPSNEG)
+            {
+                double scale = 0;
+                for (int i = 1; i <= n; i++)
+                    scale += v[i, j] * v[i, j] * matrix[i, i];
+                if (j >= nx || w[j] < scale * (2 * n * Constant.EPSNEG))
                     w[j] = 0.0;
+            }
         }
 
         /// <summary>
@@ -977,6 +980,9 @@ namespace StatsDirect.Builtins
                 incep = 0;
                 indep = P;
             }
+            // Both the first fit and a refit after dropping a column use the same
+            // translated response. The original data stay available for the SVD fallback.
+            double origin = context.DoC ? SimpleLinearRegressionContext.ResponseOrigin(context.Y, 1, context.N) : 0;
             int iwt = 0;
             for (int i = 1; i <= context.N; i++)
                 if (context.S[i] != 1.0)
@@ -995,11 +1001,11 @@ namespace StatsDirect.Builtins
                 if (iwt == 1)
                 {
                     xx[i, indep + 1] = context.S[i];
-                    xx[i, indep + 2] = context.Y[i];
+                    xx[i, indep + 2] = context.Y[i] - origin;
                 }
                 else
                 {
-                    xx[i, indep + 1] = context.Y[i];
+                    xx[i, indep + 1] = context.Y[i] - origin;
                 }
             }
             int iwtcol = iwt == 0 ? 0 : indep + 1;
@@ -1059,11 +1065,11 @@ namespace StatsDirect.Builtins
                     if (iwt == 1)
                     {
                         xx[i, indep + 1] = context.S[i];
-                        xx[i, indep + 2] = context.Y[i];
+                        xx[i, indep + 2] = context.Y[i] - origin;
                     }
                     else
                     {
-                        xx[i, indep + 1] = context.Y[i];
+                        xx[i, indep + 1] = context.Y[i] - origin;
                     }
                 }
                 ifault = 0;
@@ -1132,14 +1138,15 @@ namespace StatsDirect.Builtins
             for (int i = 1; i <= context.N; i++)
             {
                 s = 0.0;
-                double size = Math.Abs(context.Y[i]);
+                double response = context.Y[i] - origin;
+                double size = Math.Abs(response);
                 for (int j = 1; j <= P; j++)
                 {
                     s += context.X[i, j] * context.B[j];
                     size += Math.Abs(context.X[i, j] * context.B[j]);
                 }
-                context.FV[i] = s;
-                context.R[i] = context.Y[i] - s;
+                context.FV[i] = origin + s;
+                context.R[i] = response - s;
                 leftOver += context.S[i] * context.R[i] * context.R[i];
                 slack += context.S[i] * Rounding.Reach(size) * Rounding.Reach(size);
                 sizes[i] = size;
@@ -1175,9 +1182,11 @@ namespace StatsDirect.Builtins
             }
             else
             {
-                // an observation that lies on the fitted line
+                // A large intercept can make the rounding allowance as large as an
+                // actual residual. Bound it by the scale of the residuals in this fit.
+                double residualReach = Rounding.Reach(Rounding.Largest(context.R, 1, context.N));
                 for (int i = 1; i <= context.N; i++)
-                    context.R[i] = Rounding.OrZero(context.R[i], Rounding.Reach(sizes[i]));
+                    context.R[i] = Rounding.OrZero(context.R[i], Math.Min(residualReach, Rounding.Reach(sizes[i])));
             }
             if (saturated || perfect)
             {
@@ -1212,6 +1221,7 @@ namespace StatsDirect.Builtins
             }
             context.ResidualSS = saturated ? 0 : rss;
             context.SSY = context.SSREG + context.ResidualSS;
+            if (origin != 0) context.B[1] += origin;
             return (P, ifault);
         }
 
@@ -1773,7 +1783,6 @@ namespace StatsDirect.Builtins
                 int j;
                 for (j = 1; j <= context.P; j++)
                 {
-                    double s = 0.0;
                     for (int k = 1; k <= context.P; k++)
                     {
                         double term = context.H[j, k] * context.X[i, k];

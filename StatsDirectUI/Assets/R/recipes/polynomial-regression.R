@@ -32,11 +32,63 @@ if (degree > 5 && length(unique(size)) > degree) {
   fit <- eval(bquote(lm(kwh ~ poly((size - .(middle)) / .(half), .(degree), raw = TRUE))))
   for (j in 0:degree) for (i in 0:j) to_size[i + 1, j + 1] <- choose(j, i) * (-middle)^(j - i) / half^j
 }
-# With a perfect fit the small residuals that are left are rounding, not an error to test anything against
-reach <- 8 * .Machine$double.eps * max(abs(kwh))
-perfect <- max(abs(residuals(fit))) <= reach
-constant <- min(kwh) == max(kwh)
-if (!perfect) print(summary(fit))
+span <- diff(range(kwh))
+constant <- span == 0
+reach <- 8 * .Machine$double.eps * span
+# A large common baseline or fitted trend can mask small, real
+# residuals. Remove a design component, then reuse the same pivoted QR
+# decomposition on the remainder. Restrict trend removal to exact integer
+# products and sums, so it cannot introduce new rounding in the trend.
+shift <- numeric(length(coef(fit)))
+if (span > 0 && abs(kwh[1]) * sqrt(.Machine$double.eps) > span) {
+  shift[1] <- kwh[1]
+} else if (span > 0 && fit$rank > 0 && max(abs(residuals(fit))) <= 4 * reach) {
+  design <- model.matrix(fit)
+  # Use the common binary unit of each column, so e.g. x and x/2
+  # have the same integer coordinates and lead to the same decision.
+  lead <- contributions <- numeric(ncol(design))
+  for (h in which(is.finite(coef(fit)) & coef(fit) != 0)) {
+    base <- max(abs(design[, h]))
+    if (base == 0) next
+    unit <- 2^min(1023, floor(log2(base)))
+    column <- design[, h] / unit
+    while (max(abs(column)) < 2^52 && any(column != trunc(column))) {
+      column <- column * 2
+      unit <- unit / 2
+    }
+    if (unit > 0 && all(column == trunc(column))) {
+      contributions[h] <- round(signif(coef(fit)[h] * unit, 12))
+      lead[h] <- contributions[h] / unit
+    }
+  }
+  if (all(is.finite(lead))) {
+    # Require exact products before taking the trend out. Large whole
+    # contributions may all share a power of two, as a change of units.
+    spacing <- 2^max(0, ceiling(log2(max(drop(abs(design) %*% abs(lead))))) - 53)
+    if (is.finite(spacing) && all(contributions / spacing == trunc(contributions / spacing)) &&
+        all(drop(abs(design) %*% abs(lead / spacing)) <= 2^53) &&
+        max(abs(kwh - drop(design %*% lead))) < span / 32)
+      shift[] <- lead
+  }
+}
+adjusted <- any(shift != 0)
+if (adjusted) {
+  small <- kwh - drop(model.matrix(fit) %*% shift)
+  wt <- 1
+  fit$coefficients[] <- qr.coef(fit$qr, small * wt) + shift
+  fit$residuals[] <- qr.resid(fit$qr, small * wt) / wt
+  fit$fitted.values[] <- kwh - fit$residuals
+  # Restore the removed contribution to the QR effects used by anova().
+  fit$effects[] <- qr.qty(fit$qr, small * wt)
+  used <- seq_len(fit$rank)
+  fit$effects[used] <- fit$effects[used] +
+    drop(qr.R(fit$qr)[used, , drop = FALSE] %*% shift[fit$qr$pivot])
+  reach <- 8 * .Machine$double.eps * max(abs(small))
+}
+# At extreme scales even a few rounding units may be visible in the report.
+# Leave a nonzero residual estimate in place if it can affect six-place output.
+perfect <- constant || (max(abs(residuals(fit))) <= reach && sqrt(deviance(fit)) < 5e-7)
+
 
 # The report's lines to 6 places, as for multiple linear regression. With no
 # residual degrees of freedom (as many points as coefficients: a quadratic through
@@ -46,17 +98,31 @@ pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
-fit_summary <- suppressWarnings(summary(fit))
+fit_summary <- if (perfect || adjusted) suppressWarnings(summary(fit)) else summary(fit)
+if (adjusted && !perfect && fit$rank > 1 && fit$df.residual > 0) {
+  ssreg <- sum(fit$effects[2:fit$rank]^2)
+  ssres <- deviance(fit)
+  fit_summary$fstatistic[1] <- (ssreg / (fit$rank - 1)) / (ssres / fit$df.residual)
+  fit_summary$r.squared <- ssreg / (ssreg + ssres)
+  fit_summary$adj.r.squared <- 1 - (1 - fit_summary$r.squared) * (length(kwh) - 1) / fit$df.residual
+}
+if (!perfect) print(fit_summary)
 if (perfect) fit_summary$r.squared <- if (constant) NA_real_ else 1
 if (perfect) fit_summary$adj.r.squared <- if (fit$df.residual > 0) fit_summary$r.squared else NA_real_
 s <- fit_summary$coefficients
 df <- fit$df.residual
-if (half != 1) {   # the coefficients of the powers of the size, with their standard errors, t and P
+axis_name <- "x"
+if ((half != 1 || middle != 0) && fit$rank < degree + 1) {
+  # The original powers are not all estimable. Keep the fitted terms in
+  # their centred basis rather than transforming a partial covariance.
+  axis_name <- "z"
+  cat("Reduced model in centred powers, z = (x - (", middle, ")) / ", half, "\n", sep = "")
+} else if (half != 1 || middle != 0) {   # the coefficients of the powers of the size, with their standard errors, t and P
   b_size <- drop(to_size %*% coef(fit))
-  se_size <- if (df > 0) sqrt(diag(to_size %*% vcov(fit) %*% t(to_size))) else NA
+  se_size <- if (df > 0) sqrt(diag(to_size %*% fit_summary$cov.unscaled %*% t(to_size))) * fit_summary$sigma else NA
   s <- cbind(b_size, se_size, b_size / se_size, 2 * pt(-abs(b_size / se_size), max(df, 1)))
 }
-lab <- c("Intercept", "x", paste0("x^", seq_len(degree)[-1]))
+lab <- c("Intercept", axis_name, paste0(axis_name, "^", seq_len(degree)[-1]))
 # With fewer distinct sizes than coefficients some powers cannot be estimated: R gives
 # them NA and leaves their rows out of the summary, and the report drops them with
 # this warning. What follows is then the polynomial of the powers that are left
@@ -66,7 +132,25 @@ if (terms < degree) cat(paste(lab[-kept], collapse = ", "),
     "dropped from the model due to very high correlation with other variable(s) included.\n")
 lab <- lab[kept]
 if (perfect) {
-  s[abs(s[, 1]) * apply(abs(outer(size, 0:degree, "^")), 2, max)[kept] <= reach, 1] <- 0
+  # A lower degree may already reproduce every point. Back-transforming
+  # numerical dust from redundant high powers can give spurious nonzero terms.
+  if (constant) {
+    s[, 1] <- 0
+    s[1, 1] <- kwh[1]
+  } else if (terms == degree && degree > 1) {
+    design <- model.matrix(fit)
+    for (d in seq_len(degree - 1)) {
+      lower <- lm.fit(design[, seq_len(d + 1), drop = FALSE], if (!adjusted) kwh else small)
+      if (max(abs(lower$residuals)) <= reach) {
+        candidate <- c(lower$coefficients, rep(0, degree - d))
+        candidate <- candidate + shift
+        s[, 1] <- drop(to_size %*% candidate)
+        break
+      }
+    }
+  }
+  coordinates <- if (axis_name == "z") (size - middle) / half else size
+  s[abs(s[, 1]) * apply(abs(outer(coordinates, 0:degree, "^")), 2, max)[kept] <= reach, 1] <- 0
   s[, 3] <- NA_real_
   s[, 4] <- ifelse(df > 0 & s[, 1] != 0, 0, NA_real_)
 }
@@ -77,7 +161,7 @@ for (i in seq_len(nrow(s))) {
 }
 cat("y =", six(s[1, 1]), paste(paste0(ifelse(s[-1, 1] >= 0, "+", ""), six(s[-1, 1]), " ", lab[-1]), collapse = " "), "\n")
 a <- suppressWarnings(anova(fit))
-ssreg <- sum(head(a$"Sum Sq", -1))
+ssreg <- if (constant) 0 else sum(head(a$"Sum Sq", -1))
 ssres <- if (perfect) 0 else tail(a$"Sum Sq", 1)
 cat("Regression", six(ssreg), terms, six(if (terms > 0) ssreg / terms else NA_real_), "\n")
 cat("Residual", six(ssres), df, six(ssres / df), "\n")

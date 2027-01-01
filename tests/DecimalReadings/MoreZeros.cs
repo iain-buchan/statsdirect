@@ -59,20 +59,178 @@ internal static class MoreZeros
         check(wrong == "" && tables > 2000 && zeros > 100, $"Chance-corrected agreement of {tables} tables, {zeros} with a 0: {wrong}");
 
         // Spearman's score of ranks that agree throughout, and with one pair of neighbours the other way round
-        for (int n = 4; n <= 60; n++)
+        foreach (int n in Enumerable.Range(4, 57).Append(4096))
         {
             double[] x = Enumerable.Range(1, n).Select(i => i / 10.0).ToArray(), y = (double[])x.Clone();
             double Score() => Nonparametric.RptSpearman(Inputs(("data", Data(x, y)), ("gamma", .95))).ParameterBag["ix"].AsDouble;
             double same = Score();
             (y[0], y[1]) = (y[1], y[0]);
             double swapped = Score();
-            if (same != 0 || Math.Abs(swapped - 2) > 1e-6) { check(false, $"Spearman's score of {n} pairs: {same:R}, {swapped:R}"); break; }
+            check(same == 0 && swapped == 2, $"Spearman's score of {n} pairs: {same:R}, {swapped:R}");
         }
 
         ParameterBag Crossover(double last) => Anova.RptCrossover(Inputs(("gamma", .95), ("group1drug", Data([.4, .7, .1])), ("group1placebo", Data([.3, .5, last])),
             ("group2drug", Data([.5, .2, .9])), ("group2placebo", Data([.1, .3, .6])))).ParameterBag;
         check(Crossover(.4)["grp1_diff"].AsDouble == 0, "Crossover: mean difference of the first group");
         check(Math.Abs(Crossover(.400003)["grp1_diff"].AsDouble + .000001) < 1e-12, "Crossover: a small difference stays");
+
+        // Adding an exact common offset leaves both tests unchanged. One unit is eight
+        // binary steps at this magnitude. The two half-unit effects must survive.
+        foreach ((double offset, double step) in new[] { (0.0, 1.0), (6e14, 1.0), (-6e14, 1.0), (80.0, Math.ScaleB(1.0, -43)) })
+        {
+            double[] sample = Enumerable.Range(0, 20).Select(i => offset + step * (i % 2 == 0 ? -1 : 1)).ToArray();
+            ParameterBag welch = Anova.RptEqualityOfVariance(Inputs(("data", Data(sample, sample.Select(v => v + step).ToArray())))).ParameterBag;
+            check(Math.Abs(welch["fWelch"].AsDouble - 9.5) < 1e-12 && Math.Abs(welch["pWelch"].AsDouble - .00381318888046412) < 1e-12,
+                $"Welch under translation by {offset}");
+            double[] drug = Enumerable.Range(0, 40).Select(i => offset + step * (i % 2 == 0 ? 0 : 2)).ToArray();
+            double[] placebo = Enumerable.Range(0, 40).Select(i => offset + step * (i % 2 == 0 ? -2 : 3)).ToArray();
+            ParameterBag treatment = Anova.RptCrossover(Inputs(("gamma", .95), ("group1drug", Data(drug)), ("group1placebo", Data(placebo)),
+                ("group2drug", Data(drug)), ("group2placebo", Data(placebo)))).ParameterBag;
+            check(treatment["treatment_diff"].AsDouble == step && Math.Abs(treatment["treatment_p"].AsDouble - .00426812325374119) < 1e-12,
+                $"Crossover under translation by {offset}");
+        }
+
+        // Four unit changes among 64 readings give means of +/-1/16 around the
+        // baseline. SS between = 1/2 and SS within = 15/2 even after translation.
+        foreach (double baseline in new[] { 0d, 1e14, -1e14, 6e14, -6e14 })
+        {
+            double[] up = Enumerable.Range(0, 64).Select(i => baseline + (i < 4 ? 1 : 0)).ToArray();
+            double[] down = Enumerable.Range(0, 64).Select(i => baseline - (i < 4 ? 1 : 0)).ToArray();
+            double[] unchanged = Enumerable.Repeat(baseline, 64).ToArray();
+            const double expectedP = .00442696005570184;
+            var one = Anova.RptOneWay(Inputs(("data", Data(up, down)))).ParameterBag;
+            check(one["b_sum"].AsDouble == .5 && one["w_sum"].AsDouble == 7.5 && one["t_sum"].AsDouble == 8 &&
+                Math.Abs(one["f"].AsDouble - 8.4) < 1e-12 && Math.Abs(one["p"].AsDouble - expectedP) < 1e-12,
+                $"One way ANOVA of sparse changes around {baseline}");
+            var cacheMeans = (double[])one["mean"].AsObject;
+            check(cacheMeans[0] == baseline + .0625 && cacheMeans[1] == baseline - .0625, $"One way ANOVA means on the input scale {baseline}");
+            foreach (bool cached in new[] { false, true })
+            {
+                var compare = Inputs(("data", Data(up, down)), ("gamma", .95), ("variables", new[] { 0, 1 }),
+                    ("comparisons", 1), ("indexvariable", new[] { 1 }));
+                if (cached)
+                    foreach (string key in new[] { "mean", "tnx", "dfres", "msres", "oneway_offsets" })
+                        if (one.TryGetValue(key, out var value)) compare[key] = value;
+                var bonf = Anova.RptBonferroni(compare).ParameterBag;
+                check(bonf["a-b"].AsDouble == .125 && Math.Abs(bonf["p"].AsDouble - expectedP) < 1e-12,
+                    $"Bonferroni at {baseline}, cached {cached}");
+                foreach (var report in new Func<ParameterBag, StepOutput>[] { Anova.RptTukey, Anova.RptScheffe, Anova.RptNewmanKeuls, Anova.RptDunnett })
+                {
+                    var compared = report(compare).ParameterBag;
+                    check(Math.Abs(Rows(compared, "*differences")[0]["delta"].AsDouble) == .125, $"{report.Method.Name} at {baseline}, cached {cached}");
+                    if (compared.ContainsKey("*summary"))
+                        foreach (var row in Rows(compared, "*summary"))
+                            check(row["mean"].AsDouble == cacheMeans[row["cf1"].AsString == "v0" ? 0 : 1],
+                                $"{report.Method.Name} displayed mean at {baseline}, cached {cached}");
+                }
+            }
+
+            var same = Anova.RptOneWay(Inputs(("data", Data(up, up.Reverse().ToArray())))).ParameterBag;
+            check(same["f"].AsDouble == 0 && same["p"].AsDouble == 1, $"One way ANOVA of identical means around {baseline}");
+            var welch = Anova.RptEqualityOfVariance(Inputs(("data", Data(up, down)))).ParameterBag;
+            check(Math.Abs(welch["fWelch"].AsDouble - 8.4) < 1e-12 && Math.Abs(welch["pWelch"].AsDouble - expectedP) < 1e-12,
+                $"Welch ANOVA of sparse changes around {baseline}");
+            var cross = Anova.RptCrossover(Inputs(("gamma", .95), ("group1drug", Data(up)), ("group1placebo", Data(unchanged)),
+                ("group2drug", Data(up)), ("group2placebo", Data(unchanged)))).ParameterBag;
+            check(cross["treatment_mag"].AsDouble == .0625 && Math.Abs(cross["treatment_p"].AsDouble - expectedP) < 1e-12,
+                $"Crossover with four unit changes in each sequence around {baseline}");
+            double[] left = Enumerable.Range(0, 64).Select(i => baseline + (i % 2 == 0 ? -1 : 1)).ToArray();
+            double[] right = Enumerable.Range(0, 64).Select(i => baseline + (i % 2 == 0 ? -1 : i < 12 ? 2 : 1)).ToArray();
+            var levene = Anova.RptEqualityOfVariance(Inputs(("data", Data(left, right)))).ParameterBag;
+            check(Math.Abs(levene["f"].AsDouble - 189.0 / 29) < 1e-12 && Math.Abs(levene["pLevene"].AsDouble - .01187639828744923) < 1e-12,
+                $"Levene W50 with six changes to the absolute deviations around {baseline}");
+        }
+
+        // A difference between integer means can be smaller than one input step.
+        double[] many = Enumerable.Range(0, 4096).Select(i => 6e14 + (i % 2 == 0 ? -1 : 1)).ToArray();
+        double[] some = many.Select((value, i) => i % 8 == 0 ? value + 1 : value).ToArray();
+        ParameterBag sparse = Anova.RptEqualityOfVariance(Inputs(("data", Data(many, some)))).ParameterBag;
+        check(Math.Abs(sparse["fWelch"].AsDouble - 585.0 / 17) < 1e-12, "Welch with a change to every eighth reading");
+
+        foreach (double origin in new[] { 0d, 6e14, -6e14 })
+        {
+            double[] v = [origin, origin, origin + 1];
+            var lev = Anova.RptEqualityOfVariance(Inputs(("data", Data(v, [origin, origin + 2, origin + 3])))).ParameterBag;
+            check(Math.Abs(lev["f"].AsDouble - 1) < 1e-12, $"Levene with common origin {origin}");
+            DataFrame placebo = Data([origin, origin, origin]);
+            var interaction = Anova.RptCrossover(Inputs(("gamma", .95), ("group1drug", Data(v)), ("group1placebo", placebo),
+                ("group2drug", Data([origin, origin + 1, origin + 1])), ("group2placebo", placebo))).ParameterBag;
+            check(Math.Abs(interaction["tpi_t"].AsDouble + 1 / Math.Sqrt(2)) < 1e-12, $"Crossover interaction with common origin {origin}");
+        }
+
+        double[] equalA = [100, 100.1, 100.2], equalB = [100, 100.15, 100.15];
+        check(Anova.RptEqualityOfVariance(Inputs(("data", Data(equalA, equalB)))).ParameterBag["fWelch"].AsDouble == 0,
+            "Welch equal decimal means after removing a common offset");
+        check(Anova.RptCrossover(Inputs(("gamma", .95), ("group1drug", Data(equalA)), ("group1placebo", Data(equalB)),
+            ("group2drug", Data(equalB)), ("group2placebo", Data(equalA)))).ParameterBag["grp1_diff"].AsDouble == 0,
+            "Crossover equal decimal means after pairing");
+
+        ParameterBag shifted = Regress.RptMultipleLinearRegression(Inputs(("ci", .95), ("calculateIntercept", true),
+            ("outcome", Data([6e14 + 3, 6e14 - 4, 6e14 + 1, 6e14 - 3, 6e14 + 3])), ("predictors", Data([1, 2, 3, 4, 5])))).ParameterBag;
+        shifted.AddInput("ci", .95);
+        foreach (string save in new[] { "saveFittedY", "saveJackknife", "saveStudentised" }) shifted.AddInput(save, false);
+        check(Math.Abs(Rows(Regress.RptMultipleLinearRegressionResiduals(shifted).ParameterBag, "*yfit")[2]["res"].AsDouble - 1) < 1e-12,
+            "A one-unit residual at the mean predictor survives a common offset");
+
+        // At a large offset a rounding allowance based on the uncentred y can
+        // otherwise be greater than the entire residual standard deviation.
+        foreach (double origin in new[] { 0.0, 6e14, -6e14 })
+        {
+            double[] xValues = [0, 1, 2, 3];
+            double[] yValues = [origin, origin + 2, origin + 2, origin + 4];
+            SimpleLinearRegressionContext simple = new(xValues, yValues, "x", "y");
+            simple.CalculateLeastSquaresMethod();
+            check(!simple.IsPerfectCorrelation && Math.Abs(simple.Slope - 1.2) < 1e-13 &&
+                Math.Abs(simple.SSY - 8) < 1e-12 && Math.Abs(simple.SSREG - 7.2) < 1e-12 &&
+                Math.Abs(simple.ResidualSS - .8) < 1e-12 && Math.Abs(simple.R * simple.R - .9) < 1e-12 &&
+                Math.Abs(simple.YIntercept - (origin + .2)) < 1e-12 && yValues[0] == origin,
+                $"Simple regression with a common offset {origin}");
+
+            ParameterBag multiple = Regress.RptMultipleLinearRegression(Inputs(("ci", .95), ("calculateIntercept", true),
+                ("outcome", Data(yValues)), ("predictors", Data(xValues)))).ParameterBag;
+            multiple.AddInput("ci", .95);
+            ParameterBag analysis = Regress.RptMultipleLinearRegressionAnova(host, multiple).ParameterBag;
+            check(Math.Abs(analysis["tot_sum"].AsDouble - 8) < 1e-11 && Math.Abs(analysis["reg_sum"].AsDouble - 7.2) < 1e-11 &&
+                Math.Abs(analysis["res_sum"].AsDouble - .8) < 1e-11 && Math.Abs(analysis["r2"].AsDouble - 90) < 1e-10,
+                $"Multiple regression with a common offset {origin}");
+
+            // The deviations from the mean are orthogonal to both x and x squared.
+            // The fitted curve is constant but the observed response varies.
+            double[] pattern = [0, -1, -1, 0, -1, 0, 0, -1];
+            ParameterBag polynomial = Regress.RptPolynomialRegression(Inputs(("degree", "2"),
+                ("x", Data([1, 2, 3, 4, 5, 6, 7, 8])), ("y", Data(pattern.Select(v => origin + v).ToArray())))).ParameterBag;
+            polynomial.AddInput("ci", .95);
+            ParameterBag quadratic = Regress.RptMultipleLinearRegressionAnova(host, polynomial).ParameterBag;
+            check(Math.Abs(quadratic["tot_sum"].AsDouble - 2) < 1e-11 && Math.Abs(quadratic["res_sum"].AsDouble - 2) < 1e-11 &&
+                quadratic["reg_sum"].AsDouble == 0 && quadratic["f"].AsDouble == 0 && quadratic["p"].AsDouble == 1,
+                $"Polynomial with level fit and genuine residual variation at {origin}");
+
+            SimpleLinearRegressionContext exact = new(xValues, [origin, origin + 2, origin + 4, origin + 6], "x", "y");
+            exact.CalculateLeastSquaresMethod();
+            check(exact.IsPerfectCorrelation && exact.ResidualSS == 0 && exact.Slope == 2 && exact.YIntercept == origin,
+                $"A genuine perfect fit remains perfect at {origin}");
+        }
+
+        // The through-origin line and a real intercept at x = 0 have distinct answers.
+        foreach (double intercept in new[] { 0.0, Math.ScaleB(1.0, -52), .125 })
+        {
+            SimpleLinearRegressionContext fit = new([0, 0, 1, 1], [intercept, intercept, 1, 1], "x", "y");
+            fit.CalculateLeastSquaresMethod();
+            check(fit.YIntercept == intercept, $"Intercept at the origin {intercept:R}");
+        }
+
+        foreach (double high in new[] { 9e14, -9e14 })
+        {
+            SimpleLinearRegressionContext twoLevels = new([0, high, high, high], [.125, high, high, high], "x", "y");
+            twoLevels.CalculateLeastSquaresMethod();
+            check(twoLevels.YIntercept == .125, $"A small intercept beside the other predictor level {high}");
+        }
+
+        // Different units on the first, independent, variable leave the second variance intact.
+        ParameterBag principal = Regress.RptPrincipalComponentsRegressionCovariance(
+            Inputs(("data", Data([5e7, -5e7, 0, 0], [0, 0, 1, -1])), ("correctForReversal", false))).ParameterBag;
+        check(Math.Abs(Rows(principal, "*table")[1]["eigen"].AsDouble - 2.0 / 3.0) < 1e-14,
+            "Covariance PCA of two uncorrelated variables with different scales");
 
         double Skewness(double last)
         {

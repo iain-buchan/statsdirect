@@ -26,12 +26,76 @@ fit <- eval(bquote(lm(.(model), data = sd_data, weights = .(as.name(sd_own[2])))
 # variance estimate. Compare on the scale of the variation being explained.
 span <- if (intercept) diff(range(outcome)) else max(abs(outcome))
 reach <- 4 * .Machine$double.eps * span
-perfect <- span == 0 || all(abs(residuals(fit)) <= reach)
-if (perfect) {
+# A large common baseline or fitted trend can mask small, real
+# residuals. Remove a design component, then reuse the same pivoted QR
+# decomposition on the remainder. Restrict trend removal to exact integer
+# products and sums, so it cannot introduce new rounding in the trend.
+shift <- numeric(length(coef(fit)))
+if (intercept && span > 0 && abs(outcome[1]) * sqrt(.Machine$double.eps) > span) {
+  shift[1] <- outcome[1]
+} else if (span > 0 && fit$rank > 0 && max(abs(residuals(fit))) <= 4 * reach) {
+  design <- model.matrix(fit)
+  # Use the common binary unit of each column, so e.g. x and x/2
+  # have the same integer coordinates and lead to the same decision.
+  lead <- contributions <- numeric(ncol(design))
+  for (h in which(is.finite(coef(fit)) & coef(fit) != 0)) {
+    base <- max(abs(design[, h]))
+    if (base == 0) next
+    unit <- 2^min(1023, floor(log2(base)))
+    column <- design[, h] / unit
+    while (max(abs(column)) < 2^52 && any(column != trunc(column))) {
+      column <- column * 2
+      unit <- unit / 2
+    }
+    if (unit > 0 && all(column == trunc(column))) {
+      contributions[h] <- round(signif(coef(fit)[h] * unit, 12))
+      lead[h] <- contributions[h] / unit
+    }
+  }
+  if (all(is.finite(lead))) {
+    # Require exact products before taking the trend out. Large whole
+    # contributions may all share a power of two, as a change of units.
+    spacing <- 2^max(0, ceiling(log2(max(drop(abs(design) %*% abs(lead))))) - 53)
+    if (is.finite(spacing) && all(contributions / spacing == trunc(contributions / spacing)) &&
+        all(drop(abs(design) %*% abs(lead / spacing)) <= 2^53) &&
+        max(abs(outcome - drop(design %*% lead))) < span / 32)
+      shift[] <- lead
+  }
+}
+adjusted <- any(shift != 0)
+if (adjusted) {
+  small <- outcome - drop(model.matrix(fit) %*% shift)
+  wt <- sqrt(fit$weights)
+  fit$coefficients[] <- qr.coef(fit$qr, small * wt) + shift
+  fit$residuals[] <- qr.resid(fit$qr, small * wt) / wt
+  fit$fitted.values[] <- outcome - fit$residuals
+  # Restore the removed contribution to the QR effects used by anova().
+  fit$effects[] <- qr.qty(fit$qr, small * wt)
+  used <- seq_len(fit$rank)
+  fit$effects[used] <- fit$effects[used] +
+    drop(qr.R(fit$qr)[used, , drop = FALSE] %*% shift[fit$qr$pivot])
+  reach <- 4 * .Machine$double.eps * max(abs(small))
+}
+# At extreme scales even a few rounding units may be visible in the report.
+# Leave a nonzero residual estimate in place if it can affect six-place output.
+perfect <- span == 0 || (all(abs(residuals(fit)) <= reach) && sqrt(deviance(fit)) < 5e-7)
+if (perfect || adjusted) {
   fit_summary <- suppressWarnings(summary(fit))
   a <- suppressWarnings(anova(fit))
-  fit_summary$r.squared <- if (span == 0) NA_real_ else 1
-  fit_summary$adj.r.squared <- if (fit$df.residual > 0) fit_summary$r.squared else NA_real_
+  if (perfect) {
+    fit_summary$r.squared <- if (span == 0) NA_real_ else 1
+    fit_summary$adj.r.squared <- if (fit$df.residual > 0) fit_summary$r.squared else NA_real_
+  } else {
+    if (!is.null(fit_summary$fstatistic) && fit$df.residual > 0) {
+      ssreg <- sum(head(a$"Sum Sq", -1))
+      ssres <- deviance(fit)
+      fit_summary$fstatistic[1] <- (ssreg / (fit$rank - as.integer(intercept))) / (ssres / fit$df.residual)
+      fit_summary$r.squared <- ssreg / (ssreg + ssres)
+      fit_summary$adj.r.squared <- 1 - (1 - fit_summary$r.squared) * (length(outcome) - as.integer(intercept)) / fit$df.residual
+    }
+    print(fit_summary)
+    print(a)
+  }
 } else {
   fit_summary <- summary(fit)
   a <- anova(fit)

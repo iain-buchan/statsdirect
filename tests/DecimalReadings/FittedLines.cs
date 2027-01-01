@@ -44,10 +44,42 @@ internal static class FittedLines
                 double[] ends = picture.Descendants().Where(e => e.Name.LocalName == "line" && ((string)e.Attribute("style")).Contains(stroke)
                         && (colour != ColorDescriptor.Black || (double)e.Attribute("x1") != (double)e.Attribute("x2") && (double)e.Attribute("y1") != (double)e.Attribute("y2")))
                     .SelectMany(e => new[] { (double)e.Attribute("x1"), (double)e.Attribute("x2") }).ToArray();
+                if (chart.ChartType == ChartType.Logit && colour == ColorDescriptor.Magenta)
+                {
+                    // One limit can reach the first observation and the other the last, with both curves cut short.
+                    bool BothAt(double x) => ends.Chunk(2).Count(pair => Math.Min(pair[0], pair[1]) <= x && x < Math.Max(pair[0], pair[1])) >= 2;
+                    check(BothAt(from + .01) && BothAt(to - .01), $"{name} shows both confidence limits at the first and last doses");
+                }
                 check(ends.Length > 0 && ends.Min() <= from + .01 && ends.Max() >= to - .01,
                     $"{name}: the {stroke} line goes from {(ends.Length > 0 ? ends.Min() : 0):F2} to {(ends.Length > 0 ? ends.Max() : 0):F2}, the readings from {from:F2} to {to:F2}");
             }
         }
+
+        // When the observed response spans only 40% to 60%, both fitted models extend beyond it.
+        foreach (bool probit in new[] { true, false })
+            foreach (bool logDose in new[] { false, true })
+            {
+                DataFrame Column(string name, double[] values)
+                {
+                    DataFrame frame = new();
+                    frame.Variables.Add(new DoubleVariable(values, name));
+                    return frame;
+                }
+                double[] doses = Enumerable.Range(1, 8).Select(i => logDose ? Math.Pow(2, i) : (double)i).ToArray();
+                ParameterBag input = new()
+                {
+                    ["dose"] = FilledParameterFactory.Input(Column("Dose", doses)),
+                    ["subjects"] = FilledParameterFactory.Input(Column("Subjects", Enumerable.Repeat(100.0, 8).ToArray())),
+                    ["responders"] = FilledParameterFactory.Input(Column("Responses", [40, 40, 40, 40, 60, 60, 60, 60])),
+                    ["conf"] = FilledParameterFactory.Input(.95),
+                    ["calc-log10-doses"] = FilledParameterFactory.Input(logDose),
+                    ["nc"] = FilledParameterFactory.Input(0),
+                    ["qld"] = FilledParameterFactory.Input(90.0)
+                };
+                StepOutput fit = probit ? Regress.RptProbit(input) : Regress.RptLogit(input);
+                ChartDefinition chart = (ChartDefinition)Regress.PlotProbit(fit.ParameterBag).ParameterBag["chart"].AsObject;
+                Look($"Narrow {(probit ? "probit" : "logit")} responses, log dose {logDose}", chart, doses.First(), doses.Last(), ColorDescriptor.Green, ColorDescriptor.Magenta);
+            }
 
         // The readings of Longley (1967): price deflator and employment
         double[] prices = [83, 88.5, 88.2, 89.5, 96.2, 98.1, 99, 100, 101.2, 104.6, 108.4, 110.8, 112.6, 114.2, 115.7, 116.9];

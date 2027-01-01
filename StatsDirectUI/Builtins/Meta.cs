@@ -445,7 +445,23 @@ namespace StatsDirect.Builtins
             bool tooFewStrata = nx < 4;
             if (!tooFewStrata)
             {
-                // Begg's method
+                // Begg ranks standardised deviations, which are invariant to a common
+                // offset. For comparable untransformed effects we can remove that
+                // offset exactly (Sterbenz). Measure roundoff on the spread so a
+                // genuine small deviation is not absorbed by the size of the origin.
+                // Only tt is scratch space for Begg. Egger uses y and x.
+                if (xform == Transformation.None)
+                {
+                    double lo = tt[1], hi = tt[1];
+                    for (int i = 2; i <= nx; i++)
+                    {
+                        lo = Math.Min(lo, tt[i]);
+                        hi = Math.Max(hi, tt[i]);
+                    }
+                    double origin = lo > 0 ? lo : hi < 0 ? hi : 0;
+                    if (origin != 0 && hi - lo <= Math.Abs(origin))
+                        for (int i = 1; i <= nx; i++) tt[i] -= origin;
+                }
                 double sumwt = 0.0;
                 double sumwtt = 0.0;
                 for (int i = 1; i <= nx; i++)

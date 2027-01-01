@@ -55,6 +55,22 @@ namespace StatsDirect.Charting.Renderer
                 DataMaxY = 1;
                 DataMinY = 0;
             }
+            else
+            {
+                // A narrow range of observed responses can cut off the fitted curve and both limits.
+                // Allow for both end doses, on the same scale as the fitted model.
+                foreach (double dose in new[] { xs.Min, xs.Max })
+                {
+                    double x = options.modelIsLog10 ? Math.Log10(dose) : dose;
+                    double fitted = options.a + options.b * x;
+                    double halfWidth = options.t * CurveStandardError(options, x, xm);
+                    if (!double.IsFinite(halfWidth)) halfWidth = 0;
+                    double lower = Remodel(options.model, fitted - halfWidth);
+                    double upper = Remodel(options.model, fitted + halfWidth);
+                    if (lower < DataMinY) DataMinY = lower;
+                    if (upper > DataMaxY) DataMaxY = upper;
+                }
+            }
             AxisScales axisScales = LayoutChartAndDrawAxes(options.Title,
                 new AxisDefinition(options.XAxisTitle, AxisMode.Scale, Definition.ScaleParameters.X.ScaleType),
                 new AxisDefinition(options.YAxisTitle, AxisMode.Scale, Definition.ScaleParameters.Y.ScaleType),

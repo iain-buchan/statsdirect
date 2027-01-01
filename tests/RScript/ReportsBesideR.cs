@@ -55,6 +55,20 @@ internal static partial class Program
             continuity <- 0
             """, "has('tau = 0  P = 1'), identical(bias_figures$begg, c(0, 1))");
 
+        foreach (string offset in new[] { "0", "6e14", "-6e14" })
+        foreach (bool paired in new[] { false, true })
+            Replay($"begg-{offset}-{paired}", "meta-summary", $"""
+                or <- {offset} + rep(c(0, 1), each = 4)
+                half <- {(paired ? "c(1:4,4:1)" : "1:8")}
+                lower <- or - half
+                upper <- or + half
+                se_in <- study <- NULL
+                exact_meta <- FALSE
+                confidence <- .95
+                type <- "otherDifference"
+                """, paired ? "abs(kt$estimate) < 1e-14, abs(kt$p.value - 1) < 1e-14" :
+                    "abs(kt$estimate - 4/7) < 1e-14, abs(kt$p.value - .06101190476190477) < 1e-14");
+
         Replay("3", "effect", """
             en <- c(2, 2, 2, 5, 2, 4, 1, 4)
             em <- c(3, 2, 5, 2, 3, 3, 1, 2)
@@ -111,6 +125,31 @@ internal static partial class Program
             confidence <- 0.95
             zero_at_start <- TRUE
             """, "has('Mean (SD) area under curve (AUC): 2 (2.49)'), has('AUC difference ( 95% CI): 0.68')");
+
+        Replay("7-gap", "time-series-summary", """
+            time <- c(1,2,1,2,3,3,3)
+            zidovudine <- c(1,2,1,3,NA,NA,NA)
+            patient <- c("a","a","b","b","a","c","d")
+            group <- c(rep("kept",6),"omitted")
+            confidence <- .95
+            zero_at_start <- TRUE
+            """, "nrow(d) == 6, identical(names(aucs), 'kept'), identical(unname(aucs$kept), c(2, 2.5)), has('left out: omitted')");
+        Replay("7-duplicate", "time-series-summary", """
+            time <- c(1,1,2,1,2,3)
+            zidovudine <- c(1,1,2,3,4,NA)
+            patient <- c("a","a","a","b","b","b")
+            group <- NULL
+            confidence <- .95
+            zero_at_start <- FALSE
+            """, "nrow(d) == 4, mean(d$Zidovudine[d$Time==1])==2, identical(unname(aucs$All), c(1.5,3.5))");
+        Replay("7-empty", "time-series-summary", """
+            time <- 1:3
+            zidovudine <- rep(NA_real_,3)
+            patient <- rep("a",3)
+            group <- NULL
+            confidence <- .95
+            zero_at_start <- TRUE
+            """, "nrow(d) == 0, length(aucs) == 0, has('No observations available')");
 
         Replay("8", "rate-direct", """
             deaths <- c(3, 10, 12, 1, 3, 9, 2, 11, 9, 10)
@@ -330,6 +369,129 @@ internal static partial class Program
             degree <- "2"
             confidence <- 0.95
             """, "has('Durbin-Watson test statistic = *'), has('F = *'), has('b1= 0 '), has('b0= 0.1 ')");
+
+        // The centred outcome is orthogonal to all three columns of the quadratic design.
+        Replay("15-origin", "polynomial-regression", """
+            size <- 1:8
+            kwh <- 1e15 + c(0,-1,-1,0,-1,0,0,-1)
+            degree <- "2"
+            confidence <- level <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(f[1])<1e-12, has('P = 1'), has('R2 = 0%'), all(estimate[, 'fit']==1e15-.5)", "polynomial-regression-plots");
+
+        // Residuals of +/-.5 around a large exactly representable trend remain measurable.
+        Replay("15-large-slope", "polynomial-regression", """
+            size <- 1:8
+            kwh <- 1.1e14 * size + c(0,-1,-1,0,-1,0,0,-1)
+            degree <- "2"
+            confidence <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(s[1,1]+.5)<1e-12, is.finite(f[1])");
+
+        Replay("10a-large-slope", "multiple-linear-regression", """
+            outcome <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            predictors <- list(x=1:8, q=(1:8)^2)
+            intercept <- TRUE
+            weights <- NULL
+            confidence <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(s[1,1]+.5)<1e-12, is.finite(f[1])");
+
+        Replay("10a-origin", "multiple-linear-regression", """
+            outcome <- 1e15 + c(0,-1,-1,0,-1,0,0,-1)
+            predictors <- list(x=1:8)
+            intercept <- TRUE
+            weights <- rep(2,8)
+            confidence <- .95
+            """, "!perfect, abs(ssres-4)<1e-12, abs(f[1])<1e-12, has('R2 = 0%')");
+
+        Replay("15-rescaled", "polynomial-regression", """
+            size <- (1:8)/2
+            kwh <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            degree <- "2"
+            confidence <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(s[1,1]+.5)<1e-12, is.finite(f[1])");
+
+        Replay("10a-rescaled", "multiple-linear-regression", """
+            outcome <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            predictors <- list(x=(1:8)/2, q=((1:8)/2)^2)
+            intercept <- TRUE
+            weights <- NULL
+            confidence <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(s[1,1]+.5)<1e-12, is.finite(f[1])");
+
+        Replay("15-decimal", "polynomial-regression", """
+            size <- (1:8)/10
+            kwh <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            degree <- "2"
+            confidence <- .95
+            """, "!perfect, ssres>0, is.finite(f[1])");
+
+        Replay("10a-decimal", "multiple-linear-regression", """
+            outcome <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            predictors <- list(x=(1:8)/10, q=((1:8)/10)^2)
+            intercept <- TRUE
+            weights <- NULL
+            confidence <- .95
+            """, "!perfect, ssres>0, is.finite(f[1])");
+
+        Replay("10a-wide-unit", "multiple-linear-regression", """
+            outcome <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            predictors <- list(x=(1:8)*65536)
+            intercept <- TRUE
+            weights <- NULL
+            confidence <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(s[1,1]+.5)<1e-12, is.finite(f[1])");
+
+        Replay("15-wide-unit", "polynomial-regression", """
+            size <- (1:8)*65536
+            kwh <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            degree <- "2"
+            confidence <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(s[1,1]+.5)<1e-12, is.finite(f[1])");
+
+        Replay("15-aliased", "polynomial-regression", """
+            size <- c(1:10,1000)
+            kwh <- 1:11
+            degree <- "6"
+            confidence <- .95
+            """, "fit$rank < 7, nrow(s)==fit$rank, has('Reduced model in centred powers'), has('Root MSE')");
+
+        Replay("15-scaled-line", "polynomial-regression", """
+            size <- 1:8
+            kwh <- 1e16 + 1.1e14 * size
+            degree <- "2"
+            confidence <- .95
+            """, "perfect, ssres == 0, s[1,1] == 1e16, s[2,1] == 1.1e14");
+
+        Replay("15-line", "polynomial-regression", """
+            size <- (1:8)/2
+            kwh <- 100 + 2 * size
+            degree <- "2"
+            confidence <- .95
+            """, "perfect, ssres==0, has('b0= 100 '), has('b1= 2 '), has('F = Infinity')");
+
+        Replay("10a-print", "multiple-linear-regression", """
+            outcome <- 3000 + c(1,4,9,8,1,33,12,1)
+            predictors <- list(x=1:8)
+            intercept <- TRUE
+            weights <- NULL
+            confidence <- .95
+            """, "!perfect, has('t value'), has('Analysis of Variance Table')");
+
+        // A half-range of one still requires transforming the origin back.
+        Replay("15-shift", "polynomial-regression", """
+            size <- seq(0, 2, .25)
+            kwh <- 1 + 2 * size
+            degree <- "6"
+            confidence <- .95
+            """, "perfect, max(abs(s[,1]-c(1,2,rep(0,5))))<1e-12, all(is.na(s[3:7,4])), has('b0= 1 ')");
+
+        // All three draws for A have Gini below its observed value. BCa cannot be computed.
+        Replay("gini-few", "gini", """
+            samples <- list(A=c(1,2,3), B=c(1,1,4))
+            weights <- NULL
+            confidence <- .95
+            boots <- 3L
+            seed <- 4L
+            """, "has('Analysis for B:'), has('BCa interval unavailable'), has('Unbiased percentile 95% CI = 0.125 to 0.285714'), has('Unbiased percentile 95% CI = 0.333333 to 0.5'), abs(G-1/3)<1e-10");
 
         // Two equal means from summary figures: t is 0, and the standard error of their difference is still there
         Replay("17", "unpaired-t-summary", """
