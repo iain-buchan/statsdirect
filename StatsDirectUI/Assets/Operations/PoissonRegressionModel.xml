@@ -8,6 +8,7 @@
     <report type="application/x-statsdirect-creole">
       <![CDATA[<report>
 <title>Poisson regression - model analysis</title>
+<block name="poissonWarnings"><p><warn>@warning</warn></p></block>
 
 <p>Log likelihood with all covariates = @{ll:roundu}</p>
 

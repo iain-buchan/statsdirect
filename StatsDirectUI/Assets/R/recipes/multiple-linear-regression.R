@@ -11,6 +11,7 @@
 # Zero prior weights are excluded from the fitted sample and residual sequence.
 keep <- complete.cases(outcome, predictors, weights)
 if (!is.null(weights) && any(weights < 0, na.rm = TRUE)) stop("Weights must not be negative.")
+sd_missing <- sum(!keep)
 if (!is.null(weights)) keep <- keep & weights > 0
 outcome <- outcome[keep]
 predictors <- lapply(predictors, function(v) v[keep])
@@ -189,6 +190,7 @@ if (perfect || adjusted) {
   fit_summary <- summary(fit)
   a <- anova(fit)
 }
+cat("\nFull model\n")
 if (!perfect) {
   print(fit_summary)
   # Keep small mean squares visible beside a large regression sum of squares.
@@ -223,6 +225,13 @@ if (perfect) {
   s[, 4] <- ifelse(df > 0 & s[, 1] != 0, 0, NA_real_)
 }
 slopes_all <- if (intercept) coef(fit)[-1] else coef(fit)
+if (exists("outcome_title", inherits = FALSE) && isTRUE(nzchar(trimws(outcome_title), keepNA = TRUE)))
+  cat("Outcome = ", sd_text(outcome_title), "\n", sep = "")
+if (!is.null(weights) && exists("weights_title", inherits = FALSE) && isTRUE(nzchar(trimws(weights_title), keepNA = TRUE)))
+  cat("Weighted by ", sd_text(weights_title), "\n", sep = "")
+if (sd_missing) cat("Observations omitted (missing data) = ", sd_missing, "\n", sep = "")
+if (sum(!keep) > sd_missing)
+  cat("Observations omitted (zero prior weight) = ", sum(!keep) - sd_missing, "\n", sep = "")
 dropped <- names(predictors)[is.na(slopes_all)]
 if (length(dropped)) cat(paste(sd_text(dropped), collapse = ", "),
     "dropped from the model due to very high correlation with other variable(s) included.\n")

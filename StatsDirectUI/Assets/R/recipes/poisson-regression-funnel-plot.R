@@ -22,6 +22,28 @@ model <- reformulate(sd_terms, response = as.name(sd_own[1]), intercept = interc
 fit <- eval(bquote(glm(.(model), offset = .(as.name(sd_own[2])), data = sd_data, family = poisson,
                        control = glm.control(epsilon = 1e-12, maxit = 100))))
 
+# R's deviance can appear stable while fixed rows dominate it. Check one
+# further scoring step on the log scale, without changing the fitted model.
+sd_poisson_check <- function(fit) {
+  if (!fit$converged || fit$boundary) return("R did not find a stable fit.")
+  if (any(fit$linear.predictors < log(.Machine$double.eps)))
+    return("R set very small expected counts to its numerical lower limit.")
+  if (!fit$rank) return(NULL)
+  x <- model.matrix(fit)[, fit$qr$pivot[seq_len(fit$rank)], drop = FALSE]
+  score <- crossprod(x, fit$prior.weights * (fit$y - fitted(fit)))
+  change <- drop(x %*% (vcov(fit, complete = FALSE) %*% score))
+  if (any(!is.finite(change))) return("R could not verify convergence.")
+  # As in the report, check whether the remaining rows still identify all terms.
+  away <- fit$y == 0 & (fit$linear.predictors < -22 | change < -0.1)
+  if (any(away) && (all(away) || qr(x[!away, , drop = FALSE])$rank < fit$rank))
+    return("Some coefficients may be infinite because a group has no events.")
+  if (any(abs(change) > 0.1)) return("The fitted counts are still changing despite apparent convergence.")
+  NULL
+}
+sd_caution <- sd_poisson_check(fit)
+if (!is.null(sd_caution))
+  cat("Warning:", sd_caution, "Do not rely on these R results. Check the StatsDirect report and its warnings.\n")
+
 # Each unit's exposure, observed events and expected events (the sum of the model's counts over its rows),
 # the units in the order in which the unit column first names them
 has_unit <- !is.na(unit[keep]) & nzchar(unit[keep])

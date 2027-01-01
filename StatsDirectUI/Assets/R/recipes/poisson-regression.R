@@ -7,6 +7,7 @@
 keep <- complete.cases(response, predictors, exposure, weight)
 if (!is.null(weight) && any(weight < 0, na.rm = TRUE)) stop("Weights must not be negative.")
 if (!is.null(exposure)) keep <- keep & exposure > 0
+sd_excluded <- sum(!keep)
 if (!is.null(weight)) keep <- keep & weight > 0
 response <- response[keep]
 predictors <- lapply(predictors, function(x) x[keep])
@@ -60,10 +61,13 @@ p_line <- function(p) if (isTRUE(p < 0.0001)) "P < 0.0001" else paste("P =", pv(
 dev <- fit$deviance
 lr <- if (intercept) max(0, fit$null.deviance - dev) else NA_real_
 # Without an intercept the report uses the intercept-only model's degrees of freedom.
-df_lr <- fit$df.null - fit$df.residual - as.integer(!intercept)
+df_lr <- max(0, fit$df.null - fit$df.residual - as.integer(!intercept))
 p_dev <- if (fit$df.residual > 0) pchisq(dev, fit$df.residual, lower.tail = FALSE) else NA_real_
 p_lr <- if (df_lr > 0) pchisq(lr, df_lr, lower.tail = FALSE) else NA_real_
 s <- summary(fit)$coefficients
+# With no estimable terms R returns an empty logical matrix. Keep the
+# missing coefficient rows numeric so the table can mark them unavailable.
+if (!nrow(s)) storage.mode(s) <- "double"
 position <- match(rownames(s), names(coef(fit)))
 every <- if (intercept) c("Intercept", names(predictors)) else names(predictors)
 lab <- every[position]
@@ -114,7 +118,8 @@ if (!is.null(cov)) {
 # offset alone as the null model), Pearson's chi-square and the over-dispersion
 # scale, which is Pearson's chi-square over its degrees of freedom
 ll <- as.numeric(logLik(fit))
-ll0 <- as.numeric(logLik(glm(response ~ 1, offset = if (is.null(exposure)) NULL else log(exposure), family = poisson, weights = weight)))
+sd_null <- glm(response ~ 1, offset = if (is.null(exposure)) NULL else log(exposure), family = poisson, weights = weight)
+ll0 <- as.numeric(logLik(sd_null))
 k <- fit$rank
 n <- length(response)
 null_deviance <- if (intercept) fit$null.deviance else NA_real_
@@ -123,8 +128,38 @@ r2i <- if (intercept && ll0 != 0) 1 - ll / ll0 else NA_real_
 pearson <- if (perfect) 0 else sum(residuals(fit, type = "pearson")^2)
 scale <- if (fit$df.residual > 0 && pearson > 0) pearson / fit$df.residual else NA_real_
 
+if (sd_excluded)
+  cat("Observations omitted (missing data", if (!is.null(exposure)) " or non-positive exposure",
+      ") = ", sd_excluded, "\n", sep = "")
+if (sum(!keep) > sd_excluded)
+  cat("Observations omitted (zero prior weight) = ", sum(!keep) - sd_excluded, "\n", sep = "")
 if (!fit$converged) cat("Warning: the Poisson model did not converge.\n")
 if (fit$boundary) cat("Warning: the Poisson fit is on the boundary.\n")
+# R's deviance can appear stable while fixed rows dominate it. Check one
+# further scoring step on the log scale, without changing the fitted model.
+sd_poisson_check <- function(fit) {
+  if (!fit$converged || fit$boundary) return("R did not find a stable fit.")
+  if (any(fit$linear.predictors < log(.Machine$double.eps)))
+    return("R set very small expected counts to its numerical lower limit.")
+  if (!fit$rank) return(NULL)
+  x <- model.matrix(fit)[, fit$qr$pivot[seq_len(fit$rank)], drop = FALSE]
+  score <- crossprod(x, fit$prior.weights * (fit$y - fitted(fit)))
+  change <- drop(x %*% (vcov(fit, complete = FALSE) %*% score))
+  if (any(!is.finite(change))) return("R could not verify convergence.")
+  # As in the report, check whether the remaining rows still identify all terms.
+  away <- fit$y == 0 & (fit$linear.predictors < -22 | change < -0.1)
+  if (any(away) && (all(away) || qr(x[!away, , drop = FALSE])$rank < fit$rank))
+    return("Some coefficients may be infinite because a group has no events.")
+  if (any(abs(change) > 0.1)) return("The fitted counts are still changing despite apparent convergence.")
+  NULL
+}
+sd_caution <- sd_poisson_check(fit)
+if (!is.null(sd_caution))
+  cat("Warning:", sd_caution, "Do not rely on these R results. Check the StatsDirect report and its warnings.\n")
+if (is.null(sd_caution) && intercept &&
+    (is.null(report_operation) || report_operation %in% c("PoissonRegression", "PoissonRegressionModel")) &&
+    (!sd_null$converged || sd_null$boundary || any(sd_null$linear.predictors < log(.Machine$double.eps))))
+  cat("Warning: R could not reliably fit the intercept-only model. Do not rely on comparisons with it.\n")
 if (anyNA(index)) cat("Aliased coefficients are unavailable. Check the marked predictors.\n")
 if (identical(report_operation, "PoissonRegressionIRR")) {
   cat("Poisson regression - incidence rate ratios (relative risks)\n\n")
@@ -198,8 +233,10 @@ if (identical(report_operation, "PoissonRegressionIRR")) {
              "Std Pearson Residual" = six(std_pearson))
     pairs_sd <- which(lower.tri(vc, diag = TRUE), arr.ind = TRUE)
     cat("\n")
-    sd_table(Parameters = paste(lab[pairs_sd[, 2]], "vs.", lab[pairs_sd[, 1]]),
-             Covariance = six(vc[pairs_sd]))
+    if (nrow(pairs_sd)) {
+      sd_table(Parameters = paste(lab[pairs_sd[, 2]], "vs.", lab[pairs_sd[, 1]]),
+               Covariance = six(vc[pairs_sd]))
+    } else cat("No coefficients were estimable. The covariance matrix is unavailable.\n")
   }
 } else if (identical(report_operation, "PoissonRegressionResiduals")) {
   dev_res <- residuals(fit, type = "deviance")
@@ -221,6 +258,6 @@ if (identical(report_operation, "PoissonRegressionIRR")) {
   outcome <- if (nzchar(response_title)) sd_text(response_title) else "response"
   offset_term <- if (is.null(exposure)) "" else
     paste0(" + log(", if (nzchar(exposure_title)) sd_text(exposure_title) else "exposure", ") [offset]")
-  cat("\nlog(", outcome, ") = ", if (intercept) six(s[1, 1]) else "",
+  cat("\nlog(", outcome, ") = ", if (intercept) six(s[1, 1]) else if (!length(slopes)) "0" else "",
       if (length(slopes)) paste0(" ", paste(signed, collapse = " ")) else "", offset_term, "\n", sep = "")
 }

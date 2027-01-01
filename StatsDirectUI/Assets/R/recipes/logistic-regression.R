@@ -61,6 +61,10 @@ pv <- function(p) {
 dev <- fit$deviance
 lr <- if (intercept) max(0, fit$null.deviance - dev) else NA_real_
 cat("\nLogistic regression\n")
+if (exists("responders_title", inherits = FALSE) && isTRUE(nzchar(trimws(responders_title), keepNA = TRUE)))
+  cat("Response = ", sd_text(responders_title), "\n", sep = "")
+# Count incomplete rows before identical covariate patterns were combined.
+if (any(!keep)) cat("Observations omitted (missing data) = ", sum(!keep), "\n", sep = "")
 cat("Deviance goodness of fit chi-square =", six(dev), " df =", fit$df.residual, " ",
     pv(if (fit$df.residual > 0) pchisq(dev, fit$df.residual, lower.tail = FALSE) else NA_real_), "\n")
 # Without an intercept the report counts the df from the intercept-only model, as

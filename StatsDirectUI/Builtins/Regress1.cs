@@ -3071,6 +3071,38 @@ namespace StatsDirect.Builtins
             bool[] aliasedConstant = AliasedConstantPredictors(useIntercept, useWeights, records, x, predictors, select_x, weight);
             bool[] zeroCoefficient = new bool[parameters + 1];
             double[] last = new double[parameters + 1];     // the coefficients of the pass before
+            double[] previousEta = model == 2 ? new double[records + 1] : null;
+            // For the log link even the first least-squares step can overshoot.
+            // Backtrack towards a constant rate (or zero coefficients without
+            // an intercept), including when units of exposure change.
+            if (model == 2)
+            {
+                if (useIntercept)
+                {
+                    double events = 0, exposure = 0;
+                    for (i = 1; i <= records; i++)
+                    {
+                        double w = useWeights ? weight[i] : 1;
+                        if (w == 0) continue;
+                        events += w * y[i];
+                        exposure += w * Math.Exp(offset[i]);
+                    }
+                    if (events > 0 && double.IsFinite(exposure))
+                        last[1] = Math.Log(events) - Math.Log(exposure);
+                }
+                for (i = 1; i <= records; i++)
+                {
+                    double w = useWeights ? weight[i] : 1;
+                    if (w == 0) continue;
+                    double flag = 0;
+                    dev1 += w * PoissonDeviance(Math.Exp(offset[i] + (useIntercept ? last[1] : 0)), y[i], ref flag);
+                    if (flag < 0 || !double.IsFinite(dev1))
+                    {
+                        dev1 = double.PositiveInfinity;
+                        break;
+                    }
+                }
+            }
             // setup x matrix
             // The design matrix goes into decomposition: a column of ones for the constant, then the selected predictors in order.  (With a constant, every
             // column up to the number of predictors is set to one first, and the selected predictors then overwrite from the second.)  A constant
@@ -3126,6 +3158,15 @@ namespace StatsDirect.Builtins
                 {
                     for (i = 1; i <= records; i++)
                     {
+                        // A positive response divided by an extremely small
+                        // fitted count makes the working response ill-scaled.
+                        // Dampen this Newton step only. Keep the score y - mu,
+                        // the actual means, deviance and final information matrix.
+                        if (model == 2 && working_weight[i] > 0 && working_weight[i] < 1e-10 * y[i])
+                        {
+                            working_weight[i] = 1e-10 * y[i];
+                            variance_std[i] = 1 / Math.Sqrt(working_weight[i]);
+                        }
                         fit[i] = ((eta[i] - offset[i]) * working_weight[i] + y[i] - fit[i]) * variance_std[i];
                     }
                 }
@@ -3270,11 +3311,35 @@ namespace StatsDirect.Builtins
                         }
                     }
                     double beyond = 0.0;
-                    for (i = 1; i <= records; i++)
-                        if (Math.Abs(eta[i]) > LinearPredictorLimit)
-                            beyond += (useWeights ? weight[i] : 1.0) * DevianceBeyondLimit(model, eta[i], y[i], t[i]);
+                    if (model == 1)
+                    {
+                        for (i = 1; i <= records; i++)
+                            if (Math.Abs(eta[i]) > LinearPredictorLimit)
+                                beyond += (useWeights ? weight[i] : 1.0) * DevianceBeyondLimit(eta[i], y[i], t[i]);
+                    }
+                    else
+                    {
+                        // A step outside the range of the log link may recover
+                        // on halving, including the very first step from zero.
+                        bool outside = false;
+                        for (i = 1; i <= records; i++)
+                            outside |= !double.IsFinite(eta[i]) || eta[i] < -708 || eta[i] > 709;
+                        if (outside)
+                        {
+                            if (halvings == 60)
+                            {
+                                err_level = 2;
+                                err_msg = "The fitted Poisson counts are outside the numerical range.";
+                                return;
+                            }
+                            for (i = 1; i <= parameters; i++)
+                                beta[i] = 0.5 * beta[i] + 0.5 * last[i];
+                            halved = true;
+                            continue;
+                        }
+                    }
                     //  fit response from linear predictor
-                    // mu from eta, by the inverse of the link.  An eta beyond LinearPredictorLimit is brought back to it.
+                    // Only the logit link has an upper probability boundary.
                     switch (model)
                     {
                         case 1:
@@ -3358,11 +3423,31 @@ namespace StatsDirect.Builtins
                     }
                     deviance += beyond;
                     // A step that raised the deviance went too far: half of it is tried, and so on
-                    if (iterations == 1 || deviance <= dev1 + (1.0 + dev1) * accuracy || halvings == 60)
+                    if ((model != 2 && iterations == 1) || deviance <= dev1 + (1.0 + dev1) * accuracy || halvings == 60)
                         break;
                     for (i = 1; i <= parameters; i++)
                         beta[i] = 0.5 * (beta[i] + last[i]);
                     halved = true;
+                }
+                if (model == 2 && !double.IsFinite(deviance))
+                {
+                    err_level = 2;
+                    err_msg = "The fitted Poisson counts are too large to evaluate the model reliably.";
+                    return;
+                }
+                // An observation with a very large exposure can dominate the
+                // total deviance even if it contributes nothing to a slope.
+                // Require the other fitted log counts to have settled as well.
+                bool settled = true;
+                if (model == 2)
+                {
+                    for (i = 1; i <= records; i++)
+                    {
+                        if ((y[i] > 0 || eta[i] > -LinearPredictorLimit) &&
+                            Math.Abs(eta[i] - previousEta[i]) > accuracy * (1 + Math.Abs(eta[i])))
+                            settled = false;
+                        previousEta[i] = eta[i];
+                    }
                 }
                 Array.Copy(beta, last, parameters + 1);
                 // Converged when a whole step has changed the deviance by less than accuracy * (1 + deviance), or the deviance is zero: one more pass
@@ -3378,7 +3463,7 @@ namespace StatsDirect.Builtins
                 }
                 else
                 {
-                    if (!halved && Math.Abs(deviance - dev1) < (1.0 + deviance) * accuracy)
+                    if (!halved && settled && Math.Abs(deviance - dev1) < (1.0 + deviance) * accuracy)
                     {
                         final = true;
                         indqy = 0;
@@ -3517,13 +3602,17 @@ namespace StatsDirect.Builtins
         ///  One observation's share of the deviance: 2 (y log(y / mu) - (y - mu)), which is 2 mu when y is zero.  A fitted value that is not positive cannot
         ///  be used: t is set to -1 to tell the caller, and the share is returned as zero.
         ///  </remarks>
-        private static double PoissonDeviance(double fit, double y, ref double t)
+        internal static double PoissonDeviance(double fit, double y, ref double t)
         {
             double dev = 0.0;
             if (fit <= 0.0)
                 t = -1.0;
             else if (y > 0.0)
-                dev = y * Excess((fit - y) / y);
+                // With a very small fitted count the relative change can round
+                // to -1. Use the original counts here and the series near equality.
+                dev = fit < 0.1 * y
+                    ? (fit - y) + y * (Math.Log(y) - Math.Log(fit))
+                    : y * Excess((fit - y) / y);
             else
                 dev = fit;
             if (dev < 0.0)
@@ -4253,24 +4342,24 @@ namespace StatsDirect.Builtins
         }
 
         /// <summary>
-        /// The linear predictor of a logistic or Poisson regression is held within this distance of 0 while the model is fitted.
+        /// The logistic linear predictor is held within this distance of zero.
         /// </summary>
         /// <remarks>
-        /// Beyond it a probability differs from 0 or 1, or a count from 0, by less than 1e-15.  An observation held there stays in the fit with next to
+        /// Beyond this limit a probability differs from 0 or 1 by less than 1e-15.  An observation held there stays in the fit with next to
         /// no weight, as in R and Stata.  If a pass of the fit goes too far, a later one brings the observation back.
         /// </remarks>
         internal const double LinearPredictorLimit = 35.0;
 
         /// <summary>
         /// What a linear predictor further out than LinearPredictorLimit adds to the deviance of its observation.  Next to nothing on the side of the response;
-        /// on the other side the deviance goes on rising, by 2 for each unit and each response, or in a Poisson regression with the count that is fitted.
+        /// on the other side the deviance goes on rising, by 2 for each unit and each response.
         /// </summary>
-        private static double DevianceBeyondLimit(int model, double eta, double y, double t)
+        private static double DevianceBeyondLimit(double eta, double y, double t)
         {
             double excess = Math.Abs(eta) - LinearPredictorLimit;
             if (eta < 0.0)
                 return 2.0 * y * excess;
-            return model == 1 ? 2.0 * (t - y) * excess : 2.0 * (Math.Exp(eta) - Math.Exp(LinearPredictorLimit) - y * excess);
+            return 2.0 * (t - y) * excess;   // positive excess arises only with the logit link
         }
 
         ///  <summary>
@@ -4282,7 +4371,8 @@ namespace StatsDirect.Builtins
             {
                 if (records == observations || weight[i] != 0.0)
                 {
-                    linear_predictor[i] = Math.Clamp(linear_predictor[i], -LinearPredictorLimit, LinearPredictorLimit);
+                    // Unlike a probability, a count has no upper boundary.
+                    // Even a very small mean matters for rates and residuals.
                     fitted_value[i] = Math.Exp(linear_predictor[i]);
                 }
                 else

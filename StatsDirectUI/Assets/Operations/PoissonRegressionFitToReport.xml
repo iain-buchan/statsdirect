@@ -8,6 +8,7 @@
     <report type="application/x-statsdirect-creole">
       <![CDATA[<report>
 <title>Poisson regression - fits and residuals</title>
+<block name="poissonWarnings"><p><warn>@warning</warn></p></block>
 <table>
 <tr><th>Index</th><block name="predictors"><th>@lab</th></block></tr>
 <block name="predictorValues"><tr><td>@idx</td><block name="pred"><td>@val</td></block></tr></block>

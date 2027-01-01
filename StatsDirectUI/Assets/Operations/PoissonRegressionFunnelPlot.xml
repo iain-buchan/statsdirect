@@ -58,6 +58,7 @@
     <report type="application/x-statsdirect-creole">
       <![CDATA[<report>
 <title>Poisson regression - funnel plot</title>
+<block name="poissonWarnings"><p><warn>@warning</warn></p></block>
 <p>Plot: @plotname<br />
 Units@{unittitle} = @units<br />
 Events observed = @{eventcount:roundu}<br />

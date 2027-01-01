@@ -40,8 +40,10 @@ T0 <- 12 / (N * (N + 1)) * sum(ni * meanrank^2) - 3 * (N + 1)
 ties <- table(r)
 Tadj <- T0 / (1 - sum(ties^3 - ties) / (N^3 - N))
 sd_table(Group = labels, "Mean rank" = round(meanrank, 2))
-cat(sprintf("T = %.6f   Adjusted for ties: T = %.6f   P = %.3g\n",
-            T0, Tadj, pchisq(Tadj, k - 1, lower.tail = FALSE)))
+cat(sprintf("Groups = %d   df = %d   Total observations = %.0f\n", k, k - 1, N))
+cat(sprintf("T = %.6f   %s\n", T0, pv(pchisq(T0, k - 1, lower.tail = FALSE))))
+if (any(ties > 1L))
+  cat(sprintf("Adjusted for ties: T = %.6f   %s\n", Tadj, pv(pchisq(Tadj, k - 1, lower.tail = FALSE))))
 
 # All pairwise comparisons (Dwass-Steel-Critchlow-Fligner): for each pair a
 # Mann-Whitney statistic from the ranks within the pair, with its variance

@@ -257,6 +257,7 @@ namespace StatsDirect.Builtins
                 throw new TemplateOperationCancelledException("The target rate must be greater than 0.", caption);
 
             ParameterBag outputParameters = new();
+            AddPoissonFitWarning(parameters, outputParameters);
             outputParameters.AddOutput("plotname", (rates ? "risk-adjusted rate" + PerText(per) : "observed/expected") + " against expected events");
             outputParameters.AddOutput("unittitle", Funnel.Bracketed(units.Title));
             outputParameters.AddOutput("units", used.Length);

@@ -104,6 +104,7 @@ namespace StatsDirect.Builtins
             /// </summary>
             public int PositiveWeightRecords { get; set; }
             public bool ConstantBinaryOutcome { get; set; }
+            public string PoissonFitWarning { get; set; }
             public double[] RV { get; set; }
             public int[] RXI { get; set; }
 
@@ -141,6 +142,31 @@ namespace StatsDirect.Builtins
             /// </summary>
             public double[] Y { get; set; }
 
+            // Design column numbers before any aliases or earlier subsets were removed.
+            // Titles alone cannot identify two predictors with the same heading.
+            internal int[] OriginalColumns { get; set; }
+
+            internal bool[] PredictorMask()
+            {
+                int first = DoC ? 2 : 1;
+                bool[] mask = new bool[OriginalColumns.Length - first];
+                for (int j = first; j <= P; j++) mask[OriginalColumns[j] - first] = true;
+                return mask;
+            }
+
+            // An analysis can have several live follow-ons. The subset search
+            // refits repeatedly and can reorder the titles when dropping aliases.
+            // Keep the full fit intact, including when no subset can be fitted.
+            internal MultipleLinearRegressionContext ForSubset()
+            {
+                var subset = (MultipleLinearRegressionContext)MemberwiseClone();
+                subset.Titles = (string[])Titles.Clone();
+                subset.OriginalColumns = null; // map only the final refit, not the trials
+                // x_glin gets a new design matrix and allocates new fit arrays.
+                // The source response, weights and row indices are read-only.
+                return subset;
+            }
+
             internal MultipleLinearRegressionContext StripForOutput()
             {
                 // No space saving required
@@ -160,6 +186,18 @@ namespace StatsDirect.Builtins
             yTitle = vy.Title;
             xTitle = vx.Title;
             return Numerics.Utilities.RemoveMissingRows(new[] { vy.Data, vx.Data }, 0, vy.Length, 0);
+        }
+
+        private static void AddPoissonFitWarning(ParameterBag parameters, ParameterBag output)
+        {
+            string warning = GetMultipleLinearRegressionContext(parameters).PoissonFitWarning;
+            IList<ParameterBag> rows = new List<ParameterBag>();
+            if (!string.IsNullOrEmpty(warning))
+            {
+                rows.Add(new ParameterBag("warning", new FilledStringParameter(FilledParameterDirection.Output, Formatting.WRNCOLON + warning)));
+                output.AddOutput("poissonFitWarning", warning);
+            }
+            output.AddOutput("*poissonWarnings", rows);
         }
 
         private static SimpleLinearRegressionContext GetSimpleLinearRegressionContext(ParameterBag parameters)
@@ -880,6 +918,7 @@ namespace StatsDirect.Builtins
                 iq = 0;
             }
             context.Titles = new string[predictorsFrame.VariableCount + iq + 1];
+            context.OriginalColumns = Enumerable.Range(0, context.Titles.Length).ToArray();
             for (int i = 0; i < predictorsFrame.VariableCount; i++)
                 context.Titles[i + 1 + iq] = predictorsFrame.Variables[i].Title;
             int cnt = 0;
@@ -1201,6 +1240,7 @@ namespace StatsDirect.Builtins
                         for (int i = 1; i <= context.N; i++)
                             context.X[i, ctr] = xx[i, j - incep];
 
+                        if (context.OriginalColumns != null) context.OriginalColumns[ctr] = context.OriginalColumns[j];
                         //  Swap the titles
                         string temp = context.Titles[ctr];
                         context.Titles[ctr] = context.Titles[j];
@@ -2119,7 +2159,8 @@ namespace StatsDirect.Builtins
         /// </remarks>
         public static StepOutput RptMultipleLinearRegressionBestSubset(ParameterBag parameters)
         {
-            MultipleLinearRegressionContext context = GetMultipleLinearRegressionContext(parameters);
+            MultipleLinearRegressionContext parent = GetMultipleLinearRegressionContext(parameters);
+            MultipleLinearRegressionContext context = parent.ForSubset();
             bool[] selectedPredictors = (bool[])parameters["selectedPredictors"].AsObject;
             bool shouldUseMaximumF = "maximumF".Equals(parameters["selector"].AsString);
             int errcode = 0;
@@ -2254,15 +2295,17 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("r2", maxr2);
             outputParameters.AddOutput("cp", mincp);
 
-            //  Hack the data in the analysis to drop some of the predictors
+            // Refit the chosen predictors in the subset's own context.
             context.P = kept;
             double[,] newX = new double[context.N + 1, context.P + 1];
             for (int j = 1; j <= context.N; j++)
                 for (int k = 1; k <= context.P; k++)
                     newX[j, k] = context.X[j, keep[k]];
             context.X = newX;
+            context.OriginalColumns = (int[])parent.OriginalColumns.Clone();
             for (int j = 1 + iq; j <= kept; j++)
             {
+                context.OriginalColumns[j] = parent.OriginalColumns[keep[j]];
                 int ix1 = j;
                 int ix2 = keep[j];
                 string temp = context.Titles[ix1];
@@ -2278,6 +2321,10 @@ namespace StatsDirect.Builtins
             ParameterBag otherParameters = MakeMultipleRegressionOutput(context, context.Se, context.B, context.DoC, context.N, context.P, false, errcode, null);
             foreach (KeyValuePair<string, FilledParameter> pair in otherParameters.Pairs)
                 outputParameters[pair.Key] = pair.Value;
+            // A later Best sub-set may start from this one. Its picker refers to
+            // the reduced list, while the recorded worksheet has all the columns.
+            outputParameters.AddInput("subsetCandidates", parent.PredictorMask());
+            outputParameters.AddInput("subsetSelection", context.PredictorMask());
             outputParameters.AddOutput("subsetApplied", true);
             return new StepOutput(outputParameters);
         }
@@ -2811,8 +2858,11 @@ namespace StatsDirect.Builtins
                 throw new TemplateOperationCancelledException("There are fewer complete pairs of observations than coefficients in a polynomial of this degree.", "Polynomial regression");
             //  Sort the complete records in increasing order of X
             double[] allX = vX.Data, allY = vY.Data;
-            int[] record = Enumerable.Range(0, records).Where(i => allX[i] != Constant.MISSING && allY[i] != Constant.MISSING).ToArray();
-            Array.Sort(record.Select(i => allX[i]).ToArray(), record);
+            // Durbin-Watson compares consecutive residuals. Keep worksheet
+            // order among equal predictors, including after a change of degree.
+            int[] record = Enumerable.Range(0, records)
+                .Where(i => allX[i] != Constant.MISSING && allY[i] != Constant.MISSING)
+                .OrderBy(i => allX[i]).ToArray();
             vX.Data = record.Select(i => allX[i]).ToArray();
             vY.Data = record.Select(i => allY[i]).ToArray();
             context.N = complete;
@@ -4317,13 +4367,17 @@ namespace StatsDirect.Builtins
             {
                 double ww = weight ? wt[i] : 1.0;
                 if (ww > 0.0)
-                    x2 += Math.Pow((y[i] - fvl[i]) * Math.Sqrt(ww), 2.0) / Math.Max(fvl[i], Constant.EPSNEG);
+                {
+                    double z = (y[i] - fvl[i]) * Math.Sqrt(ww) / Math.Sqrt(fvl[i]);
+                    x2 += z * z;
+                }
             }
             // A perfect fit leaves the square of what rounding makes of residuals of 0, and no dispersion to scale by
             if (x2 <= 1e-20 * Enumerable.Range(1, n).Sum(k => (weight ? wt[k] : 1.0) * y[k]))
                 x2 = 0;
 
             ParameterBag outputParameters = new();
+            AddPoissonFitWarning(parameters, outputParameters);
             if (DoC)
                 iq = 1;
             outputParameters.AddOutput("ll", ll);
@@ -4362,7 +4416,7 @@ namespace StatsDirect.Builtins
                 sDev = Constant.MISSING;
             }
             outputParameters.AddOutput("x2dev", x2Dev);
-            outputParameters.AddOutput("x2df", idfx - idf);
+            outputParameters.AddOutput("x2df", Math.Max(0, idfx - idf));
             // This is a comparison with a nested null model, not the residual
             // goodness-of-fit test: it is valid for a saturated full model too.
             outputParameters.AddOutput("x2p", DoC && idfx > idf ? PDF.chivalp(x2Dev, idfx - idf) : Constant.MISSING);
@@ -4376,7 +4430,8 @@ namespace StatsDirect.Builtins
             // scaled for overdispersion
             outputParameters.AddOutput("sp", sp);
             outputParameters.AddOutput("x2dev_scaled", sX2Dev);
-            outputParameters.AddOutput("x2p_scaled", PDF.chivalp(sX2Dev, idfx - idf));
+            outputParameters.AddOutput("x2p_scaled", DoC && idfx > idf && sX2Dev != Constant.MISSING
+                ? PDF.chivalp(sX2Dev, idfx - idf) : Constant.MISSING);
             outputParameters.AddOutput("x2_scaled", sX2);
             outputParameters.AddOutput("p_p_scaled", PDF.chivalp(sX2, idf));
             outputParameters.AddOutput("dev_scaled", sDev);
@@ -4596,6 +4651,7 @@ namespace StatsDirect.Builtins
             double gamma = parameters["gamma"].AsDouble;
             MathDbl.civ(0, out double cit, gamma, out double P0);
             ParameterBag outputParameters = new();
+            AddPoissonFitWarning(parameters, outputParameters);
 
             //  Whole study
             IList<ParameterBag> popList = new List<ParameterBag>();
@@ -5793,51 +5849,51 @@ namespace StatsDirect.Builtins
             if (p > records)
                 throw new TemplateOperationCancelledException("More parameters than complete observations with positive prior weight.", "Poisson regression");
             bool use_offset = ptime;
-            //  get intercept deviance - drop predictors
-            double[,] x2 = new double[records + 1, 1 + 1];
-            for (int j = 1; j <= records; j++)
-            {
-                x2[j, 0] = 1;
-                x2[j, 1] = 1;
-            }
-            bool[] selectX = new bool[1 + 1];
-            selectX[1] = true;
-            double[] beta = new double[1 + 1];
-            double[] se_beta = new double[records + 1];
-            double[] covariance = new double[1 + 1];
+            // The intercept-only Poisson rate is the weighted number of
+            // events divided by the weighted exposure. An iterative null fit
+            // may still be far from this answer at the iteration limit.
+            int idfx = records - 1;
+            llx = devx = Constant.MISSING;
             double[] fit = new double[records + 1];
-            double[] residual = new double[records + 1];
-            double[] leverage = new double[records + 1];
             double[] offset = new double[records + 1];
-            //  use offset of log(exposure) if exposure specified
             if (use_offset)
-            {
                 for (int j = 1; j <= records; j++)
                     offset[j] = Math.Log(t[j]);
-            }
-            string err_msg = string.Empty;
-            Regress1.X_Poisson_Regression(false, use_offset, weighted, records, x2, 1, selectX, 1, y, t, weight, ref deviance, ref df, beta, ref rank, se_beta, covariance, Constant.CONVERGENCE, maxit, fit, residual, leverage, offset, out int fault, ref err_msg);
-            int idfx = df;
-            if (!mean)
+            if (mean)
             {
-                llx = Constant.MISSING;
-                devx = Constant.MISSING;
-            }
-            else
-            {
-                llx = x_loglik_p(weighted, records, weight, y, fit);
-                devx = deviance;
+                double events = 0, exposure = 0;
+                for (int j = 1; j <= records; j++)
+                {
+                    double w = weighted ? weight[j] : 1;
+                    events += w * y[j];
+                    exposure += w * (use_offset ? t[j] : 1);
+                }
+                if (events > 0)
+                {
+                    double logRate = Math.Log(events) - Math.Log(exposure);
+                    devx = 0;
+                    for (int j = 1; j <= records; j++)
+                    {
+                        double flag = 0;
+                        fit[j] = Math.Exp(logRate + offset[j]);
+                        devx += (weighted ? weight[j] : 1) * Regress1.PoissonDeviance(fit[j], y[j], ref flag);
+                        if (flag < 0 || !double.IsFinite(devx))
+                            throw new TemplateOperationCancelledException("The intercept-only model is outside the numerical range.", "Poisson regression");
+                    }
+                    llx = x_loglik_p(weighted, records, weight, y, fit);
+                }
             }
             //  calculate full model
-            selectX = new bool[p + 1];
+            bool[] selectX = new bool[p + 1];
             for (int j = 1; j <= p; j++)
                 selectX[j] = true;
-            beta = new double[p + 1];
-            se_beta = new double[records + 1];
-            covariance = new double[(int)Math.Floor((double)p * (p + 1) / 2) + 1];
-            fit = new double[records + 1];
-            residual = new double[records + 1];
-            leverage = new double[records + 1];
+            double[] beta = new double[p + 1];
+            double[] se_beta = new double[records + 1];
+            double[] covariance = new double[(int)Math.Floor((double)p * (p + 1) / 2) + 1];
+            double[] residual = new double[records + 1];
+            double[] leverage = new double[records + 1];
+            string err_msg = string.Empty;
+            int fault;
             Regress1.X_Poisson_Regression(mean, use_offset, weighted, records, x, predictors, selectX, p, y, t, weight, ref deviance, ref df, beta, ref rank, se_beta, covariance, Constant.CONVERGENCE, maxit, fit, residual, leverage, offset, out fault, ref err_msg);
             if (fault != 0 && fault != 3)
                 throw new TemplateOperationCancelledException(err_msg, "Poisson regression");
@@ -5866,9 +5922,9 @@ namespace StatsDirect.Builtins
             if (x2dev < 0.0)
                 x2dev = Constant.MISSING;
             outputParameters.AddOutput("x2", x2dev);
-            outputParameters.AddOutput("df_x2", idfx - df);
+            outputParameters.AddOutput("df_x2", Math.Max(0, idfx - df));
             outputParameters.AddOutput("p_x2",
-                mean && idfx > df
+                mean && idfx > df && x2dev != Constant.MISSING
                     ? PDF.chivalp(x2dev, idfx - df)
                     : Constant.MISSING);
             IList<ParameterBag> predList = new List<ParameterBag>();
@@ -5950,6 +6006,7 @@ namespace StatsDirect.Builtins
 
             MultipleLinearRegressionContext context = new()
             {
+                PoissonFitWarning = fault == 3 ? err_msg : null,
                 B = beta,
                 Covariance = covariance,
                 DEV = deviance,
@@ -5976,6 +6033,8 @@ namespace StatsDirect.Builtins
                 X = x,
                 Y = y
             };
+            if (!string.IsNullOrEmpty(context.PoissonFitWarning))
+                outputParameters.AddOutput("poissonFitWarning", context.PoissonFitWarning);
             outputParameters.AddInput("context", context.StripForOutput());
             return new StepOutput(outputParameters);
         }
@@ -6008,6 +6067,7 @@ namespace StatsDirect.Builtins
             double ww;
 
             ParameterBag outputParameters = new();
+            AddPoissonFitWarning(parameters, outputParameters);
             List<ParameterBag> predictorsList = new();
             outputParameters.AddOutput("*predictors", predictorsList);
             for (int i = 1; i <= labels.Length - 2; i++)
@@ -6240,6 +6300,7 @@ namespace StatsDirect.Builtins
             bool Intercept = context.DoC;
 
             ParameterBag outputParameters = new();
+            AddPoissonFitWarning(parameters, outputParameters);
             IList<ParameterBag> chartList = new List<ParameterBag>();
             outputParameters.AddOutput("*chart", chartList);
 

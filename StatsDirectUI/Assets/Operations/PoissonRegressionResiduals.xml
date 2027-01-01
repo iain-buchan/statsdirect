@@ -5,6 +5,13 @@
   <prerequisite-operation>PoissonRegression</prerequisite-operation>
   <steps>
 		<builtin function-name="rptPoissonRegressionResiduals" />
-    <report type="application/x-statsdirect-creole" filename="charts.creole" />
+    <report type="application/x-statsdirect-creole">
+      <![CDATA[<report>
+<block name="poissonWarnings"><p><warn>@warning</warn></p></block>
+<block name="chart">
+<p>@{chart:chart}</p>
+</block>
+</report>]]>
+    </report>
 	</steps>
 </operation>

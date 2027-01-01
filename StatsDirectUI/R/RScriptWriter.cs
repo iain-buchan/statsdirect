@@ -163,6 +163,19 @@ namespace StatsDirect.R
             Binding binding = recipe != null ? Parse(RRecipes.Recipe(recipe.File)) : null;
             // a chart follow-on's plots, drawn after its parent's analysis; the section's header may bind settings of its own
             Binding plots = binding != null && !string.IsNullOrEmpty(recipe.After) ? Parse(RRecipes.Recipe(recipe.After)) : null;
+            // A follow-on from Best sub-set carries the selection settings as
+            // well as the full regression inputs. Replay the selection before
+            // reporting its ANOVA or drawing any plots of its residuals.
+            Binding subset = null;
+            if (recipe?.File == "multiple-linear-regression.R" && operation != "MultipleLinearRegressionBestSubset"
+                && operation != "MultipleLinearRegression" && record.TryGetProperty("parameters", out var settings)
+                && settings.ValueKind == JsonValueKind.Object &&
+                (settings.TryGetProperty("selector", out _) || settings.TryGetProperty("selectedPredictors", out _)
+                    || settings.TryGetProperty("subsetCandidates", out _) || settings.TryGetProperty("subsetSelection", out _)))
+            {
+                subset = Parse(RRecipes.Recipe("multiple-linear-regression-best-subset.R"));
+                binding.Settings.AddRange(subset.Settings);
+            }
             if (plots != null) binding.Settings.AddRange(plots.Settings);
             string detail = recipe?.Detail ?? (RRecipes.Find(operation)?.ParentFiles?.Count > 0
                 ? "The saved result does not identify its original analysis. Rerun that analysis to reproduce this follow-on in R."
@@ -457,7 +470,7 @@ namespace StatsDirect.R
                         "Parent analysis of variance only. See the StatsDirect report for the equality of variance tests.",
                     "LogisticRegressionBootstrap" =>
                         "Parent logistic regression only. The intervals below are Wald intervals. See the StatsDirect report for bootstrap intervals.",
-                    "InterpolateXY" or "InterpolateYX" or "CiMeanY" or "SimpleLinearRegressionCI" =>
+                    "LinearizedEstimateInterpolation" or "InterpolateXY" or "InterpolateYX" or "CiMeanY" or "SimpleLinearRegressionCI" =>
                         "Parent regression only. See the StatsDirect report for interpolated values and limits on fitted responses.",
                     "LogisticRegressionClassification" or "LogisticRegressionModelSelection" or
                     "LogisticRegressionPrediction" or "LogisticRegressionFitToReport" or "LogisticRegressionFitToWorksheet" or
@@ -468,6 +481,9 @@ namespace StatsDirect.R
                     _ => null
                 };
                 if (scope != null) s.Append("cat(").Append(Quote(scope)).Append(", '\\n')\n");
+                if (record.TryGetProperty("values", out var nativeValues) && nativeValues.ValueKind == JsonValueKind.Object
+                    && Text(nativeValues, "poissonFitWarning") is string warning && warning.Length > 0)
+                    s.Append("cat(").Append(Quote("StatsDirect Poisson regression warning. " + warning)).Append(", '\\n')\n");
                 if (recipe.File == "universal-agreement.R")
                 {
                     // The mark is indexed by the original locale's alphabetical order.
@@ -496,6 +512,11 @@ namespace StatsDirect.R
                     s.Append("}\n");
                 }
                 else s.Append(binding.Body.TrimEnd('\n')).Append('\n');
+                if (subset != null)
+                {
+                    s.Append('\n').Append(subset.Body.TrimEnd('\n')).Append('\n');
+                    s.Append("if (is.null(best)) stop(\"The selected regression could not be recreated.\")\nfit <- subset_fit\n");
+                }
                 if (plots != null) s.Append('\n').Append(plots.Body.TrimEnd('\n')).Append('\n');
             }
             else

@@ -71,6 +71,7 @@ internal static partial class Program
         Fit("Poisson, constant and 3 predictors", true, 3, new[] { false, true, true, true }, true, null);
         Fit("Poisson, prior weights (some 2, one 0)", true, 3, new[] { false, true, true, true }, true, new double[] { 0, 1, 2, 1, 1, 2, 0, 1, 1, 2, 1, 1, 1, 2, 1, 1 });
         ConstantPredictorChecks();
+        PoissonExposureChecks();
         LinearRegressionChecks();
         Console.WriteLine(failures == 0 ? "ALL CHECKS PASS" : failures + " CHECK(S) FAILED");
         return failures == 0 ? 0 : 1;
