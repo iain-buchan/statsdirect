@@ -10,7 +10,7 @@ internal static partial class Program
     // or moving the rest of the page is detected, even when no editor attribute is left.
     private static async Task CheckClickExports()
     {
-        await view.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        await WaitForReportPaint();
         var window=view.FindForm();var originalSize=window.ClientSize;
         var originalZoom=view.Browser.ZoomFactor;
         const string title="Chart report";

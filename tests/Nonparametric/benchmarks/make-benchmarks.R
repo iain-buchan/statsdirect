@@ -219,7 +219,7 @@ spearman <- function(x, y, gamma = 0.95, .more = list()) {
   else {
     want[["*results.rows"]] <- 1
     s <- sum((rx - ry)^2)
-    want$ix <- (1 - rho) * n * (n^2 - 1) / 6
+    want$ix <- if (1 - rho < 1e-15) 0 else (1 - rho) * n * (n^2 - 1) / 6   # ranks that all agree leave nothing
     if (any(duplicated(x)) || any(duplicated(y))) {
       if (1 - rho^2 <= 1e-12) p1 <- 0 else { t <- abs(rho) * sqrt(n - 2) / sqrt(1 - rho^2); p1 <- pt(-t, n - 2) }
       pu <- if (rho > 0) p1 else if (rho < 0) 1 - p1 else 0.5; pl <- if (rho > 0) 1 - p1 else if (rho < 0) p1 else 0.5

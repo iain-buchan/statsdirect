@@ -2487,6 +2487,22 @@ namespace StatsDirect.Builtins
             XIterativeWeightedLeastSquares(2, useIntercept, useWeights, records, x, predictors, selectX, y, t, weight, observations, ref deviance, out rank, beta, parameters, fits, eta, vstd, wwt, offset, decomposition, accuracy, maxIterations, out int iter, tmp, ref errLevel, ref errMsg);
             if (errLevel == 2)
                 return;
+            // Check a perfect fit after convergence. Each fitted count has come back through the exponential;
+            // compare the counts themselves, never round a small deviance of a genuinely imperfect fit.
+            bool perfect = true;
+            for (i = 1; i <= records; i++)
+                if ((!useWeights || weight[i] > 0.0) && !(Math.Abs(fits[i] - y[i]) <= Rounding.Reach(fits[i]) + Rounding.Reach(y[i])))
+                {
+                    perfect = false;
+                    break;
+                }
+            if (perfect)
+            {
+                deviance = 0.0;
+                for (i = 1; i <= records; i++)
+                    if (!useWeights || weight[i] > 0.0)
+                        fits[i] = y[i];
+            }
             df = observations - rank;
             if (df <= 0)
             {

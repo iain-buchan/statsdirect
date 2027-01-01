@@ -1,0 +1,106 @@
+using System.Reflection;
+using System.Xml.Linq;
+using StatsDirect.Builtins;
+using StatsDirect.Charting;
+using StatsDirect.Data;
+using StatsDirect.Templates;
+
+/// <summary>
+/// Every fitted line and curve is drawn over all of the data. Its places were once found by adding a step again and again: the rounding of the sum could leave out the last one,
+/// and the line then ended one step short. A line that went below or above the readings was cut off at the edge of the plot.
+/// </summary>
+internal static class FittedLines
+{
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+
+    private static ParameterBag Readings(double[] x, double[] y, string confidence)
+    {
+        DataFrame xs = new(), ys = new();
+        xs.Variables.Add(new DoubleVariable(x, "x"));
+        ys.Variables.Add(new DoubleVariable(y, "y"));
+        return new() { ["x"] = FilledParameterFactory.Input(xs), ["y"] = FilledParameterFactory.Input(ys), [confidence] = FilledParameterFactory.Input(.95) };
+    }
+
+    public static void Run(Action<bool, string> check)
+    {
+        ICanvasFactory factory = (ICanvasFactory)Activator.CreateInstance(typeof(ChartDefinition).Assembly.GetType("StatsDirect.Charting.SvgCanvasFactory", true), true);
+        string folder = Environment.GetEnvironmentVariable("STATSDIRECT_PICTURES");
+
+        // The ends of the lines of one colour, beside the places of the first and the last reading
+        void Look(string name, ChartDefinition chart, double first, double last, params ColorDescriptor[] colours)
+        {
+            using IChartRenderer renderer = ChartRendererFactory.ChartRendererFor(chart, factory);
+            renderer.Plot(null, false);
+            using Stream image = renderer.Canvas.DetachAndReturnImageStream();
+            XElement picture = XElement.Load(image);
+            if (folder != null) picture.Save(Path.Combine(folder, string.Concat(name.Select(c => char.IsLetterOrDigit(c) ? c : '-')) + ".svg"));
+            MethodInfo place = null;
+            for (Type type = renderer.GetType(); place == null; type = type.BaseType) place = type.GetMethod("ToCanvasX", Any, [typeof(double)]);
+            double from = (double)place.Invoke(renderer, [first]), to = (double)place.Invoke(renderer, [last]);
+            foreach (ColorDescriptor colour in colours)
+            {
+                string stroke = $"#{colour.R:X2}{colour.G:X2}{colour.B:X2}";
+                // the axes and their marks are black as well, but go straight across or up
+                double[] ends = picture.Descendants().Where(e => e.Name.LocalName == "line" && ((string)e.Attribute("style")).Contains(stroke)
+                        && (colour != ColorDescriptor.Black || (double)e.Attribute("x1") != (double)e.Attribute("x2") && (double)e.Attribute("y1") != (double)e.Attribute("y2")))
+                    .SelectMany(e => new[] { (double)e.Attribute("x1"), (double)e.Attribute("x2") }).ToArray();
+                check(ends.Length > 0 && ends.Min() <= from + .01 && ends.Max() >= to - .01,
+                    $"{name}: the {stroke} line goes from {(ends.Length > 0 ? ends.Min() : 0):F2} to {(ends.Length > 0 ? ends.Max() : 0):F2}, the readings from {from:F2} to {to:F2}");
+            }
+        }
+
+        // The readings of Longley (1967): price deflator and employment
+        double[] prices = [83, 88.5, 88.2, 89.5, 96.2, 98.1, 99, 100, 101.2, 104.6, 108.4, 110.8, 112.6, 114.2, 115.7, 116.9];
+        double[] employed = [60323, 61122, 60171, 61187, 63221, 63639, 64989, 63761, 66019, 67857, 68169, 66513, 68655, 69564, 69331, 70551];
+        List<(string, double[], double[])> sets = [("Longley", prices, employed)];
+        foreach (double start in new[] { 0, .1, 1.7, 1234.5, -7.3 })
+            foreach (double width in new[] { .3, 1, 7, 33.9, 1e4 })
+            {
+                double[] x = Enumerable.Range(0, 12).Select(i => start + width * i / 11).ToArray();
+                sets.Add(($"x from {start} over {width}", x, x.Select((v, i) => 5 + 3 * (v - start) / width + (i % 3 - 1) * .4).ToArray()));
+            }
+
+        ColorDescriptor green = ColorDescriptor.Green, magenta = ColorDescriptor.Magenta, black = ColorDescriptor.Black;
+        foreach ((string set, double[] x, double[] y) in sets)
+        {
+            double first = x.Min(), last = x.Max(), mean = x.Average(), up = y.Average();
+            double slope = x.Zip(y, (a, b) => (a - mean) * (b - up)).Sum() / x.Sum(a => (a - mean) * (a - mean)), intercept = up - slope * mean;
+            ChartDefinition Chart(ChartType type, ChartOptions options, double[] ys) => ChartRendererFactory.PrepForLater(type, options, new DoubleSeries(x, "x"), new DoubleSeries(ys, "y"));
+            foreach (bool fullWidth in new[] { false, true })
+                Look($"Straight line, {(fullWidth ? "over the axis" : "over the readings")}, {set}",
+                    Chart(ChartType.LinearRegression, new LinearRegressionOptions { Slope = slope, Intercept = intercept, FullWidth = fullWidth, XAxisTitle = "x", YAxisTitle = "y" }, y), first, last, green);
+            Look($"Line with the interval of the mean, {set}", (ChartDefinition)Regress.PlotSeCi(Readings(x, y, "reggamma")).ParameterBag["chart"].AsObject, first, last, green, magenta, black);
+            Look($"Line with the prediction interval, {set}", (ChartDefinition)Regress.PlotPredictionInterval(Readings(x, y, "gamma")).ParameterBag["chart"].AsObject, first, last, green, black);
+
+            // Readings near a curve, some above it at one end and below it at the other
+            void Curve(string name, int model, double a, double b, Func<double, double> value) =>
+                Look($"{name}, {set}", Chart(ChartType.LinearizedEstimation, new LinearizedEstimationOptions("", model, a, b, "x", "y"),
+                    x.Select(v => value(v) * (v == first || v == last ? .95 : 1)).ToArray()), first, last, black);
+            double rate = Math.Log(2) / (last - first), scale = Math.Exp(-rate * first);
+            if (Math.Abs(rate * first) < 300)   // within the range of double precision
+            {
+                Curve("Exponential curve", 0, scale, rate, v => scale * Math.Exp(rate * v));
+                Curve("Falling exponential curve", 0, 1 / scale, -rate, v => Math.Exp(-rate * v) / scale);
+            }
+            if (first > 0)
+            {
+                Curve("Geometric curve", 1, 2, 1.5, v => 2 * Math.Pow(v, 1.5));
+                Curve("Falling geometric curve", 1, 2, -.7, v => 2 * Math.Pow(v, -.7));
+                Curve("Hyperbolic curve", 2, last, 1, v => v / (last + v));
+            }
+            double squares = x.Sum(v => (v - mean) * (v - mean)), left = x.Zip(y, (v, w) => Math.Pow(w - intercept - slope * v, 2)).Sum();
+            double[,] inverse = { { 0, 0, 0 }, { 0, 1.0 / x.Length + mean * mean / squares, -mean / squares }, { 0, -mean / squares, 1 / squares } };
+            foreach (int mode in new[] { 0, 1, 2 })
+                Look($"Polynomial with interval {mode}, {set}", Chart(ChartType.PolynomialRegression, new PolynomialRegressionOptions("", mode, inverse, [0, intercept, slope], left, x.Length, 2, .95, "x", "y"), y),
+                    first, last, mode == 0 ? [green] : [green, black]);
+            foreach (bool log in new[] { false, true })
+                if (!log || first > 0)
+                {
+                    double At(double v) => log ? Math.Log10(v) : v;
+                    double b = 2 / (At(last) - At(first)), a = -b * (At(last) + At(first)) / 2;
+                    Look($"Probit curve{(log ? " on log dose" : "")}, {set}", Chart(ChartType.Logit, new LogitOptions("", 1, 1.96, 100, 100 * Math.Pow(At(last) - At(first), 2), a, b, "x", "y", log),
+                        x.Select(v => 1 / (1 + Math.Exp(-a - b * At(v)))).ToArray()), first, last, green, magenta);
+                }
+        }
+    }
+}

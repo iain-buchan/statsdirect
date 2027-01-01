@@ -458,6 +458,16 @@ namespace StatsDirect.Builtins
             double[,] ARR2 = new double[Math.Max(nobs, 5) + 1, 11 + 1];
             for (int i = 1; i <= ncoef; i++)
             {
+                // Assess the change in log hazard over the observed predictor range. A small coefficient may
+                // matter when one unit is small. A change within rounding of a hazard ratio of one does not.
+                double low = holdx[1, i], high = low;
+                for (int row = 2; row <= rows; row++)
+                {
+                    low = Math.Min(low, holdx[row, i]);
+                    high = Math.Max(high, holdx[row, i]);
+                }
+                if (high > low && coef[i, 2] > 0.0 && Math.Abs(coef[i, 1]) * (high - low) <= Rounding.Reach(1.0))
+                    coef[i, 1] = coef[i, 3] = 0.0;
                 ARR3[1, i, 1] = coef[i, 1];
                 ARR3[1, i, 2] = coef[i, 2];
                 ARR3[1, i, 3] = coef[i, 3];

@@ -3,6 +3,7 @@ using StatsDirect.Numerics;
 using StatsDirect.Templates;
 using System;
 using System.Drawing;
+using System.Linq;
 
 namespace StatsDirect.Charting.Renderer
 {
@@ -45,14 +46,32 @@ namespace StatsDirect.Charting.Renderer
                 }
             }
 
+            DoubleSeries xs = (DoubleSeries)Definition.XSeries[0];
+            DoubleSeries ys = (DoubleSeries)Definition.YSeries[0];
+            double Fitted(double x)
+            {
+                switch (options.Model)
+                {
+                    case 0:
+                        return options.A * Math.Exp(options.B * x);
+                    case 1:
+                        return options.A * Math.Pow(x, options.B);
+                    case 2:
+                        double denom = options.A + x * options.B;
+                        if (denom == 0.0)
+                            denom = 0.0000001;
+                        return x / denom;
+                    default:
+                        throw new Exception("Unknown mode");
+                }
+            }
+            TakeInAtBothEnds(xs, Fitted);
             AxisScales axisScales = LayoutChartAndDrawAxes(options.Title,
                 new AxisDefinition(options.XAxisTitle, AxisMode.Scale, Definition.ScaleParameters.X.ScaleType) { ExtraSpaceBeforeAxisStarts = xtra },
                 new AxisDefinition(options.YAxisTitle, AxisMode.Scale, Definition.ScaleParameters.Y.ScaleType),
                 ChartPreferences.DefaultBoxAxes, false);
 
             // plot points
-            DoubleSeries xs = (DoubleSeries)Definition.XSeries[0];
-            DoubleSeries ys = (DoubleSeries)Definition.YSeries[0];
             double[] xdat = xs.Data;
             double[] ydat = ys.Data;
             PointF[] xys = new PointF[xs.Data.Length];
@@ -71,37 +90,17 @@ namespace StatsDirect.Charting.Renderer
             }
             DrawMarkerSeriesInCanvasCoordinates(xys, MARKER_SIZE, ys.MarkerType, false, true);
 
-            double xstep = (axisScales.X.MaximumScaleValue - axisScales.X.MinimumScaleValue) / axisScales.X.Tics().Count / 2;
-
-            // Plot regression
+            // Plot regression: also from the first and to the last reading, as the curve may have no value at the end of the axis
             PenDescriptor p = new(GrBlack, 2);
             double oldx = Constant.MISSING;
             double oldy = Constant.MISSING;
-            for (double calcx = axisScales.X.MinimumScaleValue; calcx <= axisScales.X.MaximumScaleValue; calcx += xstep)
+            foreach (double calcx in PlacesAlong(axisScales.X.MinimumScaleValue, axisScales.X.MaximumScaleValue, 2 * Math.Max(1, axisScales.X.Tics().Count))
+                .Append(xs.Min).Append(xs.Max).Order())
             {
-                double calcy;
-                switch (options.Model)
-                {
-                    case 0:
-                        calcy = options.A * Math.Exp(options.B * calcx);
-                        break;
-                    case 1:
-                        calcy = options.A * Math.Pow(calcx, options.B);
-                        break;
-                    case 2:
-                        double denom = options.A + calcx * options.B;
-                        if (denom == 0.0)
-                            denom = 0.0000001;
-                        calcy = calcx / denom;
-                        break;
-                    default:
-                        throw new Exception("Unknown mode");
-                }
-
-                if (oldx >= axisScales.X.MinimumScaleValue && oldx <= axisScales.X.MaximumScaleValue
-                    && calcy >= axisScales.Y.MinimumScaleValue && calcy <= axisScales.Y.MaximumScaleValue
-                    && oldy >= axisScales.Y.MinimumScaleValue && oldy <= axisScales.Y.MaximumScaleValue)
-                    DrawLineInChartCoordinates(p, calcx, calcy, oldx, oldy);
+                double calcy = Fitted(calcx);
+                // x / (a + bx) has no value where the denominator is zero: its two branches are not joined there
+                if (options.Model != 2 || (options.A + options.B * calcx) * (options.A + options.B * oldx) > 0)
+                    MaybeDrawLineInChartCoordinates(axisScales, p, calcx, calcy, oldx, oldy);
                 oldx = calcx;
                 oldy = calcy;
             }

@@ -103,6 +103,7 @@ namespace StatsDirect.UI
                 {
                     foreach (ISeries s in series)
                         cboVariable.Items.Add(s.Title);
+                    cboVariable.WidenListToItems();
                 }
                 chkPoolVariables.Enabled = series.Count > 1;
                 chkPoolVariables.Checked = options.PoolVariablesForBins;
@@ -158,6 +159,7 @@ namespace StatsDirect.UI
                 item.SubItems.Add(Formatting.XRound(rightPoint, 9));
                 lstBinValues.Items.Add(item);
             }
+            lstBinValues.ShareWidth();
         }
 
         /// <summary>

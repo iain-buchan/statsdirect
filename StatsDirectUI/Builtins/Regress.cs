@@ -93,6 +93,7 @@ namespace StatsDirect.Builtins
             /// (The fit gives a weight of zero to records it drops at the boundary, so WT cannot tell them apart afterwards.)
             /// </summary>
             public int PositiveWeightRecords { get; set; }
+            public bool ConstantBinaryOutcome { get; set; }
             public double[] RV { get; set; }
             public int[] RXI { get; set; }
 
@@ -624,6 +625,27 @@ namespace StatsDirect.Builtins
 
             // do the pca with the selected covariance or correlation approach
             XPrincipal(n, nx, x, out xc, out xr, out u, out w, out v, irv, ref ifault);
+            if (ifault == 0)
+            {
+                // A tiny element of a unit vector can be real. Check that the other
+                // variables' contributions to this row of the eigenvector equation cancel.
+                double[,] matrix = irv == 1 ? xr : xc;
+                for (int j = 1; j <= n; j++)
+                    for (int i = 1; i <= n; i++)
+                    {
+                        if (v[i, j] == 0 || Math.Abs(v[i, j]) > Rounding.Reach(1)) continue;
+                        double sum = 0, largest = 0;
+                        for (int k = 1; k <= n; k++)
+                        {
+                            if (k == i) continue;
+                            double term = matrix[i, k] * v[k, j];
+                            sum += term;
+                            largest = Math.Max(largest, Math.Abs(term));
+                        }
+                        if (largest > 0 && Math.Abs(sum) <= n * Rounding.Reach(largest))
+                            v[i, j] = 0;
+                    }
+            }
 
             ParameterBag outputParameters = new();
             if (ifault == 0)
@@ -715,11 +737,12 @@ namespace StatsDirect.Builtins
             for (int j = 1; j <= n; j++)
                 if (wmax < w[j])
                     wmax = w[j];
-            double tol = wmax * Constant.EPSNEG;
-            for (int j = 1; j <= n; j++)
-                if (w[j] < tol)
-                    w[j] = 0.0;
             Regress1.X_Eigsrt(w, v, n);
+            // Centring nx complete records leaves at most nx - 1 independent directions.
+            // Within that rank a component is nothing if it is no more than the rounding of the largest, however small the data.
+            for (int j = 1; j <= n; j++)
+                if (j >= nx || w[j] < wmax * 2 * n * Constant.EPSNEG)
+                    w[j] = 0.0;
         }
 
         /// <summary>
@@ -1150,6 +1173,12 @@ namespace StatsDirect.Builtins
                     context.R[i] = 0.0;
                 }
             }
+            else
+            {
+                // an observation that lies on the fitted line
+                for (int i = 1; i <= context.N; i++)
+                    context.R[i] = Rounding.OrZero(context.R[i], Rounding.Reach(sizes[i]));
+            }
             if (saturated || perfect)
             {
                 // No residual mean square, so no standard errors (they had been 0 or * by the sign of a rounding residual); H is the
@@ -1348,8 +1377,8 @@ namespace StatsDirect.Builtins
         /// The analysis of variance of a multiple linear regression, with R squared and the Durbin-Watson statistic.
         /// </summary>
         /// <remarks>
-        /// From the sums of squares that x_glin left in the context.  With a single predictor the multiple correlation is given the sign of the slope
-        /// and a confidence interval by Fisher's z transformation.  Adjusted R squared is 1 less the ratio of the residual mean square to the mean
+        /// From the sums of squares that x_glin left in the context. With one predictor and a constant, multiple R is the magnitude of
+        /// Pearson's correlation. Adjusted R squared is 1 less the ratio of the residual mean square to the mean
         /// square of y.
         /// </remarks>
         public static StepOutput RptMultipleLinearRegressionAnova(IFormatting host, ParameterBag parameters)
@@ -1384,26 +1413,15 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("p", prob);
             double r2 = context.SSREG / context.SSY;
             double r = Math.Sqrt(r2);
-            if (Math.Floor(bdf) == 1 && context.N > 3)
+            if (context.DoC && bdf == 1 && context.N > 3 && r <= 1)
             {
-                if (!context.DoC)
-                {
-                    if (context.B[1] < 0)
-                        r = -r;
-                }
-                else
-                {
-                    if (context.B[2] < 0)
-                        r = -r;
-                }
+                // Map the whole Fisher interval onto |rho|. It starts at zero if the signed
+                // interval straddles zero. Without a constant R² uses uncentred sums of squares.
                 double p0 = 1 - ci;
-                double gamma = 1.0 - p0 / 2.0;
-                double rcit = PDF.gauinv(gamma);
-                double fz = 0.5 * Math.Log((1.0 + r) / (1.0 - r));
-                double fz1 = fz - rcit / Math.Sqrt(Convert.ToDouble(context.N - 3));
-                double fz2 = fz + rcit / Math.Sqrt(Convert.ToDouble(context.N - 3));
-                double con1 = (Math.Exp(2.0 * fz1) - 1.0) / (Math.Exp(2.0 * fz1) + 1.0);
-                double con2 = (Math.Exp(2.0 * fz2) - 1.0) / (Math.Exp(2.0 * fz2) + 1.0);
+                double halfWidth = PDF.gauinv(1 - p0 / 2) / Math.Sqrt(context.N - 3);
+                double z = Math.Atanh(r);
+                double con1 = Math.Max(0, Math.Tanh(z - halfWidth));
+                double con2 = Math.Tanh(z + halfWidth);
                 outputParameters.AddOutput("r_extra", "  [" + Formatting.XRound(100 * (1.0 - p0), 1) + "%CI = " + host.RoundU(con1) + " to " + host.RoundU(con2) + "]");
             }
             outputParameters.AddOutput("r", r);
@@ -1412,6 +1430,7 @@ namespace StatsDirect.Builtins
             // reported as it is, where earlier versions showed zero. The total sum of squares has N - 1
             // degrees of freedom with an intercept and N without one (tdf), where it is not corrected for the mean.
             r2 = 1.0 - rss / Convert.ToDouble(context.N - context.P) / (context.SSY / Convert.ToDouble(tdf));
+            r2 = Rounding.OrZero(r2, Rounding.Reach(1.0));
             outputParameters.AddOutput("ra2", rdf > 0 ? r2 * 100 : Constant.MISSING);
             Regress1.x_dwsd(context.R, context.N, out double dw);
             // the residuals of an exact fit are rounding errors, whose ratio means nothing
@@ -2185,9 +2204,11 @@ namespace StatsDirect.Builtins
             // The coefficient of so many items, from the sum of their variances and the variance of their sum, or from their mean correlation.  There is
             // none when their sum does not vary; and 1, which rounding can miss, is 1, so that its lower limit is not taken for one out of range.
             static double Raw(int items, double parts, double whole) =>
-                items < 2 || whole == 0.0 ? Constant.MISSING : Settled(items / (items - 1.0) * (1.0 - parts / whole));
+                items < 2 || whole == 0.0 ? Constant.MISSING :
+                Rounding.OrZero(whole - parts, items * Rounding.Reach(whole)) == 0 ? 0 : Settled(items / (items - 1.0) * (1.0 - parts / whole));
             static double Standard(int items, double mean) =>
-                items < 2 || Math.Abs(1.0 + (items - 1.0) * mean) < 1e-12 ? Constant.MISSING : Settled(items * mean / (1.0 + (items - 1.0) * mean));
+                items < 2 || Math.Abs(1.0 + (items - 1.0) * mean) < 1e-12 ? Constant.MISSING :
+                Rounding.OrZero(mean, Rounding.Reach(1.0)) == 0 ? 0 : Settled(items * mean / (1.0 + (items - 1.0) * mean));
             static double Settled(double value) => Math.Abs(value - 1.0) < 1e-12 ? 1.0 : value;
             static double LowerLimit(double value, double f)
             {
@@ -2348,22 +2369,23 @@ namespace StatsDirect.Builtins
                 rowParameters.AddOutput("*res", resList);
                 for (int i = 1; i <= n; i++)
                 {
-                    double ps = 0.0;
+                    // How far rounding can have moved the score: a standardised value is as exact as the reading and the mean it comes from.
+                    double ps = 0.0, reach = 0.0;
                     for (int k = 1; k <= n; k++)
                     {
+                        double value = x[k, j], size = value;
                         if (context.M == 1)
                         {
                             Debug.Assert(null != av && null != sd);
-                            ps += v[k, i] * ((x[k, j] - av[k]) / sd[k]);
+                            size = Math.Max(Math.Abs(value), Math.Abs(av[k])) / sd[k];
+                            value = (value - av[k]) / sd[k];
                         }
-                        else
-                        {
-                            ps += v[k, i] * x[k, j];
-                        }
+                        ps += v[k, i] * value;
+                        reach += Math.Abs(v[k, i]) * Rounding.Reach(size);
                     }
                     ParameterBag resParameters = new();
                     resList.Add(resParameters);
-                    resParameters.AddOutput("res", ps);
+                    resParameters.AddOutput("res", Rounding.OrZero(ps, reach));
                 }
             }
             return new StepOutput(outputParameters);
@@ -3177,6 +3199,7 @@ namespace StatsDirect.Builtins
 
             // Copy tt to t, tr yo y, tw to wt, pt to x.  Check for missing data; if any is present for a row, do not copy the row.
             int cnt = 0;
+            bool anySuccess = false, anyFailure = false;
             double[] t = new double[records + 1];
             double[] y = new double[records + 1];
             double[] wt = new double[records + 1];
@@ -3200,6 +3223,12 @@ namespace StatsDirect.Builtins
                     rowOf[cnt] = rowOf[j];
                     t[cnt] = tt[j];
                     y[cnt] = tr[j];
+                    // Count outcomes before moving boundary counts inwards for the iterative fit.
+                    if (!useWeights || tw[j] > 0)
+                    {
+                        anySuccess |= tr[j] > 0;
+                        anyFailure |= tr[j] < tt[j];
+                    }
                     if (y[cnt] == 0.0)
                         y[cnt] = Constant.EPSNEG;
                     if (y[cnt] == t[cnt])
@@ -3270,6 +3299,12 @@ namespace StatsDirect.Builtins
             Regress1.X_Logistic_Regression(mean, false, useWeights, records, x, predictors, selectX, p, y, t, wt, out deviance, ref df, beta, ref rank, seBeta, covariance, Constant.CONVERGENCE, maxit, fit, residual, leverage, offset, out fault, ref errMsg);
             if (fault != 0 && fault != 3)
                 throw new TemplateOperationCancelledException(errMsg, "Logistic Regression");
+
+            // With an intercept and only one outcome, either fit tends to the saturated likelihood.
+            // A constrained model without an intercept need not fit the observations exactly.
+            bool constantOutcome = anySuccess != anyFailure;
+            if (mean && constantOutcome)
+                deviance = devx = llx = 0.0;
 
             if (fault == 3 && errMsg.Length > 0)
                 warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, Formatting.WRNCOLON + errMsg)));
@@ -3434,6 +3469,7 @@ namespace StatsDirect.Builtins
             context.LLX = llx;
             context.DFX = idfx;
             context.PositiveWeightRecords = positiveWeightRecords;
+            context.ConstantBinaryOutcome = constantOutcome;
             outputParameters["candidatePredictors"] = FilledParameterFactory.Input(x_prep_interlr(context));
             return new StepOutput(outputParameters);
         }
@@ -4229,6 +4265,17 @@ namespace StatsDirect.Builtins
             if (DoC)
                 iq = 1;
             ParameterBag outputParameters = new();
+            List<ParameterBag> notes = new();
+            if (context.ConstantBinaryOutcome)
+            {
+                notes.Add(new ParameterBag().AddOutput("note", "The outcome does not vary. Neither pseudo R-square can be calculated."));
+                if (DoC)
+                {
+                    ll = x2 = 0.0;
+                    if (hldf > 0) chat = 0.0;
+                }
+            }
+            outputParameters.AddOutput("*outcomeNote", notes);
             outputParameters.AddOutput("ll", ll);
             outputParameters.AddOutput("dev", dev);
             outputParameters.AddOutput("idf", idf);
@@ -4655,6 +4702,9 @@ namespace StatsDirect.Builtins
             }
 
             parametersParameters.AddOutput("model", tx);
+            // When the intercept alone fits exactly, as it does for an outcome that does not vary, so does every other model.
+            if (devx == 0.0)
+                dev = 0.0;
             parametersParameters.AddOutput("aic", dev + 2 * totalCoefficients); // the parameters of THIS model; the full model's count made every sub-model look worse than it is
             double x2dev = Fall(devx, dev);
             double r2;
@@ -4665,7 +4715,7 @@ namespace StatsDirect.Builtins
             }
             else
             {
-                r2 = x2dev / devx;
+                r2 = devx == 0.0 ? Constant.MISSING : x2dev / devx;
             }
             parametersParameters.AddOutput("r2", r2);
             parametersParameters.AddOutput("scoef", significantCoefficients);

@@ -274,7 +274,8 @@ namespace StatsDirect.Numerics
             for (int i = 0; i < units; i++)
             {
                 variances[i] = StabilisedVariance(precision[i]);
-                z[i] = (Stabilised(kind, y[i]) - centre) / Math.Sqrt(variances[i]);
+                double deviation = Stabilised(kind, y[i]) - centre;
+                z[i] = Rounding.OrZero(deviation, Rounding.Reach(centre)) / Math.Sqrt(variances[i]);
             }
             double[] sorted = (double[])z.Clone();
             Array.Sort(sorted);

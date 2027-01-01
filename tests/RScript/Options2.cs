@@ -72,7 +72,7 @@ internal static partial class Program
         r = Rr(script, Path.Combine(folder, "gini"));
         double rGini = Numbers(r, "^Gini coefficient = (-?[0-9.]+)")[0], engineGini = Found(output.ParameterBag, "gini")[0];
         Console.WriteLine($"      Gini with frequency weights: engine {engineGini:G7}, R {rGini:G7}");
-        Check(script.Contains("rep(imr, floor(weights))") && !script.Contains("births <-") && Near(rGini, engineGini), "R's Gini coefficient of the values repeated by their frequency weights gives the engine's, without the help's own births and deaths");
+        Check(script.Contains("rep(imr, floor(weights[keep]))") && !script.Contains("births <-") && Near(rGini, engineGini), "R's Gini coefficient of the values repeated by their frequency weights gives the engine's, without the help's own births and deaths");
 
         // the effect size meta-analysis as a weighted mean difference, then from effect sizes given
         double[] en = { 20, 25, 30 }, em = { 5.1, 4.8, 5.5 }, es = { 1.2, 1.5, 1.1 }, cn = { 22, 24, 28 }, cm = { 4.2, 4.1, 4.9 }, cs = { 1.3, 1.4, 1.0 };

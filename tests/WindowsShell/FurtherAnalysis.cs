@@ -95,7 +95,7 @@ internal static partial class Program
         var top = (Control)Field(main, "pnlTop");
         var startsOnItsOwn = typeof(frmMain).GetMethod("ShouldRunOperationOnSelection", BindingFlags.NonPublic | BindingFlags.Static)!;
         var withFollowOns = TemplateFactory.Operations.Values.Where(o => o.SuggestedOperations.Count > 0).OrderBy(o => o.Name, StringComparer.Ordinal).ToList();
-        var clipped = new List<string>(); var waiting = new List<string>(); var starting = new List<string>();
+        var clipped = new List<string>(); var cut = new List<string>(); var waiting = new List<string>(); var starting = new List<string>();
         int shrunkBar = -1;
         foreach (Operation operation in withFollowOns)
         {
@@ -110,6 +110,7 @@ internal static partial class Program
             Rectangle bar = top.RectangleToScreen(top.ClientRectangle), box = combo.RectangleToScreen(combo.ClientRectangle);
             if (!bar.Contains(box) || combo.Items.Count != items.Count)
                 clipped.Add($"{operation.Name} (bar {bar.Height} tall, drop-down ends {box.Bottom - bar.Top} below its top, items {combo.Items.Count} of {items.Count})");
+            cut.AddRange(CutChoices(combo).Select(name => $"{operation.Name}: {name}"));
             // the first follow-on, as the run selects it: does it start on its own, or wait for Run with the drop-down shown?
             if (TemplateFactory.Operations.TryGetValue(operation.SuggestedOperations[0].Name, out Operation first))
             {
@@ -129,6 +130,7 @@ internal static partial class Program
             + $"the first follow-on starts on its own for {starting.Count} and waits for Run for {waiting.Count}:");
         Console.WriteLine("      waits for Run: " + string.Join(", ", waiting));
         if (clipped.Count > 0) Console.WriteLine("      drop-down clipped for " + clipped.Count + ": " + string.Join("; ", clipped.Take(6)) + (clipped.Count > 6 ? "; ..." : ""));
+        Check(cut.Count == 0, "the Further analysis box shows the longest name in it whole " + string.Join("; ", cut.Take(5)) + (cut.Count > 5 ? $"; and {cut.Count - 5} more" : ""));
         Check(clipped.Count == 0, $"with a report in front and the bar shrunk to the default panel, the follow-on suggestion of each of the {withFollowOns.Count} operations with follow-ons shows the drop-down within the bar");
     }
 

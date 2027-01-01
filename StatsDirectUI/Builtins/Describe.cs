@@ -1048,8 +1048,8 @@ namespace StatsDirect.Builtins
                     // the limits need a standard error that is a number above 0: one subject has none, and areas that are
                     // all the same have 0
                     bool usable = store.Se != Constant.MISSING && double.IsFinite(store.Se) && store.Se > 0.0 && bst.TLcl != Constant.MISSING && bst.TUcl != Constant.MISSING;
-                    store.TLclAucBarBootstrap = usable ? store.AucMean + bst.TLcl * store.Se : Constant.MISSING;
-                    store.TUclAucBarBootstrap = usable ? store.AucMean + bst.TUcl * store.Se : Constant.MISSING;
+                    store.TLclAucBarBootstrap = usable ? Limit(store.AucMean, bst.TLcl * store.Se) : Constant.MISSING;
+                    store.TUclAucBarBootstrap = usable ? Limit(store.AucMean, bst.TUcl * store.Se) : Constant.MISSING;
                     store.CompletedIterations = bst.CompletedIterations;
                     store.AucMeans = bst.AucMeans;
                     store.VarAucMeans = bst.VarAucMeans;
@@ -1360,8 +1360,8 @@ namespace StatsDirect.Builtins
                     Summary s = new();
                     double edge = (1.0 - ci) / 2.0;
                     s.FullSummaryFromX(tBootstraps, usable, null, ci, edge * 100.0, (1.0 - edge) * 100.0, 1);
-                    double tBootstrapLcl = usable > 0 && s.UserCentileL != Constant.MISSING ? aucDifference + s.UserCentileL * se : Constant.MISSING;
-                    double tBootstrapUcl = usable > 0 && s.UserCentileU != Constant.MISSING ? aucDifference + s.UserCentileU * se : Constant.MISSING;
+                    double tBootstrapLcl = usable > 0 && s.UserCentileL != Constant.MISSING ? Limit(aucDifference, s.UserCentileL * se) : Constant.MISSING;
+                    double tBootstrapUcl = usable > 0 && s.UserCentileU != Constant.MISSING ? Limit(aucDifference, s.UserCentileU * se) : Constant.MISSING;
 
                     List<ParameterBag> bootstrapList = new();
                     groupComparisonParameters.AddOutput("*bootstrap", bootstrapList);
@@ -1398,6 +1398,10 @@ namespace StatsDirect.Builtins
             }
             return most > least;
         }
+
+        /// <summary>A confidence limit, or 0 where the estimate and its distance from the limit cancel but for rounding.</summary>
+        private static double Limit(double estimate, double distance) =>
+            Rounding.OrZero(estimate + distance, Rounding.Reach(Math.Max(Math.Abs(estimate), Math.Abs(distance))));
 
         // The observations of one group, as a table of times by subjects, and what is worked out of them. The rows of the data
         // are gone through twice: first for the times and the subjects that there are (NoteRowPass1), then for the

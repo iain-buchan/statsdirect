@@ -117,7 +117,8 @@ namespace StatsDirect.Builtins
             if (SSREG == 0.0)
                 xy = 0.0;
             Slope = xy / SSX;
-            YIntercept = meanY - Slope * meanX;
+            double atMean = Slope * meanX;
+            YIntercept = Rounding.OrZero(meanY - atMean, Rounding.Reach(Math.Max(Math.Abs(meanY), Math.Abs(atMean))));
             R = xy / Math.Sqrt(SSX * SSY);
             // The residual sum of squares is that of the distances from the line: taken from the total less the regression sum of squares
             // it loses figures when the points are close to the line, and can be less than 0.

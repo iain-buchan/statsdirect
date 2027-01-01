@@ -1115,10 +1115,22 @@ namespace StatsDirect.Builtins
                 varz += (score[j] - ez) * (score[j] - ez) * gn[j] / n;
             varz = Rounding.SumOfSquares(varz, 1, Rounding.Reach(Rounding.Largest(score, 0, frame.VariableCount)));
             count = 0;
+            // Check for zero using each group's excess rank over its expectation. Ranks including
+            // midranks come in exact half units, even when the scores are fractional.
+            double contrast = 0, size = 0;
             for (int j = 0; j < frame.VariableCount; j++)
+            {
+                double excess = 0;
                 for (int k = 1; k <= gn[j]; k++)
+                {
                     trend += r[++count] * (score[j] - ez);
-            if (varz == 0)
+                    excess += r[count] - (n + 1.0) / 2;
+                }
+                double term = excess * (score[j] - ez);
+                contrast += term;
+                size += Math.Abs(term);
+            }
+            if (varz == 0 || Math.Abs(contrast) <= Rounding.Reach(size))
                 trend = 0;
             double et = Convert.ToDouble(n) / 2.0 * Convert.ToDouble(n + 1) * ez;
             double vart = Convert.ToDouble(n) * Convert.ToDouble(n) * Convert.ToDouble(n + 1) / 12.0 * varz;
@@ -2029,7 +2041,7 @@ namespace StatsDirect.Builtins
                 // back from rho, and qix is the greatest that S can be, which belongs to rho of -1.  A large S is a low rho, so P(S >= ix) is
                 // the lower side of rho.
                 double nxs = nnx;
-                double dix = (1.0 - sr) * (nxs * (nxs * nxs - 1.0)) / 6.0;
+                double dix = Rounding.OrZero(1.0 - sr, Rounding.Reach(1.0)) * (nxs * (nxs * nxs - 1.0)) / 6.0;
                 outputParameters.AddOutput("ix", dix);
                 double qix = nxs * (nxs * nxs - 1.0) / 3.0;
                 int fault;
@@ -2258,7 +2270,12 @@ namespace StatsDirect.Builtins
                     if (imdn - Math.Floor(imdn) == 0)
                         mdn = pws[fiximdn];
                     if (imdn - Math.Floor(imdn) != 0)
+                    {
                         mdn = pws[fiximdn] + (pws[fiximdn + 1] - pws[fiximdn]) * (imdn - Math.Floor(imdn));
+                        // Only opposite middle slopes can cancel. A genuinely small slope is not a zero.
+                        if (pws[fiximdn] < 0 && pws[fiximdn + 1] > 0)
+                            mdn = Rounding.OrZero(mdn, Rounding.Reach(Math.Max(-pws[fiximdn], pws[fiximdn + 1])));
+                    }
                     if (ri < 1)
                     {
                         // Too few slopes for an interval at this level of confidence (5 pairs at 99%, or fewer slopes because
@@ -4376,6 +4393,9 @@ namespace StatsDirect.Builtins
                 }
                 double vmean = vtot / rx;
                 Array.Sort(r, 1, rx);
+                // On a constant sample the rank terms cancel exactly. This happens also in resamples
+                // of unequal observations and when the only different observation is left out.
+                if (r[1] == r[rx]) vmean = r[1];
 
                 double sumx = 0;
                 double sumy = 0;
@@ -4387,7 +4407,7 @@ namespace StatsDirect.Builtins
                     sumy += (2 * j - rx - 1) * r[j];
                     sumsqdev += (r[j] - vmean) * (r[j] - vmean);
                 }
-                double gini = sumy / (rx * sumx);
+                double gini = r[1] == r[rx] ? 0 : sumy / (rx * sumx);
 
                 double drxm1 = rx - 1;
                 double cv = Math.Sqrt(sumsqdev / drxm1) / vmean;
@@ -4416,7 +4436,7 @@ namespace StatsDirect.Builtins
                         sumx += rb[j];
                         sumy += (2 * j - rx - 1) * rb[j];
                     }
-                    ginib[i] = sumy / (rx * sumx);
+                    ginib[i] = rb[1] == rb[rx] ? 0 : sumy / (rx * sumx);
                     theta += ginib[i];
                     if (gini - ginib[i] > 1e-12)
                         ctr++;   //  for the bias correction: the re-sampled coefficients below the observed one, ties excluded, those that only rounding sets apart too
@@ -4474,7 +4494,7 @@ namespace StatsDirect.Builtins
                                 sumy += (2 * rank - rx) * r[j]; // 2 rank - (rx - 1) - 1
                             }
                         }
-                        jack[i] = sumy / ((rx - 1) * sumx);
+                        jack[i] = r[i == 1 ? 2 : 1] == r[i == rx ? rx - 1 : rx] ? 0 : sumy / ((rx - 1) * sumx);
                         jackMean += jack[i];
                     }
                     jackMean /= rx;

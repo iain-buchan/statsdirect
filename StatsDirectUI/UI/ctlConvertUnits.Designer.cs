@@ -88,9 +88,9 @@ namespace StatsDirect.UI
             // 
             this.cboConversion.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.cboConversion.FormattingEnabled = true;
-            this.cboConversion.Location = new System.Drawing.Point(298, 26);
+            this.cboConversion.Location = new System.Drawing.Point(123, 26);
             this.cboConversion.Name = "cboConversion";
-            this.cboConversion.Size = new System.Drawing.Size(175, 21);
+            this.cboConversion.Size = new System.Drawing.Size(350, 21);
             this.cboConversion.TabIndex = 11;
             // 
             // ctlConvertUnits

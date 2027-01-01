@@ -28,6 +28,7 @@ namespace StatsDirect.UI
                 ListViewItem item = new(new[] { options.X[i], options.Xn[i].ToString(), options.Xe[i].ToString() });
                 lstFrequencies.Items.Add(item);
             }
+            lstFrequencies.ShareWidth();
         }
 
         private void SetOptionsFromForm()

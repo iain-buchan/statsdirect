@@ -17,14 +17,15 @@ namespace StatsDirect.Charting.Renderer
             const int MARKER_SIZE = 6;
 
             AssignMarkersToSeries();
+            DoubleSeries xs = (DoubleSeries)Definition.XSeries[0];
+            DoubleSeries ys = (DoubleSeries)Definition.YSeries[0];
+            TakeInAtBothEnds(xs, x => slope * x + intercept);
             AxisScales axisScales = LayoutChartAndDrawAxes(title,
                 new AxisDefinition(xAxisTitle, AxisMode.Scale, Definition.ScaleParameters.X.ScaleType),
                 new AxisDefinition(yAxisTitle, AxisMode.Scale, Definition.ScaleParameters.Y.ScaleType),
                 ChartPreferences.DefaultBoxAxes, false);
 
             // plot points
-            DoubleSeries xs = (DoubleSeries)Definition.XSeries[0];
-            DoubleSeries ys = (DoubleSeries)Definition.YSeries[0];
             double[] xdat = xs.Data;
             double[] ydat = ys.Data;
             PointF[] xys = new PointF[xs.Data.Length];
@@ -43,12 +44,11 @@ namespace StatsDirect.Charting.Renderer
             }
             DrawMarkerSeriesInCanvasCoordinates(xys, MARKER_SIZE, ys.MarkerType, false, true);
 
-            double xstep = (axisScales.X.MaximumScaleValue - axisScales.X.MinimumScaleValue) / axisScales.X.Tics().Count / 2.0;
-
             // Plot regression
             double oldx = Constant.MISSING;
             double oldy = Constant.MISSING;
-            for (double calcx = fullWidth ? axisScales.X.MinimumScaleValue : axisScales.X.MinimumDataValue; calcx <= (fullWidth ? axisScales.X.MaximumScaleValue : axisScales.X.MaximumDataValue); calcx += xstep)
+            foreach (double calcx in PlacesAlong(fullWidth ? axisScales.X.MinimumScaleValue : axisScales.X.MinimumDataValue,
+                fullWidth ? axisScales.X.MaximumScaleValue : axisScales.X.MaximumDataValue, 2 * Math.Max(1, axisScales.X.Tics().Count)))
             {
                 double calcy = slope * calcx + intercept;
                 MaybeDrawLineInChartCoordinates(axisScales, GrGreen, calcx, calcy, oldx, oldy);

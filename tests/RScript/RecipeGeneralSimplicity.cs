@@ -1,5 +1,6 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using StatsDirect.R;
 
 internal static partial class Program
@@ -16,7 +17,13 @@ internal static partial class Program
                 + script + "\n" + assertions + "\ncat('GENERAL_OK\\n')\n", Path.Combine(folder, (++number).ToString()));
             Check(result.Contains("GENERAL_OK"), description);
         }
-        string Recipe(string file, string settings) => settings + "\n" + RRecipes.Recipe(file);
+        // A setting that a check does not give is NULL, as in the script of a run without it.
+        string Recipe(string file, string settings)
+        {
+            string recipe = RRecipes.Recipe(file);
+            string absent = string.Concat(Regex.Matches(Regex.Match(recipe, "(?m)^# settings:(.*)$").Groups[1].Value, @"(\w+) = ").Select(m => m.Groups[1].Value + "<-NULL;"));
+            return absent + "\n" + settings + "\n" + recipe;
+        }
         string Example(string operation, params (string key, object value)[] settings)
         {
             JsonObject example = JsonNode.Parse(File.ReadAllText(Path.Combine(Metadata("Examples"), operation + ".json"))).AsObject();
@@ -61,11 +68,14 @@ internal static partial class Program
         }
 
         Probe("weighted summaries sort paired weights and omit missing or zero-weight rows",
-            Recipe("weighted-univariate-summary.R", "value<-c(100,NA,1,2,3,99,6);weight<-c(1,5,1,1,1,0,NA);confidence<-.9"),
+            Recipe("weighted-univariate-summary.R", "samples<-list(a=c(100,NA,1,2,3,99,6));weight<-c(1,5,1,1,1,0,NA);confidence<-.9"),
             "stopifnot(n==4,near(m,26.5),near(v,var(c(100,1,2,3))),centile(.5)==2.5,centile(.25)==1.5,centile(.75)==51.5)");
         Probe("weighted centiles retain scaled-weight and exact-boundary conventions",
-            Recipe("weighted-univariate-summary.R", "value<-c(9,1,5,3);weight<-c(1,2,3,2);confidence<-.99"),
+            Recipe("weighted-univariate-summary.R", "samples<-list(a=c(9,1,5,3));weight<-c(1,2,3,2);confidence<-.99"),
             "stopifnot(near(sum(w),4),near(m,4),near(v,8),centile(.25)==2,centile(.5)==4,centile(.75)==5)");
+        Probe("weighted summaries print only the statistics that were chosen",
+            Example("WeightedUnivariateSummary", ("report-mean", false), ("report-udc", false)),
+            "stopifnot(identical(which(!summary_shown),c(4L,21L,22L)))");
 
         Probe("a singleton integer series remains the chosen integer",
             Recipe("random-series.R", "x<-6;y<-6;seed<-10"), "stopifnot(identical(as.integer(series),6L))");
@@ -116,7 +126,7 @@ internal static partial class Program
                 stopifnot(any(grepl(sprintf('%.2f%%',100*expected),printed,fixed=TRUE)))
                 """);
             Probe("Gini bootstrap intervals honor selected confidence " + level,
-                Recipe("gini.R", $"imr<-c(2,3,5,8,11,16,20,31,39,51);weights<-NULL;boots<-400;seed<-2001;confidence<-{level.ToString("R", inv)}"),
+                Recipe("gini.R", $"samples<-list(imr=c(2,3,5,8,11,16,20,31,39,51));weights<-NULL;boots<-400;seed<-2001;confidence<-{level.ToString("R", inv)}"),
                 "stopifnot(near(ci$percent[1],confidence),near(ci$bca[1],confidence))");
         }
 

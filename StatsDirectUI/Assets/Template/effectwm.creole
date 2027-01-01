@@ -1,5 +1,6 @@
 <report>
 <title>Effect size (weighted mean difference) meta-analysis</title>
+<block name="excluded"><p>Excluded @study because a group has fewer than two subjects.</p></block>
 
 <table>
 <tr><th>Stratum</th><th>N (exptl.)</th><th>N (ctrl.)</th><th>Mean diff.</th><th colspan="2"><ci>Approximate @{pc:round2}% CI</ci></th><th></th></tr>

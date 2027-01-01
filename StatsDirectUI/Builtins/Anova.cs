@@ -1945,7 +1945,8 @@ namespace StatsDirect.Builtins
             double fcTotal = 0;
             for (int d = 0; d < frame.VariableCount; d++)
             {
-                double fa = ws[d] * (means[d] - xBar) * (means[d] - xBar);
+                double difference = Rounding.OrZero(means[d] - xBar, Rounding.Reach(Math.Max(Math.Abs(means[d]), Math.Abs(xBar))));
+                double fa = ws[d] * difference * difference;
                 double something = 1.0 - tnx[d] / variances[d] / wTot;
                 double fc = something * something / (tnx[d] - 1.0);
                 faTotal += fa;
@@ -2306,6 +2307,10 @@ namespace StatsDirect.Builtins
             Rounding.Spread(dif2, 1, ng2, out double difbar2, out double difss2);
             Rounding.Spread(sum1, 1, ng1, out double sumbar1, out double sumss1);
             Rounding.Spread(sum2, 1, ng2, out double sumbar2, out double sumss2);
+            difbar1 = Rounding.OrZero(difbar1, reach);
+            difbar2 = Rounding.OrZero(difbar2, reach);
+            sumbar1 = Rounding.OrZero(sumbar1, reach);
+            sumbar2 = Rounding.OrZero(sumbar2, reach);
             double dbar1 = Rounding.Mean(ng1, j => x1d[j]), pbar1 = Rounding.Mean(ng1, j => x1p[j]);
             double dbar2 = Rounding.Mean(ng2, j => x2d[j]), pbar2 = Rounding.Mean(ng2, j => x2p[j]);
             //  the variances are from the deviations about the means (they were sums of squares less the squares of the sums,

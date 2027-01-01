@@ -7,7 +7,7 @@ internal static partial class Program
     // A real mouse click sets the selection. No script sets, clears or restores any range here.
     private static async Task CheckClickHistory()
     {
-        await view.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        await WaitForReportPaint();
         var originalZoom = view.Browser.ZoomFactor;
         var window=view.FindForm();
         var originalSize=window.ClientSize;
@@ -232,7 +232,7 @@ internal static partial class Program
             {
                 view.Parent.Controls.Add(pane);
                 pane.BringToFront();
-                await pane.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+                await WaitForReportPaint(pane);
                 root=pane;
                 await Setup();await Load(note,chart);await Click(1);await X();
                 await Expect("the second pane receives its own input","A:Needle|B:*x");

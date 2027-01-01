@@ -1,5 +1,6 @@
 <report>
 <title>Effect size meta-analysis</title>
+<block name="excluded"><p>Excluded @study because a group has fewer than two subjects.</p></block>
 
 <table>
 <tr><th>Stratum</th><th>J(N-2)</th><th>g</th><th colspan="2"><ci>Exact @{pc:round2}% CI</ci></th><th></th></tr>

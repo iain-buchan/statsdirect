@@ -8,7 +8,7 @@ internal static partial class Program
 {
     private static async Task CheckMetadataAfterTyping()
     {
-        await view.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        await WaitForReportPaint();
         RRecipes.Folder = Path.Combine(AppContext.BaseDirectory, "R");
         view.Browser.ZoomFactor = 1;
         string chart = "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60' viewBox='0 0 120 60'><rect width='120' height='60' fill='#235f89'/></svg>";

@@ -4,7 +4,7 @@ internal static partial class Program
 {
     private static async Task CheckClickRare()
     {
-        await view.Ready.WaitAsync(TimeSpan.FromSeconds(45));
+        await WaitForReportPaint();
         view.Browser.ZoomFactor=1;
         var failures=new List<string>();
         var groups=Environment.GetCommandLineArgs().Where(a=>a.StartsWith("--click-rare-")).ToArray();

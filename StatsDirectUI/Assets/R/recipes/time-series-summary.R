@@ -4,12 +4,13 @@
 # settings: confidence = ci, zero_at_start = addZeroObservationAtZeroTime
 # hand-edited: a confidence level of 0% or 100% is taken as 95%, as the report takes it
 
-if (isTRUE(zero_at_start) && !any(time == 0)) {   # an observation of 0 at time 0 for each subject, as the run asked
-  ids <- unique(patient); first <- match(ids, patient)
-  time <- c(time, rep(0, length(ids))); zidovudine <- c(zidovudine, rep(0, length(ids))); if (!is.null(group)) group <- c(group, group[first]); patient <- c(patient, ids)
-}
 if (is.null(group)) group <- rep("All", length(time))
 d <- data.frame(Time = time, Zidovudine = zidovudine, Patient = patient, Group = group)
+if (isTRUE(zero_at_start) && !any(time == 0)) {
+  # In a crossover each subject contributes one baseline to each group they enter.
+  baseline <- unique(d[c("Patient", "Group")])
+  d <- rbind(d, transform(baseline, Time = 0, Zidovudine = 0))
+}
 # Time series summary: the StatsDirect help example (Bland 2000, blood levels of
 # zidovudine after an oral dose in patients with and without malabsorption) in R
 # The data are the Group, Time, Zidovudine and Patient columns of the Other
@@ -18,8 +19,8 @@ d <- data.frame(Time = time, Zidovudine = zidovudine, Patient = patient, Group =
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 pct <- paste0(100 * confidence, "%")
 two <- function(x) {
-  formatC(sign(x) * floor(abs(x) * 100 + 0.5 + 1e-9) / 100, digits = 2, format = "f",
-          drop0trailing = TRUE)
+  ifelse(is.na(x), "*", formatC(sign(x) * floor(abs(x) * 100 + 0.5 + 1e-9) / 100 + 0, digits = 2, format = "f",
+                                drop0trailing = TRUE))
 }
 iqr <- function(x) diff(quantile(x, c(0.25, 0.75), type = 2))
 
