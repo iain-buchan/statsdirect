@@ -182,6 +182,19 @@ if (is.null(sd_caution) && intercept &&
     (is.null(report_operation) || report_operation %in% c("PoissonRegression", "PoissonRegressionModel")) &&
     (!sd_null$converged || sd_null$boundary || any(sd_null$linear.predictors < log(.Machine$double.eps))))
   cat("Warning: R could not reliably fit the intercept-only model. Do not rely on comparisons with it.\n")
+# Apply the report's unavailable coefficients by position, including any intercept.
+# Only the display copies change. The fitted object retains the original estimates.
+held <- rep(FALSE, length(every))
+if (nzchar(sd_unavailable)) {
+  held <- strsplit(sd_unavailable, "", fixed = TRUE)[[1L]] != "0"
+  if (sd_unavailable == "all" || length(held) != length(every)) held <- rep(TRUE, length(every))
+  hidden <- held[position]
+  s[hidden, ] <- NA_real_
+  ci[hidden, ] <- NA_real_
+  vc[hidden, ] <- NA_real_
+  vc[, hidden] <- NA_real_
+}
+if (sd_unstable) p_lr <- p_dev <- NA_real_
 if (anyNA(index)) cat("Aliased coefficients are unavailable. Check the marked predictors.\n")
 if (identical(report_operation, "PoissonRegressionIRR")) {
   cat("Poisson regression - incidence rate ratios (relative risks)\n\n")
@@ -208,15 +221,15 @@ if (identical(report_operation, "PoissonRegressionIRR")) {
   cat("Pseudo (deviance based) R-square =", six(r2), "\n")
   cat("Pseudo (McFadden, likelihood ratio index) R-square =", six(r2i), "\n\n")
   cat("Pearson goodness of fit =", six(pearson), " df =", fit$df.residual, " ",
-      p_line(if (fit$df.residual > 0) pchisq(pearson, fit$df.residual, lower.tail = FALSE) else NA_real_), "\n")
+      p_line(if (!sd_unstable && fit$df.residual > 0) pchisq(pearson, fit$df.residual, lower.tail = FALSE) else NA_real_), "\n")
   cat("Deviance goodness of fit =", six(dev), " df =", fit$df.residual, " ", p_line(p_dev), "\n\n")
   cat("Over-dispersion scale parameter =", six(scale), "\n")
   cat("Scaled G2 =", six(lr / scale), " df =", df_lr, " ",
-      p_line(if (df_lr > 0) pchisq(lr / scale, df_lr, lower.tail = FALSE) else NA_real_), "\n")
+      p_line(if (!sd_unstable && df_lr > 0) pchisq(lr / scale, df_lr, lower.tail = FALSE) else NA_real_), "\n")
   cat("Scaled Pearson goodness of fit =", six(pearson / scale), " df =", fit$df.residual,
-      " ", p_line(pchisq(pearson / scale, fit$df.residual, lower.tail = FALSE)), "\n")
+      " ", p_line(if (sd_unstable) NA_real_ else pchisq(pearson / scale, fit$df.residual, lower.tail = FALSE)), "\n")
   cat("Scaled Deviance goodness of fit =", six(dev / scale), " df =", fit$df.residual,
-      " ", p_line(pchisq(dev / scale, fit$df.residual, lower.tail = FALSE)), "\n\n")
+      " ", p_line(if (sd_unstable) NA_real_ else pchisq(dev / scale, fit$df.residual, lower.tail = FALSE)), "\n\n")
   sd_table(Parameter = every, Coefficient = ifelse(is.na(index), dropped, six(s[index, 1])),
            "Standard Error" = six(s[index, 2]))
   scaled_se <- s[index, 2] * sqrt(scale)
@@ -276,10 +289,14 @@ if (identical(report_operation, "PoissonRegressionIRR")) {
            df = c(fit$df.residual, df_lr), P = pv(c(p_dev, p_lr)))
   cat("\n")
   rows(seq_along(every), tests = TRUE)
-  signed <- paste0(ifelse(s[slopes, 1] >= 0, "+", ""), six(s[slopes, 1]), " ", sd_text(lab[slopes]))
-  outcome <- if (nzchar(response_title)) sd_text(response_title) else "response"
-  offset_term <- if (is.null(exposure)) "" else
-    paste0(" + log(", if (nzchar(exposure_title)) sd_text(exposure_title) else "exposure", ") [offset]")
-  cat("\nlog(", outcome, ") = ", if (intercept) six(s[1, 1]) else if (!length(slopes)) "0" else "",
-      if (length(slopes)) paste0(" ", paste(signed, collapse = " ")) else "", offset_term, "\n", sep = "")
+  if (any(held)) {
+    cat("\nThe fitted equation is unavailable. See the model warnings.\n")
+  } else {
+    signed <- paste0(ifelse(s[slopes, 1] >= 0, "+", ""), six(s[slopes, 1]), " ", sd_text(lab[slopes]))
+    outcome <- if (nzchar(response_title)) sd_text(response_title) else "response"
+    offset_term <- if (is.null(exposure)) "" else
+      paste0(" + log(", if (nzchar(exposure_title)) sd_text(exposure_title) else "exposure", ") [offset]")
+    cat("\nlog(", outcome, ") = ", if (intercept) six(s[1, 1]) else if (!length(slopes)) "0" else "",
+        if (length(slopes)) paste0(" ", paste(signed, collapse = " ")) else "", offset_term, "\n", sep = "")
+  }
 }

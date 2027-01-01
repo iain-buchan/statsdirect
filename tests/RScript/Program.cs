@@ -61,11 +61,13 @@ internal static partial class Program
                 CheckKruskalGroupOrder();
                 CheckLifeTableNames();
                 CheckExposureReports();
+                CheckSeparatedPoisson();
                 CheckRegressionReplay();
                 Console.WriteLine($"PASS {checks} report checks");
                 return 0;
             }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "poisson-tables") { CheckPoissonTables(); Console.WriteLine($"PASS {checks} Poisson report checks"); return 0; }
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "separated-poisson") { CheckSeparatedPoisson(); Console.WriteLine($"PASS {checks} separated Poisson checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "large-designs") { CheckLargeDesigns(); Console.WriteLine($"PASS {checks} large-design checks"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "recipe-units") { CheckRecipeUnits(); Console.WriteLine($"PASS {checks} checks of the R code in other units"); return 0; }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "r-isolation")
@@ -239,6 +241,7 @@ internal static partial class Program
             CheckKruskalGroupOrder();
             CheckLifeTableNames();
             CheckExposureReports();
+            CheckSeparatedPoisson();
             CheckRegressionReplay();
             CheckScript();
             CheckTable();

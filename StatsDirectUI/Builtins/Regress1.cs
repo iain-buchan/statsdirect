@@ -8,6 +8,8 @@ namespace StatsDirect.Builtins
 {
     public class Regress1
     {
+        internal const string RankChanged = "Rank changed, consider dropping predictors";
+
         /// <summary>
         /// The covariance xc and the correlation xr of two variables.
         /// </summary>
@@ -2576,6 +2578,13 @@ namespace StatsDirect.Builtins
                     }
                 }
             }
+            // The first weighted fit can already have lost rank. Compare with
+            // the design after structural aliases were removed, not the raw columns.
+            if (rank < kept.Length && string.IsNullOrEmpty(errMsg))
+            {
+                errLevel = 3;
+                errMsg = RankChanged;
+            }
         }
 
         ///  <summary>
@@ -3290,7 +3299,7 @@ namespace StatsDirect.Builtins
                     rank1 = rank;
                 if (final && rank != rank1)
                 {
-                    err_msg = "Rank changed, consider dropping predictors";
+                    err_msg = RankChanged;
                     err_level = 3;
                 }
                 // S^-1 P': each of the first rank rows of P' is divided by its singular value

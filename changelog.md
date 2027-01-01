@@ -15,6 +15,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 ### Fixed
 - Kept the original regression model available after Best sub-set selection. Continue in R now uses the selected predictors for the sub-set analysis and its residuals.
 - Preserved worksheet order within tied predictor values for polynomial regression residuals and the Durbin–Watson statistic.
+- Carried Poisson separation warnings into follow-on reports and Continue in R. Withheld affected estimates, rate ratios and tests and prevented worksheet export for these fits.
 - Corrected Poisson regression for widely differing exposures. Unreliable fits are flagged, and results from a failed fit cannot be saved as worksheet observations.
 - Corrected the ordering of group ranks in the Kruskal–Wallis test and its pairwise comparisons in R. Earlier scripts could give incorrect P values when group labels were out of order and group sizes differed.
 - Fixed Continue in R for follow-up life tables saved under either spelling of the analysis name.

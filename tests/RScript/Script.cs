@@ -76,6 +76,10 @@ internal static partial class Program
                 if (recipe.File == "kappa.R")
                     parameters.UnionWith(new[] { "kappaGrades", "kappaTextGrades" }); // the native report's grade order and whether it contains text
             }
+            // The subset search records the candidates and the result in original
+            // predictor order. CheckRegressionReplay checks both against saved runs.
+            if (op == "MultipleLinearRegressionBestSubset" && recipe.After == "multiple-linear-regression-best-subset.R")
+                parameters.UnionWith(new[] { "subsetCandidates", "subsetSelection" });
             if (recipe.File == "poisson-regression.R")
                 parameters.Add("cov"); // optional sub-population chosen by PoissonRegressionIRR
             if (recipe.File is "crosstabs.R" or "r-by-c.R")

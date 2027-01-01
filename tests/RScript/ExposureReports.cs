@@ -1,4 +1,5 @@
 using StatsDirect.Builtins;
+using StatsDirect.Numerics;
 using StatsDirect.R;
 using StatsDirect.Templates;
 using StatsDirect.Utilities;
@@ -80,6 +81,9 @@ internal static partial class Program
 
         var (_, unstable) = Fit(ones, new double[] { 1, 1e150, 1, 1 }, new double[] { 0, 1, 1, 1 });
         Check(unstable.ContainsKey("poissonFitWarning"), "iteration limit is recorded");
+        var failedSlope = Models539Block(unstable, "pred").Single();
+        Check(new[] { "res", "irr", "lci", "uci", "p", "z" }.All(key => Models539Number(failedSlope, key) == Constant.MISSING),
+            "unconverged fit does not present the final iterate as an estimate or a Wald test");
         foreach (string operation in new[] { "PoissonRegressionModel", "PoissonRegressionFitToReport" })
         {
             var follow = Run(operation, new(), unstable).output.ParameterBag;
