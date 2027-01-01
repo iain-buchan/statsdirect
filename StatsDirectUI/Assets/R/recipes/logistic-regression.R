@@ -49,8 +49,11 @@ if (fit$converged && !fit$boundary) {
   refined <- update(fit, start = refit_start, control = glm.control(epsilon = refit_epsilon, maxit = 100))
   if (refined$converged && !refined$boundary && refined$rank == fit$rank) fit <- refined
 }
-print(summary(fit))
-print(exp(cbind(OR = coef(fit), confint.default(fit, level = confidence))))
+# Preserve fit for inspection. A finite last iterate does not establish an estimate.
+if (!nzchar(sd_unavailable) && !sd_unstable) {
+  print(summary(fit))
+  print(exp(cbind(OR = coef(fit), confint.default(fit, level = confidence))))
+}
 
 # The report's lines to 6 places
 six <- sd_number
@@ -65,6 +68,7 @@ if (exists("responders_title", inherits = FALSE) && isTRUE(nzchar(trimws(respond
   cat("Response = ", sd_text(responders_title), "\n", sep = "")
 # Count incomplete rows before identical covariate patterns were combined.
 if (any(!keep)) cat("Observations omitted (missing data) = ", sum(!keep), "\n", sep = "")
+if (sd_unstable) dev <- lr <- NA_real_
 cat("Deviance goodness of fit chi-square =", six(dev), " df =", fit$df.residual, " ",
     pv(if (fit$df.residual > 0) pchisq(dev, fit$df.residual, lower.tail = FALSE) else NA_real_), "\n")
 # Without an intercept the report counts the df from the intercept-only model, as
@@ -76,7 +80,16 @@ s <- summary(fit)$coefficients
 position <- match(rownames(s), names(coef(fit)))
 lab <- (if (intercept) c("(Intercept)", names(predictors)) else names(predictors))[position]
 ci <- confint.default(fit, level = confidence)[rownames(s), , drop = FALSE] # only estimable coefficients
-odds <- if (intercept) seq_len(nrow(s))[-1] else seq_len(nrow(s))
+if (nzchar(sd_unavailable) || sd_unstable) {
+  held <- strsplit(sd_unavailable, "", fixed = TRUE)[[1L]] != "0"
+  if (sd_unstable || length(held) != length(coef(fit)) || anyNA(position)) {
+    s[,] <- ci[,] <- NA_real_
+  } else {
+    s[held[position], ] <- NA_real_
+    ci[held[position], ] <- NA_real_
+  }
+}
+odds <- if (intercept) which(position != 1L) else seq_len(nrow(s))
 if (nrow(s)) {
   # The intercept tests the baseline log odds. It is not a predictor odds ratio.
   ratios <- intervals <- rep("n/a", nrow(s))
@@ -93,7 +106,7 @@ if (!length(odds)) cat("No estimable odds ratios. ", 100 * confidence, "% confid
 every <- if (intercept) c("(Intercept)", names(predictors)) else names(predictors)
 for (j in which(is.na(coef(fit)))) cat(sd_text(every[j]), "* error: drop this variable *\n")
 slopes <- if (intercept) s[-1, 1] else s[, 1]
-cat("logit =", if (intercept) six(s[1, 1]) else "", paste0(ifelse(slopes >= 0, "+", ""), six(slopes), " ", sd_text(if (intercept) lab[-1] else lab), collapse = " "), "\n")
+if (!nzchar(sd_unavailable) && !sd_unstable) cat("logit =", if (intercept) six(s[1, 1]) else "", paste0(ifelse(slopes >= 0, "+", ""), six(slopes), " ", sd_text(if (intercept) lab[-1] else lab), collapse = " "), "\n")
 
 # The model analysis. The report's log likelihood is the sum over the total of
 # log p or log(1 - p) (without the binomial coefficients that R's logLik adds), the
@@ -101,6 +114,7 @@ cat("logit =", if (intercept) six(s[1, 1]) else "", paste0(ifelse(slopes >= 0, "
 # for the n rows of data), and the two pseudo R-squares are 1 minus the ratio of
 # the deviances and 1 minus the ratio of the log likelihoods (McFadden's). Rows
 # with a prior weight of zero add nothing to the likelihood, and are not in n
+if (!sd_unstable) {
 cat("\nLogistic regression - model analysis\n")
 k <- fit$rank
 n <- if (is.null(weight)) length(total) else sum(weight > 0)
@@ -167,6 +181,7 @@ hl <- if (fit$df.residual > 0) sum((obs - mpi)^2 / (mpi * (1 - mpi / tot))) else
 hldf <- if (fit$df.residual > 0) nrow(sd_hl_totals) - 2L else 0L
 cat("Hosmer-Lemeshow test =", six(hl), " df =", hldf, " ",
     pv(if (hldf > 0 && fit$df.residual > 0) pchisq(hl, hldf, lower.tail = FALSE) else NA_real_), "\n")
+}
 if (nrow(s)) {
   sd_table(Parameter = lab, Coefficient = six(s[, 1]), "Standard Error" = six(s[, 2]),
            "Z Value" = six(s[, 3]), "P (>|Z|)" = vapply(s[, 4], pv, character(1)))

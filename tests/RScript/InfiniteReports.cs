@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using StatsDirect.Data;
+using StatsDirect.Numerics;
 using StatsDirect.Templates;
 
 internal static partial class Program
@@ -38,6 +39,35 @@ internal static partial class Program
             "when the cases that differ from their controls always differ in the same direction", output => output["*est"].AsParameterBagList[1]["b"].AsDouble);
     }
 
+    private static void CheckMatchedSeparation()
+    {
+        StatsDirect.R.RRecipes.Folder = Metadata("Recipes");
+        foreach (bool swapped in new[] { false, true })
+        {
+            int[] rows = Enumerable.Range(0, 16).ToArray();
+            var (run, output) = Run("ConditionalLogisticRegression", new()
+            {
+                ["stratum"] = FunnelUnits("Pair", rows.Select(i => $"Pair {i / 2}").ToArray()),
+                ["case-control"] = Models539Frame(("Ill", rows.Select(i => i % 2 == 0 ? 1.0 : 0.0).ToArray())),
+                ["predictors"] = Models539Frame(("Treated", rows.Select(i => (i % 2 == 0) ^ (swapped && i < 2) ? 1.0 : 0.0).ToArray())),
+                ["show-counts"] = false, ["gamma"] = .95
+            });
+            ParameterBag bag = output.ParameterBag;
+            double odds = bag["*or"].AsParameterBagList.Single()["or"].AsDouble;
+            var values = Record(run).GetProperty("values");
+            Check(swapped
+                ? Close(odds, 7, 1e-7) && Math.Abs(bag["p_dev"].AsDouble - .02446) < .0001 &&
+                    !values.TryGetProperty("regressionUnavailable", out _)
+                : odds == Constant.MISSING && bag["*est"].AsParameterBagList.Single()["p"].AsDouble == Constant.MISSING &&
+                    values.GetProperty("regressionUnavailable").GetString() == "1",
+                "Matched pairs suppress the separated treatment odds ratio and restore it for seven of eight cases");
+            string console = Models539Verify(TemporaryRoot, $"matched-separation-{swapped}", run, swapped
+                ? "stopifnot(abs(ci[1, 1] - 7) < 1e-6, is.finite(s[1,1]))"
+                : "stopifnot(all(is.na(ci)), all(is.na(s)))");
+            Check(console.Contains("Treated may be infinite") == !swapped, "R preserves the warning only for the separated pairs");
+        }
+    }
+
     private static DataFrame Models539Frame(params (string Title, double[] Values)[] columns)
     {
         DataFrame frame = new();
@@ -57,6 +87,20 @@ internal static partial class Program
         if (said.Count != 1) Console.WriteLine($"      {operation}: {text[..Math.Min(1200, text.Length)]}");
         Check(said.Count == 1 && said[0].Value.Contains(example, StringComparison.Ordinal) && Regex.Matches(text, "may be infinite").Count == 1,
             $"{operation}: the report names the coefficient that may be infinite, once: {(said.Count == 1 ? said[0].Value : "no such warning")}");
-        Models539Verify(folder, operation + "-infinite", host.LastRun, "b <- unname(coef(fit)['Dose'])\nstopifnot(abs(b - " + dose(output.ParameterBag).ToString("R", inv) + ") < 1e-6)\n");
+        string extra = "";
+        if (operation == "ConditionalLogisticRegression")
+        {
+            var estimates = output.ParameterBag["*est"].AsParameterBagList;
+            var odds = output.ParameterBag["*or"].AsParameterBagList;
+            Check(new[] { "b", "se", "z", "p" }.All(key => estimates[0][key].AsDouble == Constant.MISSING) &&
+                new[] { "or", "from", "to" }.All(key => odds[0][key].AsDouble == Constant.MISSING) &&
+                estimates[1]["p"].AsDouble is >= 0 and <= 1 && odds[1]["or"].AsDouble > 0,
+                "Conditional logistic regression withholds the unbounded term and retains Dose");
+            extra = "stopifnot(sd_unavailable == '10', all(is.na(s[1, ])), all(is.na(ci[1, ])), is.finite(s[2, 1]), is.finite(ci[2, 1]))\n";
+        }
+        string printed = Models539Verify(folder, operation + "-infinite", host.LastRun, extra + "b <- unname(coef(fit)['Dose'])\nstopifnot(abs(b - " + dose(output.ParameterBag).ToString("R", inv) + ") < 1e-6)\n");
+        if (operation == "ConditionalLogisticRegression")
+            Check(printed.Contains("the coefficient of Vaccine may be infinite") && Regex.IsMatch(printed, @"Vaccine\s+\*\s+\*"),
+                "The generated conditional logistic report preserves the warning and omits the spurious odds ratio");
     }
 }

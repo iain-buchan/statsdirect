@@ -6,6 +6,8 @@
 
 # Funnel plot for comparing units (hospitals, surgeons) after risk adjustment by logistic regression.
 # Spiegelhalter DJ. Funnel plots for comparing institutional performance. Statistics in Medicine 2005;24:1185-1202.
+if (sd_unstable || nzchar(sd_unavailable))
+  stop("A funnel plot needs a stable fitted model with finite coefficients.")
 if (!is.null(weight)) stop("A funnel plot counts each case once: fit the model without prior weights.")
 if (is.null(total)) total <- rep(1, length(responders))
 unit <- as.character(unit)

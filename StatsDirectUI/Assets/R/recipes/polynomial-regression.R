@@ -229,12 +229,12 @@ if (perfect) {
   if (constant) {
     s[, 1] <- 0
     s[1, 1] <- kwh[1]
-  } else if (terms == degree && degree > 1) {
+  } else if (terms == powers && powers > 1) {
     design <- model.matrix(fit)
-    for (d in seq_len(degree - 1)) {
+    for (d in seq_len(powers - 1)) {
       lower <- lm.fit(design[, seq_len(d + 1), drop = FALSE], if (!adjusted) kwh else small)
       if (max(abs(lower$residuals)) <= reach) {
-        candidate <- c(lower$coefficients, rep(0, degree - d))
+        candidate <- c(lower$coefficients, rep(0, powers - d))
         candidate <- candidate + shift
         s[, 1] <- drop(to_size %*% candidate)
         break

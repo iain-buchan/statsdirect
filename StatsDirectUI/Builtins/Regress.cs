@@ -104,6 +104,9 @@ namespace StatsDirect.Builtins
             /// </summary>
             public int PositiveWeightRecords { get; set; }
             public bool ConstantBinaryOutcome { get; set; }
+            internal string LogisticWarning { get; set; }
+            internal bool[] LogisticUnavailable { get; set; }
+            internal bool LogisticUnstable { get; set; }
             public string PoissonFitWarning { get; set; }
             internal bool[] PoissonUnavailable { get; set; }
             internal bool PoissonUnstable { get; set; }
@@ -196,6 +199,36 @@ namespace StatsDirect.Builtins
             if (mean == 0) return Constant.MISSING;
             double residual = (observed - mean) / Math.Sqrt(mean);
             return residual * residual;
+        }
+
+        // Keep the fit for diagnostics. Mark terms in the original coefficient order
+        // (including any intercept), since two predictor names can be identical.
+        private static void AddLogisticWarning(MultipleLinearRegressionContext context, ParameterBag output, bool parent = false)
+        {
+            string warning = context.LogisticWarning;
+            if (!parent)
+            {
+                List<ParameterBag> rows = new();
+                if (warning != null)
+                    rows.Add(new ParameterBag().AddOutput("warning", Formatting.WRNCOLON + warning));
+                output.AddOutput("*logisticWarnings", rows);
+            }
+            if (warning == null) return;
+            if (context.LogisticUnstable)
+                output.AddOutput("regressionUnstable", true);
+            // A run record skips strings longer than 2,000 characters.
+            output.AddOutput("regressionWarning", warning.Length <= 2000 ? warning
+                : "Some coefficients may be infinite. See the original report for the affected terms.");
+            string mask = new(context.LogisticUnavailable.Skip(1).Select(held => held ? '1' : '0').ToArray());
+            output.AddOutput("regressionUnavailable", mask.Length <= 2000 ? mask : "all");
+        }
+
+        // With unresolved rank loss even the fitted probabilities may be wrong.
+        // Do not derive classifications, plots or resampled odds from this model.
+        private static void RequireStableLogisticFit(MultipleLinearRegressionContext context)
+        {
+            if (context.LogisticUnstable)
+                throw new TemplateOperationCancelledException(context.LogisticWarning, "Logistic regression");
         }
 
         private static void RecordPoissonWarning(MultipleLinearRegressionContext context, ParameterBag output)
@@ -3625,20 +3658,40 @@ namespace StatsDirect.Builtins
             if (mean && constantOutcome)
                 deviance = devx = llx = 0.0;
 
-            if (fault == 3 && errMsg.Length > 0)
-                warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, Formatting.WRNCOLON + errMsg)));
-            if (AddInfiniteCoefficientWarning(warnList, Regress1.UnboundedGlmCoefficients(mean, useWeights, records, x, predictors, selectX, p, y, t, wt, fit, covariance),
-                labels, seBeta, mean, "when a predictor separates those with the outcome from those without it: for example, nobody in a group has the outcome") == null)
-                AddBoundaryNote(warnList, useWeights ? wt : null, records, fit, t, "a fitted probability of 0 or 1");
-            if (rank != p)
-                AddGlmAliasWarning(warnList, labels, seBeta, p, mean);
+            bool[] unbounded = Regress1.UnboundedGlmCoefficients(mean, useWeights, records, x, predictors, selectX, p, y, t, wt, fit, covariance);
+            // A deliberately dropped column has zero SE. If the reported rank
+            // does not cover even the remaining columns, no individual Wald
+            // test is supported, e.g. for a clock predictor far from its origin.
+            // A saturated fit can return fault 3 without a diagnostic. A rank
+            // change or iteration limit has a diagnostic even if the final rank is full.
+            bool failed = fault == 3 && errMsg.Length > 0;
+            bool unstable = failed || rank < seBeta.Skip(1).Count(error => error != 0);
+            string warning = AddInfiniteCoefficientWarning(warnList, unbounded, labels, seBeta, mean,
+                "when a predictor separates those with the outcome from those without it: for example, nobody in a group has the outcome",
+                !unstable && mean && idfx > df);
+            if (unstable)
+            {
+                string diagnostic = failed
+                    ? errMsg.TrimEnd('.') + ". Do not rely on these results."
+                    : "The fitted model is not of full rank. Do not rely on these results. Centre or rescale the predictors and check for closely correlated variables.";
+                warnList.Add(new ParameterBag().AddOutput("warn", Formatting.WRNCOLON + diagnostic));
+                warning = warning == null ? diagnostic : diagnostic + " " + warning;
+                Array.Fill(unbounded, true, 1, p);
+            }
+            else
+            {
+                if (warning == null)
+                    AddBoundaryNote(warnList, useWeights ? wt : null, records, fit, t, "a fitted probability of 0 or 1");
+                if (rank != p)
+                    AddGlmAliasWarning(warnList, labels, seBeta, p, mean);
+            }
             if (df <= 0)
                 warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, Formatting.WRNCOLON + "saturated model (all degrees of freedom used, can't assess goodness of fit)")));
             outputParameters.AddOutput("dev", deviance);
             outputParameters.AddOutput("df", df);
-            double prob = df > 0 ? PDF.chivalp(deviance, df) : Constant.MISSING;
+            double prob = !unstable && df > 0 ? PDF.chivalp(deviance, df) : Constant.MISSING;
             outputParameters.AddOutput("p", prob);
-            outputParameters.AddOutput("w", df > 0 && prob < 0.05 ? Formatting.ASTERISK : string.Empty);
+            outputParameters.AddOutput("w", !unstable && df > 0 && prob < 0.05 ? Formatting.ASTERISK : string.Empty);
             double x2Dev = Fall(devx, deviance);
             if (x2Dev < 0.0)
                 x2Dev = Constant.MISSING;
@@ -3646,7 +3699,7 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("x2", x2Dev);
             outputParameters.AddOutput("df_lr", idfx - df);
             outputParameters.AddOutput("p_lr",
-                idfx > 0
+                !unstable && idfx > 0
                     ? PDF.chivalp(x2Dev, idfx - df)
                     : Constant.MISSING);
 
@@ -3670,9 +3723,10 @@ namespace StatsDirect.Builtins
                 varParameters.AddOutput("par", q);
                 if (i > 1 || !mean)
                 {
-                    double odr = Formatting.SafeExp(beta[i]);
-                    double lci = Formatting.SafeExp(beta[i] - seBeta[i] * cit);
-                    double uci = Formatting.SafeExp(beta[i] + seBeta[i] * cit);
+                    bool unavailable = unbounded[i] || seBeta[i] == 0;
+                    double odr = unavailable ? Constant.MISSING : Formatting.SafeExp(beta[i]);
+                    double lci = unavailable ? Constant.MISSING : Formatting.SafeExp(beta[i] - seBeta[i] * cit);
+                    double uci = unavailable ? Constant.MISSING : Formatting.SafeExp(beta[i] + seBeta[i] * cit);
                     varParameters.AddOutput("or", odr);
                     varParameters.AddOutput("*ci",
                         new List<ParameterBag>()
@@ -3686,7 +3740,12 @@ namespace StatsDirect.Builtins
                 {
                     varParameters.AddOutput("or", "n/a");
                 }
-                if (seBeta[i] == 0.0)
+                if (unbounded[i])
+                {
+                    varParameters.AddOutput("z", Constant.MISSING);
+                    varParameters.AddOutput("p_var", Constant.MISSING);
+                }
+                else if (seBeta[i] == 0.0)
                 {
                     double z = Constant.MISSING;
                     varParameters.AddOutput("z", z);
@@ -3759,8 +3818,10 @@ namespace StatsDirect.Builtins
                 else
                     tx += " " + Q + " ";
             }
-            outputParameters.AddOutput("logit", written == 0 ? tx + "0" : tx);
-            MultipleLinearRegressionContext context = new();
+            outputParameters.AddOutput("logit", warning != null ? "The fitted equation is unavailable. See the model warnings."
+                : written == 0 ? tx + "0" : tx);
+            MultipleLinearRegressionContext context = new() { LogisticWarning = warning, LogisticUnavailable = unbounded, LogisticUnstable = unstable };
+            AddLogisticWarning(context, outputParameters, parent: true);
             outputParameters.AddInput("context", context.StripForOutput());
             context.Se = seBeta;
             context.B = beta;
@@ -3854,6 +3915,7 @@ namespace StatsDirect.Builtins
         public static StepOutput RptLogisticRegressionFit(ParameterBag parameters)
         {
             MultipleLinearRegressionContext context = (MultipleLinearRegressionContext)parameters["context"].AsObject;
+            RequireStableLogisticFit(context);
 
             double[] t = context.T;
             double[] y = context.Y;
@@ -3917,6 +3979,7 @@ namespace StatsDirect.Builtins
             }
 
             ParameterBag outputParameters = new();
+            AddLogisticWarning(context, outputParameters);
 
             // Output is individual if the user selected individual rows in the original regression *and* chose to preserve them in this call
             bool isGrouped = !("individual".Equals(parameters["grouping"].AsString) && "individual".Equals(parameters["row_type"].AsString));
@@ -4029,7 +4092,8 @@ namespace StatsDirect.Builtins
                     string x1 = qlbli(labels, i, DoC);
                     string x2 = qlbli(labels, j, DoC);
                     covarParameters.AddOutput("lab", x1 + " vs. " + x2);
-                    covarParameters.AddOutput("cov", covariance[(int)Math.Floor((double)j * (j - 1) / 2 + i)]);
+                    covarParameters.AddOutput("cov", context.LogisticUnavailable[i] || context.LogisticUnavailable[j]
+                        ? Constant.MISSING : covariance[(int)Math.Floor((double)j * (j - 1) / 2 + i)]);
                 }
             }
             return new StepOutput(outputParameters);
@@ -4089,6 +4153,9 @@ namespace StatsDirect.Builtins
         /// </summary>
         public static StepOutput GridLogisticRegressionFit(ParameterBag parameters)
         {
+            string warning = GetMultipleLinearRegressionContext(parameters).LogisticWarning;
+            if (warning != null)
+                throw new TemplateOperationCancelledException(warning + " Fits and residuals were not saved.", "Logistic regression");
             bool doTrials = parameters["trials"].AsBoolean;
             bool doEvents = parameters["events"].AsBoolean;
             bool doEventProbability = parameters["eventProbability"].AsBoolean;
@@ -4168,6 +4235,7 @@ namespace StatsDirect.Builtins
         public static StepOutput PlotLogisticRegressionDiagnostics(ParameterBag parameters)
         {
             MultipleLinearRegressionContext context = (MultipleLinearRegressionContext)parameters["context"].AsObject;
+            RequireStableLogisticFit(context);
             double[] t = context.T;
             double[] y = context.Y;
             double[] fv = context.FV;
@@ -4224,6 +4292,7 @@ namespace StatsDirect.Builtins
                 xx[i] = PP;
             }
             ParameterBag outputParameters = new();
+            AddLogisticWarning(context, outputParameters);
             List<ParameterBag> chartsList = new();
             outputParameters.AddOutput("*chart", chartsList);
             //  Ensure the zeroth element isn't plotted
@@ -4589,6 +4658,7 @@ namespace StatsDirect.Builtins
             if (DoC)
                 iq = 1;
             ParameterBag outputParameters = new();
+            AddLogisticWarning(context, outputParameters);
             List<ParameterBag> notes = new();
             if (context.ConstantBinaryOutcome)
             {
@@ -4626,7 +4696,7 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("x2dev", x2Dev);
             outputParameters.AddOutput("x2df", idfx - idf);
             outputParameters.AddOutput("x2p",
-                DoC && idfx > idf
+                !context.LogisticUnstable && DoC && idfx > idf
                     ? PDF.chivalp(x2Dev, idfx - idf)
                     : Constant.MISSING);
             outputParameters.AddOutput("r2", r2);
@@ -4639,14 +4709,14 @@ namespace StatsDirect.Builtins
             }
             else
             {
-                outputParameters.AddOutput("p", PDF.chivalp(x2, idf));
+                outputParameters.AddOutput("p", context.LogisticUnstable ? Constant.MISSING : PDF.chivalp(x2, idf));
             }
             outputParameters.AddOutput("dev_good", dev);
             outputParameters.AddOutput("df_good", idf);
-            outputParameters.AddOutput("p_good", idf > 0 ? PDF.chivalp(dev, idf) : Constant.MISSING);
+            outputParameters.AddOutput("p_good", !context.LogisticUnstable && idf > 0 ? PDF.chivalp(dev, idf) : Constant.MISSING);
             outputParameters.AddOutput("hl", chat);
             outputParameters.AddOutput("df_hl", hldf);
-            double hlp = hldf < 1
+            double hlp = context.LogisticUnstable || hldf < 1
                 ? Constant.MISSING
                 : PDF.chivalp(chat, hldf);
             outputParameters.AddOutput("p_hl", hlp);
@@ -4665,6 +4735,12 @@ namespace StatsDirect.Builtins
                     ? "(intercept)"
                     : labels[i - iq];
                 parametersParameters.AddOutput("par", q);
+                if (context.LogisticUnavailable[i])
+                {
+                    foreach (string field in new[] { "coef", "err", "z", "p_var" })
+                        parametersParameters.AddOutput(field, Constant.MISSING);
+                    continue;
+                }
                 parametersParameters.AddOutput("coef", b[i]);
                 parametersParameters.AddOutput("err", se[i]);
                 if (se[i] == 0.0)
@@ -4893,6 +4969,7 @@ namespace StatsDirect.Builtins
         public static StepOutput RptLogisticRegressionModelSelection(IPreferencesAndProgressBar host, ParameterBag parameters)
         {
             MultipleLinearRegressionContext context = (MultipleLinearRegressionContext)parameters["context"].AsObject;
+            RequireStableLogisticFit(context);
             bool mean = context.DoC;
             int n = context.N;
             string[] labels = context.Labels;
@@ -4907,6 +4984,7 @@ namespace StatsDirect.Builtins
             double devx = context.DEVX;
 
             ParameterBag outputParameters = new();
+            AddLogisticWarning(context, outputParameters);
             List<ParameterBag> parametersList = new();
             outputParameters.AddOutput("*parameters", parametersList);
 
@@ -4926,10 +5004,19 @@ namespace StatsDirect.Builtins
             int rank = 0;
             bool iweight = true;
             var errMsg = string.Empty;
+            // The coefficients in a subset are packed, so its indices and even
+            // the terms subject to separation may differ from those of the full model.
+            void ShowModel(int count, int fault, double dev)
+            {
+                bool[] unavailable = fault == 0 && context.LogisticWarning != null
+                    ? Regress1.UnboundedGlmCoefficients(mean, iweight, n, x, m, selectX, count, y, t, wt, fv, cov)
+                    : null;
+                LR_ModelSelectionOutput(host, parametersList, fault, labels, b, se, mean, dev, devx, p, m, df, dfx, errMsg, selectX, unavailable);
+            }
             using (IProgressBar progress = host.StartProgress("Checking significance with all predictors", false))
             {
                 Regress1.X_Logistic_Regression(mean, false, iweight, n, x, m, selectX, p, y, t, wt, out double dev, ref df, b, ref rank, se, cov, Constant.CONVERGENCE, 50, fv, dr, h, offst, out int fault, ref errMsg);
-                LR_ModelSelectionOutput(host, parametersList, fault, labels, b, se, mean, dev, devx, p, m, df, dfx, errMsg, selectX);
+                ShowModel(p, fault, dev);
             }
 
             // Now add predictors one at time: select the predictor that gives max Akaike information to the model on each addition, building up to the full model again
@@ -4979,7 +5066,7 @@ namespace StatsDirect.Builtins
                     // Re-do the regression with that predictor selected along with any others we may have from previous iterations
                     selectX[bestPredictorIndexSoFar] = true;
                     Regress1.X_Logistic_Regression(mean, false, iweight, n, x, m, selectX, parms, y, t, wt, out dev, ref df, b, ref rank, se, cov, Constant.CONVERGENCE, 50, fv, dr, h, offst, out fault, ref errMsg);
-                    LR_ModelSelectionOutput(host, parametersList, fault, labels, b, se, mean, dev, devx, p, m, df, dfx, errMsg, selectX);
+                    ShowModel(parms, fault, dev);
                     if (progress.Update(++regressionsRun / estimatedRegressionsToRun))
                         break;
 
@@ -4995,7 +5082,7 @@ namespace StatsDirect.Builtins
         /// <summary>
         /// One model of the selection: its equation, with each coefficient marked by SignificanceString, and its statistics.
         /// </summary>
-        private static void LR_ModelSelectionOutput(IFormatting host, List<ParameterBag> parametersList, int fault, string[] label, double[] b, double[] se, bool mean, double dev, double devx, int p, int m, int df, int dfx, string err_msg, bool[] selectX)
+        private static void LR_ModelSelectionOutput(IFormatting host, List<ParameterBag> parametersList, int fault, string[] label, double[] b, double[] se, bool mean, double dev, double devx, int p, int m, int df, int dfx, string err_msg, bool[] selectX, bool[] unavailable)
         {
             ParameterBag parametersParameters = new();
             parametersList.Add(parametersParameters);
@@ -5009,7 +5096,6 @@ namespace StatsDirect.Builtins
             tx += label[0].Length > 0 ? label[0] : "Y";
             tx += " = ";
             int significantCoefficients = 0;
-            int totalCoefficients = 0;
             int packed = 0;   //  the fit packs a subset model's coefficients: the intercept, then the selected predictors in order
             for (int j = 1; j <= p; j++)
             {
@@ -5022,6 +5108,11 @@ namespace StatsDirect.Builtins
                         continue;
                 }
                 packed++;
+                if (unavailable != null && unavailable[packed])
+                {
+                    tx += " [unavailable] " + (isIntercept ? "(intercept)" : label[mean ? j - 1 : j]) + " ";
+                    continue;
+                }
 
                 if (!isIntercept && b[packed] >= 0.0)
                     tx += "+";
@@ -5029,7 +5120,6 @@ namespace StatsDirect.Builtins
                 tx += SignificanceString(b, se, out bool isSignificant, packed);
                 if (isSignificant)
                     significantCoefficients++;
-                totalCoefficients++;
                 string q = mean ? (j > 1 ? label[j - 1] : " ") : label[j];
                 if (q.Length == 0)
                     tx += " X" + j.ToString();
@@ -5041,7 +5131,7 @@ namespace StatsDirect.Builtins
             // When the intercept alone fits exactly, as it does for an outcome that does not vary, so does every other model.
             if (devx == 0.0)
                 dev = 0.0;
-            parametersParameters.AddOutput("aic", dev + 2 * totalCoefficients); // the parameters of THIS model; the full model's count made every sub-model look worse than it is
+            parametersParameters.AddOutput("aic", dev + 2 * packed); // the parameters of THIS model; the full model's count made every sub-model look worse than it is
             double x2dev = Fall(devx, dev);
             double r2;
             if (devx == Constant.MISSING)
@@ -5055,7 +5145,8 @@ namespace StatsDirect.Builtins
             }
             parametersParameters.AddOutput("r2", r2);
             parametersParameters.AddOutput("scoef", significantCoefficients);
-            parametersParameters.AddOutput("ncoef", totalCoefficients);
+            // Withholding a Wald test does not remove its term from the fitted model or its AIC.
+            parametersParameters.AddOutput("ncoef", packed);
             parametersParameters.AddOutput("x2dev", x2dev);
             parametersParameters.AddOutput("p_dev",
                 dfx > 0
@@ -5098,12 +5189,14 @@ namespace StatsDirect.Builtins
         public static StepOutput RptLogisticRegressionClassification(ParameterBag parameters)
         {
             MultipleLinearRegressionContext context = (MultipleLinearRegressionContext)parameters["context"].AsObject;
+            RequireStableLogisticFit(context);
             int n = context.N;
             double[] fvl = context.FV;
             double[] t = context.T;
             double[] y = context.Y;
 
             ParameterBag outputParameters = new();
+            AddLogisticWarning(context, outputParameters);
             double co = parameters["cutoff"].AsDouble;
             if (co <= 0.0 || co >= 1.0)
                 co = 0.5;
@@ -5221,6 +5314,7 @@ namespace StatsDirect.Builtins
         public static StepOutput RptLogisticRegressionBootstrap(IProgressBarHost host, ParameterBag parameters)
         {
             MultipleLinearRegressionContext context = (MultipleLinearRegressionContext)parameters["context"].AsObject;
+            RequireStableLogisticFit(context);
             double[] se;
             double[] b = context.B;
             double[] t = context.T;
@@ -5336,11 +5430,13 @@ namespace StatsDirect.Builtins
                 throw new TemplateOperationCancelledException("No limits can be given: the model could not be fitted to any of the re-samples.", "Logistic Regression");
 
             ParameterBag outputParameters = new();
+            AddLogisticWarning(context, outputParameters);
 
             for (j = 1; j <= p; j++)
                 theta[j] = counted[j] == 0 ? Constant.MISSING : theta[j] / counted[j];
             for (j = 1; j <= p; j++)
             {
+                if (context.LogisticUnavailable[j]) continue;
                 double[] qq = new double[booted + 1];
                 int ctr = 0;
                 for (i = 1; i <= booted; i++)
@@ -5373,6 +5469,12 @@ namespace StatsDirect.Builtins
                     ? "Constant"
                     : labels[i - iq];
                 parametersParameters.AddOutput("par", q);
+                if (context.LogisticUnavailable[i])
+                {
+                    foreach (string field in new[] { "obs", "bias", "lci", "uci" })
+                        parametersParameters.AddOutput(field, Constant.MISSING);
+                    continue;
+                }
                 if (context.Se[i] == 0.0)
                 {
                     //  an aliased column has no odds ratio: its row is marked as in the main report, not shown as 1 (1 to 1)
@@ -5427,6 +5529,7 @@ namespace StatsDirect.Builtins
             int iq;
 
             ParameterBag outputParameters = new();
+            AddLogisticWarning(context, outputParameters);
             double[] newx = new double[p + 1];
             bool lsqmean = true;
             if (DoC)
@@ -5444,7 +5547,7 @@ namespace StatsDirect.Builtins
             DoubleVariable oldValueVariable = (DoubleVariable)candidatePredictors.Variables[2];
             // A blank or non-numeric predictor arrives as MISSING (a huge negative number). The prediction is then missing too:
             // PFromLogit would otherwise turn the resulting logit into a confident 0 or 1.
-            bool missingPredictor = false;
+            bool missingPredictor = context.LogisticUnstable;
             // The ith predictor sits at i + iq: after the constant when there is one, first when there is not. It was written
             // to i + 1 whatever the model, so a model without an intercept ran off the end of newx and the prediction stopped
             // with an error.
@@ -5458,7 +5561,12 @@ namespace StatsDirect.Builtins
             }
             double newy = 0.0;
             for (int i = 1; i <= p; i++)
+            {
+                // A zero multiplier does not require the unbounded coefficient.
+                if (context.LogisticUnavailable[i] && newx[i] != 0.0)
+                    missingPredictor = true;
                 newy += newx[i] * b[i];
+            }
             double gamma = parameters["gamma"].AsDouble;
             MathDbl.civ(0, out double cit, gamma, out double P0);
             List<ParameterBag> predictorsList = new();

@@ -9,24 +9,51 @@ if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confiden
 pct <- paste0(100 * confidence, "%")
 if (is.null(second)) {
   d <- first[!is.na(first)]                 # one column already contains differences
+  retain <- d != 0
+  reach <- ifelse(d == trunc(d), 0, 1e-10 * abs(d))
 } else {
   keep <- complete.cases(first, second)
-  d <- first[keep] - second[keep]
-  d[abs(d) <= 2.5e-15 * pmax(abs(first[keep]), abs(second[keep]))] <- 0  # only the rounding of the arithmetic
+  x <- first[keep]
+  y <- second[keep]
+  d <- x - y
+  # The larger reading sets the binary step. At most eight steps can cancel
+  # a difference and four per observation can account for a tie. Whole
+  # readings are exact. Keep the original differences for the Walsh limits.
+  scale <- pmax(abs(x), abs(y))
+  exponent <- floor(log2(scale))
+  exponent <- exponent - (2^exponent > scale)
+  four_steps <- 4 * 2^pmax(-1074, exponent - 52)
+  bound <- ifelse(x == trunc(x) & y == trunc(y), 0, 2.5e-15 * scale)
+  retain <- abs(d) > pmin(bound, 2 * four_steps)
+  reach <- pmin(bound, four_steps)
 }
 n <- length(d)
-nz <- d[d != 0]
+nz <- d[retain]
 if (!length(nz)) stop("All differences are zero; at least one non-zero difference is required.")
+
+# Settle only differences within reach of the first in each group. This
+# keeps 0.4 - 0.3 and 0.3 - 0.2 tied without rounding every rank to a fixed
+# number of digits. Use the smallest reach for each repeated magnitude.
+size <- abs(nz)
+reach <- reach[retain]
+ordered <- order(size, reach)
+distinct <- ordered[!duplicated(size[ordered])]
+group <- distinct
+first_in_group <- 1L
+for (j in seq_along(distinct)) {
+  i <- distinct[j]
+  ref <- distinct[first_in_group]
+  if (size[i] - size[ref] > reach[i] + reach[ref]) first_in_group <- j
+  group[j] <- distinct[first_in_group]
+}
+size <- size[group[match(size, size[distinct])]]
 
 # The standard R test after setting zero differences aside, as StatsDirect does.
 # R 4.6 or later supports exact tied ranks. The report's explicit calculation
 # below also works in older R versions, which otherwise approximate tied data.
-# digits.rank: 0.4 - 0.3 and 0.3 - 0.2 differ in the computer's last digits, so
-# R finds such ties only when the differences are ranked to fewer digits.
-print(wilcox.test(nz, exact = length(nz) <= 200, correct = FALSE, digits.rank = 9))
+print(wilcox.test(sign(nz) * size, exact = length(nz) <= 200, correct = FALSE, digits.rank = Inf))
 
 # Number of non-zero differences and the sum of ranks for positive differences
-size <- signif(abs(nz), 9)
 r <- rank(size)                           # tied values share a mid-rank
 Tplus <- sum(r[nz > 0])
 cat("Number of non-zero differences ranked =", length(nz), "\n")

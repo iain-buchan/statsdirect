@@ -5,6 +5,13 @@
   <prerequisite-operation>LogisticRegression</prerequisite-operation>
   <steps>
 		<builtin function-name="plotLogisticRegressionDiagnostics" />
-    <report type="application/x-statsdirect-creole" filename="charts.creole" />
+    <report type="application/x-statsdirect-creole">
+      <![CDATA[<report>
+<block name="logisticWarnings"><p><warn>@warning</warn></p></block>
+<block name="chart">
+<p>@{chart:chart}</p>
+</block>
+</report>]]>
+    </report>
 	</steps>
 </operation>

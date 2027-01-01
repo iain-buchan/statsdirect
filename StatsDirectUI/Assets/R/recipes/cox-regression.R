@@ -50,8 +50,22 @@ if (length(sd_kept) < length(predictors)) {
 model <- reformulate(c(if (length(sd_kept)) sd_terms[sd_kept] else "1",
                        if (!is.null(stratum)) paste0("strata(", encodeString(sd_own[3], quote = "`"), ")")),
                      response = call("Surv", as.name(sd_own[1]), as.name(sd_own[2])))
-fit <- eval(bquote(coxph(.(model), data = sd_data, ties = "breslow")))
-if (length(sd_kept)) print(summary(fit, conf.int = confidence))
+# A separated term can have a finite-looking coefficient at the final
+# iteration. Use the report's original positions, even for repeated titles.
+# For older records with no mask, do not print estimates after a fit warning.
+sd_cox_warned <- FALSE
+fit <- withCallingHandlers(eval(bquote(coxph(.(model), data = sd_data, ties = "breslow"))),
+  warning = function(w) sd_cox_warned <<- TRUE)
+sd_held <- rep(FALSE, length(predictors))
+if (exists("sd_unavailable", inherits = FALSE) && nzchar(sd_unavailable)) {
+  sd_held <- strsplit(sd_unavailable, "", fixed = TRUE)[[1L]] != "0"
+  if (length(sd_held) != length(predictors) || sd_unavailable == "all")
+    sd_held <- rep(TRUE, length(predictors))
+} else if (sd_cox_warned) {
+  sd_held[] <- TRUE
+  cat("Warning: R reported a problem fitting the Cox model. Coefficient estimates and predictions are unavailable.\n")
+}
+if (length(sd_kept) && !any(sd_held)) print(summary(fit, conf.int = confidence))
 
 # The report's lines to 6 places
 six <- function(x) sd_number(x, round(x, 6) + 0)
@@ -71,7 +85,7 @@ s <- matrix(NA_real_, length(predictors), 5, dimnames = list(names(predictors),
 if (length(sd_kept)) {
   estimates <- summary(fit)$coefficients
   s[sd_kept, ] <- estimates[, colnames(s), drop = FALSE]
-  s[is.na(s[, "coef"]), ] <- NA_real_
+  s[is.na(s[, "coef"]) | sd_held, ] <- NA_real_
 }
 sd_table(Parameter = rownames(s), Coefficient = paste0("b", seq_len(nrow(s)), " = ", six(s[, "coef"])),
          z = six(s[, "z"]), P = vapply(s[, "Pr(>|z|)"], pv, character(1)))
@@ -99,7 +113,9 @@ cat("Deviance (likelihood ratio) chi-square =", six(dev), " df =", df, " ",
 # In R these are survfit's stype = 1 and ctype = 1 at that covariate value. R's
 # direct estimate agrees with the report's to 6 places here, though the two can
 # differ at a time when everyone still at risk dies at the same time.
-if (is.null(stratum)) {   # the baseline of a stratified model is a curve for each stratum, which the report does not give
+if (any(sd_held)) {
+  cat("Baseline survival and hazard estimates are unavailable for this fit.\n")
+} else if (is.null(stratum)) {   # the baseline of a stratified model is a curve for each stratum, which the report does not give
 base <- survfit(fit, newdata = as.data.frame(lapply(predictors, function(v) 0), optional = TRUE), stype = 1, ctype = 1)
 at_event <- base$n.event > 0
 cat("\nFirst baseline rows\n")

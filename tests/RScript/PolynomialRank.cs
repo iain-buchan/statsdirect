@@ -9,14 +9,14 @@ internal static partial class Program
         RRecipes.Folder = Metadata("Recipes");
         int[] y = { -10, 9, -2, 9, 13, 7, 22, 30, -1, 32 };
 
-        string Replay(string label, int[] x, string assertions, string degree = "2")
+        string Replay(string label, Array x, string assertions, string degree = "2", Array response = null)
         {
             var example = JsonSerializer.SerializeToElement(new
             {
                 operation = "PolynomialRegression",
                 inputs = new[]
                 {
-                    new { name = "y", columns = new[] { new { title = "Y", values = y } } },
+                    new { name = "y", columns = new[] { new { title = "Y", values = response ?? y } } },
                     new { name = "x", columns = new[] { new { title = "X", values = x } } }
                 },
                 settings = new { degree }
@@ -57,6 +57,18 @@ internal static partial class Program
             """, "5");
         Check(years.Contains("P = 0.2939") && !years.Contains("dropped from the model"),
             "degree five on calendar years retains all the requested powers");
+
+        // A cubic on three replicated levels reduces to a quadratic. If a straight
+        // line already fits, back-transformation must not magnify a QR residual.
+        foreach (var (origin, step) in new[] { (1999d, 1d), (46000d, Math.ScaleB(1, -24)) })
+        {
+            double[] levels = { 1, 1, 2, 2, 3, 3 };
+            string exact = Replay("reduced-line-" + origin.ToString(inv), levels.Select(i => origin + step * i).ToArray(), """
+                stopifnot(perfect, powers == 2, terms == 2, nrow(s) == 3,
+                          s[3, 1] == 0, is.na(s[3, 4]), abs(s[2, 1] * diff(range(size)) - .25) < 1e-12)
+                """, "3", levels.Select(i => i / 8).ToArray());
+            Check(exact.Contains("dropped from the model"), "a redundant cubic does not create a significant quadratic term");
+        }
 
         // Two distinct levels really do identify just an intercept and a slope.
         foreach (int origin in new[] { 0, 1999 })

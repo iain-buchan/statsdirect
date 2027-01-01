@@ -53,6 +53,16 @@ internal static partial class Program
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "lease-owner") { HoldWorkspace(); return 0; }
             CheckTemporaryCleanupIsolation();
             _ = typeof(StatsDirect.R.RScriptWriter).Assembly.GetType("StatsDirect.UI.SdApplication").GetProperty("SoleInstance", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);   // the application object, whose making registers the engine's functions, as the program does at its start
+            if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "separated-models")
+            {
+                CheckCoxSeparation();
+                CheckMatchedSeparation();
+                CheckLogisticSeparation();
+                CheckWilcoxonPrecision();
+                CheckRound2Models(Path.Combine(TemporaryRoot, "separation"), "infinite");
+                Console.WriteLine($"PASS {checks} regression safeguards");
+                return 0;
+            }
             if (Environment.GetEnvironmentVariable("STATSDIRECT_RSCRIPT_ONLY") == "report-tables")
             {
                 CheckPoissonTables();
@@ -62,7 +72,12 @@ internal static partial class Program
                 CheckLifeTableNames();
                 CheckExposureReports();
                 CheckSeparatedPoisson();
+                CheckCoxSeparation();
+                CheckMatchedSeparation();
+                CheckLogisticSeparation();
+                CheckWilcoxonPrecision();
                 CheckRegressionReplay();
+                CheckPolynomialRank();
                 Console.WriteLine($"PASS {checks} report checks");
                 return 0;
             }
@@ -242,7 +257,12 @@ internal static partial class Program
             CheckLifeTableNames();
             CheckExposureReports();
             CheckSeparatedPoisson();
+            CheckCoxSeparation();
+            CheckMatchedSeparation();
+            CheckLogisticSeparation();
+            CheckWilcoxonPrecision();
             CheckRegressionReplay();
+            CheckPolynomialRank();
             CheckScript();
             CheckTable();
             CheckRecipesAgainstHelp();

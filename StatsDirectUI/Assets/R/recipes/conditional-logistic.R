@@ -56,7 +56,7 @@ model <- reformulate(c(sd_terms[!sd_flat][sd_kept],
 fit <- clogit(model, data = lowbwt)
 if (!all(sd_flat)) {
   sd_summary <- summary(fit, conf.int = confidence, scale = unname(1 / sd_unit))
-  print(sd_summary)
+  if (!nzchar(sd_unavailable) && !sd_unstable) print(sd_summary)
 }
 
 # The report's lines to 6 places. The deviance is -2 times the log likelihood, the
@@ -74,6 +74,7 @@ pv <- function(p) {
 }
 ll <- tail(fit$loglik, 1)
 ll0 <- fit$loglik[1]
+if (sd_unstable) ll <- ll0 <- NA_real_
 cat("\nConditional logistic regression\n")
 cat("Deviance (-2 log likelihood) =", six(-2 * ll), "\n")
 cat("Deviance (likelihood ratio) chi-square =", six(2 * (ll - ll0)), " ",
@@ -91,6 +92,14 @@ sd_align <- function(table) {
 s <- if (!all(sd_flat)) sd_align(sd_summary$coefficients)
 lab <- rownames(s)
 estimated <- if (!all(sd_flat)) which(!is.na(s[, "coef"]))
+# The saved mask has one position per original predictor. The aligned tables
+# retain aliased predictors, omitting only those constant within sets.
+held <- rep(FALSE, length(predictors))
+if (nzchar(sd_unavailable) || sd_unstable) {
+  held <- strsplit(sd_unavailable, "", fixed = TRUE)[[1L]] != "0"
+  if (sd_unstable || length(held) != length(predictors)) held <- rep(TRUE, length(predictors))
+  if (!all(sd_flat)) s[held[!sd_flat], ] <- NA_real_
+}
 if (length(estimated)) {
   sd_table(Label = lab[estimated], "Parameter estimate" = vapply(s[estimated, "coef"], six, character(1)),
            "Standard error" = vapply(s[estimated, "se(coef)"], six, character(1)),
@@ -98,6 +107,7 @@ if (length(estimated)) {
 }
 for (name in c(names(predictors)[sd_flat], setdiff(lab, lab[estimated]))) cat(sd_text(name), "* error: drop this variable *\n")
 ci <- if (!all(sd_flat)) sd_align(sd_summary$conf.int)
+if (!all(sd_flat)) ci[held[!sd_flat], ] <- NA_real_
 if (length(estimated)) {
   odds_text <- function(x) vapply(x, six, character(1))
   columns <- list(Label = lab[estimated], "Odds ratio" = sd_ratio(ci[estimated, 1], odds_text),

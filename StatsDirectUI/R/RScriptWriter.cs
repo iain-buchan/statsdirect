@@ -484,6 +484,15 @@ namespace StatsDirect.R
                 if (record.TryGetProperty("values", out var nativeValues) && nativeValues.ValueKind == JsonValueKind.Object
                     && Text(nativeValues, "poissonFitWarning") is string warning && warning.Length > 0)
                     s.Append("cat(").Append(Quote("StatsDirect Poisson regression warning. " + warning)).Append(", '\\n')\n");
+                if (recipe.File is "cox-regression.R" or "conditional-logistic.R" or "logistic-regression.R" or "logistic-regression-funnel-plot.R")
+                {
+                    if (Text(nativeValues, "regressionWarning") is string notice && notice.Length > 0)
+                        s.Append("cat(").Append(Quote("StatsDirect regression warning. " + notice)).Append(", '\\n')\n");
+                    s.Append("sd_unavailable <- ").Append(Quote(Text(nativeValues, "regressionUnavailable") ?? "")).Append('\n');
+                    bool unstable = nativeValues.ValueKind == JsonValueKind.Object
+                        && nativeValues.TryGetProperty("regressionUnstable", out var flag) && flag.ValueKind == JsonValueKind.True;
+                    s.Append("sd_unstable <- ").Append(unstable ? "TRUE" : "FALSE").Append('\n');
+                }
                 if (recipe.File == "poisson-regression.R")
                 {
                     string mask = Text(nativeValues, "poissonUnavailable");

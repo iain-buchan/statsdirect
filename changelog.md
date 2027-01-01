@@ -13,7 +13,10 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Changed the copyright dates in Help, About and the Windows installer to 1987–2027.
 
 ### Fixed
+- Withheld unreliable estimates in logistic, conditional logistic and Cox regression, and carried the warnings into follow-on reports and Continue in R.
+- Corrected Wilcoxon signed ranks and confidence limits for small paired differences on a large common baseline. Continue in R now uses the same tie rules as the report.
 - Kept the original regression model available after Best sub-set selection. Continue in R now uses the selected predictors for the sub-set analysis and its residuals.
+- Corrected polynomial regression for predictors such as calendar years. Large values close together could produce a false perfect fit or cause R to drop a term.
 - Preserved worksheet order within tied predictor values for polynomial regression residuals and the Durbin–Watson statistic.
 - Carried Poisson separation warnings into follow-on reports and Continue in R. Withheld affected estimates, rate ratios and tests and prevented worksheet export for these fits.
 - Corrected Poisson regression for widely differing exposures. Unreliable fits are flagged, and results from a failed fit cannot be saved as worksheet observations.

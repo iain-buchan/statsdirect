@@ -7,6 +7,7 @@
 # (delta beta), its standardized form, the deletion deviance and the deletion
 # chi-square. R's Pearson and deviance residuals and hat values are the
 # report's, prior weights included.
+if (sd_unstable) stop("Diagnostics require a stable fitted model.")
 if (fit$df.residual <= 0) stop("Plots are not relevant for a saturated model.")
 event_probability <- fitted(fit)
 leverage <- hatvalues(fit)
