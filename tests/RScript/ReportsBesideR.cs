@@ -20,6 +20,37 @@ internal static partial class Program
             Check(RunR(program, Path.Combine(folder, id)).Contains("verified"), "R " + id + " " + recipe);
         }
 
+        // Printing must not round the whole column to the scale of its largest entry.
+        // Check the actual residual line, independently of the follow-on report.
+        (string Recipe, string Inputs, int Df, double Rss)[] tables =
+        [
+            ("one-way-anova", "groups <- list(A=w, B=w+2e6)", 126, 7.5),
+            ("two-way", "blocks <- cbind(A=w,B=2e6+rev(w))", 63, 4d),
+            ("replicate-two-way", "data2d <- list(list(w,w+2e6),list(2*w,2*w+2e6))", 252, 37.5),
+            ("two-way-nested", "data2d <- list(list(w,2*w),list(w+2e6,2*w+2e6))", 252, 37.5),
+            ("latin-square", "position <- rep(1:4,4); rabbit <- rep(1:4,each=4); order <- (position+rabbit) %% 4; blister <- 2e6*position+rabbit+order+(1:16==1)", 6, 0.375),
+            ("simple-regression-anova", "x <- 1:10; y <- 2e6*x+(x==5)", 8, 148d / 165),
+            ("linearized-regression-anova", "model <- 2; x <- 1/(1:10); y <- 1/(2e6*(1:10)+(1:10==5))", 8, 148d / 165),
+            ("multiple-linear-regression", "outcome <- 2e6*(1:10)+(1:10==5); predictors <- list(X=1:10); weights <- NULL; intercept <- TRUE", 8, 148d / 165),
+            ("grouped-linearity", "dose <- 1:4; bd <- lapply(dose, function(x) 2e6*x+w/8)", 254, 0.234375),
+            ("grouped-covariance", "gcd <- list(c(list(A=1:4),lapply(1:4,function(x) 2e6*x+w/8)),c(list(B=1:4),lapply(1:4,function(x) 2000001*x+w/8)))", 508, 0.46875),
+            ("agreement", "raters <- list(A=2e6*(1:20),B=2e6*(1:20)+.125)", 20, 0.15625)
+        ];
+        foreach (var table in tables)
+        {
+            string prefix = "w <- c(rep(1, 4), rep(0, 60))\nconfidence <- .95\n";
+            Replay("table-" + table.Recipe, table.Recipe, prefix + table.Inputs, $$"""
+                local({
+                  row <- grep("^ *Residuals +[0-9]", lines, value=TRUE)[1]
+                  cols <- as.numeric(strsplit(trimws(row), "[[:space:]]+")[[1]][2:4])
+                  rss <- {{table.Rss.ToString("R", inv)}}
+                  df <- {{table.Df}}
+                  all(is.finite(cols)) && cols[1] == df &&
+                    abs(cols[2]/rss-1) < 1e-4 && abs(cols[3]*df/rss-1) < 1e-4
+                })
+                """);
+        }
+
         // Check both report templates and the script composed from the saved run.
         foreach (string method in new[] { "d", "m" })
         {
@@ -54,6 +85,20 @@ internal static partial class Program
             exact_meta <- FALSE
             continuity <- 0
             """, "has('tau = 0  P = 1'), identical(bias_figures$begg, c(0, 1))");
+
+        foreach (string offset in new[] { "0", "6e14", "-6e14" })
+        foreach (bool paired in new[] { false, true })
+            Replay($"begg-{offset}-{paired}", "meta-summary", $"""
+                or <- {offset} + rep(c(0, 1), each = 4)
+                half <- {(paired ? "c(1:4,4:1)" : "1:8")}
+                lower <- or - half
+                upper <- or + half
+                se_in <- study <- NULL
+                exact_meta <- FALSE
+                confidence <- .95
+                type <- "otherDifference"
+                """, paired ? "abs(kt$estimate) < 1e-14, abs(kt$p.value - 1) < 1e-14" :
+                    "abs(kt$estimate - 4/7) < 1e-14, abs(kt$p.value - .06101190476190477) < 1e-14");
 
         Replay("3", "effect", """
             en <- c(2, 2, 2, 5, 2, 4, 1, 4)
@@ -111,6 +156,31 @@ internal static partial class Program
             confidence <- 0.95
             zero_at_start <- TRUE
             """, "has('Mean (SD) area under curve (AUC): 2 (2.49)'), has('AUC difference ( 95% CI): 0.68')");
+
+        Replay("7-gap", "time-series-summary", """
+            time <- c(1,2,1,2,3,3,3)
+            zidovudine <- c(1,2,1,3,NA,NA,NA)
+            patient <- c("a","a","b","b","a","c","d")
+            group <- c(rep("kept",6),"omitted")
+            confidence <- .95
+            zero_at_start <- TRUE
+            """, "nrow(d) == 6, identical(names(aucs), 'kept'), identical(unname(aucs$kept), c(2, 2.5)), has('left out: omitted')");
+        Replay("7-duplicate", "time-series-summary", """
+            time <- c(1,1,2,1,2,3)
+            zidovudine <- c(1,1,2,3,4,NA)
+            patient <- c("a","a","a","b","b","b")
+            group <- NULL
+            confidence <- .95
+            zero_at_start <- FALSE
+            """, "nrow(d) == 4, mean(d$Zidovudine[d$Time==1])==2, identical(unname(aucs$All), c(1.5,3.5))");
+        Replay("7-empty", "time-series-summary", """
+            time <- 1:3
+            zidovudine <- rep(NA_real_,3)
+            patient <- rep("a",3)
+            group <- NULL
+            confidence <- .95
+            zero_at_start <- TRUE
+            """, "nrow(d) == 0, length(aucs) == 0, has('No observations available')");
 
         Replay("8", "rate-direct", """
             deaths <- c(3, 10, 12, 1, 3, 9, 2, 11, 9, 10)
@@ -330,6 +400,231 @@ internal static partial class Program
             degree <- "2"
             confidence <- 0.95
             """, "has('Durbin-Watson test statistic = *'), has('F = *'), has('b1= 0 '), has('b0= 0.1 ')");
+
+        // The centred outcome is orthogonal to all three columns of the quadratic design.
+        Replay("15-origin", "polynomial-regression", """
+            size <- 1:8
+            kwh <- 1e15 + c(0,-1,-1,0,-1,0,0,-1)
+            degree <- "2"
+            confidence <- level <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(f[1])<1e-12, has('P = 1'), has('R2 = 0%'), all(estimate[, 'fit']==1e15-.5)", "polynomial-regression-plots");
+
+        // The diagonal of the linear fit projection at x = 5 is 17/165.
+        // An isolated change d leaves RSS = d^2 (1 - 17/165), including
+        // a shift or change of units in the predictor and a linear trend.
+        foreach (string recipe in new[] { "simple-linear-regression", "simple-regression-anova" })
+        {
+            bool simple = recipe == "simple-linear-regression";
+            string prefix = "i <- 1:10; confidence <- level <- .95\n";
+            Replay(recipe + "-shifted", recipe, prefix + """
+                weight <- x <- 1e14+i
+                increase <- y <- 1e14*i+.5*(i==5)
+                """, "abs(deviance(fit)-37/165)<1e-12, fit$rank==2L, " +
+                (simple ? "abs(ct$statistic/1e14/sqrt(82.5*8*165/37)-1)<1e-12, all(is.finite(estimate$se.fit))"
+                    : "abs(regression_anova['f']/1e28/(82.5*8*165/37)-1)<1e-12"),
+                simple ? "simple-linear-regression-se-ci-plot" : null);
+            Replay(recipe + "-day", recipe, prefix + """
+                weight <- x <- 46000+i*2^-24
+                increase <- y <- i+2^-15*(i==5)
+                """, "abs(deviance(fit)*2^30-148/165)<1e-9");
+            Replay(recipe + "-exact", recipe, prefix + """
+                weight <- x <- 3*i
+                increase <- y <- 1e10*i+100
+                """, "deviance(fit)==0, abs(coef(fit)[1]-100)<1e-10" +
+                (simple ? ", is.null(ct$statistic)" : ""));
+            Replay(recipe + "-baseline", recipe, prefix + """
+                weight <- x <- i
+                increase <- y <- 1e12+3*i+(i==5)
+                """, "abs(deviance(fit)-148/165)<1e-12");
+            // Exact rational reference on these binary64 inputs.
+            Replay(recipe + "-fractional", recipe, prefix + """
+                weight <- x <- 1e-6*i
+                increase <- y <- 1e14*i+.5*(i==5)
+                """, "abs(deviance(fit)-.2618610047455942)<1e-12");
+        }
+        foreach (string recipe in new[] { "linearized-estimates", "linearized-regression-anova" })
+            Replay(recipe + "-trend", recipe, """
+                i <- 1:10
+                model <- 2
+                size <- x <- 1/i
+                kwh <- y <- 1/(2^47*i+.5*(i==5))
+                """, "abs(deviance(fit)-37/165)<1e-12, abs(coef(fit)[1]-1/15)<1e-12");
+
+        foreach (var (slope, delta, probability) in new[] { (12, 132, ".0503460472227408"), (24, 262, ".0488881183187492") })
+            Replay("simple-tail-" + slope, "simple-linear-regression", $"""
+                i <- 1:10
+                weight <- i
+                increase <- 1e14 + ({slope}*i + {delta}*(i==5))/64
+                confidence <- .95
+                """, $"abs(ct$p.value-{probability})<1e-12, abs(reported$fstatistic[1]-ct$statistic^2)<1e-12");
+        foreach (string recipe in new[] { "multiple-linear-regression", "polynomial-regression" })
+        {
+            string fraction = recipe == "multiple-linear-regression" ? "148/165" : "128/165";
+            string prefix = "i <- 1:10; intercept <- TRUE; weights <- NULL; degree <- 2; confidence <- .95\n";
+            Replay(recipe + "-day", recipe, prefix + """
+                size <- 46000+i*2^-24
+                predictors <- list(x=size)
+                kwh <- outcome <- i+2^-15*(i==5)
+                """, $"abs(ssres*2^30-{fraction})<1e-9");
+            Replay(recipe + "-shifted", recipe, prefix + """
+                size <- 1e14+i
+                predictors <- list(x=size)
+                kwh <- outcome <- 1e14*i+.5*(i==5)
+                """, $"abs(4*ssres-{fraction})<1e-12");
+        }
+
+
+        // The slope and intercept must be removed together. Reversing the
+        // input order and negating either axis preserves the residual sum.
+        foreach (string recipe in new[] { "simple-linear-regression", "simple-regression-anova",
+            "linearized-estimates", "linearized-regression-anova" })
+        {
+            string data = recipe switch
+            {
+                "simple-linear-regression" => "i <- 1:10; weight <- i+4; increase <- 1e14*i+.5*(i==5); confidence <- .95",
+                "simple-regression-anova" => "i <- 10:1; x <- i-5; y <- -(1e14*i+.5*(i==5))",
+                "linearized-estimates" => "i <- 10:1; model <- 2; size <- -1/(i+4); kwh <- 1/(2^47*(i-5)+.5*(i==5))",
+                _ => "i <- 1:10; model <- 2; x <- 1/i; y <- -1/(2^47*(i-5)+.5*(i==5))"
+            };
+            Replay(recipe + "-two-origins", recipe, data, "abs(deviance(fit)-37/165)<1e-12");
+        }
+
+        // Rescaling the observations by a power of two does not erase
+        // the eight-step departure in the fifth observation.
+        foreach (int bits in new[] { 30, 48 })
+        foreach (string recipe in new[] { "simple-linear-regression", "simple-regression-anova",
+            "multiple-linear-regression", "polynomial-regression", "linearized-estimates", "linearized-regression-anova" })
+        {
+            string data = $"""
+                i <- 1:10
+                weight <- size <- x <- i
+                increase <- kwh <- outcome <- y <- (1e14*i+.5*(i==5))/2^{bits}
+                confidence <- .95
+                predictors <- list(X=x)
+                degree <- 2
+                intercept <- TRUE
+                weights <- NULL
+                """;
+            if (recipe.StartsWith("linearized", StringComparison.Ordinal))
+                data += $"\nmodel <- 2; size <- x <- 1/i; kwh <- y <- 2^{bits}/(2^46*i+.5*(i==5))";
+            string fraction = recipe == "polynomial-regression" ? "32/165" : "37/165";
+            Replay(recipe + "-units-" + bits, recipe, data, $"!perfect, abs(deviance(fit)*2^{2 * bits}-{fraction})<1e-12");
+        }
+
+        // Residuals of +/-.5 around a large exactly representable trend remain measurable.
+        Replay("15-large-slope", "polynomial-regression", """
+            size <- 1:8
+            kwh <- 1.1e14 * size + c(0,-1,-1,0,-1,0,0,-1)
+            degree <- "2"
+            confidence <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(s[1,1]+.5)<1e-12, is.finite(f[1])");
+
+        Replay("10a-large-slope", "multiple-linear-regression", """
+            outcome <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            predictors <- list(x=1:8, q=(1:8)^2)
+            intercept <- TRUE
+            weights <- NULL
+            confidence <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(s[1,1]+.5)<1e-12, is.finite(f[1])");
+
+        Replay("10a-origin", "multiple-linear-regression", """
+            outcome <- 1e15 + c(0,-1,-1,0,-1,0,0,-1)
+            predictors <- list(x=1:8)
+            intercept <- TRUE
+            weights <- rep(2,8)
+            confidence <- .95
+            """, "!perfect, abs(ssres-4)<1e-12, abs(f[1])<1e-12, has('R2 = 0%')");
+
+        Replay("15-rescaled", "polynomial-regression", """
+            size <- (1:8)/2
+            kwh <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            degree <- "2"
+            confidence <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(s[1,1]+.5)<1e-12, is.finite(f[1])");
+
+        Replay("10a-rescaled", "multiple-linear-regression", """
+            outcome <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            predictors <- list(x=(1:8)/2, q=((1:8)/2)^2)
+            intercept <- TRUE
+            weights <- NULL
+            confidence <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(s[1,1]+.5)<1e-12, is.finite(f[1])");
+
+        Replay("15-decimal", "polynomial-regression", """
+            size <- (1:8)/10
+            kwh <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            degree <- "2"
+            confidence <- .95
+            """, "!perfect, ssres>0, is.finite(f[1])");
+
+        Replay("10a-decimal", "multiple-linear-regression", """
+            outcome <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            predictors <- list(x=(1:8)/10, q=((1:8)/10)^2)
+            intercept <- TRUE
+            weights <- NULL
+            confidence <- .95
+            """, "!perfect, ssres>0, is.finite(f[1])");
+
+        Replay("10a-wide-unit", "multiple-linear-regression", """
+            outcome <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            predictors <- list(x=(1:8)*65536)
+            intercept <- TRUE
+            weights <- NULL
+            confidence <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(s[1,1]+.5)<1e-12, is.finite(f[1])");
+
+        Replay("15-wide-unit", "polynomial-regression", """
+            size <- (1:8)*65536
+            kwh <- 1.1e14 * (1:8) + c(0,-1,-1,0,-1,0,0,-1)
+            degree <- "2"
+            confidence <- .95
+            """, "!perfect, abs(ssres-2)<1e-12, abs(s[1,1]+.5)<1e-12, is.finite(f[1])");
+
+        Replay("15-aliased", "polynomial-regression", """
+            size <- c(1:10,1000)
+            kwh <- 1:11
+            degree <- "6"
+            confidence <- .95
+            """, "fit$rank < 7, nrow(s)==fit$rank, has('Reduced model in centred powers'), has('Root MSE')");
+
+        Replay("15-scaled-line", "polynomial-regression", """
+            size <- 1:8
+            kwh <- 1e16 + 1.1e14 * size
+            degree <- "2"
+            confidence <- .95
+            """, "perfect, ssres == 0, s[1,1] == 1e16, s[2,1] == 1.1e14");
+
+        Replay("15-line", "polynomial-regression", """
+            size <- (1:8)/2
+            kwh <- 100 + 2 * size
+            degree <- "2"
+            confidence <- .95
+            """, "perfect, ssres==0, has('b0= 100 '), has('b1= 2 '), has('F = Infinity')");
+
+        Replay("10a-print", "multiple-linear-regression", """
+            outcome <- 3000 + c(1,4,9,8,1,33,12,1)
+            predictors <- list(x=1:8)
+            intercept <- TRUE
+            weights <- NULL
+            confidence <- .95
+            """, "!perfect, has('t value'), has('Analysis of Variance Table')");
+
+        // A half-range of one still requires transforming the origin back.
+        Replay("15-shift", "polynomial-regression", """
+            size <- seq(0, 2, .25)
+            kwh <- 1 + 2 * size
+            degree <- "6"
+            confidence <- .95
+            """, "perfect, max(abs(s[,1]-c(1,2,rep(0,5))))<1e-12, all(is.na(s[3:7,4])), has('b0= 1 ')");
+
+        // All three draws for A have Gini below its observed value. BCa cannot be computed.
+        Replay("gini-few", "gini", """
+            samples <- list(A=c(1,2,3), B=c(1,1,4))
+            weights <- NULL
+            confidence <- .95
+            boots <- 3L
+            seed <- 4L
+            """, "has('Analysis for B:'), has('BCa interval unavailable'), has('Unbiased percentile 95% CI = 0.125 to 0.285714'), has('Unbiased percentile 95% CI = 0.333333 to 0.5'), abs(G-1/3)<1e-10");
 
         // Two equal means from summary figures: t is 0, and the standard error of their difference is still there
         Replay("17", "unpaired-t-summary", """

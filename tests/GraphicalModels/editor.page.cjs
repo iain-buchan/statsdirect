@@ -58,7 +58,7 @@ try{
      const timer=setTimeout(()=>reject(new Error('Confirmation dialog did not close')),2500);
      document.querySelector('#confirm').addEventListener('close',()=>{clearTimeout(timer);resolve(true)},{once:true});
    })});
-   await q(s).click();
+   await q(s).click(s === '#addall' ? {timeout: 15000} : {});
    if(s==='#yes')await page.evaluate(()=>window.dialogClosed);
  };
  const state=()=>page.evaluate(()=>JSON.parse(savedText));

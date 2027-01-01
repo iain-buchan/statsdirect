@@ -44,6 +44,7 @@ namespace StatsDirect.Charting.Renderer
 
             double Fitted(double x)
             {
+                x = (x - options.Origin) / options.Unit;
                 double y = 0;
                 for (int jj = 1; jj <= options.p; jj++)
                     y += options.bd[jj] * Math.Pow(x, jj - 1);
@@ -53,6 +54,7 @@ namespace StatsDirect.Charting.Renderer
             // Half the width of the confidence interval (mode 1) or of the prediction interval (mode 2)
             double HalfWidth(double x)
             {
+                x = (x - options.Origin) / options.Unit;
                 double[] px = new double[options.p + 1];
                 for (int k = 1; k <= options.p; k++)
                     px[k] = Math.Pow(x, k - 1);

@@ -292,6 +292,8 @@ namespace StatsDirect.Charting
         {
             LinearRegressionOptions lrOptions = new()
             {
+                LocalLine = parameters.TryGetValue("context", out var fit) &&
+                    fit.AsObject is Builtins.SimpleLinearRegressionContext simple ? simple.LocalLine : null,
                 Slope = parameters["mdnValue"].AsDouble,
                 Intercept = parameters["interceptValue"].AsDouble,
                 FullWidth =

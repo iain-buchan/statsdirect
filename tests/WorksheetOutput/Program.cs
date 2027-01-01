@@ -75,9 +75,83 @@ internal static class Program
         return unhandled > 0 ? 1 : result;
     }
 
+    static void CheckFormulaDifferences(frmMain main)
+    {
+        var form = (Form)typeof(frmMain).GetMethod("CreateGrid", Members, Type.EmptyTypes)!.Invoke(main, null)!;
+        try
+        {
+            var view = (SpreadsheetGear.Windows.Forms.WorkbookView)form.GetType().GetField("workbookView", Members)!.GetValue(form)!;
+            var reader = (IGetCells)form;
+            double[] Read(int column) => reader.GetCellValues(column, 0, 6).Item1;
+            foreach (var (a, b, c, power) in new[] { (300000.2, 300000.4, 600000.6, -33), (600000.3, 600000.4, 1200000.7, -32),
+                (150000.1, 150000.2, 300000.3, -34), (.1, .2, .3, -54) })
+            {
+                // The other five differences are 1 to 5. Counting the residue as positive
+                // would change the two-sided signed-rank probability from 1/16 to 1/32.
+                double residue = Math.ScaleB(1, power);
+                view.GetLock();
+                try
+                {
+                    var cells = view.ActiveWorksheet.Cells;
+                    cells["A1"].EntireRow.Hidden = true;
+                    cells["A2"].EntireRow.Hidden = false;
+                    cells["A2"].Value = a;
+                    cells["B2"].Value = b;
+                    cells["C2"].Value = c;
+                    cells["D2"].Formula = "=A2+B2-C2";
+                    cells["E2"].Formula = "=(A2+B2-C2)";
+                    cells["F2"].Formula = "=(A2+B2-C2)*1";
+                    cells["G2"].Formula = "=E2";
+                    cells["H2"].Formula = "=IFERROR(E2,0)";
+                    cells["I2"].Formula = "=ROUND(E2,9)";
+                    cells["J2"].Value = residue;
+                    cells["K2"].Formula = "=2^" + power;
+                    cells["L2"].Formula = "=-E2";
+                    cells["M2"].Formula = "=9*E2";
+                    cells["N2"].Formula = "=J2";
+                    cells["O2"].Value = 1;
+                    cells["P2"].Value = 131072;
+                    cells["Q2"].Formula = "=$O2/P$2";
+                    cells["R2"].Formula = "=POWER(2,-17)";
+                    cells["S2"].Formula = "=(2^-17)";
+                    for (int col = 3; col <= 11; col++)
+                        for (int i = 1; i <= 5; i++) cells[i + 1, col].Value = i * (power == -54 ? 1e-10 : power == -34 ? .01 : 1);
+                    Check((double)cells["E2"].Value == residue && (double)cells["F2"].Value == residue, "the worksheet retains the nonzero subtraction result");
+                }
+                finally { view.ReleaseLock(); }
+                Check(Read(3)[0] == 0 && Read(8)[0] == 0, "final subtraction and explicit rounding give usable zeroes");
+                Check(Read(9)[0] == residue && Read(10)[0] == residue, "literal and deliberate power of two stay available");
+                Check(Read(13)[0] == residue && Read(16)[0] == 1.0 / 131072 && Read(17)[0] == Read(16)[0] && Read(18)[0] == Read(16)[0],
+                    "direct reference to a reading and deliberately small ratios and powers remain available");
+                foreach (int col in new[] { 4, 5, 6, 7, 11, 12 })
+                {
+                    bool held = false;
+                    try { Read(col); }
+                    catch (InvalidOperationException error) { held = error.Message.Contains($"Cell {(char)('A' + col)}2 ") && error.Message.Contains("round"); }
+                    Check(held, "the visible formula is identified before a near-zero difference can change a rank");
+                }
+                var learn = form.GetType().GetMethod("LearningRead", Members)!;
+                var request = new System.Text.Json.Nodes.JsonObject { ["firstRow"] = 2, ["lastRow"] = 7, ["columns"] = new System.Text.Json.Nodes.JsonArray(4) };
+                bool stopped = false;
+                try { learn.Invoke(form, [request, null, false, false]); }
+                catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException err && err.Message.Contains("Cell E2 ")) { stopped = true; }
+                Check(stopped, "the local Tutor reader stops at the same formula");
+                request["columns"] = new System.Text.Json.Nodes.JsonArray(9);
+                Check(learn.Invoke(form, [request, null, false, false]) != null, "a typed measurement remains readable");
+                view.GetLock();
+                try { view.ActiveWorksheet.Cells["A2"].EntireRow.Hidden = true; }
+                finally { view.ReleaseLock(); }
+                Check(Read(4).Length == 5 && Read(4).SequenceEqual(Read(9)), "hidden formula left out without losing another row");
+            }
+        }
+        finally { form.GetType().GetProperty("Dirty", Members)!.SetValue(form, false); form.Close(); }
+    }
+
     static void Run(frmMain main, object app)
     {
         string? only = Environment.GetEnvironmentVariable("STATSDIRECT_WORKSHEET_OUTPUT_ONLY");
+        if (string.IsNullOrEmpty(only) || only == "residue") CheckFormulaDifferences(main);
+        if (only == "residue") return;
         if (only == "sort") { UndoChecks.RunSort(main, app, Check); return; }
         if (only == "tables") { TableChecks.Run(main, Check); return; }
         if (only == "hidden") { UndoChecks.RunHiddenColumns(main, Check); return; }

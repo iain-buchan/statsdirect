@@ -69,7 +69,7 @@ internal static partial class Program
                     continue;
                 }
                 if (!gold.TryGetValue(op, out string expected))
-                    gold[op] = expected = Figures(RunR(File.ReadAllText(Path.Combine(examples, op + ".R")).Replace("\r", ""), Path.Combine(folder, op + "-help")));
+                    gold[op] = expected = Figures(RunR(WorkedReference(Path.Combine(examples, op + ".R")), Path.Combine(folder, op + "-help")));
                 // the recipe's figures are the help's, or the start of them where a second example at the end of the help's script was left
                 // out ("cut"), or every one of them is among the help's where the recipe covers one part of the help's script ("subset")
                 bool cut = example.TryGetProperty("cut", out JsonElement c) && c.ValueKind == JsonValueKind.True;
@@ -93,6 +93,30 @@ internal static partial class Program
             }
         }
         Check(failures.Count == 0, $"every recipe matches its independent worked-example numerical reference: {agreed} of {operations.Length} agree" + (failures.Count > 0 ? "; differing: " + string.Join(", ", failures) : ""));
+    }
+
+    // Keep the Help inputs, models and tests independent. Render only the
+    // preliminary ANOVA tables at the same precision as the generated scripts,
+    // so all printed figures are still compared exactly, including small terms.
+    private static string WorkedReference(string path)
+    {
+        string script = File.ReadAllText(path).Replace("\r", "");
+        if (RRecipes.Find(Path.GetFileNameWithoutExtension(path)).File is not
+            ("agreement.R" or "grouped-covariance.R" or "grouped-linearity.R" or "latin-square.R" or
+             "one-way-anova.R" or "replicate-two-way.R" or "two-way.R" or "two-way-nested.R"))
+            return script;
+
+        return """
+            print.anova <- function(x, ...) {
+                cat(attr(x, "heading"), sep = "\n")
+                printCoefmat(x, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+                             has.Pvalue = "Pr(>F)" %in% names(x), na.print = "")
+            }
+            print.summary.aov <- function(x, ...) {
+                stopifnot(length(x) == 1L)
+                print.anova(x[[1L]])
+            }
+            """ + "\n" + script;
     }
 
     private static bool IsModelWorkedExample(string recipeFile) => recipeFile is

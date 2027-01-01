@@ -800,6 +800,43 @@ namespace StatsDirect.Builtins
             return new StepOutput(outputParameters);
         }
 
+        // In a tight cluster subtraction of the common level is exact.
+        // A fixed offset need not be integral. Differences in whole, half
+        // and quarter units give exact integer coordinates after scaling by four.
+        // Keep the ordinary input rounding allowance for other decimals.
+        private static bool ExactOffset(double value, double origin)
+        {
+            double offset = value - origin;
+            return Math.Abs(offset) <= Math.Abs(origin) * Math.Sqrt(Constant.EPSNEG)
+                && double.IsInteger(4 * offset);
+        }
+
+        // A real contrast of means can be smaller than one step at the
+        // original scale. Form sums and contrasts about the same exact origin.
+        private static double OneWayOrigin(DataFrame frame)
+        {
+            double low = double.PositiveInfinity, high = double.NegativeInfinity;
+            foreach (DoubleVariable column in frame.Variables)
+                foreach (double value in column.Data)
+                {
+                    if (value == Constant.MISSING) continue;
+                    if (Math.Abs(value) > 9007199254740992.0 ||
+                        (double.IsFinite(low) && !ExactOffset(value, low))) return 0;
+                    low = Math.Min(low, value);
+                    high = Math.Max(high, value);
+                }
+            double near = low > 0 ? low : high < 0 ? high : 0;
+            return high > low && high - low <= Math.Abs(near) * Math.Sqrt(Constant.EPSNEG) ? near : 0;
+        }
+
+        private static double[] OneWayValues(DoubleVariable column, double origin)
+        {
+            double[] values = Array.FindAll(column.Data, value => value != Constant.MISSING);
+            if (origin != 0)
+                for (int i = 0; i < values.Length; i++) values[i] -= origin;
+            return values;
+        }
+
         /// <summary>
         /// One way analysis of variance of the groups in the columns (a missing value is left out): the sum of squares between
         /// the groups, the sum of n (group mean - grand mean)^2 on k - 1 degrees of freedom; within the groups, the sum of the
@@ -816,12 +853,13 @@ namespace StatsDirect.Builtins
             double[] mean = new double[frame.VariableCount];
             int ntot = 0;
             double sserror = 0;   // within groups, accumulated directly rather than by subtraction from the total
+            double origin = OneWayOrigin(frame);
             List<double> all = new();
             string tlist = string.Empty;
             for (int d = 0; d < frame.VariableCount; d++)
             {
                 DoubleVariable v = frame.Variables[d]as DoubleVariable;
-                double[] values = Array.FindAll(v.Data, val => val != Constant.MISSING);
+                double[] values = OneWayValues(v, origin);
                 tnx[d] = values.Length;
                 ntot += values.Length;
                 Rounding.Spread(values, 0, values.Length, out mean[d], out double within);
@@ -873,6 +911,11 @@ namespace StatsDirect.Builtins
             //  For other operations
             outputParameters.AddInput("dfres", dferr);
             outputParameters.AddInput("msres", mserr);
+            if (origin != 0)
+            {
+                outputParameters.AddInput("oneway_offsets", mean);
+                mean = Array.ConvertAll(mean, value => value + origin);
+            }
             outputParameters.AddInput("mean", mean);
             outputParameters.AddInput("tnx", tnx);
             return new StepOutput(outputParameters);
@@ -1388,7 +1431,7 @@ namespace StatsDirect.Builtins
                 {
                     ctr++;
                     double delta = mean[i] - mean[j];
-                    hold[ctr] = new Contraster { Delta = delta, Lab1 = frame.Variables[i].Title, Lab2 = frame.Variables[j].Title, Mean1 = mean[i], Mean2 = mean[j] };
+                    hold[ctr] = new Contraster { Delta = delta, Lab1 = frame.Variables[i].Title, Lab2 = frame.Variables[j].Title, Mean1 = carrier.DisplayMean[i], Mean2 = carrier.DisplayMean[j] };
                     double t;
                     if (nSame)
                         t = 1.0 / Math.Sqrt(tnx[0]) * pse;
@@ -1513,8 +1556,8 @@ namespace StatsDirect.Builtins
                     {
                         Lab1 = frame.Variables[i].Title,
                         Lab2 = frame.Variables[j].Title,
-                        Mean1 = mean[i],
-                        Mean2 = mean[j],
+                        Mean1 = carrier.DisplayMean[i],
+                        Mean2 = carrier.DisplayMean[j],
                         Delta = DELTA,
                         Absdelta = Math.Abs(L),
                         P = pScheffe,
@@ -1647,8 +1690,8 @@ namespace StatsDirect.Builtins
                     {
                         Lab1 = frame.Variables[i].Title,
                         Lab2 = frame.Variables[j].Title,
-                        Mean1 = mean[i],
-                        Mean2 = mean[j],
+                        Mean1 = carrier.DisplayMean[i],
+                        Mean2 = carrier.DisplayMean[j],
                         Delta = delta,
                         Absdelta = Math.Abs(delta),
                         Q = q
@@ -1844,7 +1887,9 @@ namespace StatsDirect.Builtins
 
             double[] ao = new double[frame.MaxRows + 1];
             int[] reali = new int[frame.VariableCount];
-            double[] mdn = new double[frame.VariableCount];
+            bool whole = true;
+            double minimum = double.PositiveInfinity, maximum = double.NegativeInfinity;
+            double[] midLo = new double[frame.VariableCount], midHi = new double[frame.VariableCount];
 
             for (int d = 0; d < frame.VariableCount; d++)
             {
@@ -1855,21 +1900,16 @@ namespace StatsDirect.Builtins
                     {
                         reali[d] += 1;
                         ao[reali[d]] = val;
+                        whole &= double.IsInteger(val);
                     }
                 }
                 if (reali[d] > 1)
                 {
                     Array.Sort(ao, 1, reali[d]);
-                    double imdn = 0.5 * (reali[d] + 1);
-                    if (imdn - Math.Floor(imdn) == 0)
-                    {
-                        mdn[d] = ao[Convert.ToInt32(imdn)];
-                    }
-                    else
-                    {
-                        int iimdn = (int)Math.Floor(imdn);
-                        mdn[d] = ao[iimdn] + (ao[iimdn + 1] - ao[iimdn]) * (imdn - Math.Floor(imdn));
-                    }
+                    minimum = Math.Min(minimum, ao[1]);
+                    maximum = Math.Max(maximum, ao[reali[d]]);
+                    midLo[d] = ao[(reali[d] + 1) / 2];
+                    midHi[d] = ao[(reali[d] + 2) / 2];
                 }
                 else
                 {
@@ -1891,29 +1931,43 @@ namespace StatsDirect.Builtins
             double largest = 0;
             //  Levene's test is a one way analysis of variance of the sizes of the differences from the medians of the groups
             double[] mdnDiffMeans = new double[frame.VariableCount];
+            double largestDeviation = 0;
+            // A common offset contributes nothing to the test. Removing it before taking means
+            // keeps integer and fractional contrasts that are small beside the original readings.
+            // Only subtract when all differences are representable exactly.
+            double origin = minimum > 0 && maximum / 2 <= minimum ? minimum :
+                maximum < 0 && minimum / 2 >= maximum ? maximum : 0;
+            bool exact = whole || OneWayOrigin(frame) != 0;
             double sserror = 0;
             for (int d = 0; d < frame.VariableCount; d++)
             {
                 double[] values = Array.FindAll((frame.Variables[d] as DoubleVariable).Data, val => val != Constant.MISSING);
                 tnx[d] = values.Length;
                 ntot += values.Length;
-                Rounding.Spread(values, 0, values.Length, out means[d], out double squares);
+                double[] offsets = origin == 0 ? values : Array.ConvertAll(values, value => value - origin);
+                Rounding.Spread(offsets, 0, values.Length, out means[d], out double squares);
                 double df = tnx[d] - 1;
                 variances[d] = squares / df;
                 svi += df;
                 svii += 1.0 / df;
-                Rounding.Spread(Array.ConvertAll(values, val => Math.Abs(val - mdn[d])), 0, values.Length, out mdnDiffMeans[d], out double within);
+                // Form the median after translating both middle observations, so
+                // the midpoint of adjacent readings is not rounded to one of them.
+                double median = (midLo[d] - origin) + (midHi[d] - midLo[d]) * .5;
+                double[] distances = Array.ConvertAll(offsets, val => Math.Abs(val - median));
+                largestDeviation = Math.Max(largestDeviation, Rounding.Largest(distances, 0, distances.Length));
+                Rounding.Spread(distances, 0, values.Length, out mdnDiffMeans[d], out double within);
                 sserror += within;
                 largest = Math.Max(largest, Rounding.Largest(values, 0, values.Length));
             }
-            sserror = Rounding.SumOfSquares(sserror, ntot, Rounding.Reach(largest));
+            double distanceReach = Math.Max(Rounding.Reach(largestDeviation), exact ? 0 : Rounding.Reach(largest) / 4);
+            sserror = Rounding.SumOfSquares(sserror, ntot, distanceReach);
             double mdnDiffMean = 0;
             for (int d = 0; d < frame.VariableCount; d++)
                 mdnDiffMean += mdnDiffMeans[d] * tnx[d] / ntot;
             double ssgroup = 0;
             for (int d = 0; d < frame.VariableCount; d++)
                 ssgroup += (mdnDiffMeans[d] - mdnDiffMean) * (mdnDiffMeans[d] - mdnDiffMean) * tnx[d];
-            ssgroup = Rounding.SumOfSquares(ssgroup, ntot, Rounding.Reach(largest));
+            ssgroup = Rounding.SumOfSquares(ssgroup, ntot, distanceReach);
             //  Bartlett's test takes the logarithm of each variance, and Welch's test divides by it (the tests used to give asterisks)
             if (Array.Exists(variances, v => v <= 0.0))
                 throw new TemplateOperationCancelledException("The equality of variance tests cannot be calculated when all of the observations of a group are the same.", "Homogeneity of Variance");
@@ -1941,11 +1995,16 @@ namespace StatsDirect.Builtins
                 wMeanTot += wMean;
             }
             double xBar = wMeanTot / wTot;
+            // Each input is rounded by at most half a step. Two centred means can differ
+            // by one such step even when the original decimal means agree.
+            // Exact differences have no such error. Check equality across all groups
+            // together so that no single term is lost when the overall contrast is real.
+            bool same = origin != 0 && !exact && means.Max() - means.Min() <= Rounding.Reach(largest) / 4;
             double faTotal = 0;
             double fcTotal = 0;
             for (int d = 0; d < frame.VariableCount; d++)
             {
-                double difference = Rounding.OrZero(means[d] - xBar, Rounding.Reach(Math.Max(Math.Abs(means[d]), Math.Abs(xBar))));
+                double difference = same ? 0 : Rounding.OrZero(means[d] - xBar, Rounding.Reach(Math.Max(Math.Abs(means[d]), Math.Abs(xBar))));
                 double fa = ws[d] * difference * difference;
                 double something = 1.0 - tnx[d] / variances[d] / wTot;
                 double fc = something * something / (tnx[d] - 1.0);
@@ -2292,33 +2351,65 @@ namespace StatsDirect.Builtins
             if (g2bl)
                 largest = Math.Max(largest, Array.FindAll(group2BaselineData, value => value != Constant.MISSING).Select(Math.Abs).DefaultIfEmpty().Max());
             double reach = Rounding.Reach(largest);
+            bool wholePairs = true;
+            double centre = ng1 > 0 ? x1d[1] : 0;
+            bool clustered = centre != 0 && Math.Abs(centre) <= 9007199254740992.0;
             double[] dif1 = new double[ng1 + 1], sum1 = new double[ng1 + 1], dif2 = new double[ng2 + 1], sum2 = new double[ng2 + 1];
             for (int j = 1; j <= ng1; j++)
             {
                 dif1[j] = x1d[j] - x1p[j];
+                wholePairs &= double.IsInteger(x1d[j]) && double.IsInteger(x1p[j]);
+                if (clustered) clustered = ExactOffset(x1d[j], centre) && ExactOffset(x1p[j], centre);
                 sum1[j] = x1d[j] + x1p[j];
             }
             for (int j = 1; j <= ng2; j++)
             {
                 dif2[j] = x2d[j] - x2p[j];
+                wholePairs &= double.IsInteger(x2d[j]) && double.IsInteger(x2p[j]);
+                if (clustered) clustered = ExactOffset(x2d[j], centre) && ExactOffset(x2p[j], centre);
                 sum2[j] = x2d[j] + x2p[j];
             }
             Rounding.Spread(dif1, 1, ng1, out double difbar1, out double difss1);
             Rounding.Spread(dif2, 1, ng2, out double difbar2, out double difss2);
+            // The interaction uses the difference of the two mean sums. A common
+            // origin cancels, and exact integer sums can be translated without loss.
+            double sumReach = reach;
+            if (clustered)
+            {
+                // Translate each observation before adding. A period sum at
+                // full scale could lose a fractional change irreversibly.
+                for (int j = 1; j <= ng1; j++) sum1[j] = (x1d[j] - centre) + (x1p[j] - centre);
+                for (int j = 1; j <= ng2; j++) sum2[j] = (x2d[j] - centre) + (x2p[j] - centre);
+                sumReach = Rounding.Reach(Math.Max(Rounding.Largest(sum1, 1, ng1), Rounding.Largest(sum2, 1, ng2)));
+            }
+            else if (wholePairs && largest <= (1L << 51) && ng1 > 0)
+            {
+                double origin = sum1[1];
+                for (int j = 1; j <= ng1; j++) sum1[j] -= origin;
+                for (int j = 1; j <= ng2; j++) sum2[j] -= origin;
+                sumReach = Rounding.Reach(Math.Max(Rounding.Largest(sum1, 1, ng1), Rounding.Largest(sum2, 1, ng2)));
+            }
             Rounding.Spread(sum1, 1, ng1, out double sumbar1, out double sumss1);
             Rounding.Spread(sum2, 1, ng2, out double sumbar2, out double sumss2);
-            difbar1 = Rounding.OrZero(difbar1, reach);
-            difbar2 = Rounding.OrZero(difbar2, reach);
-            sumbar1 = Rounding.OrZero(sumbar1, reach);
-            sumbar2 = Rounding.OrZero(sumbar2, reach);
+            // Use the scale of the paired differences. A large common baseline disappears
+            // in the subtraction and cannot turn a treatment effect into zero.
+            // Allow one original input step for the rounding of the two readings.
+            double inputStep = wholePairs || clustered ? 0 : reach / 4;
+            double reach1 = Math.Max(inputStep, Rounding.Reach(Rounding.Largest(dif1, 1, ng1)));
+            double reach2 = Math.Max(inputStep, Rounding.Reach(Rounding.Largest(dif2, 1, ng2)));
+            double diffReach = Math.Max(reach1, reach2);
+            difbar1 = Rounding.OrZero(difbar1, reach1);
+            difbar2 = Rounding.OrZero(difbar2, reach2);
+            sumbar1 = Rounding.OrZero(sumbar1, sumReach);
+            sumbar2 = Rounding.OrZero(sumbar2, sumReach);
             double dbar1 = Rounding.Mean(ng1, j => x1d[j]), pbar1 = Rounding.Mean(ng1, j => x1p[j]);
             double dbar2 = Rounding.Mean(ng2, j => x2d[j]), pbar2 = Rounding.Mean(ng2, j => x2p[j]);
             //  the variances are from the deviations about the means (they were sums of squares less the squares of the sums,
             //  which lose figures when the values are large beside their spread): here of the drug less placebo differences of
             //  every subject, those of the second group with their signs changed
             Rounding.Spread(dif1.Skip(1).Concat(dif2.Skip(1).Select(value => -value)).ToArray(), 0, ng1 + ng2, out double totdifbar, out double totdifss);
-            totdifbar = Rounding.OrZero(totdifbar, reach);
-            double totdifvar = Rounding.SumOfSquares(totdifss, ng1 + ng2, reach) / Convert.ToDouble(ng1 + ng2 - 1);
+            totdifbar = Rounding.OrZero(totdifbar, diffReach);
+            double totdifvar = Rounding.SumOfSquares(totdifss, ng1 + ng2, diffReach) / Convert.ToDouble(ng1 + ng2 - 1);
             ParameterBag outputParameters = new();
             skipped += rows - ng2;
             if (skipped > 0)
@@ -2350,10 +2441,10 @@ namespace StatsDirect.Builtins
             if (p > 1.0 - p)
                 p = 1.0 - p;
             outputParameters.AddOutput("relative_p", p * 2.0);
-            double var = Rounding.SumOfSquares(difss1 + difss2, ng1 + ng2, reach) / (ng1 + ng2 - 2L);
+            double var = Rounding.SumOfSquares(difss1 + difss2, ng1 + ng2, diffReach) / (ng1 + ng2 - 2L);
             se = Math.Sqrt(var * (1.0 / ng2 + 1.0 / ng1));
             df = ng1 + ng2 - 2L;
-            t = Rounding.OrZero(difbar1 - difbar2, reach) / se;
+            t = Rounding.OrZero(difbar1 - difbar2, diffReach) / se;
             double mag = (difbar1 - difbar2) / 2.0;
             double pot = 1.0 - GAMMA;
             double crit = PDF.tfromp(pot / 2.0, df);
@@ -2369,7 +2460,7 @@ namespace StatsDirect.Builtins
             if (p > 1.0 - p)
                 p = 1.0 - p;
             outputParameters.AddOutput("treatment_p", p * 2.0);
-            t = Rounding.OrZero(difbar1 + difbar2, reach) / se;
+            t = Rounding.OrZero(difbar1 + difbar2, diffReach) / se;
             outputParameters.AddOutput("period_diff", difbar1 + difbar2);
             outputParameters.AddOutput("period_se", se);
             outputParameters.AddOutput("period_t", t);
@@ -2378,9 +2469,9 @@ namespace StatsDirect.Builtins
             if (p > 1.0 - p)
                 p = 1.0 - p;
             outputParameters.AddOutput("period_p", p * 2.0);
-            var = Rounding.SumOfSquares(sumss1 + sumss2, ng1 + ng2, reach) / (ng1 + ng2 - 2L);
+            var = Rounding.SumOfSquares(sumss1 + sumss2, ng1 + ng2, sumReach) / (ng1 + ng2 - 2L);
             se = Math.Sqrt(var * (1.0 / ng2 + 1.0 / ng1));
-            t = Rounding.OrZero(sumbar1 - sumbar2, reach) / se;
+            t = Rounding.OrZero(sumbar1 - sumbar2, sumReach) / se;
             outputParameters.AddOutput("tpi_sum", sumbar1 - sumbar2);
             outputParameters.AddOutput("tpi_se", se);
             outputParameters.AddOutput("tpi_t", t);
@@ -2404,6 +2495,11 @@ namespace StatsDirect.Builtins
             {
                 carrier.Dferr = parameters["dfres"].AsInt32;
                 carrier.Mean = (double[])parameters["mean"].AsObject;
+                if (parameters.TryGetValue("oneway_offsets", out var offsets))
+                {
+                    carrier.DisplayMean = carrier.Mean;
+                    carrier.Mean = (double[])offsets.AsObject;
+                }
                 carrier.Msx = parameters["msres"].AsDouble;
                 carrier.Tnx = parameters["tnx"].AsObject is int[] counts ? Array.ConvertAll(counts, n => (double)n) : (double[])parameters["tnx"].AsObject;
                 carrier.EquivalentSizes = parameters.ContainsKey("equivalent_sizes") && parameters["equivalent_sizes"].AsBoolean;
@@ -2416,9 +2512,10 @@ namespace StatsDirect.Builtins
                 double[] mean = new double[frame.VariableCount];
                 int ntot = 0;
                 double sserror = 0;   // within groups, accumulated directly from the deviations about the group means
+                double origin = OneWayOrigin(frame);
                 for (int d = 0; d < frame.VariableCount; d++)
                 {
-                    double[] values = Array.FindAll((frame.Variables[d] as DoubleVariable).Data, val => val != Constant.MISSING);
+                    double[] values = OneWayValues(frame.Variables[d] as DoubleVariable, origin);
                     tnx[d] = values.Length;
                     ntot += values.Length;
                     Rounding.Spread(values, 0, values.Length, out mean[d], out double within);
@@ -2430,6 +2527,8 @@ namespace StatsDirect.Builtins
 
                 carrier.Dferr = dferr;
                 carrier.Mean = mean;
+                if (origin != 0)
+                    carrier.DisplayMean = Array.ConvertAll(mean, value => value + origin);
                 carrier.Msx = mserr;
                 carrier.Tnx = Array.ConvertAll(tnx, n => (double)n);
             }
@@ -2440,6 +2539,7 @@ namespace StatsDirect.Builtins
             for (int d = 0; d < reach.Length; d++)
                 reach[d] = 1e-9 * Math.Sqrt(carrier.Msx / carrier.Tnx[d]) + Rounding.Reach(carrier.Mean[d]);
             ExFortran.SettleTies(carrier.Mean, reach, 0, reach.Length);
+            carrier.DisplayMean ??= carrier.Mean;
             return carrier;
         }
 
@@ -2525,6 +2625,7 @@ namespace StatsDirect.Builtins
             public bool EquivalentSizes;   //  the sizes are those equivalent sizes
             public double Msx;
             public double[] Mean;
+            public double[] DisplayMean;
             public int Dferr;
         }
 

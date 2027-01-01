@@ -56,6 +56,10 @@ namespace StatsDirect.Builtins
             public double[] R { get; set; }
             public double[,] R2 { get; set; }
 
+            // Fit powers of a nearby predictor coordinate, while keeping
+            // the original columns and equation for reporting.
+            public LocalPolynomial Local { get; set; }
+
             /// <summary>The inverse of R, the triangular factor of the weighted design matrix; none after a fit by singular value decomposition.</summary>
             public double[,] RInverse { get; set; }
 
@@ -68,6 +72,12 @@ namespace StatsDirect.Builtins
             /// </remarks>
             public double VarianceAt(double[] x)
             {
+                if (Local != null)
+                {
+                    double z = Local.Coordinate(x[2]);
+                    x = new double[P + 1];
+                    for (int k = 1; k <= P; k++) x[k] = Math.Pow(z, k - 1);
+                }
                 double sum = 0.0;
                 for (int j = 1; j <= P; j++)
                 {
@@ -182,7 +192,7 @@ namespace StatsDirect.Builtins
         {
             SimpleLinearRegressionContext context = GetSimpleLinearRegressionContext(parameters);
             double newx = parameters["newx"].AsDouble;
-            double newy = newx * context.Slope + context.YIntercept;
+            double newy = context.Predicted(newx);
             ParameterBag outputParameters = new();
             outputParameters.AddOutput("t1", context.XTitle);
             outputParameters.AddOutput("v1", newx);
@@ -198,7 +208,7 @@ namespace StatsDirect.Builtins
         {
             SimpleLinearRegressionContext context = GetSimpleLinearRegressionContext(parameters);
             double newy = parameters["newy"].AsDouble;
-            double newx = (newy - context.YIntercept) / context.Slope;
+            double newx = context.AtResponse(newy);
             ParameterBag outputParameters = new();
             outputParameters.AddOutput("t1", context.YTitle);
             outputParameters.AddOutput("v1", newy);
@@ -288,11 +298,15 @@ namespace StatsDirect.Builtins
                     double GAMMA = 1.0 - context.P0 / 2.0;
                     double rcit = PDF.gauinv(GAMMA);
                     // Fisher's z = atanh(r), whose standard error is 1 / sqrt(n - 3).  The limits of z are taken back to limits of r by tanh.
-                    double fz = 0.5 * Math.Log((1.0 + context.R) / (1.0 - context.R));
+                    // Near a perfect line use r / sqrt(1-r²) directly from
+                    // the two sums of squares. The rounded r can already be ±1.
+                    bool near = Math.Abs(context.R) > .999999 && context.ResidualSS > 0 && context.SSREG > 0;
+                    double ratio = near ? Math.CopySign(Math.Sqrt(context.SSREG) / Math.Sqrt(context.ResidualSS), context.Slope) : 0;
+                    double fz = near ? Math.Asinh(ratio) : 0.5 * Math.Log((1.0 + context.R) / (1.0 - context.R));
                     double fz1 = fz - rcit / Math.Sqrt(context.NX - 3);
                     double fz2 = fz + rcit / Math.Sqrt(context.NX - 3);
-                    double con1 = (Math.Exp(2.0 * fz1) - 1.0) / (Math.Exp(2.0 * fz1) + 1.0);
-                    double con2 = (Math.Exp(2.0 * fz2) - 1.0) / (Math.Exp(2.0 * fz2) + 1.0);
+                    double con1 = near ? Math.Tanh(fz1) : (Math.Exp(2.0 * fz1) - 1.0) / (Math.Exp(2.0 * fz1) + 1.0);
+                    double con2 = near ? Math.Tanh(fz2) : (Math.Exp(2.0 * fz2) - 1.0) / (Math.Exp(2.0 * fz2) + 1.0);
                     ciParameters.AddOutput("ci_pc", 100 * (1.0 - context.P0));
                     ciParameters.AddOutput("ci_from", con1);
                     ciParameters.AddOutput("ci_to", con2);
@@ -300,7 +314,7 @@ namespace StatsDirect.Builtins
                     int df = context.NX - 2;
                     double r = context.R;
                     // t = r sqrt((n - 2) / (1 - r^2))
-                    double st = r * Math.Sqrt(Math.Abs(df / (1.0 - r * r)));
+                    double st = near ? ratio * Math.Sqrt(df) : r * Math.Sqrt(Math.Abs(df / (1.0 - r * r)));
                     ciParameters.AddOutput("df", df);
                     ciParameters.AddOutput("tdf", st);
                     double P = PDF.tvalp(Math.Abs(st), df);
@@ -312,8 +326,8 @@ namespace StatsDirect.Builtins
                     //  routine used before applied Hotelling's correction to z twice and scaled by root(n - 1), so its power disagreed with
                     //  the sample size routine for the same r and n
                     double zsig = PDF.gauinv(1.0 - context.P0 / 2.0);
-                    double zr = Math.Abs(0.5 * Math.Log((1.0 + r) / (1.0 - r))) * Math.Sqrt(context.NX - 3.0);
-                    double power = Math.Abs(r) < 1.0 && context.NX > 3 ? PDF.alnorm(zr - zsig) + PDF.alnorm(-zr - zsig) : Constant.MISSING;
+                    double zr = Math.Abs(fz) * Math.Sqrt(context.NX - 3.0);
+                    double power = double.IsFinite(fz) && context.NX > 3 ? PDF.alnorm(zr - zsig) + PDF.alnorm(-zr - zsig) : Constant.MISSING;
                     ciParameters.AddOutput("pwr", Formatting.pwr(power, context.P0));
                     string x = "Correlation coefficient is ";
                     if (P > 0.05)
@@ -374,8 +388,8 @@ namespace StatsDirect.Builtins
             double[] residual = new double[nx];
             for (int j = 0; j < nx; j++)
             {
-                predicted[j] = context.X[j] * context.Slope + context.YIntercept;
-                residual[j] = context.Y[j] - predicted[j];
+                predicted[j] = context.Predicted(context.X[j]);
+                residual[j] = context.LocalLine?.Difference(context.X[j], context.Y[j]) ?? context.Y[j] - predicted[j];
             }
             outputParameters.AddOutput("residualsVsY", ChartRendererFactory.PrepForLater(ChartType.Xy, new XyOptions(predicted, residual, "Fitted " + context.YTitle, "Residuals (Y - y fit)", "Residuals vs. Fitted Y [linear regression]", true, DataMinMax.XCalc_YCalc)));
             outputParameters.AddOutput("residualsVsPredictor", ChartRendererFactory.PrepForLater(ChartType.Xy, new XyOptions(context.X, residual, "Predictor: " + context.XTitle, "Residuals (Y - y fit)", "Residuals vs. Predictor [linear regression]", true, DataMinMax.XCalc_YCalc)));
@@ -409,7 +423,7 @@ namespace StatsDirect.Builtins
             context.CalcRcia(REGGAMMA);
 
             ParameterBag outputParameters = new();
-            outputParameters.AddOutput("chart", ChartRendererFactory.PrepForLater(ChartType.LinearRegressionAndMaybeSeCiOrPredictionInterval, new LinearRegressionAndMaybeSeCiOrPredictionIntervalOptions("SE and " + Formatting.XRound((1.0 - context.P0) * 100, 1) + "% CI for regression estimate", context.Slope, context.YIntercept, true, context.XTitle, context.YTitle, context.PERT, context.NX, context.MS, context.SumX, context.SSX, false), new DoubleSeries(context.X, context.XTitle), new DoubleSeries(context.Y, context.YTitle)));
+            outputParameters.AddOutput("chart", ChartRendererFactory.PrepForLater(ChartType.LinearRegressionAndMaybeSeCiOrPredictionInterval, new LinearRegressionAndMaybeSeCiOrPredictionIntervalOptions("SE and " + Formatting.XRound((1.0 - context.P0) * 100, 1) + "% CI for regression estimate", context.Slope, context.YIntercept, true, context.XTitle, context.YTitle, context.PERT, context.NX, context.MS, context.SumX, context.SSX, false) { LocalLine = context.LocalLine }, new DoubleSeries(context.X, context.XTitle), new DoubleSeries(context.Y, context.YTitle)));
             return new StepOutput(outputParameters);
         }
 
@@ -424,7 +438,7 @@ namespace StatsDirect.Builtins
             context.CalcRcia(REGGAMMA);
 
             ParameterBag outputParameters = new();
-            outputParameters.AddOutput("chart", ChartRendererFactory.PrepForLater(ChartType.LinearRegressionAndMaybeSeCiOrPredictionInterval, new LinearRegressionAndMaybeSeCiOrPredictionIntervalOptions(Formatting.XRound((1.0 - context.P0) * 100, 1) + "% Prediction Interval", context.Slope, context.YIntercept, true, context.XTitle, context.YTitle, context.PERT, context.NX, context.MS, context.SumX, context.SSX, true), new DoubleSeries(context.X, context.XTitle), new DoubleSeries(context.Y, context.YTitle)));
+            outputParameters.AddOutput("chart", ChartRendererFactory.PrepForLater(ChartType.LinearRegressionAndMaybeSeCiOrPredictionInterval, new LinearRegressionAndMaybeSeCiOrPredictionIntervalOptions(Formatting.XRound((1.0 - context.P0) * 100, 1) + "% Prediction Interval", context.Slope, context.YIntercept, true, context.XTitle, context.YTitle, context.PERT, context.NX, context.MS, context.SumX, context.SSX, true) { LocalLine = context.LocalLine }, new DoubleSeries(context.X, context.XTitle), new DoubleSeries(context.Y, context.YTitle)));
             return new StepOutput(outputParameters);
         }
 
@@ -439,8 +453,8 @@ namespace StatsDirect.Builtins
             context.CalcRcia(reggamma);
             double xa = parameters["xa"].AsDouble;
             // The standard error of the mean of y at xa: s sqrt(1 / n + (xa - mean of x)^2 / SSX)
-            double sey = Math.Sqrt(context.MS * (1.0 / nx + Math.Pow(xa - context.SumX / nx, 2.0) / context.SSX));
-            double ya = context.Slope * xa + context.YIntercept;
+            double sey = Math.Sqrt(context.MS * (1.0 / nx + Math.Pow(context.Distance(xa), 2.0) / context.SSX));
+            double ya = context.Predicted(xa);
             double pcon = ya + sey * context.PERT;
             double ncon = ya - sey * context.PERT;
             ParameterBag outputParameters = new();
@@ -453,7 +467,7 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("fromi", ncon);
             outputParameters.AddOutput("toi", pcon);
             // and of a single new observation there, which has the residual variance as well
-            double spred = Math.Sqrt(context.MS * (1.0 + (1.0 / nx + Math.Pow(xa - context.SumX / nx, 2.0) / context.SSX)));
+            double spred = Math.Sqrt(context.MS * (1.0 + (1.0 / nx + Math.Pow(context.Distance(xa), 2.0) / context.SSX)));
             pcon = ya + spred * context.PERT;
             ncon = ya - spred * context.PERT;
             outputParameters.AddOutput("s_pred", spred);
@@ -494,8 +508,8 @@ namespace StatsDirect.Builtins
             for (int j = 0; j < nx; j++)
             {
                 // the standard error of the fitted value at the x of the record
-                double sey = Math.Sqrt(context.MS * (1.0 / nx + Math.Pow(context.X[j] - context.SumX / nx, 2.0) / context.SSX));
-                double ya = context.Slope * context.X[j] + context.YIntercept;
+                double sey = Math.Sqrt(context.MS * (1.0 / nx + Math.Pow(context.Distance(context.X[j]), 2.0) / context.SSX));
+                double ya = context.Predicted(context.X[j]);
                 double pcon = ya + sey * context.PERT;
                 double ncon = ya - sey * context.PERT;
                 reg.Data[rowOf[j]] = ya;
@@ -733,16 +747,19 @@ namespace StatsDirect.Builtins
             for (int i = 1; i <= n; i++)
                 w[i] = 1.0;
             Regress1.X_SVDCP(u, n, n, w, v, ref ifault);
-            double wmax = w[1];
-            for (int j = 1; j <= n; j++)
-                if (wmax < w[j])
-                    wmax = w[j];
             Regress1.X_Eigsrt(w, v, n);
             // Centring nx complete records leaves at most nx - 1 independent directions.
-            // Within that rank a component is nothing if it is no more than the rounding of the largest, however small the data.
+            // Compare the variance with the scale of this component. An unrelated variable
+            // measured in larger units cannot make a nonzero component vanish.
+            double[,] matrix = irv == 1 ? xr : xc;
             for (int j = 1; j <= n; j++)
-                if (j >= nx || w[j] < wmax * 2 * n * Constant.EPSNEG)
+            {
+                double scale = 0;
+                for (int i = 1; i <= n; i++)
+                    scale += v[i, j] * v[i, j] * matrix[i, i];
+                if (j >= nx || w[j] < scale * (2 * n * Constant.EPSNEG))
                     w[j] = 0.0;
+            }
         }
 
         /// <summary>
@@ -910,7 +927,7 @@ namespace StatsDirect.Builtins
             if (context.N == 0)
                 throw new TemplateOperationCancelledException("No complete observations with positive prior weight.", "Multiple Linear Regression");
             int modelParameters = context.P;
-            (context.P, context.M) = x_glin(context, context.P, context.M);
+            (context.P, context.M) = FitRegression(context, polynomial: false);
             // A saturated refit is valid when the predictor design itself
             // contains redundant columns. Losing outcome or weight rows from
             // a higher-rank design must not manufacture such a dependency.
@@ -919,6 +936,80 @@ namespace StatsDirect.Builtins
                 throw new TemplateOperationCancelledException("There are fewer complete observations with positive prior weight than parameters in the model.", "Multiple Linear Regression");
             // context.DoC, not a literal true: a model fitted without an intercept had its first slope labelled "Intercept"
             return new StepOutput(MakeMultipleRegressionOutput(context, context.Se, context.B, context.DoC, context.N, context.P, false, context.M, dropWarning));
+        }
+
+        [Serializable]
+        private sealed record LocalPolynomial(double Origin, double Unit, double[] B, double[,] H)
+        {
+            public double Coordinate(double x) => (x - Origin) / Unit;
+
+            public double Value(double x, int p)
+            {
+                double z = Coordinate(x), y = B[p];
+                for (int j = p - 1; j > 0; j--) y = Math.FusedMultiplyAdd(y, z, B[j]);
+                return y;
+            }
+        }
+
+        // Regressions with one predictor and a constant can use powers
+        // of z = (x - origin) / unit without changing the model. Form
+        // them from the readings, before any power loses its low bits.
+        private static (int, int) FitRegression(MultipleLinearRegressionContext context, bool polynomial)
+        {
+            int p = context.P;
+            if (!context.DoC || p < 2 || (!polynomial && p != 2) || context.N <= p)
+                return x_glin(context, p, context.M, polynomial);
+            double origin = context.X[1, 2], span = 0;
+            for (int i = 1; i <= context.N; i++)
+                span = Math.Max(span, Math.Abs(context.X[i, 2] - origin));
+            if (!(span > 0 && span <= Math.Abs(origin) * Math.Sqrt(Constant.EPSNEG)))
+                return x_glin(context, p, context.M, polynomial);
+
+            // Nearby numbers subtract exactly. A binary unit keeps the
+            // scaling exact as well, including for times recorded in days.
+            double unit = Math.ScaleB(1, Math.ILogB(span));
+            double[,] source = context.X;
+            context.X = new double[context.N + 1, p + 1];
+            for (int i = 1; i <= context.N; i++)
+            {
+                double z = (source[i, 2] - origin) / unit;
+                for (int j = 1; j <= p; j++) context.X[i, j] = Math.Pow(z, j - 1);
+            }
+            var result = x_glin(context, p, context.M, polynomial);
+            if (result.P != p || result.ifault != 0 || context.RInverse == null)
+                throw new TemplateOperationCancelledException("The predictor values cannot distinguish all terms of this model. Check the measurements and the degree of the fitted model.", "Regression");
+            context.X = source;
+            context.Local = new(origin, unit, context.B, context.H);
+
+            // Column j of T holds the coefficients of z^(j-1) in x.
+            // Report T b and T H T'. Keep the original triangular factor
+            // in the local coordinate for prediction and leverage.
+            double[,] transform = new double[p + 1, p + 1];
+            transform[1, 1] = 1;
+            for (int j = 2; j <= p; j++)
+                for (int k = 1; k <= j; k++)
+                    transform[k, j] = (transform[k - 1, j - 1] - origin * transform[k, j - 1]) / unit;
+            context.B = new double[p + 1];
+            context.H = new double[p + 1, p + 1];
+            double[,] factor = new double[p + 1, p + 1];
+            for (int i = 1; i <= p; i++)
+                for (int k = i; k <= p; k++)
+                {
+                    context.B[i] += transform[i, k] * context.Local.B[k];
+                    for (int j = k; j <= p; j++)
+                        factor[i, j] += transform[i, k] * context.RInverse[k, j];
+                }
+            double ms = context.ResidualSS / (context.N - p);
+            for (int i = 1; i <= p; i++)
+            {
+                for (int j = 1; j <= p; j++)
+                    for (int k = Math.Max(i, j); k <= p; k++)
+                        context.H[i, j] += factor[i, k] * factor[j, k];
+                context.Se[i] = Math.Sqrt(ms * context.H[i, i]);
+                if (!double.IsFinite(context.Se[i]) || !double.IsFinite(context.B[i]))
+                    throw new TemplateOperationCancelledException("Centre the predictor before fitting this model. The coefficients are outside the numerical range.", "Regression");
+            }
+            return result;
         }
 
         private static int PredictorDesignRank(DataFrame predictors, bool intercept)
@@ -943,6 +1034,91 @@ namespace StatsDirect.Builtins
                 columns + (intercept ? 1 : 0), null, null, complete, out _).Length;
         }
 
+        // A large trend can hide real residuals just as a large intercept can.
+        // Remove it only when the remainder is small and can be calculated
+        // exactly or with a single rounding. Refit with the same design.
+        private static double[] RemoveTrend(MultipleLinearRegressionContext context, int p, double[,] data, int response)
+        {
+            double scale = Rounding.Largest(context.Y, 1, context.N);
+            double factor = SimpleLinearRegressionContext.TrendScale(scale, context.N,
+                i => context.X[i + 1, context.DoC ? 2 : 1], i => context.Y[i + 1]);
+            if (factor == 0) return null;
+            double small = scale * Math.Sqrt(Constant.EPSNEG);
+            return RemoveWholeTrend(context, p, data, response, small, factor)
+                ?? RemoveDominantSlope(context, p, data, response, small);
+        }
+
+        private static double[] RemoveWholeTrend(MultipleLinearRegressionContext context, int p, double[,] data, int response, double small, double factor)
+        {
+            const double limit = 9007199254740992.0;
+            double[] shift = new double[p + 1], unit = new double[p + 1];
+            for (int j = 1; j <= p; j++)
+            {
+                // Find a common unit, including for predictors measured in
+                // multiples of 3 or halves. Verify each conversion below.
+                double step = 0;
+                for (int i = 1; i <= context.N; i++)
+                {
+                    double x = Math.Abs(context.X[i, j]);
+                    if (!double.IsFinite(x)) return null;
+                    while (x != 0) (step, x) = (x, step % x);
+                }
+                if (step == 0) return null;
+                unit[j] = step;
+                shift[j] = Math.Round(context.B[j] * step * factor);
+            }
+            double[] rest = new double[context.N + 1];
+            for (int i = 1; i <= context.N; i++)
+            {
+                double trend = 0;
+                for (int j = 1; j <= p; j++)
+                {
+                    if (shift[j] == 0) continue;
+                    double x = context.X[i, j] / unit[j], term = x * shift[j];
+                    if (!double.IsInteger(x) || Math.FusedMultiplyAdd(x, unit[j], -context.X[i, j]) != 0) return null;
+                    if (!double.IsInteger(term) || Math.Abs(term) > limit - Math.Abs(trend) ||
+                        Math.FusedMultiplyAdd(x, shift[j], -term) != 0) return null;
+                    trend += term;
+                }
+                trend /= factor;
+                double y = context.Y[i];
+                rest[i] = y - trend;
+                // Recover the smaller addend (FastTwoSum) to check that no bits were lost.
+                if (Math.Abs(rest[i]) > small ||
+                    (Math.Abs(y) >= Math.Abs(trend) ? y - rest[i] != trend : rest[i] + trend != y)) return null;
+            }
+            for (int j = 1; j <= p; j++)
+            {
+                shift[j] = (shift[j] / factor) / unit[j];
+                if (!double.IsFinite(shift[j])) return null;
+            }
+            for (int i = 1; i <= context.N; i++) data[i, response] = rest[i];
+            return shift;
+        }
+
+        // When no exact common unit works, a single dominant slope may
+        // still be removed in one operation, rounding only the remainder.
+        private static double[] RemoveDominantSlope(MultipleLinearRegressionContext context, int p, double[,] data, int response, double small)
+        {
+            int found = 0;
+            for (int j = context.DoC ? 2 : 1; j <= p; j++)
+            {
+                int i = 1;
+                while (i <= context.N &&
+                    Math.Abs(Math.FusedMultiplyAdd(-context.B[j], context.X[i, j], context.Y[i])) <= small)
+                    i++;
+                if (i <= context.N) continue;
+                if (found != 0) return null;
+                found = j;
+            }
+            if (found == 0) return null;
+            double[] shift = new double[p + 1];
+            shift[found] = context.B[found];
+            for (int i = 1; i <= context.N; i++)
+                data[i, response] = Math.FusedMultiplyAdd(-shift[found], context.X[i, found], context.Y[i]);
+            return shift;
+        }
+
         /// <summary>
         /// Fits the linear model that is held in the context, and leaves there what the reports need.
         /// </summary>
@@ -956,6 +1132,7 @@ namespace StatsDirect.Builtins
         /// </remarks>
         private static (int P, int ifault) x_glin(MultipleLinearRegressionContext context, int P, int ifault, bool polynomial = false)
         {
+            context.Local = null;
             int incep; int indep; int irank = 0;
             int nrmiss = 0;
             double rdf = 0; double rss = 0;
@@ -977,6 +1154,9 @@ namespace StatsDirect.Builtins
                 incep = 0;
                 indep = P;
             }
+            // Both the first fit and a refit after dropping a column use the same
+            // translated response. The original data stay available for the SVD fallback.
+            double origin = context.DoC ? SimpleLinearRegressionContext.ResponseOrigin(context.Y, 1, context.N) : 0;
             int iwt = 0;
             for (int i = 1; i <= context.N; i++)
                 if (context.S[i] != 1.0)
@@ -995,11 +1175,11 @@ namespace StatsDirect.Builtins
                 if (iwt == 1)
                 {
                     xx[i, indep + 1] = context.S[i];
-                    xx[i, indep + 2] = context.Y[i];
+                    xx[i, indep + 2] = context.Y[i] - origin;
                 }
                 else
                 {
-                    xx[i, indep + 1] = context.Y[i];
+                    xx[i, indep + 1] = context.Y[i] - origin;
                 }
             }
             int iwtcol = iwt == 0 ? 0 : indep + 1;
@@ -1059,16 +1239,21 @@ namespace StatsDirect.Builtins
                     if (iwt == 1)
                     {
                         xx[i, indep + 1] = context.S[i];
-                        xx[i, indep + 2] = context.Y[i];
+                        xx[i, indep + 2] = context.Y[i] - origin;
                     }
                     else
                     {
-                        xx[i, indep + 1] = context.Y[i];
+                        xx[i, indep + 1] = context.Y[i] - origin;
                     }
                 }
                 ifault = 0;
                 Regress1.glsqr(0, incep, 0, context.N, indep + iwt + 1, xx, -indep, idum, -1, idum, 0, iwtcol, context.B, r, D, ref irank, ref rdf, ref rss, ref nrmiss, xMin, xMax, wk, ref ifault);
             }
+            int responseColumn = indep + iwt + 1;
+            double[] trend = ifault == 0 && origin == 0 && irank == P && rdf > 0 && indep > 0
+                ? RemoveTrend(context, P, xx, responseColumn) : null;
+            if (trend != null)
+                Regress1.glsqr(0, incep, 0, context.N, indep + iwt + 1, xx, -indep, idum, -1, idum, 0, iwtcol, context.B, r, D, ref irank, ref rdf, ref rss, ref nrmiss, xMin, xMax, wk, ref ifault);
             // glsqr reports 12 when the fit leaves no degrees of freedom for error: as many rows as parameters.  The fit is complete
             // and exact, and is kept, for a polynomial as for multiple regression; only what needs the residual mean square is
             // undefined.  (It used to be made again by singular value decomposition, whose sums of squares are wrong with weights.)
@@ -1128,22 +1313,34 @@ namespace StatsDirect.Builtins
             // them, from the size of the outcome and of the terms that are added up to fit it.
             double leftOver = 0.0, slack = 0.0;
             double[] sizes = new double[context.N + 1];
+            double zeroReach = 0;
+            if (trend != null)
+            {
+                for (int i = 1; i <= context.N; i++)
+                    zeroReach = Math.Max(zeroReach, Math.Abs(xx[i, responseColumn]));
+                zeroReach = Rounding.Reach(zeroReach);
+            }
             bool near = true;    // each residual is small beside its own observation too, and not only beside the largest ones
             for (int i = 1; i <= context.N; i++)
             {
                 s = 0.0;
-                double size = Math.Abs(context.Y[i]);
+                double response = trend == null ? context.Y[i] - origin : xx[i, responseColumn];
+                double size = Math.Abs(response);
                 for (int j = 1; j <= P; j++)
                 {
                     s += context.X[i, j] * context.B[j];
                     size += Math.Abs(context.X[i, j] * context.B[j]);
                 }
-                context.FV[i] = s;
-                context.R[i] = context.Y[i] - s;
+                context.R[i] = response - s;
+                context.FV[i] = trend == null ? origin + s : context.Y[i] - context.R[i];
                 leftOver += context.S[i] * context.R[i] * context.R[i];
                 slack += context.S[i] * Rounding.Reach(size) * Rounding.Reach(size);
                 sizes[i] = size;
-                near = near && (context.S[i] == 0.0 || Math.Abs(context.R[i]) <= Math.Max(1e-6 * size, Rounding.Reach(size)));
+                // A zero after removing a trend has no scale of its own.
+                // Allow only the rounding of the small response at that zero.
+                double reach = Math.Max(1e-6 * size, Rounding.Reach(size));
+                if (response == 0 && trend != null) reach = Math.Max(reach, zeroReach);
+                near = near && (context.S[i] == 0.0 || Math.Abs(context.R[i]) <= reach);
             }
             // A perfect fit has no error to test anything against: standard errors of 0, no t, and no diagnostics of its residuals.  Rounding
             // left small residuals, whose standard errors made some coefficients look certain and others not, by chance.
@@ -1175,9 +1372,11 @@ namespace StatsDirect.Builtins
             }
             else
             {
-                // an observation that lies on the fitted line
+                // A large intercept can make the rounding allowance as large as an
+                // actual residual. Bound it by the scale of the residuals in this fit.
+                double residualReach = Rounding.Reach(Rounding.Largest(context.R, 1, context.N));
                 for (int i = 1; i <= context.N; i++)
-                    context.R[i] = Rounding.OrZero(context.R[i], Rounding.Reach(sizes[i]));
+                    context.R[i] = Rounding.OrZero(context.R[i], Math.Min(residualReach, Rounding.Reach(sizes[i])));
             }
             if (saturated || perfect)
             {
@@ -1199,6 +1398,9 @@ namespace StatsDirect.Builtins
                     for (int j = 1; j <= P; j++)
                         context.H[i, j] = covb[i, j] / rms;
             }
+            // Restore the fitted trend before reporting coefficients and regression SS.
+            if (trend != null)
+                for (int j = 1; j <= P; j++) context.B[j] += trend[j];
             // The sum of squares for regression: the squared length of R b, without the row of the constant
             context.SSREG = 0.0;
             for (int i = 1; i <= P - incep; i++)
@@ -1212,6 +1414,7 @@ namespace StatsDirect.Builtins
             }
             context.ResidualSS = saturated ? 0 : rss;
             context.SSY = context.SSREG + context.ResidualSS;
+            if (origin != 0) context.B[1] += origin;
             return (P, ifault);
         }
 
@@ -1481,6 +1684,7 @@ namespace StatsDirect.Builtins
             double newy = 0.0;
             for (int i = 1; i <= context.P; i++)
                 newy += newx[i] * context.B[i];
+            if (!missingPredictor && context.Local != null) newy = context.Local.Value(newx[2], context.P);
 
             MathDbl.civ(context.N - context.P, out double cit, gamma, out double p0);
             ParameterBag outputParameters = new();
@@ -1773,7 +1977,6 @@ namespace StatsDirect.Builtins
                 int j;
                 for (j = 1; j <= context.P; j++)
                 {
-                    double s = 0.0;
                     for (int k = 1; k <= context.P; k++)
                     {
                         double term = context.H[j, k] * context.X[i, k];
@@ -1786,7 +1989,7 @@ namespace StatsDirect.Builtins
                 xcx = context.VarianceAt(at);
                 sey[i] = Math.Sqrt(rms * xcx);
                 hi[i] = wt * xcx;
-                if (wt == 0.0 || hi[i] == 0.0 || IsFittedExactly(hi[i], wt * terms))
+                if (wt == 0.0 || hi[i] == 0.0 || IsFittedExactly(hi[i], context.Local == null ? wt * terms : 1))
                 {
                     rstudent[i] = Constant.MISSING;
                     rstd[i] = Constant.MISSING;
@@ -2070,7 +2273,7 @@ namespace StatsDirect.Builtins
             string[] transTemp13 = new string[context.P + 1];
             Array.Copy(context.Titles, transTemp13, Math.Min(context.Titles.Length, transTemp13.Length));
             context.Titles = transTemp13;
-            (context.P, errcode) = x_glin(context, context.P, errcode);
+            (context.P, errcode) = FitRegression(context, polynomial: false);
 
             ParameterBag otherParameters = MakeMultipleRegressionOutput(context, context.Se, context.B, context.DoC, context.N, context.P, false, errcode, null);
             foreach (KeyValuePair<string, FilledParameter> pair in otherParameters.Pairs)
@@ -2564,7 +2767,7 @@ namespace StatsDirect.Builtins
             string dropWarning = leftOut > 0
                 ? leftOut.ToString() + " observations dropped due to missing data. Make sure that observations with missing data are not a subgroup"
                 : null;
-            (context.P, context.M) = x_glin(context, context.P, context.M, polynomial: true);
+            (context.P, context.M) = FitRegression(context, polynomial: true);
             ParameterBag outputParameters = MakeMultipleRegressionOutput(context, context.Se, context.B, true, context.N, context.P, true, context.M, dropWarning);
             outputParameters[RecordsLeftOut] = FilledParameterFactory.Input(leftOut);
             outputParameters[RowsOfRecords] = FilledParameterFactory.Input(context.RowOf);
@@ -2671,6 +2874,7 @@ namespace StatsDirect.Builtins
             double newy = 0;
             for (int n = 1; n <= p; n++)
                 newy += newx[n] * bd[n];
+            if (context.Local != null) newy = context.Local.Value(nwx, p);
             double gamma = parameters["gamma"].AsDouble;
             MathDbl.civ(nx - p, out double cit, gamma, out double P0);
             ParameterBag outputParameters = new();
@@ -2709,7 +2913,7 @@ namespace StatsDirect.Builtins
             {
                 ParameterBag chartParameters = new();
                 chartList.Add(chartParameters);
-                chartParameters.AddOutput("chart", PlotPoly(parameters, mode, context.H, context.B, context.ResidualSS, context.N, context.P));
+                chartParameters.AddOutput("chart", PlotPoly(parameters, mode, context.H, context.B, context.ResidualSS, context.N, context.P, context.Local));
             }
             return new StepOutput(outputParameters);
         }
@@ -2717,7 +2921,7 @@ namespace StatsDirect.Builtins
         /// <summary>
         /// One plot of the fitted polynomial: mode 0 the curve alone, 1 with the confidence interval of the fit, 2 with the prediction interval.
         /// </summary>
-        private static IRenderable PlotPoly(ParameterBag parameters, int mode, double[,] xtxi, double[] bd, double rss, int nx, int P)
+        private static IRenderable PlotPoly(ParameterBag parameters, int mode, double[,] xtxi, double[] bd, double rss, int nx, int P, LocalPolynomial local)
         {
             DataFrame fY = parameters["y"].AsDataFrame;
             DoubleVariable vY = (DoubleVariable)fY.Variables[0];
@@ -2740,7 +2944,7 @@ namespace StatsDirect.Builtins
                     break;
             }
 
-            return ChartRendererFactory.PrepForLater(ChartType.PolynomialRegression, new PolynomialRegressionOptions(title, mode, xtxi, bd, rss, nx, P, gamma, vX.Title, vY.Title), new DoubleSeries(vX.Data, vX.Title), new DoubleSeries(vY.Data, vY.Title));
+            return ChartRendererFactory.PrepForLater(ChartType.PolynomialRegression, new PolynomialRegressionOptions(title, mode, local?.H ?? xtxi, local?.B ?? bd, rss, nx, P, gamma, vX.Title, vY.Title) { Origin = local?.Origin ?? 0, Unit = local?.Unit ?? 1 }, new DoubleSeries(vX.Data, vX.Title), new DoubleSeries(vY.Data, vY.Title));
         }
 
         /// <summary>
@@ -2759,9 +2963,16 @@ namespace StatsDirect.Builtins
 
             ParameterBag outputParameters = new();
             double auc = 0;
+            double left = vX.Data[0], right = vX.Data[vX.Length - 1];
+            if (context.Local != null)
+            {
+                left = context.Local.Coordinate(left);
+                right = context.Local.Coordinate(right);
+                bd = context.Local.B;
+            }
             outputParameters.AddOutput("poly_auc",
-                (vX.Data[0] == vX.Data[vX.Length - 1] || x_qromb(vX.Data[0], vX.Data[vX.Length - 1], ref auc, bd, p))
-                    ? host.RoundU(auc)
+                (vX.Data[0] == vX.Data[vX.Length - 1] || x_qromb(left, right, ref auc, bd, p))
+                    ? host.RoundU(auc * (context.Local?.Unit ?? 1))
                     : Formatting.ERRR);
             double aucg = x_giabaldi(nx, vY.Data, vX.Data);
             outputParameters.AddOutput("trap_auc", aucg);
@@ -2905,10 +3116,16 @@ namespace StatsDirect.Builtins
                 throw new TemplateOperationCancelledException("Y must lie within the fitted curve (" + host.RoundU(yMin) + " to " + host.RoundU(yMax) + ")", "Polynomial Interpolation");
 
             // The least X on the curve that has this Y. (A search in steps could stop short of a Y that the curve only touches, and find none.)
+            if (context.Local != null)
+            {
+                xMin = context.Local.Coordinate(xMin);
+                xMax = context.Local.Coordinate(xMax);
+                bd = context.Local.B;
+            }
             double gotx = Regress1.PolynomialAt(bd, p, y, xMin, xMax);
             ParameterBag outputParameters = new();
             outputParameters.AddOutput("y", Regress1.polyfunc(gotx, bd, p));
-            outputParameters.AddOutput("x", gotx);
+            outputParameters.AddOutput("x", context.Local == null ? gotx : context.Local.Origin + context.Local.Unit * gotx);
             return new StepOutput(outputParameters);
         }
 

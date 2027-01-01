@@ -45,8 +45,8 @@ namespace StatsDirect.Charting.Renderer
             {
                 foreach (double calcx in PlacesAlong(xs.Min, xs.Max, 20))
                 {
-                    double calcy = options.Slope * calcx + options.Intercept;
-                    double sey = Math.Sqrt(options.ms * (1.0 + (1.0 / Convert.ToDouble(options.nx) + Math.Pow(calcx - options.sumx / Convert.ToDouble(options.nx), 2.0) / options.ssx)));
+                    double calcy = options.Value(calcx);
+                    double sey = Math.Sqrt(options.ms * (1.0 + (1.0 / Convert.ToDouble(options.nx) + Math.Pow(options.Distance(calcx), 2.0) / options.ssx)));
                     double pconu = calcy + sey * options.pert;
                     double pconl = calcy - sey * options.pert;
                     if (pconu > maxpcon)
@@ -59,7 +59,7 @@ namespace StatsDirect.Charting.Renderer
             DataMinY = Math.Min(ys.Min, minpcon);
             DataMaxY = Math.Max(ys.Max, maxpcon);
             StartVectorPlot();
-            AxisScales axisScales = PlotLinearRegression(options.Title, options.Slope, options.Intercept, options.FullWidth, options.XAxisTitle, options.YAxisTitle);
+            AxisScales axisScales = PlotLinearRegression(options.Title, options.Slope, options.Intercept, options.FullWidth, options.XAxisTitle, options.YAxisTitle, options.Value);
             if (options.pert != 0)
                 PlotSeCiOrPredictionInterval(axisScales);
             EndVectorPlot();
@@ -82,8 +82,8 @@ namespace StatsDirect.Charting.Renderer
                     bool first = true;
                     foreach (double calcx in PlacesAlong(axisScales.X.MinimumScaleValue, axisScales.X.MaximumScaleValue, 20))
                     {
-                        double calcy = options.Slope * calcx + options.Intercept;
-                        double sey = Math.Sqrt(options.ms * (1.0 + 1.0 / options.nx + Math.Pow(calcx - options.sumx / options.nx, 2.0) / options.ssx));
+                        double calcy = options.Value(calcx);
+                        double sey = Math.Sqrt(options.ms * (1.0 + 1.0 / options.nx + Math.Pow(options.Distance(calcx), 2.0) / options.ssx));
                         double pcon = calcy + sey * options.pert;
                         double x1P = calcx;
                         double y1P = pcon;
@@ -116,8 +116,8 @@ namespace StatsDirect.Charting.Renderer
                     bool first = true;
                     foreach (double calcx in PlacesAlong(axisScales.X.MinimumScaleValue, axisScales.X.MaximumScaleValue, 20))
                     {
-                        double calcy = options.Slope * calcx + options.Intercept;
-                        double sey = Math.Sqrt(options.ms * (1.0 / options.nx + Math.Pow(calcx - options.sumx / options.nx, 2.0) / options.ssx));
+                        double calcy = options.Value(calcx);
+                        double sey = Math.Sqrt(options.ms * (1.0 / options.nx + Math.Pow(options.Distance(calcx), 2.0) / options.ssx));
                         double pcon = calcy + sey * options.pert;
                         double x1P = calcx;
                         double y1P = pcon;
@@ -140,8 +140,8 @@ namespace StatsDirect.Charting.Renderer
                     first = true;
                     foreach (double calcx in PlacesAlong(axisScales.X.MinimumScaleValue, axisScales.X.MaximumScaleValue, 20))
                     {
-                        double calcy = options.Slope * calcx + options.Intercept;
-                        double sey = Math.Sqrt(options.ms * (1.0 / options.nx + Math.Pow(calcx - options.sumx / options.nx, 2.0) / options.ssx));
+                        double calcy = options.Value(calcx);
+                        double sey = Math.Sqrt(options.ms * (1.0 / options.nx + Math.Pow(options.Distance(calcx), 2.0) / options.ssx));
                         double pcon = calcy + sey;
                         double x1P = calcx;
                         double y1P = pcon;

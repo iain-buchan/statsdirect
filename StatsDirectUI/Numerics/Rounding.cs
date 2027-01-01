@@ -259,12 +259,14 @@ namespace StatsDirect.Numerics
         public static double Off(double value, double largest) =>
             IsReading(value) && !IsShort(value) ? Off(value, CanBeTyped(value) && !IsLeftOver(value), largest, LastFigure(value)) : 0.0;
 
-        /// <remarks>
-        /// 1 part in 10^12 for any result, but no more than 1 in 10^9 of the unit (a tenth of a millisecond between two days with a time), or as much as
-        /// its binary figures show.
-        /// </remarks>
+        /// <remarks>Allow a relative difference of one part in a trillion, subject to the same bound as decimal reconstruction.</remarks>
         private static double Off(double value, bool typed, double largest, double grain) =>
-            typed ? 0.0 : Math.Max(Moved(value, largest, grain), Math.Min(1e-12 * Math.Abs(value), 1e-9));
+            typed ? 0.0 : Math.Max(Moved(value, largest, grain), Math.Min(1e-12 * Math.Abs(value), MovementLimit(LastPlace(value))));
+
+        // A calculated reading can have many trailing binary zeroes by chance.
+        // Limit both matching and reconstruction to one part in ten billion of the unit
+        // (8.64 microseconds for a serial day), or eight binary steps if larger.
+        private static double MovementLimit(double place) => Math.Max(8.0 * place, 1e-10);
 
         /// <summary>How far rounding can have moved a result, by its binary figures.</summary>
         /// <remarks>
@@ -276,9 +278,11 @@ namespace StatsDirect.Numerics
         /// chance, unless many figures before the end are 0 (<see cref="IsLeftOver"/>).</param>
         private static double Moved(double value, double largest, double grain)
         {
-            double figure = LastFigure(value), moved = 8.0 * LastPlace(value);
-            // a number of 24 binary figures or fewer comes from an instrument, or from a file with short numbers
-            return Math.Abs(value) >= 67108864.0 * figure ? Math.Max(moved, Math.Min(16.0 * (IsLeftOver(value) ? figure : Math.Min(figure, 16.0 * grain)), 1e-9 * largest)) : moved;
+            double figure = LastFigure(value), place = LastPlace(value), moved = 8.0 * place;
+            // A reading with 24 binary figures or fewer may come from a single-precision instrument.
+            if (Math.Abs(value) < 67108864.0 * figure) return moved;
+            double evidence = 16.0 * (IsLeftOver(value) ? figure : Math.Min(figure, 16.0 * grain));
+            return Math.Min(MovementLimit(place), Math.Max(moved, Math.Min(evidence, 1e-9 * largest)));
         }
 
         /// <summary>
@@ -371,7 +375,7 @@ namespace StatsDirect.Numerics
         private static double Decimal(double value, double zero, bool typed)
         {
             double size = Math.Abs(value), place = LastPlace(value), figure = LastFigure(value);
-            if (size <= zero && size <= 16.0 * figure)
+            if (size <= zero && size <= 16.0 * figure && size <= MovementLimit(place))
                 return 0.0;
             for (int d = 0; d <= MostPlaces; d++)
             {
@@ -382,7 +386,7 @@ namespace StatsDirect.Numerics
                 if (whole == 0.0)
                     continue;
                 double nearest = whole / PowerOf10[d], off = Math.Abs(value - nearest);
-                if (off * PowerOf10[d] > 1e-6)
+                if (off > MovementLimit(place) || off * PowerOf10[d] > 1e-6)
                     continue;
                 if (off <= 4.0 * figure && figure <= 3.7252902984619140625e-9    // 2^-28: the numbers behind it were below 33 million
                     || off <= 700.0 * figure && off > 4.0 * figure && figure >= 1024.0 * place && figure <= 1e-6
@@ -400,7 +404,8 @@ namespace StatsDirect.Numerics
                 double units = value * PowerOf10[d], whole = Math.Round(units);
                 if (Math.Abs(units) > 4294967296.0)
                     break;
-                if (whole != 0.0 && Math.Abs(units - whole) <= 1e-9)
+                if (whole != 0.0 && Math.Abs(units - whole) <= 1e-9 &&
+                    Math.Abs(value - whole / PowerOf10[d]) <= MovementLimit(LastPlace(value)))
                     return whole / PowerOf10[d];
             }
             return double.NaN;

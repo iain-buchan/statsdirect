@@ -35,7 +35,7 @@ namespace StatsDirect.Charting.Renderer
 
             LinearRegressionOptions options = (LinearRegressionOptions)Definition.ChartOptions;
             StartVectorPlot();
-            PlotLinearRegression(options.Title, options.Slope, options.Intercept, options.FullWidth, options.XAxisTitle, options.YAxisTitle);
+            PlotLinearRegression(options.Title, options.Slope, options.Intercept, options.FullWidth, options.XAxisTitle, options.YAxisTitle, options.Value);
             EndVectorPlot();
             return new ParameterBag();
         }

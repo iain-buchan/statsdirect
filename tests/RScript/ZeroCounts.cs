@@ -173,7 +173,10 @@ internal static partial class Program
             Add("single sample t", "single sample t, " + name, "TSingle", new() { ["data"] = Columns(("Observed", values)), ["gamma"] = .95, ["population-mean"] = mu });
         foreach ((string name, double[] y, double[] x) in new[]
         {
-            ("a slope", risen, eight), ("a predictor with one value", risen, seven), ("an outcome with one value", seven, eight), ("two rows", risen[..2], eight[..2]), ("three rows", risen[..3], eight[..3]), ("four rows", risen[..4], eight[..4])
+            ("a slope", risen, eight), ("a predictor with one value", risen, seven), ("an outcome with one value", seven, eight),
+            ("a negative constant outcome", seven.Select(v => -v).ToArray(), eight),
+            ("a constant outcome and translated predictor", seven, eight.Select(v => v + 1e9).ToArray()),
+            ("two rows", risen[..2], eight[..2]), ("three rows", risen[..3], eight[..3]), ("four rows", risen[..4], eight[..4])
         })
             Add("simple linear regression", "simple linear regression, " + name, "SimpleLinearRegression", new() { ["y"] = Columns(("Outcome", y)), ["x"] = Columns(("Predictor", x)), ["gamma"] = .95 });
         foreach ((double n, double r) in new[] { (11d, 9d), (9d, 11d), (5d, 0d), (5d, 5d), (1d, 1d), (12d, 6d) })

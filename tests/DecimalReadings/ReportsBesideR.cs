@@ -30,6 +30,28 @@ internal static class ReportsBesideR
     public static void Run(Action<bool, string> check)
     {
         Bias(check);
+        // Adding a constant to all eight effects and confidence limits leaves
+        // their standardised deviations unchanged. Check ordinary and tied limits.
+        foreach (double origin in new[] { 0d, 6e14, -6e14 })
+        foreach (bool symmetric in new[] { false, true })
+        {
+            double[] effect = new double[9], lower = new double[9], upper = new double[9];
+            for (int i = 1; i <= 8; i++)
+            {
+                effect[i] = origin + (i > 4 ? 1 : 0);
+                double width = symmetric ? Math.Min(i, 9 - i) : i;
+                lower[i] = effect[i] - width;
+                upper[i] = effect[i] + width;
+            }
+            double level = .95;
+            ParameterBag figures = new();
+            Meta.Metabias(Host, figures, effect, lower, upper, 8, ref level, StatsDirect.Charting.Transformation.None);
+            double tau = symmetric ? 0 : 4.0 / 7;
+            double p = symmetric ? 1 : .06101190476190477;
+            check(Math.Abs(figures["tau"].AsDouble - tau) < 1e-14 &&
+                  Math.Abs(figures["p2"].AsDouble - p) < 1e-14,
+                  $"Begg with common origin {origin} and symmetric limits {symmetric}");
+        }
         Effect(check);
         Multiple(check);
         Components(check);

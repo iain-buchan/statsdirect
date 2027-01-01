@@ -2037,11 +2037,10 @@ namespace StatsDirect.Builtins
                 ParameterBag resultsParameters = new();
                 resultsList.Add(resultsParameters);
                 outputParameters.AddOutput("*results", resultsList);
-                // Without ties rho is 1 - 6 S / (n (n^2 - 1)), where S is the sum of the squared differences between the ranks.  dix is S, got
-                // back from rho, and qix is the greatest that S can be, which belongs to rho of -1.  A large S is a low rho, so P(S >= ix) is
-                // the lower side of rho.
+                // Without ties the exact score is already available in srkd2. Reconstructing
+                // it from rho can lose a real swap of neighbouring ranks in a large sample.
                 double nxs = nnx;
-                double dix = Rounding.OrZero(1.0 - sr, Rounding.Reach(1.0)) * (nxs * (nxs * nxs - 1.0)) / 6.0;
+                double dix = hasTies ? Rounding.OrZero(1.0 - sr, Rounding.Reach(1.0)) * (nxs * (nxs * nxs - 1.0)) / 6.0 : srkd2;
                 outputParameters.AddOutput("ix", dix);
                 double qix = nxs * (nxs * nxs - 1.0) / 3.0;
                 int fault;

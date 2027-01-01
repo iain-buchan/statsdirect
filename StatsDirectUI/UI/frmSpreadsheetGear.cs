@@ -1376,6 +1376,12 @@ namespace StatsDirect.UI
             for (int r = 0; r < nonHiddenRowCount; r++)
             {
                 returnValues[r] = WorksheetNumber.Parse(values[r, 0], out var issue);
+                if (values[r, 0] is double value && WorksheetNumber.PossibleResidue(value))
+                {
+                    visibleRows ??= ((IGetCells)this).GetVisibleRowIndices(column, firstRow, lastRow);
+                    if (WorksheetNumber.UncertainDifference(workbookView.ActiveWorksheet.Cells[visibleRows[r], column]))
+                        issue = WorksheetNumberIssue.UncertainDifference;
+                }
                 if (issue != WorksheetNumberIssue.None)
                 {
                     // Compacted values have no gaps for hidden rows. Record the physical cell.

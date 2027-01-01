@@ -22,6 +22,7 @@ internal static class Direct
     public static int Run()
     {
         TypedReadingsStay();
+        SerialDayRanks();
         TypedReadingsNextToEachOther();
         DifferencesBecomeDecimals();
         EqualButForRounding();
@@ -115,6 +116,100 @@ internal static class Direct
             // results with all their figures: none may move by more than 1 part in 10^12, and none that lies further apart at all
             double[] results = Enumerable.Range(0, n).Select(_ => Math.Exp(6 * draw.NextDouble() - 3)).ToArray();
             Stays("results with all their figures", results);
+        }
+    }
+
+    private static void SerialDayRanks()
+    {
+        static ParameterBag Samples(double[] x, double[] y)
+        {
+            DataFrame data = new();
+            data.Variables.Add(new DoubleVariable(x, "A"));
+            data.Variables.Add(new DoubleVariable(y, "B"));
+            ParameterBag bag = new();
+            bag.AddInput("gamma", .99);
+            bag.AddInput("data", data);
+            return bag;
+        }
+
+        // The time at 1422 ms has ten trailing binary zeroes. The neighbouring
+        // instant must stay separate, including in a different input order.
+        double[] ticks = [1419, 1420, 1421, 1422, 1423, 1424];
+        double[] times = ticks.Select(t => 46000 + t / 86400000).ToArray();
+        double[] after = Settled(times);
+        Check(times.SequenceEqual(after) && !Rounding.AreSame(times[2], times[3]) &&
+            Rounding.Off(times[3], times[^1]) <= 1e-10, "Serial day, 1421 and 1422 ms remain distinct");
+        double[] ranks = new double[after.Length];
+        ExFortran.Rank(after, ranks, 0, after.Length, 1, out double ties);
+        Check(ties == 0 && ranks.SequenceEqual(new double[] {1, 2, 3, 4, 5, 6}), "Rank of successive milliseconds");
+        ParameterBag spearman = Nonparametric.RptSpearman(Samples(ticks, after)).ParameterBag;
+        Check(spearman["rho"].AsDouble == 1 && spearman["ix"].AsDouble == 0, "Spearman of milliseconds against serial days");
+        Stays("Reversed clock ticks", times.Reverse().ToArray());
+        double[] duplicates = Settled([times[3], times[2], times[3]]);
+        double[] midranks = new double[3];
+        ExFortran.Rank(duplicates, midranks, 0, 3, 1, out double correction);
+        Check(correction == .5 && midranks.SequenceEqual(new double[] {2.5, 1, 2.5}), "True duplicate times retain their midranks");
+
+        // Decimal reconstruction used to move the fifth time back to midnight,
+        // past four earlier readings, even with a bound on matching alone.
+        foreach (double fifth in new[] { 37980.0, 48280.0 })
+        {
+            double[] micros = [1000, 11000, 21000, 31000, fifth, 51000];
+            double[] serial = micros.Select(v => 46000 + v / 86400000000).ToArray();
+            double[] checkedTimes = Settled(serial);
+            Check(checkedTimes.SequenceEqual(serial) && !Rounding.AreSame(serial[4], 46000),
+                $"Fractional times do not move across midnight at {fifth} microseconds");
+            ParameterBag rank = Nonparametric.RptSpearman(Samples(micros, checkedTimes)).ParameterBag;
+            Check(rank["rho"].AsDouble == 1, $"Rank order survives decimal reconstruction at {fifth} microseconds");
+        }
+
+        // At this date, twenty microseconds is over thirty binary steps.
+        for (int block = 0; block < 20; block++)
+        {
+            double[] stamps = Enumerable.Range(block * 200, 200).Select(k => 46000 + k * 20.0 / 86400000000).ToArray();
+            double[] checkedTimes = Settled(stamps);
+            Check(Enumerable.Range(1, 199).All(i => checkedTimes[i] > checkedTimes[i - 1]),
+                $"Twenty-microsecond order in block {block}");
+        }
+
+        // A short time interval beside a date must not be mistaken for zero.
+        foreach (int exponent in new[] { -24, -20 })
+            Stays("Small elapsed time beside a serial day", 0, Math.ScaleB(1.0, exponent), 46000);
+
+        // When every result is close to a decimal the separate column-wide
+        // fallback also has to respect the same bound.
+        for (int us = 10; us <= 100; us++)
+            Stays($"Time after midnight by {us} microseconds", 46000, 46000 + us / 86400000000.0);
+
+        // Include arbitrary fractional seconds, with no millisecond alignment.
+        System.Random draw = new(5);
+        for (int set = 0; set < 800; set++)
+        {
+            double[] days = Enumerable.Range(0, 200).Select(_ => 45000 + draw.NextDouble() * .01).Order().ToArray();
+            double[] settled = Settled(days);
+            Check(Enumerable.Range(1, days.Length - 1).All(i => days[i] - days[i - 1] <= 1e-10 ||
+                settled[i] > settled[i - 1]), $"Distinct fractional times in set {set}");
+        }
+
+        // The first time of the second sample has fifteen trailing zeroes. Its
+        // neighbour is 300 ms earlier and belongs to the first sample.
+        double[] a = [31244, 31544, 31844, 32144], b = [32444, 32744, 33044, 33344];
+        double[] first = a.Select(t => 46000.375 + t / 86400000).ToArray();
+        double[] second = b.Select(t => 46000.375 + t / 86400000).ToArray();
+        Check(!Rounding.AreSame(first[^1], second[0]) && Settled(second, first).SequenceEqual(second),
+            "Clock times 300 ms apart in successive selections");
+        Host host = new(1, 0, false, false);
+        foreach (bool reverse in new[] { false, true })
+        {
+            double[] one = first.ToArray(), two = second.ToArray();
+            Rounding.SettleReadings(reverse ? new[] { two, one } : new[] { one, two }, Array.Empty<double[]>());
+            Check(first.SequenceEqual(one) && second.SequenceEqual(two), "No tie across two serial day samples");
+            foreach (ParameterBag sample in new[] { Samples(a, b), Samples(one, two) })
+            {
+                ParameterBag test = Nonparametric.RptMannWhitney(host, sample).ParameterBag;
+                Check(test["u"].AsDouble == 0 && Math.Abs(test["p_2"].AsDouble - 2.0 / 70) < 1e-14,
+                    "Mann-Whitney of two separated time samples, 2 of 70 assignments");
+            }
         }
     }
 
