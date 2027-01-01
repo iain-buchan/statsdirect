@@ -11,19 +11,24 @@ group <- factor(rep(names(groups), lengths(groups)), levels = names(groups))
 
 # R's standard analysis gives the same table: its "group" line is Between
 # Groups and its "Residuals" line is Within Groups
-fit <- aov(worms ~ group)
+# A common offset keeps the small contrasts in the fit without changing
+# the response, fitted values or group labels to a different scale.
+limits <- range(worms)
+origin <- if (diff(limits) <= abs(limits[1]) * sqrt(.Machine$double.eps)) limits[1] else 0
+fit <- if (origin == 0) aov(worms ~ group) else
+  aov(worms ~ group, offset = rep(origin, length(worms)))
 # When every group is constant, the residual mean square is zero. The
 # variance ratio is infinite for different means and undefined for equal means.
 if (all(vapply(groups, function(x) length(unique(x)) <= 1L, logical(1)))) {
   a <- suppressWarnings(anova(fit))
-  a$"Sum Sq" <- c(sum((worms - mean(worms))^2), 0)
+  a$"Sum Sq" <- c(sum(((worms - origin) - mean(worms - origin))^2), 0)
   a$"Mean Sq" <- a$"Sum Sq" / a$Df
   different <- a$"Sum Sq"[1] > 0 && a$Df[2] > 0
   a$"F value"[1] <- if (different) Inf else NA_real_
   a$"Pr(>F)"[1] <- if (different) 0 else NA_real_
 } else {
   print(summary(fit))
-  a <- anova(fit)
+  a <- if (origin == 0) anova(fit) else summary(fit)[[1L]]
 }
 
 # The report's lines to 6 places

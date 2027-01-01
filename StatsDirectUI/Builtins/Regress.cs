@@ -946,6 +946,48 @@ namespace StatsDirect.Builtins
                 columns + (intercept ? 1 : 0), null, null, complete, out _).Length;
         }
 
+        // A large trend can hide real residuals just as a large intercept can.
+        // Subtract a whole-number combination of the design columns only when
+        // every product, sum and difference is exact, and the remaining outcome
+        // is small. A second fit then has the same design and residuals.
+        private static double[] RemoveTrend(MultipleLinearRegressionContext context, int p, double[,] data, int response)
+        {
+            const double limit = 9007199254740992.0; // 2^53
+            double scale = Rounding.Largest(context.Y, 1, context.N);
+            // Only revisit fits where round-off can reach half a unit at six decimal places.
+            if (scale > limit || Rounding.Reach(scale) < 5e-7) return null;
+            double small = scale * Math.Sqrt(Constant.EPSNEG);
+            double[] shift = new double[p + 1];
+            for (int j = 1; j <= p; j++)
+            {
+                // For x/2 choose a multiple of 2, and so on. A change of
+                // binary units must not manufacture a fractional product.
+                double unit = 1;
+                for (int i = 1; i <= context.N && unit < limit; i++)
+                    while (unit < limit && !double.IsInteger(context.X[i, j] * unit)) unit *= 2;
+                shift[j] = Math.Round(context.B[j] / unit) * unit;
+            }
+            double[] rest = new double[context.N + 1];
+            for (int i = 1; i <= context.N; i++)
+            {
+                double trend = 0;
+                for (int j = 1; j <= p; j++)
+                {
+                    double x = context.X[i, j], term = x * shift[j];
+                    if (!double.IsInteger(term) || Math.Abs(term) > limit - Math.Abs(trend) ||
+                        Math.FusedMultiplyAdd(x, shift[j], -term) != 0) return null;
+                    trend += term;
+                }
+                double y = context.Y[i];
+                rest[i] = y - trend;
+                // Recover the smaller addend (FastTwoSum) to check that no bits were lost.
+                if (Math.Abs(rest[i]) > small ||
+                    (Math.Abs(y) >= Math.Abs(trend) ? y - rest[i] != trend : rest[i] + trend != y)) return null;
+            }
+            for (int i = 1; i <= context.N; i++) data[i, response] = rest[i];
+            return shift;
+        }
+
         /// <summary>
         /// Fits the linear model that is held in the context, and leaves there what the reports need.
         /// </summary>
@@ -1075,6 +1117,11 @@ namespace StatsDirect.Builtins
                 ifault = 0;
                 Regress1.glsqr(0, incep, 0, context.N, indep + iwt + 1, xx, -indep, idum, -1, idum, 0, iwtcol, context.B, r, D, ref irank, ref rdf, ref rss, ref nrmiss, xMin, xMax, wk, ref ifault);
             }
+            int responseColumn = indep + iwt + 1;
+            double[] trend = ifault == 0 && origin == 0 && irank == P && rdf > 0 && indep > 0
+                ? RemoveTrend(context, P, xx, responseColumn) : null;
+            if (trend != null)
+                Regress1.glsqr(0, incep, 0, context.N, indep + iwt + 1, xx, -indep, idum, -1, idum, 0, iwtcol, context.B, r, D, ref irank, ref rdf, ref rss, ref nrmiss, xMin, xMax, wk, ref ifault);
             // glsqr reports 12 when the fit leaves no degrees of freedom for error: as many rows as parameters.  The fit is complete
             // and exact, and is kept, for a polynomial as for multiple regression; only what needs the residual mean square is
             // undefined.  (It used to be made again by singular value decomposition, whose sums of squares are wrong with weights.)
@@ -1134,23 +1181,34 @@ namespace StatsDirect.Builtins
             // them, from the size of the outcome and of the terms that are added up to fit it.
             double leftOver = 0.0, slack = 0.0;
             double[] sizes = new double[context.N + 1];
+            double zeroReach = 0;
+            if (trend != null)
+            {
+                for (int i = 1; i <= context.N; i++)
+                    zeroReach = Math.Max(zeroReach, Math.Abs(xx[i, responseColumn]));
+                zeroReach = Rounding.Reach(zeroReach);
+            }
             bool near = true;    // each residual is small beside its own observation too, and not only beside the largest ones
             for (int i = 1; i <= context.N; i++)
             {
                 s = 0.0;
-                double response = context.Y[i] - origin;
+                double response = trend == null ? context.Y[i] - origin : xx[i, responseColumn];
                 double size = Math.Abs(response);
                 for (int j = 1; j <= P; j++)
                 {
                     s += context.X[i, j] * context.B[j];
                     size += Math.Abs(context.X[i, j] * context.B[j]);
                 }
-                context.FV[i] = origin + s;
                 context.R[i] = response - s;
+                context.FV[i] = trend == null ? origin + s : context.Y[i] - context.R[i];
                 leftOver += context.S[i] * context.R[i] * context.R[i];
                 slack += context.S[i] * Rounding.Reach(size) * Rounding.Reach(size);
                 sizes[i] = size;
-                near = near && (context.S[i] == 0.0 || Math.Abs(context.R[i]) <= Math.Max(1e-6 * size, Rounding.Reach(size)));
+                // A zero after removing a trend has no scale of its own.
+                // Allow only the rounding of the small response at that zero.
+                double reach = Math.Max(1e-6 * size, Rounding.Reach(size));
+                if (response == 0 && trend != null) reach = Math.Max(reach, zeroReach);
+                near = near && (context.S[i] == 0.0 || Math.Abs(context.R[i]) <= reach);
             }
             // A perfect fit has no error to test anything against: standard errors of 0, no t, and no diagnostics of its residuals.  Rounding
             // left small residuals, whose standard errors made some coefficients look certain and others not, by chance.
@@ -1208,6 +1266,9 @@ namespace StatsDirect.Builtins
                     for (int j = 1; j <= P; j++)
                         context.H[i, j] = covb[i, j] / rms;
             }
+            // Restore the fitted trend before reporting coefficients and regression SS.
+            if (trend != null)
+                for (int j = 1; j <= P; j++) context.B[j] += trend[j];
             // The sum of squares for regression: the squared length of R b, without the row of the constant
             context.SSREG = 0.0;
             for (int i = 1; i <= P - incep; i++)

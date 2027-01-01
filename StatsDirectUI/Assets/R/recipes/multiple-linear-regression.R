@@ -33,7 +33,9 @@ reach <- 4 * .Machine$double.eps * span
 shift <- numeric(length(coef(fit)))
 if (intercept && span > 0 && abs(outcome[1]) * sqrt(.Machine$double.eps) > span) {
   shift[1] <- outcome[1]
-} else if (span > 0 && fit$rank > 0 && max(abs(residuals(fit))) <= 4 * reach) {
+} else if (span > 0 && fit$rank > 0 && max(abs(residuals(fit))) <= sqrt(.Machine$double.eps) * span) {
+  # QR can lose half the available digits well before a fit looks perfect.
+  # This threshold triggers a precision check only. It never sets residuals to zero.
   design <- model.matrix(fit)
   # Use the common binary unit of each column, so e.g. x and x/2
   # have the same integer coordinates and lead to the same decision.

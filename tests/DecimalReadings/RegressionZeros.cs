@@ -21,9 +21,64 @@ internal static class RegressionZeros
         return bag;
     }
 
+    // A very large fitted term is not a reason to discard small residuals.
+    // At x = 5 the diagonal of the projection is 17/165 for a line,
+    // 37/165 for a quadratic. Moving just that outcome by d leaves
+    // d² times one minus this diagonal as the residual sum of squares.
+    private static void LargeTrends(Action<bool, string> check, Host host)
+    {
+        foreach (double unit in new[] { 1.0, .5 })
+        foreach (double level in new[] { 1e13, 1e14, -1e14 })
+        foreach (double delta in new[] { 0.0, .5, 1.0, 2.0 })
+        foreach (bool polynomial in new[] { false, true })
+        {
+            double[] x = Enumerable.Range(1, 10).Select(i => i * unit).ToArray();
+            double[] y = x.Select(value => level * (value / unit)).ToArray();
+            y[4] += delta;
+            ParameterBag fit = polynomial
+                ? Regress.RptPolynomialRegression(Inputs(("degree", "2"), ("x", Frame(x)), ("y", Frame(y)))).ParameterBag
+                : Regress.RptMultipleLinearRegression(Inputs(("calculateIntercept", true),
+                    ("outcome", Frame(y)), ("predictors", Frame(x)))).ParameterBag;
+            fit.AddInput("ci", .95);
+            ParameterBag analysis = Regress.RptMultipleLinearRegressionAnova(host, fit).ParameterBag;
+            var row = ((IList<ParameterBag>)fit["*row"].AsObject).Single();
+            var slope = ((IList<ParameterBag>)row["*col"].AsObject)[1];
+            double rss = analysis["res_sum"].AsDouble, t = slope["t"].AsDouble;
+            double exact = delta * delta * (polynomial ? 128 : 148) / 165;
+            check((delta == 0 ? rss == 0 && t == Constant.MISSING
+                              : Math.Abs(rss - exact) < 1e-12 && t != Constant.MISSING && double.IsFinite(t)) &&
+                  Math.Abs(slope["val_b"].AsDouble / (level / unit) - 1) < 1e-12 &&
+                  Math.Abs(analysis["tot_sum"].AsDouble / (82.5 * level * level) - 1) < 1e-12,
+                  $"Large trend {level}, x unit {unit}, departure {delta}, quadratic {polynomial}: RSS {rss}, t {t}");
+        }
+
+        // Twice the weight at x = 0, where the trend contributes nothing.
+        // Adding one more copy of that row gives twice the former residual SS
+        // divided by 1 + 17/165, or 148/91.
+        double[] centred = Enumerable.Range(-4, 10).Select(i => (double)i).ToArray();
+        double[] response = centred.Select(x => 1e14 * x).ToArray();
+        response[4] = 1;
+        ParameterBag weighted = Regress.RptMultipleLinearRegression(Inputs(("calculateIntercept", true),
+            ("outcome", Frame(response)), ("predictors", Frame(centred)), ("weights", Frame([1,1,1,1,2,1,1,1,1,1])))).ParameterBag;
+        weighted.AddInput("ci", .95);
+        double residual = Regress.RptMultipleLinearRegressionAnova(host, weighted).ParameterBag["res_sum"].AsDouble;
+        check(Math.Abs(residual - 148.0 / 91) < 1e-12, $"Large trend crossing zero, weighted RSS {residual}");
+
+        // Removing the large term must not create a spurious lack of fit
+        // at the observation where the predictor and shifted outcome are zero.
+        double[] index = Enumerable.Range(0, 10).Select(i => (double)i).ToArray();
+        ParameterBag exactLine = Regress.RptMultipleLinearRegression(Inputs(("calculateIntercept", true),
+            ("outcome", Frame(index.Select(i => 100 + 1e10 * i).ToArray())),
+            ("predictors", Frame(index.Select(i => 3 * i).ToArray())))).ParameterBag;
+        exactLine.AddInput("ci", .95);
+        check(Regress.RptMultipleLinearRegressionAnova(host, exactLine).ParameterBag["res_sum"].AsDouble == 0,
+              "Exact trend with a nonzero intercept at the origin");
+    }
+
     public static void Run(Action<bool, string> check)
     {
         Host host = new(1, 0, false, false);
+        LargeTrends(check, host);
         // 2m. Four observations, one predictor. The residual and total mean squares are equal.
         foreach (double shift in new[] { 0.0, 1e-8, -1e-8 })
         {
