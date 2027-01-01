@@ -26,9 +26,13 @@ fit <- eval(bquote(lm(kwh ~ poly(size, .(degree), raw = TRUE))))
 middle <- 0
 half <- 1
 to_size <- diag(degree + 1)
-if (degree > 5 && length(unique(size)) > degree) {
-  middle <- mean(range(size))
-  half <- diff(range(size)) / 2
+# Even a low degree may lose rank for a narrowly spaced predictor.
+# A power-of-two divisor keeps its translated spacings exact.
+width <- diff(range(size))
+narrow <- width > 0 && width <= sqrt(.Machine$double.neg.eps) * max(abs(size))
+if ((degree > 5 || narrow) && length(unique(size)) > degree) {
+  middle <- if (narrow) min(size) else mean(range(size))
+  half <- if (narrow) 2^floor(log2(width)) else width / 2
   fit <- eval(bquote(lm(kwh ~ poly((size - .(middle)) / .(half), .(degree), raw = TRUE))))
   for (j in 0:degree) for (i in 0:j) to_size[i + 1, j + 1] <- choose(j, i) * (-middle)^(j - i) / half^j
 }
@@ -213,7 +217,10 @@ cat("Durbin-Watson test statistic =", six(sum(diff(e)^2) / sum(e^2)), "\n")
 # area under the data by the trapezoidal rule
 b <- coef(fit)
 b[is.na(b)] <- 0
-curve_area <- if (min(size) == max(size)) 0 else
+curve_area <- if (narrow && middle == min(size)) {
+  orders <- seq_along(b)
+  half * sum(b * (width / half)^orders / orders)
+} else if (min(size) == max(size)) 0 else
   integrate(function(x) sapply((x - middle) / half, function(z) sum(b * z^(0:degree))), min(size), max(size), rel.tol = 1e-10)$value
 cat("AUC (polynomial function) =", six(curve_area), "\n")
 trapezia <- sum(diff(size) * (head(kwh, -1) + tail(kwh, -1)) / 2)

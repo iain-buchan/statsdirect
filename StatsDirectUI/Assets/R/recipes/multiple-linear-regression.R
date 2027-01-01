@@ -20,6 +20,15 @@ sd_own <- tail(make.unique(c(names(sd_data), "outcome", "weights")), 2)
 sd_data[sd_own] <- list(outcome, if (is.null(weights)) rep(1, length(outcome)) else weights)
 sd_terms <- encodeString(names(predictors), quote = "`")
 sd_terms[names(predictors) == "."] <- "I(`.`)"
+# Centre a tightly clustered single predictor before assessing rank.
+x0 <- 0
+if (intercept && length(predictors) == 1L) {
+  x_span <- diff(range(sd_data[[1L]]))
+  if (x_span > 0 && x_span <= sqrt(.Machine$double.neg.eps) * max(abs(sd_data[[1L]]))) {
+    x0 <- min(sd_data[[1L]])
+    sd_data[[1L]] <- sd_data[[1L]] - x0
+  }
+}
 model <- reformulate(sd_terms, response = as.name(sd_own[1]), intercept = intercept)
 fit <- eval(bquote(lm(.(model), data = sd_data, weights = .(as.name(sd_own[2])))))
 # With a perfect fit the small residuals left by QR are rounding, not a
@@ -105,6 +114,12 @@ if (adjusted) {
   fit$effects[used] <- fit$effects[used] +
     drop(qr.R(fit$qr)[used, , drop = FALSE] %*% shift[fit$qr$pivot])
   reach <- 4 * .Machine$double.eps * max(abs(small))
+}
+if (x0 != 0 && fit$rank == 2L) {
+  # Translate both the intercept and its covariance to the original scale.
+  fit$coefficients[1L] <- coef(fit)[1L] - x0 * coef(fit)[2L]
+  fit$qr$qr[1L, 2L] <- fit$qr$qr[1L, 2L] + x0 * fit$qr$qr[1L, 1L]
+  fit$model[[2L]] <- sd_data[[1L]] <- predictors[[1L]]
 }
 # At extreme scales even a few rounding units may be visible in the report.
 # Leave a nonzero residual estimate in place if it can affect six-place output.

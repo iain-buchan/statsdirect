@@ -1,4 +1,5 @@
 using StatsDirect.Builtins;
+using StatsDirect.Charting;
 using StatsDirect.Data;
 using StatsDirect.Numerics;
 using StatsDirect.Templates;
@@ -94,10 +95,119 @@ internal static class RegressionZeros
               "Exact trend with a nonzero intercept at the origin");
     }
 
+    private static void SimpleTrends(Action<bool, string> check, Host host)
+    {
+        foreach (double level in new[] { 1e13, 1e14, -1e14 })
+        foreach (double d in new[] { 0d, .5, 1, 2 })
+        {
+            double[] x = Enumerable.Range(1, 10).Select(i => (double)i).ToArray();
+            double[] y = x.Select(i => level * i).ToArray();
+            y[4] += d;
+            ParameterBag data = Inputs(("x", Frame(x)), ("y", Frame(y)), ("gamma", .95));
+            ParameterBag fit = Regress.RptSimpleLinearRegression(data).ParameterBag;
+            ParameterBag anova = Regress.RptRanv(fit).ParameterBag;
+            double exact = d * d * 148 / 165;
+            string label = $"Simple regression slope {level} with departure {d}";
+            check(Math.Abs(anova["res_sum"].AsDouble - exact) < 1e-12 &&
+                Math.Abs(fit["abs_yintercept"].AsDouble - 2 * d / 15) < 1e-12, label + " ANOVA and intercept");
+            var context = (SimpleLinearRegressionContext)fit["context"].AsObject;
+            check(context.IsPerfectCorrelation == (d == 0), label + " exact line");
+            if (d == 0) continue;
+            var plot = (ChartDefinition)Regress.PlotResidualsSimple(data).ParameterBag["residualsVsPredictor"].AsObject;
+            var points = ((XyOptions)plot.ChartOptions).Y;
+            check(Math.Abs(points[4] - d * 148 / 165) < 1e-12 &&
+                Math.Abs(points.Sum(r => r * r) - exact) < 1e-12, label + " plotted residuals");
+            if (!context.IsPerfectCorrelation)
+            {
+                var se = ((IList<ParameterBag>)fit["*se"].AsObject).Single();
+                var ci = ((IList<ParameterBag>)se["*ci"].AsObject).Single();
+                double t = ci["tdf"].AsDouble;
+                check(Math.Abs(se["slope_err"].AsDouble - Math.Sqrt(exact / 8 / 82.5)) < 1e-12 &&
+                    double.IsFinite(ci["ci_from"].AsDouble) && double.IsFinite(ci["ci_to"].AsDouble) &&
+                    Math.Sign(t) == Math.Sign(level) && Math.Abs(t * t / anova["f"].AsDouble - 1) < 1e-12,
+                    label + " slope uncertainty and t squared");
+            }
+        }
+
+        // Translation must not change which side of .05 the test is on.
+        foreach (var (slope, jump, probability) in new[] {
+            (12, 132, .05034604722274077), (24, 262, .04888811831874923) })
+        {
+            var x = Enumerable.Range(1, 10).Select(i => (double)i).ToArray();
+            var y = x.Select(i => 1e14 + (slope * i + (i == 5 ? jump : 0)) / 64).ToArray();
+            var fit = Regress.RptSimpleLinearRegression(Inputs(("x", Frame(x)), ("y", Frame(y)), ("gamma", .95))).ParameterBag;
+            var se = ((IList<ParameterBag>)fit["*se"].AsObject).Single();
+            var ci = ((IList<ParameterBag>)se["*ci"].AsObject).Single();
+            var analysis = Regress.RptRanv(fit).ParameterBag;
+            check(Math.Abs(ci["p"].AsDouble - probability) < 1e-11 && Math.Abs(analysis["p"].AsDouble - probability) < 1e-11,
+                $"Simple regression on a translated response, slope {slope}, P {ci["p"].AsDouble} and {analysis["p"].AsDouble}");
+        }
+
+        // Exact least squares on the stored binary readings. The last
+        // predictor has uneven spacing after conversion to serial days.
+        foreach ((double origin, double step, double level, double d, double line, double quadratic) in new[] {
+            (1e14, 1d, 1d, .5, 37d / 165, 32d / 165),
+            (1e15, 1d, 1d, .5, 37d / 165, 32d / 165),
+            (1e14, 1d, 1e14, .5, 37d / 165, 32d / 165),
+            (46000d, Math.ScaleB(1, -24), 1d, Math.ScaleB(1, -15), 8.353681275338838e-10, 7.224805427320076e-10),
+            (46000d, 1d / 86400000, 1d, Math.ScaleB(1, -15), 3.411204914639008e-7, 3.410075863547678e-7) })
+        {
+            double[] x = Enumerable.Range(1, 10).Select(i => origin + i * step).ToArray();
+            double[] y = Enumerable.Range(1, 10).Select(i => i * level).ToArray();
+            y[4] += d;
+            string label = $"Regression at {origin}, spacing {step}, slope {level}";
+            ParameterBag data = Inputs(("x", Frame(x)), ("y", Frame(y)), ("gamma", .95));
+            var simple = Regress.RptSimpleLinearRegression(data).ParameterBag;
+            double rss = Regress.RptRanv(simple).ParameterBag["res_sum"].AsDouble;
+            check(Math.Abs(rss / line - 1) < 1e-9, $"{label} simple RSS {rss}");
+            simple.AddInput("xa", x[4]);
+            simple.AddInput("reggamma", .95);
+            simple.AddInput("newx", x[4]);
+            var ci = Regress.RptCiMeanY(simple).ParameterBag;
+            double at = ci["var_y"].AsDouble;
+            var saved = Regress.CalcSimpleLinearRegressionCi(data).ParameterBag["data"].AsDataFrame;
+            check(ci["ci_y"].AsDouble > 0 && Regress.RptInterpolateXY(simple).ParameterBag["v2"].AsDouble == at &&
+                ((DoubleVariable)saved.Variables[0]).Data[4] == at &&
+                (step != 1 || Math.Abs(at - (level * 5 + .5 * 17 / 165)) < 1e-12), $"{label} predicted {at}");
+            simple.AddInput("newy", at);
+            check(Regress.RptInterpolateYX(simple).ParameterBag["v2"].AsDouble == x[4], label + " inverse");
+            foreach (bool poly in new[] { false, true })
+            {
+                ParameterBag fit = poly
+                    ? Regress.RptPolynomialRegression(Inputs(("degree", "2"), ("x", Frame(x)), ("y", Frame(y)))).ParameterBag
+                    : Regress.RptMultipleLinearRegression(Inputs(("calculateIntercept", true), ("outcome", Frame(y)), ("predictors", Frame(x)))).ParameterBag;
+                fit.AddInput("ci", .95);
+                double actual = Regress.RptMultipleLinearRegressionAnova(host, fit).ParameterBag["res_sum"].AsDouble;
+                check(Math.Abs(actual / (poly ? quadratic : line) - 1) < 1e-9, $"{label} quadratic {poly} RSS {actual}");
+                if (!poly)
+                {
+                    var fields = fit["candidatePredictors"].AsDataFrame;
+                    ((StringVariable)fields.Variables[1]).Data[0] = x[4].ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+                    var result = Regress.RptMultipleLinearRegressionPrediction(fit).ParameterBag;
+                    check(Math.Abs(result["y"].AsDouble - at) <= Math.Max(1e-10, Rounding.Reach(at)),
+                        $"{label} multiple prediction {result["y"].AsDouble}, simple {at}");
+                }
+                else
+                {
+                    fit.AddInput("newx", x[4]);
+                    fit.AddInput("gamma", .95);
+                    double predicted = Regress.RptPolynomialRegressionInterpolation(fit).ParameterBag["y_res"].AsDouble;
+                    var values = Regress.RptPolynomialRegressionConfidence(fit).ParameterBag["results"].AsDataFrame;
+                    double stored = ((DoubleVariable)values.Variables[0]).Data[4];
+                    check(((DoubleVariable)values.Variables[1]).Data[4] > 0 &&
+                        Math.Abs(stored - predicted) <= Rounding.Reach(stored) &&
+                        (step != 1 || Math.Abs(stored - (level * 5 + .5 * 37 / 165)) < 1e-12),
+                        $"{label} interpolated {predicted} and saved {stored}");
+                }
+            }
+        }
+    }
+
     public static void Run(Action<bool, string> check)
     {
         Host host = new(1, 0, false, false);
         LargeTrends(check, host);
+        SimpleTrends(check, host);
         // 2m. Four observations, one predictor. The residual and total mean squares are equal.
         foreach (double shift in new[] { 0.0, 1e-8, -1e-8 })
         {

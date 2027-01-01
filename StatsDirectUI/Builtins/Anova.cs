@@ -800,9 +800,19 @@ namespace StatsDirect.Builtins
             return new StepOutput(outputParameters);
         }
 
-        // A real contrast of integer means can be smaller than one step at the
-        // original scale. For tightly clustered whole readings, form all three
-        // sums of squares and subsequent contrasts about the same exact origin.
+        // In a tight cluster subtraction of the common level is exact.
+        // A fixed offset need not be integral. Differences in whole, half
+        // and quarter units give exact integer coordinates after scaling by four.
+        // Keep the ordinary input rounding allowance for other decimals.
+        private static bool ExactOffset(double value, double origin)
+        {
+            double offset = value - origin;
+            return Math.Abs(offset) <= Math.Abs(origin) * Math.Sqrt(Constant.EPSNEG)
+                && double.IsInteger(4 * offset);
+        }
+
+        // A real contrast of means can be smaller than one step at the
+        // original scale. Form sums and contrasts about the same exact origin.
         private static double OneWayOrigin(DataFrame frame)
         {
             double low = double.PositiveInfinity, high = double.NegativeInfinity;
@@ -810,7 +820,8 @@ namespace StatsDirect.Builtins
                 foreach (double value in column.Data)
                 {
                     if (value == Constant.MISSING) continue;
-                    if (!double.IsInteger(value) || Math.Abs(value) > 9007199254740992.0) return 0;
+                    if (Math.Abs(value) > 9007199254740992.0 ||
+                        (double.IsFinite(low) && !ExactOffset(value, low))) return 0;
                     low = Math.Min(low, value);
                     high = Math.Max(high, value);
                 }
@@ -1926,6 +1937,7 @@ namespace StatsDirect.Builtins
             // Only subtract when all differences are representable exactly.
             double origin = minimum > 0 && maximum / 2 <= minimum ? minimum :
                 maximum < 0 && minimum / 2 >= maximum ? maximum : 0;
+            bool exact = whole || OneWayOrigin(frame) != 0;
             double sserror = 0;
             for (int d = 0; d < frame.VariableCount; d++)
             {
@@ -1947,7 +1959,7 @@ namespace StatsDirect.Builtins
                 sserror += within;
                 largest = Math.Max(largest, Rounding.Largest(values, 0, values.Length));
             }
-            double distanceReach = Math.Max(Rounding.Reach(largestDeviation), whole ? 0 : Rounding.Reach(largest) / 4);
+            double distanceReach = Math.Max(Rounding.Reach(largestDeviation), exact ? 0 : Rounding.Reach(largest) / 4);
             sserror = Rounding.SumOfSquares(sserror, ntot, distanceReach);
             double mdnDiffMean = 0;
             for (int d = 0; d < frame.VariableCount; d++)
@@ -1985,9 +1997,9 @@ namespace StatsDirect.Builtins
             double xBar = wMeanTot / wTot;
             // Each input is rounded by at most half a step. Two centred means can differ
             // by one such step even when the original decimal means agree.
-            // Whole-number readings have no such error. Check equality across all groups
+            // Exact differences have no such error. Check equality across all groups
             // together so that no single term is lost when the overall contrast is real.
-            bool same = origin != 0 && !whole && means.Max() - means.Min() <= Rounding.Reach(largest) / 4;
+            bool same = origin != 0 && !exact && means.Max() - means.Min() <= Rounding.Reach(largest) / 4;
             double faTotal = 0;
             double fcTotal = 0;
             for (int d = 0; d < frame.VariableCount; d++)
@@ -2340,17 +2352,21 @@ namespace StatsDirect.Builtins
                 largest = Math.Max(largest, Array.FindAll(group2BaselineData, value => value != Constant.MISSING).Select(Math.Abs).DefaultIfEmpty().Max());
             double reach = Rounding.Reach(largest);
             bool wholePairs = true;
+            double centre = ng1 > 0 ? x1d[1] : 0;
+            bool clustered = centre != 0 && Math.Abs(centre) <= 9007199254740992.0;
             double[] dif1 = new double[ng1 + 1], sum1 = new double[ng1 + 1], dif2 = new double[ng2 + 1], sum2 = new double[ng2 + 1];
             for (int j = 1; j <= ng1; j++)
             {
                 dif1[j] = x1d[j] - x1p[j];
                 wholePairs &= double.IsInteger(x1d[j]) && double.IsInteger(x1p[j]);
+                if (clustered) clustered = ExactOffset(x1d[j], centre) && ExactOffset(x1p[j], centre);
                 sum1[j] = x1d[j] + x1p[j];
             }
             for (int j = 1; j <= ng2; j++)
             {
                 dif2[j] = x2d[j] - x2p[j];
                 wholePairs &= double.IsInteger(x2d[j]) && double.IsInteger(x2p[j]);
+                if (clustered) clustered = ExactOffset(x2d[j], centre) && ExactOffset(x2p[j], centre);
                 sum2[j] = x2d[j] + x2p[j];
             }
             Rounding.Spread(dif1, 1, ng1, out double difbar1, out double difss1);
@@ -2358,7 +2374,15 @@ namespace StatsDirect.Builtins
             // The interaction uses the difference of the two mean sums. A common
             // origin cancels, and exact integer sums can be translated without loss.
             double sumReach = reach;
-            if (wholePairs && largest <= (1L << 51) && ng1 > 0)
+            if (clustered)
+            {
+                // Translate each observation before adding. A period sum at
+                // full scale could lose a fractional change irreversibly.
+                for (int j = 1; j <= ng1; j++) sum1[j] = (x1d[j] - centre) + (x1p[j] - centre);
+                for (int j = 1; j <= ng2; j++) sum2[j] = (x2d[j] - centre) + (x2p[j] - centre);
+                sumReach = Rounding.Reach(Math.Max(Rounding.Largest(sum1, 1, ng1), Rounding.Largest(sum2, 1, ng2)));
+            }
+            else if (wholePairs && largest <= (1L << 51) && ng1 > 0)
             {
                 double origin = sum1[1];
                 for (int j = 1; j <= ng1; j++) sum1[j] -= origin;
@@ -2370,7 +2394,7 @@ namespace StatsDirect.Builtins
             // Use the scale of the paired differences. A large common baseline disappears
             // in the subtraction and cannot turn a treatment effect into zero.
             // Allow one original input step for the rounding of the two readings.
-            double inputStep = wholePairs ? 0 : reach / 4;
+            double inputStep = wholePairs || clustered ? 0 : reach / 4;
             double reach1 = Math.Max(inputStep, Rounding.Reach(Rounding.Largest(dif1, 1, ng1)));
             double reach2 = Math.Max(inputStep, Rounding.Reach(Rounding.Largest(dif2, 1, ng2)));
             double diffReach = Math.Max(reach1, reach2);

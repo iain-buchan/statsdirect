@@ -12,14 +12,15 @@ namespace StatsDirect.Charting.Renderer
         {
         }
 
-        protected AxisScales PlotLinearRegression(string title, double slope, double intercept, bool fullWidth, string xAxisTitle, string yAxisTitle)
+        protected AxisScales PlotLinearRegression(string title, double slope, double intercept, bool fullWidth, string xAxisTitle, string yAxisTitle, Func<double, double> fitted = null)
         {
             const int MARKER_SIZE = 6;
 
             AssignMarkersToSeries();
             DoubleSeries xs = (DoubleSeries)Definition.XSeries[0];
             DoubleSeries ys = (DoubleSeries)Definition.YSeries[0];
-            TakeInAtBothEnds(xs, x => slope * x + intercept);
+            fitted ??= x => slope * x + intercept;
+            TakeInAtBothEnds(xs, fitted);
             AxisScales axisScales = LayoutChartAndDrawAxes(title,
                 new AxisDefinition(xAxisTitle, AxisMode.Scale, Definition.ScaleParameters.X.ScaleType),
                 new AxisDefinition(yAxisTitle, AxisMode.Scale, Definition.ScaleParameters.Y.ScaleType),
@@ -50,7 +51,7 @@ namespace StatsDirect.Charting.Renderer
             foreach (double calcx in PlacesAlong(fullWidth ? axisScales.X.MinimumScaleValue : axisScales.X.MinimumDataValue,
                 fullWidth ? axisScales.X.MaximumScaleValue : axisScales.X.MaximumDataValue, 2 * Math.Max(1, axisScales.X.Tics().Count)))
             {
-                double calcy = slope * calcx + intercept;
+                double calcy = fitted(calcx);
                 MaybeDrawLineInChartCoordinates(axisScales, GrGreen, calcx, calcy, oldx, oldy);
                 oldx = calcx;
                 oldy = calcy;

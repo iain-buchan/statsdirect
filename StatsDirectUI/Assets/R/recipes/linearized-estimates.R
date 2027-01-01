@@ -20,9 +20,66 @@ if (length(kwh) < 3L) {
   transformed_y <- if (model == 2L) 1 / kwh else log(kwh)
   transformed_x <- if (model == 0L) size else if (model == 1L) log(size) else 1 / size
   fit <- lm(transformed_y ~ transformed_x)
+  # A large common origin can hide the spread of a predictor, and a
+  # dominant slope can hide the residuals. Work in centred coordinates
+  # where necessary and return the fit in the original units.
+  X <- model.matrix(fit)
+  Y <- model.response(model.frame(fit))
+  sx <- max(abs(X[, 2L]))
+  sy <- max(abs(Y))
+  tiny <- sqrt(.Machine$double.neg.eps)
+  x0 <- if (diff(range(X[, 2L])) <= tiny * sx) X[1L, 2L] else 0
+  y0 <- if (x0 != 0 || diff(range(Y)) <= tiny * sy) Y[1L] else 0
+  prediction_fit <- fit
+  perfect <- FALSE
+  if (diff(range(Y)) > 0 && (x0 != 0 || y0 != 0 || (sy >= 2^30 && sy <= 2^53))) {
+    X[, 2L] <- X[, 2L] - x0
+    small <- Y - y0
+    Q <- qr(X)
+    if (Q$rank == 2L && all(is.finite(small))) {
+      shift <- 0
+      slope <- unname(qr.coef(Q, small)[2L])
+      if (is.finite(slope) && sy >= 2^30 && sy <= 2^53 && max(sx, abs(slope)) <= 1e140) {
+        xx <- X[, 2L]
+        if (max(abs(small - xx * round(slope))) <= tiny * sy) slope <- round(slope)
+        product <- xx * slope
+        if (max(abs(small - product)) <= tiny * sy) {
+          # Recover the rounding error in each product by splitting the factors.
+          split_high <- function(v) {
+            w <- (2^27 + 1) * v
+            w - (w - v)
+          }
+          hx <- split_high(xx)
+          hb <- split_high(slope)
+          lx <- xx - hx
+          lb <- slope - hb
+          error <- ((hx * hb - product) + hx * lb + lx * hb) + lx * lb
+          small <- (small - product) - error
+          shift <- slope
+        }
+      }
+      if (x0 != 0 || y0 != 0 || shift != 0) {
+        fit$rank <- 2L
+        fit$df.residual <- length(Y) - 2L
+        fit$qr <- Q
+        fit$coefficients[] <- qr.coef(Q, small) + c(y0, shift)
+        fit$residuals[] <- qr.resid(Q, small)
+        perfect <- max(abs(fit$residuals)) <= 4 * .Machine$double.eps * max(abs(small)) &&
+          sqrt(sum(fit$residuals^2)) < 5e-7
+        if (perfect) fit$residuals[] <- 0
+        fit$fitted.values[] <- Y - fit$residuals
+        fit$effects[] <- qr.qty(Q, small)
+        fit$effects[1:2] <- fit$effects[1:2] + drop(qr.R(Q) %*% c(y0, shift))
+        prediction_fit <- fit
+        prediction_fit$model[[2L]] <- X[, 2L]
+        fit$coefficients[1L] <- coef(fit)[1L] - x0 * coef(fit)[2L]
+        fit$qr$qr[1L, 2L] <- Q$qr[1L, 2L] + x0 * Q$qr[1L, 1L]
+      }
+    }
+  }
   a <- if (model == 2L) unname(coef(fit)[2L]) else exp(unname(coef(fit)[1L]))
   b <- if (model == 2L) unname(coef(fit)[1L]) else unname(coef(fit)[2L])
   linearized_result <- c(a = a, b = b, r = cor(transformed_x, transformed_y), se = summary(fit)$sigma)
-  print(summary(fit))
+  if (perfect) print(coef(fit)) else print(summary(fit))
   print(linearized_result)
 }

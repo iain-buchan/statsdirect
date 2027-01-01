@@ -92,7 +92,7 @@ internal static class MoreZeros
 
         // Four unit changes among 64 readings give means of +/-1/16 around the
         // baseline. SS between = 1/2 and SS within = 15/2 even after translation.
-        foreach (double baseline in new[] { 0d, 1e14, -1e14, 6e14, -6e14 })
+        foreach (double baseline in new[] { 0d, 1e14, -1e14, 6e14, -6e14, 1e14 + .5, -1e14 - .25, 6e14 + .25, -6e14 - .5 })
         {
             double[] up = Enumerable.Range(0, 64).Select(i => baseline + (i < 4 ? 1 : 0)).ToArray();
             double[] down = Enumerable.Range(0, 64).Select(i => baseline - (i < 4 ? 1 : 0)).ToArray();
@@ -139,6 +139,24 @@ internal static class MoreZeros
             var levene = Anova.RptEqualityOfVariance(Inputs(("data", Data(left, right)))).ParameterBag;
             check(Math.Abs(levene["f"].AsDouble - 189.0 / 29) < 1e-12 && Math.Abs(levene["pLevene"].AsDouble - .01187639828744923) < 1e-12,
                 $"Levene W50 with six changes to the absolute deviations around {baseline}");
+        }
+
+        // Both the common offset and the contrasts can have fractional parts.
+        // Translating and rescaling the four changes leaves all these tests unchanged.
+        foreach (double baseline in new[] { 1e14 + .25, -1e14 - .5, 6e14 + .5, -6e14 - .25 })
+        foreach (double step in new[] { 1.0, .5, .25 })
+        {
+            double[] up = Enumerable.Range(0, 64).Select(i => baseline + (i < 4 ? step : 0)).ToArray();
+            double[] down = Enumerable.Range(0, 64).Select(i => baseline - (i < 4 ? step : 0)).ToArray();
+            double[] flat = Enumerable.Repeat(baseline, 64).ToArray();
+            var one = Anova.RptOneWay(Inputs(("data", Data(up, down)))).ParameterBag;
+            var welch = Anova.RptEqualityOfVariance(Inputs(("data", Data(up, down)))).ParameterBag;
+            check(Math.Abs(one["f"].AsDouble - 8.4) < 1e-12 && Math.Abs(welch["fWelch"].AsDouble - 8.4) < 1e-12,
+                $"Fractional offset {baseline:R}, contrast {step}: one way and Welch");
+            var interaction = Anova.RptCrossover(Inputs(("gamma", .95), ("group1drug", Data(up)), ("group1placebo", Data(flat)),
+                ("group2drug", Data(flat)), ("group2placebo", Data(down)))).ParameterBag;
+            check(interaction["tpi_sum"].AsDouble == step / 8 && Math.Abs(interaction["tpi_p"].AsDouble - .00442696005570184) < 1e-12,
+                $"Fractional offset {baseline:R}, contrast {step}: crossover interaction");
         }
 
         // A difference between integer means can be smaller than one input step.

@@ -5,6 +5,8 @@ namespace StatsDirect.Charting
     [Serializable]
     public class LinearRegressionAndMaybeSeCiOrPredictionIntervalOptions : LinearRegressionOptions
     {
+        internal double Distance(double x) => LocalLine?.Distance(x) ?? x - sumx / nx;
+
         public double pert;
         public int nx;
         public double ms;

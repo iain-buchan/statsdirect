@@ -409,6 +409,71 @@ internal static partial class Program
             confidence <- level <- .95
             """, "!perfect, abs(ssres-2)<1e-12, abs(f[1])<1e-12, has('P = 1'), has('R2 = 0%'), all(estimate[, 'fit']==1e15-.5)", "polynomial-regression-plots");
 
+        // The diagonal of the linear fit projection at x = 5 is 17/165.
+        // An isolated change d leaves RSS = d^2 (1 - 17/165), including
+        // a shift or change of units in the predictor and a linear trend.
+        foreach (string recipe in new[] { "simple-linear-regression", "simple-regression-anova" })
+        {
+            bool simple = recipe == "simple-linear-regression";
+            string prefix = "i <- 1:10; confidence <- level <- .95\n";
+            Replay(recipe + "-shifted", recipe, prefix + """
+                weight <- x <- 1e14+i
+                increase <- y <- 1e14*i+.5*(i==5)
+                """, "abs(deviance(fit)-37/165)<1e-12, fit$rank==2L, " +
+                (simple ? "abs(ct$statistic/1e14/sqrt(82.5*8*165/37)-1)<1e-12, all(is.finite(estimate$se.fit))"
+                    : "abs(regression_anova['f']/1e28/(82.5*8*165/37)-1)<1e-12"),
+                simple ? "simple-linear-regression-se-ci-plot" : null);
+            Replay(recipe + "-day", recipe, prefix + """
+                weight <- x <- 46000+i*2^-24
+                increase <- y <- i+2^-15*(i==5)
+                """, "abs(deviance(fit)*2^30-148/165)<1e-9");
+            Replay(recipe + "-exact", recipe, prefix + """
+                weight <- x <- 3*i
+                increase <- y <- 1e10*i+100
+                """, "deviance(fit)==0, abs(coef(fit)[1]-100)<1e-10" +
+                (simple ? ", is.null(ct$statistic)" : ""));
+            Replay(recipe + "-baseline", recipe, prefix + """
+                weight <- x <- i
+                increase <- y <- 1e12+3*i+(i==5)
+                """, "abs(deviance(fit)-148/165)<1e-12");
+            // Exact rational reference on these binary64 inputs.
+            Replay(recipe + "-fractional", recipe, prefix + """
+                weight <- x <- 1e-6*i
+                increase <- y <- 1e14*i+.5*(i==5)
+                """, "abs(deviance(fit)-.2618610047455942)<1e-12");
+        }
+        foreach (string recipe in new[] { "linearized-estimates", "linearized-regression-anova" })
+            Replay(recipe + "-trend", recipe, """
+                i <- 1:10
+                model <- 2
+                size <- x <- 1/i
+                kwh <- y <- 1/(2^47*i+.5*(i==5))
+                """, "abs(deviance(fit)-37/165)<1e-12, abs(coef(fit)[1]-1/15)<1e-12");
+
+        foreach (var (slope, delta, probability) in new[] { (12, 132, ".0503460472227408"), (24, 262, ".0488881183187492") })
+            Replay("simple-tail-" + slope, "simple-linear-regression", $"""
+                i <- 1:10
+                weight <- i
+                increase <- 1e14 + ({slope}*i + {delta}*(i==5))/64
+                confidence <- .95
+                """, $"abs(ct$p.value-{probability})<1e-12, abs(reported$fstatistic[1]-ct$statistic^2)<1e-12");
+        foreach (string recipe in new[] { "multiple-linear-regression", "polynomial-regression" })
+        {
+            string fraction = recipe == "multiple-linear-regression" ? "148/165" : "128/165";
+            string prefix = "i <- 1:10; intercept <- TRUE; weights <- NULL; degree <- 2; confidence <- .95\n";
+            Replay(recipe + "-day", recipe, prefix + """
+                size <- 46000+i*2^-24
+                predictors <- list(x=size)
+                kwh <- outcome <- i+2^-15*(i==5)
+                """, $"abs(ssres*2^30-{fraction})<1e-9");
+            Replay(recipe + "-shifted", recipe, prefix + """
+                size <- 1e14+i
+                predictors <- list(x=size)
+                kwh <- outcome <- 1e14*i+.5*(i==5)
+                """, $"abs(4*ssres-{fraction})<1e-12");
+        }
+
+
         // Residuals of +/-.5 around a large exactly representable trend remain measurable.
         Replay("15-large-slope", "polynomial-regression", """
             size <- 1:8

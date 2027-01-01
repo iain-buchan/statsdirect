@@ -14,6 +14,9 @@ namespace StatsDirect.Charting
         public double gamma;
         public override bool ShowLegendIsRelevant => false;
 
+        internal double Origin { get; init; }
+        internal double Unit { get; init; } = 1;
+
         public PolynomialRegressionOptions(string title, int mode, double[,] xtxi, double[] bd, double rss, int nx, int p, double gamma, string xAxisTitle, string yAxisTitle)
         {
             Title = title;

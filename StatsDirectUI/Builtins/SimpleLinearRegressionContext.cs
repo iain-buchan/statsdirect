@@ -51,7 +51,7 @@ namespace StatsDirect.Builtins
         public double SeEst { get; private set; }
         public int NX { get; private set; }
         /// <summary>
-        /// True iff correlation coefficient is 1 or -1
+        /// True when the fit is perfect within the precision of the readings
         /// </summary>
         public bool IsPerfectCorrelation { get; private set; }
         public double A { get; set; }
@@ -92,7 +92,7 @@ namespace StatsDirect.Builtins
         }
 
         // With a constant in the model, subtracting the same amount from every outcome
-        // changes only the intercept. Use this for tightly clustered whole readings, where
+        // changes only the intercept. Use this for tightly clustered readings, where
         // the baseline can cost over half the available precision. All these differences
         // are exact. Leave a span on the near side, so a fitted point does not acquire an
         // artificial zero at the origin in checks of an exact fit.
@@ -103,7 +103,8 @@ namespace StatsDirect.Builtins
             for (int i = first; i < first + count; i++)
             {
                 double value = values[i];
-                if (!double.IsInteger(value) || Math.Abs(value) > 9007199254740992.0) return 0;
+                if (!double.IsFinite(value) || Math.Abs(value) > 9007199254740992.0 ||
+                    (!double.IsInteger(value) && Rounding.Reach(value) < 5e-7)) return 0;
                 low = Math.Min(low, value);
                 high = Math.Max(high, value);
             }
@@ -121,22 +122,117 @@ namespace StatsDirect.Builtins
             if (calculated)
                 return;
 
+            // A large common predictor origin can make even the fitted
+            // mean inaccurate if evaluated as intercept + slope * x.
+            double x0 = CloseOrigin(X);
+            double y0 = CloseOrigin(Y);
+            if (x0 != 0 && y0 == 0 && ExactDifferences(Y)) y0 = Y[0];
+            double[] x = x0 == 0 ? X : Array.ConvertAll(X, value => value - x0);
+            double[] y = y0 == 0 ? Y : Array.ConvertAll(Y, value => value - y0);
+            Fit(x, y);
+            double scale = Rounding.Largest(y, 0, NX);
+            double trend = 0;
+            if (SSX > 0 && Slope != 0 && double.IsFinite(Slope) &&
+                scale <= 9007199254740992.0 && Rounding.Reach(scale) >= 5e-7)
+            {
+                // Removing an exact multiple of the predictor leaves the
+                // residuals and intercept unchanged. Round only the remainder.
+                double small = scale * Math.Sqrt(Constant.EPSNEG);
+                trend = Math.Round(Slope);
+                if (trend == 0 || !SmallRemainder(x, y, trend, small))
+                    trend = SmallRemainder(x, y, Slope, small) ? Slope : 0;
+                if (trend != 0)
+                {
+                    double total = SSY;
+                    double[] rest = new double[NX];
+                    for (int i = 0; i < NX; i++)
+                        rest[i] = Math.FusedMultiplyAdd(-trend, x[i], y[i]);
+                    Fit(x, rest, detrended: true);
+                    SSY = total;
+                    SSREG = Math.Max(0, total - ResidualSS);
+                    R = Math.CopySign(Math.Sqrt(SSREG / total), trend);
+                    IsPerfectCorrelation = ResidualSS == 0;
+                }
+            }
+            if (x0 != 0 || y0 != 0 || trend != 0)
+            {
+                LocalLine = new LocalFit(x0, y0, SumX / NX, trend, Slope, YIntercept);
+                SumX += NX * x0;
+                Slope += trend;
+                YIntercept = LocalLine.Value(0);
+            }
+            if (SSREG > 0 && double.IsFinite(SSREG) && ResidualSS > 0 && double.IsFinite(ResidualSS))
+            {
+                // A rounded correlation of one is not evidence of a perfect fit.
+                R = Math.Clamp(R, -1, 1);
+                IsPerfectCorrelation = false;
+            }
+            calculated = true;
+        }
+
+        private static double CloseOrigin(double[] values)
+        {
+            if (values.Length < 2) return 0;
+            double first = values[0], bound = Math.Abs(first) * Math.Sqrt(Constant.EPSNEG);
+            if (bound == 0 || !double.IsFinite(bound)) return 0;
+            foreach (double v in values)
+                if (Math.Abs(v - first) > bound) return 0;
+            return first;
+        }
+
+        private static bool ExactDifferences(double[] y)
+        {
+            foreach (double v in y)
+            {
+                double d = v - y[0];
+                if (Math.Abs(v) >= Math.Abs(y[0]) ? v - d != y[0] : d + y[0] != v) return false;
+            }
+            return true;
+        }
+
+        private static bool SmallRemainder(double[] x, double[] y, double slope, double bound)
+        {
+            for (int i = 0; i < x.Length; i++)
+                if (Math.Abs(Math.FusedMultiplyAdd(-slope, x[i], y[i])) > bound) return false;
+            return true;
+        }
+
+        // Keep just the fitted coordinates for interpolation and interval plots.
+        // No copy of either column is retained with the report.
+        [Serializable]
+        internal sealed record LocalFit(double X0, double Y0, double MeanX, double Trend, double Correction, double Offset)
+        {
+            internal double Difference(double x, double y) =>
+                Math.FusedMultiplyAdd(-Trend, x - X0, y - Y0) - Math.FusedMultiplyAdd(Correction, x - X0, Offset);
+            internal double Value(double x) =>
+                Y0 + Math.FusedMultiplyAdd(Trend, x - X0, Math.FusedMultiplyAdd(Correction, x - X0, Offset));
+            internal double Distance(double x) => (x - X0) - MeanX;
+        }
+
+        internal LocalFit LocalLine { get; private set; }
+        internal double Predicted(double x) => LocalLine?.Value(x) ?? Slope * x + YIntercept;
+        internal double Distance(double x) => LocalLine?.Distance(x) ?? x - SumX / NX;
+        internal double AtResponse(double y) => LocalLine == null ? (y - YIntercept) / Slope :
+            LocalLine.X0 + ((y - LocalLine.Y0) - LocalLine.Offset) / Slope;
+
+        private void Fit(double[] x, double[] y, bool detrended = false)
+        {
             // The sums of squares and products are taken about the means.  Taken about zero and corrected afterwards (the sum of x squared less
             // the square of the sum over n, and so on) they lose their leading figures when the values are large beside their spread.
-            Rounding.Spread(X, 0, NX, out double meanX, out double ssx);
-            double origin = ResponseOrigin(Y, 0, NX);
-            double[] response = origin == 0 ? Y : Array.ConvertAll(Y, value => value - origin);
+            Rounding.Spread(x, 0, NX, out double meanX, out double ssx);
+            double origin = ResponseOrigin(y, 0, NX);
+            double[] response = origin == 0 ? y : Array.ConvertAll(y, value => value - origin);
             Rounding.Spread(response, 0, NX, out double meanY, out double ssy);
             SumX = meanX * NX;
             SSX = ssx;
             SSY = ssy;
             double xy = 0.0;
             for (int n = 0; n < NX; n++)
-                xy += (X[n] - meanX) * (response[n] - meanY);
+                xy += (x[n] - meanX) * (response[n] - meanY);
             SDX = Math.Sqrt(SSX / (NX - 1));
             // How far rounding can have moved a point from the line.  A slope that is no more than that makes of a level line is 0, and
             // points that are no further than that from the line are on it.
-            double reach = Rounding.Reach(Rounding.Largest(response, 0, NX)) + Rounding.Reach(Rounding.Largest(X, 0, NX)) * Math.Sqrt(SSY / SSX);
+            double reach = Rounding.Reach(Rounding.Largest(response, 0, NX)) + Rounding.Reach(Rounding.Largest(x, 0, NX)) * Math.Sqrt(SSY / SSX);
             SSREG = Rounding.SumOfSquares(xy * xy / SSX, NX, reach);
             if (SSREG == 0.0)
                 xy = 0.0;
@@ -150,8 +246,8 @@ namespace StatsDirect.Builtins
                 bool throughOrigin = true;
                 for (int i = 0; i < NX; i++)
                 {
-                    double y = Slope * X[i];
-                    if (Math.Abs(Y[i] - y) > Rounding.Reach(Math.Max(Math.Abs(y), Math.Abs(Y[i]))))
+                    double fitted = Slope * x[i];
+                    if (Math.Abs(y[i] - fitted) > Rounding.Reach(Math.Max(Math.Abs(fitted), Math.Abs(y[i]))))
                     {
                         throughOrigin = false;
                         break;
@@ -161,20 +257,20 @@ namespace StatsDirect.Builtins
             }
             // With two predictor levels including zero the intercept is the mean
             // response at zero. The difference of the fitted means can lose it entirely.
-            if (SSREG > 0 && Math.Abs(YIntercept) <= Rounding.Reach(Math.Max(Math.Abs(meanY), Math.Abs(atMean))))
+            if (SSREG > 0 && (detrended || Math.Abs(YIntercept) <= Rounding.Reach(Math.Max(Math.Abs(meanY), Math.Abs(atMean)))))
             {
                 double level = 0;
                 int zeros = 0;
                 bool twoLevels = true;
                 for (int i = 0; i < NX; i++)
-                    if (X[i] == 0) zeros++;
-                    else if (level == 0) level = X[i];
-                    else if (X[i] != level) { twoLevels = false; break; }
+                    if (x[i] == 0) zeros++;
+                    else if (level == 0) level = x[i];
+                    else if (x[i] != level) { twoLevels = false; break; }
                 if (twoLevels && zeros > 0 && zeros < NX)
                 {
                     double[] group = new double[zeros];
                     for (int i = 0, j = 0; i < NX; i++)
-                        if (X[i] == 0) group[j++] = Y[i];
+                        if (x[i] == 0) group[j++] = y[i];
                     YIntercept = Rounding.Mean(zeros, i => group[i - 1]);
                 }
             }
@@ -184,7 +280,7 @@ namespace StatsDirect.Builtins
             double ssres = 0.0;
             for (int n = 0; n < NX; n++)
             {
-                double distance = response[n] - meanY - Slope * (X[n] - meanX);
+                double distance = response[n] - meanY - Slope * (x[n] - meanX);
                 ssres += distance * distance;
             }
             ResidualSS = Rounding.SumOfSquares(ssres, NX, reach);
@@ -196,7 +292,6 @@ namespace StatsDirect.Builtins
             IsPerfectCorrelation = Math.Abs(R) >= 1;
             MS = ResidualSS / (NX - 2);
             SeEst = MS > 0.0 ? Math.Sqrt(MS) : Constant.MISSING;
-            calculated = true;
         }
 
         /// <summary>

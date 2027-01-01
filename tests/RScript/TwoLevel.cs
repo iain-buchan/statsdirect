@@ -22,7 +22,7 @@ internal static partial class Program
             RScript script = RScriptWriter.Write(Record(run), null, null);
             if (!script.HasRecipe) { failures.Add(op + ": no recipe"); return; }
             string ours = Figures(RunR(script.Text, Path.Combine(folder, op)));
-            string expected = Figures(RunR(File.ReadAllText(Path.Combine(examples, op + ".R")).Replace("\r", ""), Path.Combine(folder, op + "-help")));
+            string expected = Figures(RunR(WorkedReference(Path.Combine(examples, op + ".R")), Path.Combine(folder, op + "-help")));
             if (ours == expected) return;
             string[] a = ours.Split(' '), b = expected.Split(' ');
             int i = 0;

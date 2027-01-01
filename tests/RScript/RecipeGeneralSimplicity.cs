@@ -156,7 +156,7 @@ internal static partial class Program
                 Check(actual.Length > 0, operation + " selected worked example runs (random values checked separately)");
                 continue;
             }
-            string expected = Figures(RunR(File.ReadAllText(Path.ChangeExtension(path, ".R")), Path.Combine(folder, "reference", operation)));
+            string expected = Figures(RunR(WorkedReference(Path.ChangeExtension(path, ".R")), Path.Combine(folder, "reference", operation)));
             bool cut = example.TryGetProperty("cut", out JsonElement c) && c.ValueKind == JsonValueKind.True;
             bool subset = example.TryGetProperty("subset", out JsonElement sb) && sb.ValueKind == JsonValueKind.True;
             HashSet<string> expectedFigures = expected.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
