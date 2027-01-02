@@ -2359,42 +2359,54 @@ namespace StatsDirect.Builtins
             double[] x = new double[v0.Length + 1];
             double[] y = new double[v0.Length + 1];
 
-            int n;
-            string txc;
-            if (frame.VariableCount == 1)
+            DoubleVariable v1 = frame.VariableCount == 1 ? null : (DoubleVariable)frame.Variables[1];
+            string txc = v1 == null ? "(N/A * differences used)" : v1.Title;
+            int n = 0;
+            bool firstZero = true, secondZero = true, uncertainPair = false;
+            for (int row = 0; row < v0.Length; row++)
             {
-                int cnt = 0;
-                for (n = 0; n < v0.Length; n++)
-                {
-                    if (v0.Data[n] != Constant.MISSING)
-                    {
-                        ++cnt;
-                        y[cnt] = 0;
-                        x[cnt] = v0.Data[n];
-                    }
-                }
-                n = cnt;
-                txc = "(N/A * differences used)";
+                double a = v0.Data[row], b = v1?.Data[row] ?? 0;
+                if (a == Constant.MISSING || b == Constant.MISSING) continue;
+                x[++n] = a;
+                y[n] = b;
+                firstZero &= a == 0;
+                secondZero &= b == 0;
+                if (b == 0 && a != 0 && v0.PossibleCancellations?.ContainsKey(row) == true ||
+                    a == 0 && b != 0 && v1?.PossibleCancellations?.ContainsKey(row) == true)
+                    uncertainPair = true;
             }
-            else
-            {
-                int cnt = 0;
-                DoubleVariable v1 = (DoubleVariable)frame.Variables[1];
-                for (n = 0; n < v0.Length; n++)
-                {
-                    if (v0.Data[n] != Constant.MISSING && v1.Data[n] != Constant.MISSING)
-                    {
-                        ++cnt;
-                        y[cnt] = v1.Data[n];
-                        x[cnt] = v0.Data[n];
-                    }
-                }
-                n = cnt;
-                txc = v1.Title;
-            }
-
             if (n < 2)
                 throw new TemplateOperationCancelledException();
+
+            // A column of differences can also be supplied against a column
+            // of zeroes, on either side. Leave genuine pairs alone.
+            const string checkRounding = "A calculated difference close to zero could affect the signed ranks. Use ROUND at the intended precision or select the original pairs.";
+            if (!firstZero && !secondZero && uncertainPair)
+                throw new TemplateOperationCancelledException(checkRounding, "Wilcoxon");
+            var candidates = (secondZero ? v0 : firstZero ? v1 : null)?.PossibleCancellations;
+            List<int> formulaZeroes = null;
+            if (candidates != null)
+            {
+                double[] differences = secondZero ? x : y;
+                double largest = 0;
+                for (int i = 1; i <= n; i++)
+                    largest = Math.Max(largest, Math.Abs(differences[i]));
+                // Work on the test's private copy only. A non-zero sign can
+                // change the exact tail even when the magnitude is negligible.
+                int complete = 0;
+                for (int row = 0; row < v0.Length; row++)
+                {
+                    if (v0.Data[row] == Constant.MISSING || v1?.Data[row] == Constant.MISSING) continue;
+                    complete++;
+                    if (differences[complete] == 0 || !candidates.TryGetValue(row, out bool subtraction)) continue;
+                    if (!subtraction || Math.Abs(differences[complete]) > largest * 1e-9)
+                        throw new TemplateOperationCancelledException(checkRounding, "Wilcoxon");
+                    (formulaZeroes ??= new()).Add(complete);
+                    differences[complete] = 0;
+                }
+                if (formulaZeroes != null)
+                    txc += $" Formula remainders treated as zero: {formulaZeroes.Count}.";
+            }
 
             double xf, ned, w, pl, pu, p2;
             int n1;
@@ -2411,6 +2423,15 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("sample_1", v0.Title);
             outputParameters.AddOutput("sample_2", txc);
             outputParameters.AddOutput("non_0", n1);
+            if (formulaZeroes != null)
+            {
+                // The record retains the readings. Save positions among the
+                // complete differences in chunks below the scalar text limit.
+                outputParameters.AddOutput("wilcoxonZeroCount", formulaZeroes.Count);
+                for (int i = 0; i < formulaZeroes.Count; i += 160)
+                    outputParameters.AddOutput("wilcoxonRows" + i,
+                        string.Join(",", formulaZeroes.GetRange(i, Math.Min(160, formulaZeroes.Count - i))));
+            }
 
             // w is the sum of ranks for positive differences whichever way P is found; with more than 200 pairs it used to be
             // printed as the sum of signed ranks, which it is not.
@@ -2465,6 +2486,27 @@ namespace StatsDirect.Builtins
             return new StepOutput(outputParameters);
         }
 
+        // A supplied difference may have been subtracted in the worksheet. Its last set bit
+        // indicates the resolution of that subtraction. Recover a short decimal only within
+        // that resolution and both movement limits, solely for ranking. Keep the original
+        // difference for its sign, zero test and Walsh averages.
+        private static double DifferenceRankKey(double magnitude)
+        {
+            int trailing = System.Numerics.BitOperations.TrailingZeroCount(BitConverter.DoubleToUInt64Bits(magnitude));
+            double figure = Math.ScaleB(Math.BitIncrement(magnitude) - magnitude, Math.Min(52, trailing));
+            double limit = Math.Min(1e-10, 1e-10 * magnitude);
+            for (double power = 1; power <= 1e9; power *= 10)
+            {
+                double units = magnitude * power;
+                if (units > 4294967296.0) break;
+                double nearest = Math.Round(units) / power;
+                double off = Math.Abs(magnitude - nearest);
+                if (nearest != 0 && off <= limit && off < 2 * figure)
+                    return nearest;
+            }
+            return magnitude;
+        }
+
         /// <summary>
         /// Wilcoxon signed ranks: the differences x - y that are not 0 are ranked without their signs, tied differences sharing the
         /// mean of the ranks that they take up, and w is the sum of the ranks of the positive differences. With up to 200
@@ -2498,33 +2540,48 @@ namespace StatsDirect.Builtins
             double[] reach = new double[n + 1];
             bool[] isPositiveDifference = new bool[n + 1];
 
-            // How far rounding can have moved a difference, as a share of the larger of its two values: it moves the difference of two
-            // typed numbers by less than 5e-16 of that, and the rest is for values that were worked out themselves. The values behind
-            // a column of differences are not known: they are taken to be up to some 100,000 times as large as the differences.
-            double share = areDifferences ? 1e-10 : 2.5e-15;
-            double largest = Math.Max(Rounding.Largest(x, 1, n), Rounding.Largest(y, 1, n));
-            int nz = 0;
+            // A common origin (for example, a serial day) can dwarf a measured difference. Allow at most
+            // eight binary steps for cancellation. Each observation contributes four steps to a tie.
+            // Whole readings need neither allowance. A supplied difference and the same reading
+            // against zero have the same rank key. Only an actual zero is excluded in that case.
+            var smallestReach = new Dictionary<double, double>();
             for (int i = 1; i <= n; i++)
             {
                 double delta = x[i] - y[i];
-                double moved = areDifferences ? 0.0 : share * Math.Max(Math.Abs(x[i]), Math.Abs(y[i])) + Rounding.Off(x[i], largest) + Rounding.Off(y[i], largest);
-                if (Math.Abs(delta) > moved)
+                double magnitude = Math.Abs(delta);
+                if (magnitude == 0.0) continue;
+                double allowance = 0.0;
+                if (x[i] != Math.Truncate(x[i]) || y[i] != Math.Truncate(y[i]))
                 {
-                    ++nonzero;
-                    d[nonzero] = Math.Abs(delta);
-                    reach[nonzero] = areDifferences ? share * Math.Abs(delta) : moved;
-                    isPositiveDifference[nonzero] = delta > 0.0;
+                    if (areDifferences || x[i] == 0.0 || y[i] == 0.0)
+                    {
+                        magnitude = DifferenceRankKey(magnitude);
+                        if (magnitude != Math.Truncate(magnitude))
+                            allowance = Math.Min(2.5e-15 * magnitude, Rounding.Reach(magnitude));
+                    }
+                    else
+                    {
+                        double scale = Math.Max(Math.Abs(x[i]), Math.Abs(y[i]));
+                        double fourSteps = Rounding.Reach(scale);
+                        double bound = 2.5e-15 * scale;
+                        if (magnitude <= Math.Min(bound, 2.0 * fourSteps)) continue;
+                        allowance = Math.Min(bound, fourSteps);
+                    }
                 }
-                else
-                {
-                    nz++;
-                }
+                d[++nonzero] = magnitude;
+                isPositiveDifference[nonzero] = delta > 0.0;
+                // Equal magnitudes can come from different scales. Use the best resolution for all
+                // copies so their input order cannot change which neighbours join the tie.
+                if (!smallestReach.TryGetValue(magnitude, out double previous) || allowance < previous)
+                    smallestReach[magnitude] = allowance;
             }
             if (nonzero < 1)
                 throw new ArgumentException("All differences are zero; at least one nonzero difference is required", "x, y");
 
             //rank the non-zero differences and calculate the tie correction factor (ties^3-ties)/12
             double[] r = new double[nonzero + 1];
+            for (int i = 1; i <= nonzero; i++)
+                reach[i] = smallestReach[d[i]];
             ExFortran.SettleTies(d, reach, 1, nonzero);
             ExFortran.Rank(d, r, 1, nonzero, 1, out xf);
 
@@ -2838,15 +2895,14 @@ namespace StatsDirect.Builtins
         /// <remarks>
         /// The averages are not listed: pairnext walks up the sums of two differences in order from the smallest, giving the next
         /// larger sum and how many pairs have it, so that the K-th and the middle are reached in the order of n^2 / 4 steps. The
-        /// differences are taken in whole numbers of up to 16 figures, each divided by the largest size among them and multiplied
-        /// by 9e15, and the larger sums are the
+        /// differences are scaled to whole numbers by a common power of two. The larger sums are the
         /// smaller of the differences with their signs changed. The progress bar can stop the count, which then gives asterisks;
         /// more averages than a 32-bit count holds are refused with a message.
         /// </remarks>
         private static ParameterBag XSrcon(ITemplateHost host, int size, int k, double[] x, double[] y)
         {
             ParameterBag outputParameters = new();
-            long limit = size * (size + 1) / 2;
+            long limit = (long)size * (size + 1L) / 2;
             if (limit > int.MaxValue)
             {
                 host.Error("Sample is too large for exact confidence interval calculation.", "Signed Ranks");
@@ -2857,32 +2913,18 @@ namespace StatsDirect.Builtins
             }
             using (IProgressBar progress = host.StartProgress("Calculating Confidence Interval", true))
             {
-                double bigx = x[1];
+                // Scale the differences alone. A common shift of both samples must not reduce the
+                // precision of the Walsh limits. Each integer is below 2^61 in magnitude, leaving
+                // room in a long for a sum and the subtraction in pairnext. ScaleB also works when
+                // the multiplier itself would overflow for very small readings.
+                double largest = 0.0;
                 for (int j = 1; j <= size; j++)
-                {
-                    if (x[j] > bigx)
-                        bigx = x[j];
-                    if (y[j] > bigx)
-                        bigx = y[j];
-                }
-
-                // the largest value in size, of the data and of their differences (only the largest value used to be looked at, so
-                // large negative values overflowed)
-                for (int j = 1; j <= size; j++)
-                    bigx = Math.Max(bigx, Math.Max(Math.Max(Math.Abs(x[j]), Math.Abs(y[j])), Math.Abs(x[j] - y[j])));
-                // the differences are turned into whole numbers of up to 16 figures, within which every sum of two of them fits a
-                // long: each is divided by the largest size (a quotient from -1 to 1, whatever the scale of the values, down to
-                // the smallest doubles) and multiplied by 9e15, and a result is taken back through the same steps (the
-                // differences were in whole numbers of a hundred thousandth, so that limits of values of about 1 had 5 decimal
-                // places; very small values used to give limits of 0, because the scale could not go above 100000, and later
-                // because a multiplier in place of the quotient could not go above 1e290)
-                double unit = bigx > 0.0 ? bigx : 1.0;
-                const double whole = 9.0e15;
-                double Unscaled(long c) => c / whole * unit;
-
+                    largest = Math.Max(largest, Math.Abs(x[j] - y[j]));
+                int shift = 60 - Math.ILogB(largest);
+                double Average(long sum) => Math.ScaleB(sum, -shift - 1);
                 long[] xx = new long[size + 1];
                 for (int j = 1; j <= size; j++)
-                    xx[j] = Convert.ToInt64((x[j] - y[j]) / unit * whole);
+                    xx[j] = Convert.ToInt64(Math.ScaleB(x[j] - y[j], shift));
                 Array.Sort(xx, 1, size);
                 int midu, midl;
                 if (limit % 2 == 0)
@@ -2918,7 +2960,7 @@ namespace StatsDirect.Builtins
                         if (dokl)
                         {
                             dokl = false;
-                            kl = Unscaled(c) / 2.0;
+                            kl = Average(c);
                         }
                     }
                     if (i >= midl)
@@ -2926,16 +2968,16 @@ namespace StatsDirect.Builtins
                         if (domed)
                         {
                             domed = false;
-                            median = Unscaled(c) / 2.0;
+                            median = Average(c);
                         }
                     }
                 }
                 if (midu != midl)
                 {
                     if (domed)
-                        median = Unscaled(c) / 2.0;
+                        median = Average(c);
                     else
-                        median = (median + Unscaled(c) / 2.0) / 2.0;
+                        median = (median + Average(c)) / 2.0;
                 }
                 for (int j = 1; j <= size; j++)
                     xx[j] = -xx[j];
@@ -2954,7 +2996,7 @@ namespace StatsDirect.Builtins
                         return outputParameters;
                     }
                 }
-                double ku = -Unscaled(c) / 2.0;
+                double ku = -Average(c);
                 outputParameters.AddOutput("from", kl);
                 outputParameters.AddOutput("to", ku);
                 outputParameters.AddOutput("med_diff", median);

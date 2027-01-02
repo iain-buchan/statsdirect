@@ -260,7 +260,7 @@ internal static partial class Program
                 DeferredEqual538("aligned_rotation", "native_rotation");
             string label = "coefficients-" + parent + "-reverse-" + reverse;
             string text = DeferredVerify538(run, assertion, Path.Combine(folder, label));
-            var printed = Regex.Matches(text, @"^\d+ ([-\d.]+) [\d.]+% [\d.]+%", RegexOptions.Multiline);
+            var printed = Regex.Matches(text, @"^\d+ +([-\d.]+) +[\d.]+% +[\d.]+%", RegexOptions.Multiline);
             Check(printed.Count == eigenvalues.Length && printed.Zip(eigenvalues).All(pair =>
                 Math.Abs(double.Parse(pair.First.Groups[1].Value, inv) - pair.Second) < 5.1e-7),
                 label + " replays and displays the native parent eigenvalues");
@@ -283,7 +283,7 @@ internal static partial class Program
             string assertion=DeferredEqual538("c(alpha(q),alpha(as.data.frame(scale(q))))",DeferredNative538(output.ParameterBag,"raw_t","standard_t"))+
                 "stopifnot(ncol(q)==2L,is.na(alpha(q[,-1,drop=FALSE])),is.na(alpha(q[,-2,drop=FALSE])))\n";
             string text=DeferredVerify538(run,assertion,Path.Combine(folder,"two-items-"+covariance));
-            Check(Regex.Matches(text,@"Question [12] dropped: \*  change \*").Count==4,"two-item PCA preserves full alpha and marks dropped-item reliability unavailable "+covariance);
+            Check(Regex.Matches(text,@"^(First|Second) item +\* +\*",RegexOptions.Multiline).Count==4,"two-item PCA preserves full alpha and marks dropped-item reliability unavailable "+covariance);
             foreach(var row in new[]{(kind:"raw",lower:"raw_cl"),(kind:"standardized",lower:"standard_cl")})
             {
                 Match line=Regex.Match(text,"With "+row.kind+@" variables: Scale reliability alpha = [-0-9.]+ \(90% lower confidence limit = ([-0-9.]+)");

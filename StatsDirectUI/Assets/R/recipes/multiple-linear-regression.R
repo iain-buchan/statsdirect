@@ -11,6 +11,7 @@
 # Zero prior weights are excluded from the fitted sample and residual sequence.
 keep <- complete.cases(outcome, predictors, weights)
 if (!is.null(weights) && any(weights < 0, na.rm = TRUE)) stop("Weights must not be negative.")
+sd_missing <- sum(!keep)
 if (!is.null(weights)) keep <- keep & weights > 0
 outcome <- outcome[keep]
 predictors <- lapply(predictors, function(v) v[keep])
@@ -189,6 +190,7 @@ if (perfect || adjusted) {
   fit_summary <- summary(fit)
   a <- anova(fit)
 }
+cat("\nFull model\n")
 if (!perfect) {
   print(fit_summary)
   # Keep small mean squares visible beside a large regression sum of squares.
@@ -202,7 +204,7 @@ if (!perfect) {
 # statistic is the sum of squared successive residual differences over the
 # residual sum of squares. With no residual degrees of freedom (as many rows as
 # parameters) R gives NaN for each test, which the report shows as *
-six <- function(x) ifelse(is.na(x), "*", formatC(round(x, 6) + 0, digits = 6, format = "f", drop0trailing = TRUE))
+six <- function(x) sd_number(x, round(x, 6) + 0)
 pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
@@ -223,37 +225,57 @@ if (perfect) {
   s[, 4] <- ifelse(df > 0 & s[, 1] != 0, 0, NA_real_)
 }
 slopes_all <- if (intercept) coef(fit)[-1] else coef(fit)
+if (exists("outcome_title", inherits = FALSE) && isTRUE(nzchar(trimws(outcome_title), keepNA = TRUE)))
+  cat("Outcome = ", sd_text(outcome_title), "\n", sep = "")
+if (!is.null(weights) && exists("weights_title", inherits = FALSE) && isTRUE(nzchar(trimws(weights_title), keepNA = TRUE)))
+  cat("Weighted by ", sd_text(weights_title), "\n", sep = "")
+if (sd_missing) cat("Observations omitted (missing data) = ", sd_missing, "\n", sep = "")
+if (sum(!keep) > sd_missing)
+  cat("Observations omitted (zero prior weight) = ", sum(!keep) - sd_missing, "\n", sep = "")
 dropped <- names(predictors)[is.na(slopes_all)]
-if (length(dropped)) cat(paste(dropped, collapse = ", "),
+if (length(dropped)) cat(paste(sd_text(dropped), collapse = ", "),
     "dropped from the model due to very high correlation with other variable(s) included.\n")
-for (i in seq_len(nrow(s))) {
-  cat(rownames(s)[i], " b", if (intercept) i - 1 else i, " = ", six(s[i, 1]),
-      if (!intercept || i > 1) paste("  r =", six(s[i, 3] / sqrt(s[i, 3]^2 + df))) else "",
-      "  t = ", six(s[i, 3]), "  ", pv(s[i, 4]), "\n", sep = "")
+# The same headings apply to the full model and a selected subset.
+sd_coefficients <- function(s, df, intercept) {
+  if (!nrow(s)) return(invisible(NULL))
+  number <- seq_len(nrow(s)) - as.integer(intercept)
+  partial <- character(nrow(s))
+  t_values <- s[number > 0, 3]
+  partial[number > 0] <- six(t_values / sqrt(t_values^2 + df))
+  sd_table(Parameter = rownames(s), Coefficient = paste0("b", number, " = ", six(s[, 1])),
+           "Partial r" = partial, t = six(s[, 3]), P = vapply(s[, 4], pv, character(1)))
 }
+sd_coefficients(s, df, intercept)
 # ANOVA omits aliased predictors and ends with the residual row.
 regression <- head(a, -1)
 k <- sum(regression$Df)
 ssreg <- sum(regression$"Sum Sq")
 if (span == 0) ssreg <- 0
 ssres <- if (perfect) 0 else tail(a$"Sum Sq", 1)
-cat("Regression", six(ssreg), k, if (k > 0) six(ssreg / k) else "unavailable", "\n")
-cat("Residual", six(ssres), df, six(ssres / df), "\n")
-cat(if (intercept) "Total (corrected)" else "Total (uncorrected)", six(ssreg + ssres), df + k, "\n")
-if (intercept) {
-  slopes <- if (nrow(s) > 1) paste("+", six(s[-1, 1]), rownames(s)[-1], collapse = " ") else ""
-  cat("outcome =", six(s[1, 1]), slopes, "\n")
-} else {
-  slopes <- if (nrow(s) > 0) paste("+", six(s[, 1]), rownames(s), collapse = " ") else "0"
-  cat("outcome =", slopes, "\n")
+sd_regression_table <- function(ssreg, ssres, total, k, df, intercept) {
+  sd_table("Source of variation" = c("Regression", "Residual", if (intercept) "Total (corrected)" else "Total (uncorrected)"),
+           "Sum of squares" = six(c(ssreg, ssres, total)), DF = as.character(c(k, df, df + k)),
+           "Mean square" = c(if (k > 0) six(ssreg / k) else "unavailable", six(ssres / df), ""))
 }
+sd_regression_table(ssreg, ssres, ssreg + ssres, k, df, intercept)
+# Keep the minus sign with its coefficient, also in a model through the origin.
+terms <- seq_len(nrow(s))
+if (intercept) terms <- terms[-1]
+slope_text <- six(s[terms, 1])
+positive <- !startsWith(slope_text, "-") & (intercept | seq_along(terms) > 1)
+slope_text[positive] <- paste("+", slope_text[positive])
+equation <- if (length(terms)) paste(slope_text, sd_text(rownames(s)[terms])) else character()
+if (intercept) equation <- c(six(s[1, 1]), equation)
+cat("outcome =", if (length(equation)) paste(equation, collapse = " ") else "0", "\n")
 cat("Root MSE =", six(sqrt(ssres / df)), "\n")
 f <- fit_summary$fstatistic
 if (!is.null(f) && perfect) f[1] <- if (span > 0 && df > 0) Inf else NA_real_
 if (!is.null(f)) cat("F =", if (is.infinite(f[1])) "Infinity" else six(f[1]),
                      " ", pv(pf(f[1], f[2], f[3], lower.tail = FALSE)), "\n")
 cat("Multiple correlation coefficient (R) =", six(sqrt(fit_summary$r.squared)), "\n")
-cat("R2 =", paste0(six(100 * fit_summary$r.squared), "%"), "\n")
-cat("Ra2 =", paste0(six(100 * fit_summary$adj.r.squared), "%"), "\n")
+# Keep percentages to six decimal places, including numerical noise at zero.
+percent <- function(x) paste0(six(round(100 * x, 6)), "%")
+cat("R2 =", percent(fit_summary$r.squared), "\n")
+cat("Ra2 =", percent(fit_summary$adj.r.squared), "\n")
 e <- if (perfect) numeric(length(outcome)) else residuals(fit)
 cat("Durbin-Watson test statistic =", six(sum(diff(e)^2) / sum(e^2)), "\n")

@@ -23,12 +23,15 @@ internal static class Program
     ];
 
     /// <summary>The columns that say of each person whether the event happened: 0 or 1.</summary>
-    private static readonly HashSet<string> events = ["CoxRegression.events", "KaplanMeier.deaths", "LogRank.deaths", "WeiLachin.censor"];
+    private static readonly HashSet<string> events = ["CoxRegression.events", "KaplanMeier.deaths", "LogRank.deaths", "SurvivalPlot.cdatNew", "WeiLachin.censor"];
 
     /// <summary>The kinds of column to try for a question, in this order: the first that the program's own checks let pass is given.</summary>
     public static string[] Kinds(string operation, string question) =>
         events.Contains(operation + "." + question) ? ["yes or no"]
         : operation == "UniversalAgreement" && question != "data" ? ["design"]
+        // Only survival times change units. The event indicator, proportions and
+        // confidence limits must describe the same series at every scale.
+        : operation == "SurvivalPlot" && question is "ydatNew" or "ydatlNew" or "ydatuNew" ? ["fractions"]
         : operation + "." + question is "AbridgedLifetable.fractions" or "MetaCorrelation.r" ? ["fractions"]
         : counts.Contains(operation + "." + question) || counts.Contains(operation + ".*") || counts.Contains("*." + question) ? ["counts", "yes or no", "order"]
         : ["readings", "counts", "yes or no", "order"];

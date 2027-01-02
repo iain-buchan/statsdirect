@@ -49,17 +49,90 @@ if (fit$converged && !fit$boundary) {
   refined <- update(fit, start = refit_start, control = glm.control(epsilon = refit_epsilon, maxit = 100))
   if (refined$converged && !refined$boundary && refined$rank == fit$rank) fit <- refined
 }
-print(summary(fit))
-print(exp(cbind(OR = coef(fit), confint.default(fit, level = confidence))))
+# Some older records have no warning or list of unbounded terms. Check
+# the information left after removing pure rows at a fitted boundary.
+# A coefficient is unidentified there if removing it leaves that rank unchanged.
+sd_summary <- summary(fit)
+sd_se <- sd_summary$coefficients[, 2]
+if (!sd_unstable && (!fit$converged || any(!is.finite(sd_se) | sd_se <= 0))) {
+  sd_unstable <- TRUE
+  cat("Warning: R could not obtain a stable logistic fit and valid standard errors. Centre or rescale the predictors before using these results.\n")
+}
+# R can drop a genuinely varying predictor when its spread is tiny
+# relative to its origin. Test rank on the same positive-weight rows.
+# Do not replace the fit or suppress results for truly redundant columns.
+if (!sd_unstable && fit$rank < length(coef(fit))) {
+  check_design <- model.matrix(fit)[fit$prior.weights > 0, , drop = FALSE]
+  if (nrow(check_design)) {
+    for (j in seq_len(ncol(check_design))) {
+      v <- check_design[, j]
+      if (intercept && j > 1L) v <- v - v[1L]
+      size <- max(abs(v))
+      check_design[, j] <- if (is.finite(size) && size > 0) v / size else v
+    }
+    if (any(!is.finite(check_design)) || qr(check_design, tol = 1e-7)$rank > fit$rank) {
+      sd_unstable <- TRUE
+      cat("Warning: the logistic design has a different numerical rank after centring or rescaling. Fit statistics and estimates are unavailable. Check the predictor units.\n")
+    }
+  }
+}
+if (!sd_unstable && !nzchar(sd_unavailable) && fit$rank > 0) {
+  active <- fit$prior.weights > 0
+  extreme <- (fit$y == 0 & fit$linear.predictors < -22) |
+             (fit$y == 1 & fit$linear.predictors > 22)
+  # A high residual deviance can stop iteration well before the fitted
+  # probabilities approach 0 and 1. Also check the observed support.
+  # A separating direction leaves the likelihood of rows on its boundary
+  # unchanged, so those rows can still identify other coefficients.
+  yes <- active & fit$y > 0
+  no <- active & fit$y < 1
+  if (any(yes) && any(no) && any(active & !(yes & no))) {
+    for (x in predictors) {
+      for (v in list(x, -x)) {
+        lo <- max(v[no])
+        hi <- min(v[yes])
+        if (intercept && lo <= hi)
+          extreme <- extreme | (yes & v > lo) | (no & v < hi)
+        if (!intercept && lo <= 0 && hi >= 0)
+          extreme <- extreme | (active & v != 0)
+      }
+    }
+  }
+  if (any(active & extreme)) {
+    kept <- which(!is.na(coef(fit)))
+    design <- model.matrix(fit)[active & !extreme, kept, drop = FALSE]
+    remaining_rank <- function(x) if (!nrow(x) || !ncol(x)) 0L else qr(x, tol = 1e-10)$rank
+    remaining <- remaining_rank(design)
+    if (remaining < length(kept)) {
+      lost <- rep(FALSE, length(coef(fit)))
+      lost[kept] <- vapply(seq_along(kept), function(j)
+        remaining_rank(design[, -j, drop = FALSE]) == remaining, logical(1))
+      sd_unavailable <- paste0(as.integer(lost), collapse = "")
+      cat("Warning: separation detected in the logistic fit. Coefficients may be infinite for ",
+          paste(sd_text(names(coef(fit))[lost]), collapse = ", "), ". Affected estimates and tests are unavailable.\n", sep = "")
+    }
+  }
+}
+# Preserve fit for inspection. A finite last iterate does not establish an estimate.
+if (!nzchar(sd_unavailable) && !sd_unstable) {
+  print(sd_summary)
+  print(exp(cbind(OR = coef(fit), confint.default(fit, level = confidence))))
+}
 
 # The report's lines to 6 places
-six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
+six <- sd_number
 pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
 dev <- fit$deviance
 lr <- if (intercept) max(0, fit$null.deviance - dev) else NA_real_
+cat("\nLogistic regression\n")
+if (exists("responders_title", inherits = FALSE) && isTRUE(nzchar(trimws(responders_title), keepNA = TRUE)))
+  cat("Response = ", sd_text(responders_title), "\n", sep = "")
+# Count incomplete rows before identical covariate patterns were combined.
+if (any(!keep)) cat("Observations omitted (missing data) = ", sum(!keep), "\n", sep = "")
+if (sd_unstable) dev <- lr <- NA_real_
 cat("Deviance goodness of fit chi-square =", six(dev), " df =", fit$df.residual, " ",
     pv(if (fit$df.residual > 0) pchisq(dev, fit$df.residual, lower.tail = FALSE) else NA_real_), "\n")
 # Without an intercept the report counts the df from the intercept-only model, as
@@ -67,18 +140,37 @@ cat("Deviance goodness of fit chi-square =", six(dev), " df =", fit$df.residual,
 df_lr <- fit$df.null - fit$df.residual - as.integer(!intercept)
 cat("Deviance (likelihood ratio) chi-square =", six(lr), " df =", df_lr, " ",
     pv(if (df_lr > 0) pchisq(lr, df_lr, lower.tail = FALSE) else NA_real_), "\n")
-s <- summary(fit)$coefficients
+s <- sd_summary$coefficients
 position <- match(rownames(s), names(coef(fit)))
 lab <- (if (intercept) c("(Intercept)", names(predictors)) else names(predictors))[position]
 ci <- confint.default(fit, level = confidence)[rownames(s), , drop = FALSE] # only estimable coefficients
-for (i in if (intercept) seq_len(nrow(s))[-1] else seq_len(nrow(s))) {
-  cat(lab[i], "odds ratio =", six(exp(s[i, 1])), " (", six(exp(ci[i, 1])), "to",
-      six(exp(ci[i, 2])), ")  z =", six(s[i, 3]), " ", pv(s[i, 4]), "\n")
+if (nzchar(sd_unavailable) || sd_unstable) {
+  held <- strsplit(sd_unavailable, "", fixed = TRUE)[[1L]] != "0"
+  if (sd_unstable || length(held) != length(coef(fit)) || anyNA(position)) {
+    s[,] <- ci[,] <- NA_real_
+  } else {
+    s[held[position], ] <- NA_real_
+    ci[held[position], ] <- NA_real_
+  }
 }
+odds <- if (intercept) which(position != 1L) else seq_len(nrow(s))
+if (nrow(s)) {
+  # The intercept tests the baseline log odds. It is not a predictor odds ratio.
+  ratios <- intervals <- rep("n/a", nrow(s))
+  if (length(odds)) {
+    ratios[odds] <- sd_ratio(exp(s[odds, 1]))
+    intervals[odds] <- sd_interval(exp(ci[odds, 1]), exp(ci[odds, 2]))
+  }
+  columns <- list(Parameter = lab, "Odds Ratio" = ratios, CI = intervals,
+                  "Z Value" = six(s[, 3]), "P (>|Z|)" = vapply(s[, 4], pv, character(1)))
+  names(columns)[3] <- paste0(100 * confidence, "% CI")
+  do.call(sd_table, columns)
+}
+if (!length(odds)) cat("No estimable odds ratios. ", 100 * confidence, "% confidence intervals unavailable.\n", sep = "")
 every <- if (intercept) c("(Intercept)", names(predictors)) else names(predictors)
-for (j in which(is.na(coef(fit)))) cat(every[j], "* error: drop this variable *\n")
+for (j in which(is.na(coef(fit)))) cat(sd_text(every[j]), "* error: drop this variable *\n")
 slopes <- if (intercept) s[-1, 1] else s[, 1]
-cat("logit =", if (intercept) six(s[1, 1]) else "", paste0(ifelse(slopes >= 0, "+", ""), six(slopes), " ", if (intercept) lab[-1] else lab, collapse = " "), "\n")
+if (!nzchar(sd_unavailable) && !sd_unstable) cat("logit =", if (intercept) six(s[1, 1]) else "", paste0(ifelse(slopes >= 0, "+", ""), six(slopes), " ", sd_text(if (intercept) lab[-1] else lab), collapse = " "), "\n")
 
 # The model analysis. The report's log likelihood is the sum over the total of
 # log p or log(1 - p) (without the binomial coefficients that R's logLik adds), the
@@ -86,6 +178,8 @@ cat("logit =", if (intercept) six(s[1, 1]) else "", paste0(ifelse(slopes >= 0, "
 # for the n rows of data), and the two pseudo R-squares are 1 minus the ratio of
 # the deviances and 1 minus the ratio of the log likelihoods (McFadden's). Rows
 # with a prior weight of zero add nothing to the likelihood, and are not in n
+if (!sd_unstable) {
+cat("\nLogistic regression - model analysis\n")
 k <- fit$rank
 n <- if (is.null(weight)) length(total) else sum(weight > 0)
 p <- fitted(fit)
@@ -151,5 +245,8 @@ hl <- if (fit$df.residual > 0) sum((obs - mpi)^2 / (mpi * (1 - mpi / tot))) else
 hldf <- if (fit$df.residual > 0) nrow(sd_hl_totals) - 2L else 0L
 cat("Hosmer-Lemeshow test =", six(hl), " df =", hldf, " ",
     pv(if (hldf > 0 && fit$df.residual > 0) pchisq(hl, hldf, lower.tail = FALSE) else NA_real_), "\n")
-cat("Coefficients and standard errors:\n")
-for (i in seq_len(nrow(s))) cat(lab[i], six(s[i, 1]), six(s[i, 2]), "\n")
+}
+if (nrow(s)) {
+  sd_table(Parameter = lab, Coefficient = six(s[, 1]), "Standard Error" = six(s[, 2]),
+           "Z Value" = six(s[, 3]), "P (>|Z|)" = vapply(s[, 4], pv, character(1)))
+}

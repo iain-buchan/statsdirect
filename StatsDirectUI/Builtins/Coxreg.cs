@@ -509,6 +509,11 @@ namespace StatsDirect.Builtins
             string infinite = Regress.InfiniteCoefficientWarning(unbounded, xd.Select(d => d.Title).Prepend(string.Empty).ToArray(), i => coef[i, 2] != 0.0,
                 "when a predictor separates those who had the event early from the rest: for example, nobody in a group had the event");
 
+            // Snapshot the full fit before the second fit reuses the work arrays. A
+            // position identifies a coefficient even when headings are duplicated.
+            CoxSeparation separation = infinite == null ? null :
+                new CoxSeparation(infinite, new string(unbounded.Skip(1).Select(held => held ? '1' : '0').ToArray()));
+
             // run a second time with a dummy var = 1 to get LL(0)
             nef = 1;
             ncov = 1;
@@ -563,8 +568,11 @@ namespace StatsDirect.Builtins
                 warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, (records - rows).ToString() + " observations dropped due to missing data. Make sure that observations with missing data are not a subgroup.")));
             if (droppedPredictors.Count > 0)
                 warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, string.Join(", ", droppedPredictors) + " dropped from the model because " + (droppedPredictors.Count > 1 ? "they do" : "it does") + " not vary or " + (droppedPredictors.Count > 1 ? "are" : "is") + " determined by other variable(s) included.")));
-            if (infinite != null)
-                warnList.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, infinite)));
+            if (separation != null)
+            {
+                outputParameters.AddInput("coxSeparation", separation);
+                separation.Record(outputParameters, warnList);
+            }
             IList<ParameterBag> predList = new List<ParameterBag>();
             outputParameters.AddOutput("*pred", predList);
             for (int i = 1; i <= Convert.ToInt32(ARR2[1, 0]); i++)
@@ -573,11 +581,10 @@ namespace StatsDirect.Builtins
                 predList.Add(predParameters);
                 predParameters.AddOutput("lab", CDAT1[i].Title);
                 predParameters.AddOutput("i", i);
-                // a predictor that was dropped has no coefficient to show
-                bool dropped = ARR3[1, i, 2] == 0.0;
-                predParameters.AddOutput("b", dropped ? Constant.MISSING : ARR3[1, i, 1]);
-                predParameters.AddOutput("z", dropped ? Constant.MISSING : ARR3[1, i, 3]);
-                predParameters.AddOutput("p", dropped ? Constant.MISSING : MathDbl.zvalp2(ARR3[1, i, 3]));
+                bool unavailable = ARR3[1, i, 2] == 0.0 || separation?.Held(i) == true;
+                predParameters.AddOutput("b", unavailable ? Constant.MISSING : ARR3[1, i, 1]);
+                predParameters.AddOutput("z", unavailable ? Constant.MISSING : ARR3[1, i, 3]);
+                predParameters.AddOutput("p", unavailable ? Constant.MISSING : MathDbl.zvalp2(ARR3[1, i, 3]));
             }
             outputParameters.AddInput("subgroups", new DataFrame(new StringVariable(subgroups.ToArray())));
             outputParameters.AddInput("ARR2", ARR2);
@@ -2342,6 +2349,40 @@ namespace StatsDirect.Builtins
             return istrata;
         }
 
+        // Only inputs survive the jump to a follow-on. Each saved report also
+        // needs the warning and positional mask as scalar outputs for R replay.
+        private sealed record CoxSeparation(string Warning, string Mask)
+        {
+            public bool Held(int index) => Mask[index - 1] == '1';
+
+            public void Record(ParameterBag output, IList<ParameterBag> warnings)
+            {
+                warnings.Add(new ParameterBag("warn", new FilledStringParameter(FilledParameterDirection.Output, Warning)));
+                output.AddOutput("regressionUnavailable", Mask.Length <= 2000 ? Mask : "all");
+                // A run record omits strings over 2,000 characters.
+                output.AddOutput("regressionWarning", Warning.Length <= 2000 ? Warning :
+                    "Some Cox coefficients may be infinite. See the original report for the affected predictors.");
+            }
+        }
+
+        private static CoxSeparation Separation(ParameterBag parameters) =>
+            parameters.TryGetValue("coxSeparation", out var value) ? (CoxSeparation)value.AsObject : null;
+
+        private static CoxSeparation CarryCoxWarning(ParameterBag parameters, ParameterBag output)
+        {
+            var separation = Separation(parameters);
+            IList<ParameterBag> warnings = new List<ParameterBag>();
+            output.AddOutput("*warn", warnings);
+            separation?.Record(output, warnings);
+            return separation;
+        }
+
+        private static void RequireFiniteCoxFit(ParameterBag parameters, string explanation)
+        {
+            if (Separation(parameters) is { } separation)
+                throw new TemplateOperationCancelledException(separation.Warning + " " + explanation, "Cox regression");
+        }
+
         /// <summary>The baseline survival and cumulative hazard at each time with an event, as a report.</summary>
         public static StepOutput RptCoxBaselineToReport(ParameterBag parameters)
         {
@@ -2385,6 +2426,9 @@ namespace StatsDirect.Builtins
         /// </remarks>
         private static StepOutput RptCoxBaseline(ParameterBag parameters, bool plot, int choice, bool createGrid)
         {
+            RequireFiniteCoxFit(parameters, createGrid
+                ? "Baseline survival, cumulative hazards and hazard ratios were not saved."
+                : "Survival and hazard estimates are unavailable for this fit.");
             int i;
             double watch_time;
 
@@ -2594,6 +2638,7 @@ namespace StatsDirect.Builtins
         /// </remarks>
         public static StepOutput RptCoxResiduals(ParameterBag parameters)
         {
+            RequireFiniteCoxFit(parameters, "Residuals and diagnostics are unavailable for this fit. No values were saved.");
             double[,] ARR2 = (double[,])parameters["ARR2"].AsObject;
 
             bool save = parameters["save"].AsBoolean;
@@ -2701,6 +2746,7 @@ namespace StatsDirect.Builtins
             ParameterBag outputParameters = new();
             outputParameters.AddOutput("pc", 100 * GAMMA);
             outputParameters.AddOutput("pc2", 100 * GAMMA);
+            var separation = CarryCoxWarning(parameters, outputParameters);
 
             IList<ParameterBag> hazardList = new List<ParameterBag>();
             outputParameters.AddOutput("*hazard", hazardList);
@@ -2709,11 +2755,10 @@ namespace StatsDirect.Builtins
                 ParameterBag hazardParameters = new();
                 hazardList.Add(hazardParameters);
                 hazardParameters.AddOutput("par", CDAT1[i].Title);
-                // a predictor that was dropped from the model (its standard error is zero) has no hazard ratio
-                bool dropped = ARR3[1, i, 2] == 0.0;
-                hazardParameters.AddOutput("ec", dropped ? Constant.MISSING : Formatting.SafeExp(ARR3[1, i, 1]));
-                hazardParameters.AddOutput("ell", dropped ? Constant.MISSING : Formatting.SafeExp(ARR3[1, i, 1] - cit * ARR3[1, i, 2]));
-                hazardParameters.AddOutput("eul", dropped ? Constant.MISSING : Formatting.SafeExp(ARR3[1, i, 1] + cit * ARR3[1, i, 2]));
+                bool unavailable = ARR3[1, i, 2] == 0.0 || separation?.Held(i) == true;
+                hazardParameters.AddOutput("ec", unavailable ? Constant.MISSING : Formatting.SafeExp(ARR3[1, i, 1]));
+                hazardParameters.AddOutput("ell", unavailable ? Constant.MISSING : Formatting.SafeExp(ARR3[1, i, 1] - cit * ARR3[1, i, 2]));
+                hazardParameters.AddOutput("eul", unavailable ? Constant.MISSING : Formatting.SafeExp(ARR3[1, i, 1] + cit * ARR3[1, i, 2]));
             }
             IList<ParameterBag> parameterList = new List<ParameterBag>();
             outputParameters.AddOutput("*parameter", parameterList);
@@ -2722,9 +2767,9 @@ namespace StatsDirect.Builtins
                 ParameterBag parameterParameters = new();
                 parameterList.Add(parameterParameters);
                 parameterParameters.AddOutput("par", CDAT1[i].Title);
-                bool dropped = ARR3[1, i, 2] == 0.0;
-                parameterParameters.AddOutput("coef", dropped ? Constant.MISSING : ARR3[1, i, 1]);
-                parameterParameters.AddOutput("se", dropped ? Constant.MISSING : ARR3[1, i, 2]);
+                bool unavailable = ARR3[1, i, 2] == 0.0 || separation?.Held(i) == true;
+                parameterParameters.AddOutput("coef", unavailable ? Constant.MISSING : ARR3[1, i, 1]);
+                parameterParameters.AddOutput("se", unavailable ? Constant.MISSING : ARR3[1, i, 2]);
             }
             return new StepOutput(outputParameters);
         }
@@ -2737,6 +2782,7 @@ namespace StatsDirect.Builtins
         {
             double[,] ARR2 = (double[,])parameters["ARR2"].AsObject;
             ParameterBag outputParameters = new();
+            CarryCoxWarning(parameters, outputParameters);
             outputParameters.AddOutput("ll0", ARR2[3, 0]);
             outputParameters.AddOutput("ll", ARR2[2, 0]);
             double x2dev = -2.0 * (ARR2[3, 0] - ARR2[2, 0]);

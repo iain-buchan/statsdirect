@@ -2,6 +2,29 @@
 
 Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 
+##[v5.4.38] 2027-01-02
+
+### Changed
+- Enlarged the Analyse menu to show more methods on the worksheet screen and indicate when scrolling reveals more.
+- Improved Continue in R for Poisson regression with aligned tables for deviance, coefficients, incidence rate ratios, confidence intervals and tests.
+- Added the selected Poisson fitted values and residuals to the worksheet follow-on in R.
+- Improved the layout of regression, analysis of variance, principal component and multiple comparison tables in R.
+- Added an explanation when Continue in R can reproduce only the parent analysis of a follow-on.
+- Changed the copyright dates in Help, About and the Windows installer to 1987–2027.
+
+### Fixed
+- Analyses no longer refuse a worksheet column when a formula in it leaves a tiny rounding remainder close to zero. The signed ranks test counts such a remainder as no difference, and asks for a rounding decision only where its size leaves this open.
+- Withheld unreliable estimates in logistic, conditional logistic and Cox regression, and carried the warnings into follow-on reports and Continue in R.
+- Corrected Wilcoxon signed ranks and confidence limits for small paired differences on a large common baseline. Continue in R now uses the same tie rules as the report.
+- Kept the original regression model available after Best sub-set selection. Continue in R now uses the selected predictors for the sub-set analysis and its residuals.
+- Corrected polynomial regression for predictors such as calendar years. Large values close together could produce a false perfect fit or cause R to drop a term.
+- Preserved worksheet order within tied predictor values for polynomial regression residuals and the Durbin–Watson statistic.
+- Carried Poisson separation warnings into follow-on reports and Continue in R. Withheld affected estimates, rate ratios and tests and prevented worksheet export for these fits.
+- Corrected Poisson regression for widely differing exposures. Unreliable fits are flagged, and results from a failed fit cannot be saved as worksheet observations.
+- Corrected the ordering of group ranks in the Kruskal–Wallis test and its pairwise comparisons in R. Earlier scripts could give incorrect P values when group labels were out of order and group sizes differed.
+- Fixed Continue in R for follow-up life tables saved under either spelling of the analysis name.
+- Improved the display of small fitted effects, confidence limits close to one and very small predicted responses in R.
+
 ##[v5.4.37] 2027-01-01
 
 ### Fixed

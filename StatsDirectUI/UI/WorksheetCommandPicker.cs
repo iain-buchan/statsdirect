@@ -26,19 +26,41 @@ internal sealed class WorksheetCommandPicker : ToolStripDropDown
         Name = "worksheetCommandSearch", AccessibleName = "Search methods",
         BorderStyle = BorderStyle.FixedSingle, Dock = DockStyle.Top
     };
-    private readonly TreeView commands = new()
+    private readonly MethodTree commands = new()
     {
         Name = "worksheetCommandResults", AccessibleName = "Methods", HideSelection = false,
         ShowNodeToolTips = true, ShowLines = false, FullRowSelect = true, BorderStyle = BorderStyle.None,
         Dock = DockStyle.Fill
     };
-    private readonly LinkLabel help = new() { Text = "Search Help", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Bottom, Visible = false };
+    private readonly LinkLabel above = FooterLink("↑ More above", ContentAlignment.MiddleLeft);
+    private readonly LinkLabel below = FooterLink("↓ More below", ContentAlignment.MiddleCenter);
+    private readonly LinkLabel help = FooterLink("Search Help", ContentAlignment.MiddleRight);
+    private readonly TableLayoutPanel footer = new()
+    {
+        ColumnCount = 3, RowCount = 1, Dock = DockStyle.Fill, TabStop = false, Margin = Padding.Empty
+    };
+    private static LinkLabel FooterLink(string text, ContentAlignment align) =>
+        new() { Text = text, TextAlign = align, Dock = DockStyle.Fill, Margin = Padding.Empty, Visible = false };
+
+    // Native TreeView scrolling has no managed event. Refresh the links after the
+    // tree paints, including wheel, scrollbar, keyboard and programmatic scrolling.
+    private sealed class MethodTree : TreeView
+    {
+        internal event Action ViewChanged;
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_PAINT = 0x000F;
+            base.WndProc(ref m);
+            if (m.Msg == WM_PAINT && IsHandleCreated && Visible) ViewChanged?.Invoke();
+        }
+    }
+
     private readonly TableLayoutPanel panel = new()
     {
         ColumnCount = 1, RowCount = 4, BackColor = SystemColors.Window, TabStop = false
     };
     private readonly ToolStripControlHost host;
-    private readonly HashSet<string> expanded = new(StringComparer.Ordinal);
+    private readonly HashSet<string> expanded = new(StringComparer.Ordinal) { "Analysis" };
     private WorksheetCommand[] source = [];
     private bool rebuilding;
     private Action<WorksheetCommand> commandChosen;
@@ -56,11 +78,20 @@ internal sealed class WorksheetCommandPicker : ToolStripDropDown
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute));
         panel.Controls.Add(searchCaption, 0, 0);
         panel.Controls.Add(search, 0, 1);
         panel.Controls.Add(commands, 0, 2);
-        panel.Controls.Add(help, 0, 3);
+        panel.Controls.Add(footer, 0, 3);
+        // Keep each target still as other links appear and disappear.
+        for (int i = 0; i < footer.ColumnCount; i++)
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 1));
+        footer.Controls.Add(above, 0, 0);
+        footer.Controls.Add(below, 1, 0);
+        footer.Controls.Add(help, 2, 0);
+        commands.ViewChanged += UpdateLinks;
+        above.LinkClicked += (_, _) => ScrollPage(false);
+        below.LinkClicked += (_, _) => ScrollPage(true);
         host = new ToolStripControlHost(panel) { AutoSize = false, Margin = Padding.Empty, Padding = Padding.Empty };
         Items.Add(host);
 
@@ -85,15 +116,14 @@ internal sealed class WorksheetCommandPicker : ToolStripDropDown
         };
     }
 
-    internal void Prepare(WorksheetCommand[] available, Control owner, ToolStripItem button, Action<WorksheetCommand> chosen)
+    internal void Prepare(WorksheetCommand[] available, Control owner, ToolStripDropDownItem button, Action<WorksheetCommand> chosen)
     {
         source = available;
         commandChosen = chosen;
         if (search.TextLength == 0) UpdateResults();
         else search.Clear();
 
-        var anchor = (button.GetCurrentParent() ?? owner).PointToScreen(button.Bounds.Location);
-        var area = Screen.FromPoint(anchor).WorkingArea;
+        var anchor = (button.GetCurrentParent() ?? owner).RectangleToScreen(button.Bounds);
         Font = panel.Font = owner.Font;
         Padding = new Padding(1);
         panel.Padding = new Padding(owner.LogicalToDeviceUnits(9));
@@ -101,15 +131,57 @@ internal sealed class WorksheetCommandPicker : ToolStripDropDown
         search.Margin = new Padding(0, 0, 0, owner.LogicalToDeviceUnits(6));
         commands.Margin = Padding.Empty;
         commands.Indent = owner.LogicalToDeviceUnits(18);
-        commands.ItemHeight = Math.Max(panel.Font.Height + owner.LogicalToDeviceUnits(5), owner.LogicalToDeviceUnits(23));
-        help.Height = owner.LogicalToDeviceUnits(25);
-        Size = new Size(Math.Min(area.Width, owner.LogicalToDeviceUnits(420)), Math.Min(area.Height, owner.LogicalToDeviceUnits(370)));
+        // Native tree rows are an even number of pixels tall.
+        int rowHeight = Math.Max(panel.Font.Height + owner.LogicalToDeviceUnits(5), owner.LogicalToDeviceUnits(23));
+        commands.ItemHeight = rowHeight + rowHeight % 2;
+        panel.RowStyles[3].Height = Math.Max(help.PreferredHeight, owner.LogicalToDeviceUnits(25));
+        FitToScreen(owner, button, anchor, Screen.FromRectangle(anchor).WorkingArea);
+    }
+
+    private void FitToScreen(Control owner, ToolStripDropDownItem button, Rectangle anchor, Rectangle area)
+    {
+        // Allow one whole category to open without hiding the remaining roots.
+        // Keep the same space for paging and Help as the search changes.
+        int rows = commands.Nodes.Count + commands.Nodes.Cast<TreeNode>().Max(n => n.Nodes.Count);
+        int chrome = Padding.Vertical + panel.Padding.Vertical + searchCaption.PreferredHeight
+            + searchCaption.Margin.Vertical + search.PreferredHeight + search.Margin.Vertical + (int)panel.RowStyles[3].Height;
+        int wanted = Math.Max(owner.LogicalToDeviceUnits(370), chrome + rows * commands.ItemHeight);
+        int down = Math.Clamp(area.Bottom - anchor.Bottom, 0, area.Height);
+        int up = Math.Clamp(anchor.Top - area.Top, 0, area.Height);
+        bool openAbove = down < wanted && up > down;
+        button.DropDownDirection = openAbove ? ToolStripDropDownDirection.AboveRight : ToolStripDropDownDirection.BelowRight;
+        int room = openAbove ? up : down;
+        int visibleRows = Math.Max(1, (Math.Min(wanted, room) - chrome) / commands.ItemHeight);
+        Size = new Size(Math.Min(area.Width, owner.LogicalToDeviceUnits(420)), Math.Min(area.Height, chrome + visibleRows * commands.ItemHeight));
         host.Size = panel.Size = new Size(Width - Padding.Horizontal, Height - Padding.Vertical);
+    }
+
+    private void UpdateLinks()
+    {
+        if (rebuilding || commands.Nodes.Count == 0 || commands.TopNode is not { } top) return;
+        above.Visible = top.PrevVisibleNode != null;
+        var last = commands.Nodes[^1];
+        while (last.IsExpanded && last.LastNode != null) last = last.LastNode;
+        below.Visible = last.Bounds.Bottom > commands.ClientSize.Height;
+    }
+
+    private void ScrollPage(bool forward)
+    {
+        if (commands.TopNode is not { } top) return;
+        // Retain one row of context. Paging should never run or change a method.
+        for (int i = Math.Max(1, commands.VisibleCount - 1); i > 0; i--)
+        {
+            var next = forward ? top.NextVisibleNode : top.PrevVisibleNode;
+            if (next == null) break;
+            top = next;
+        }
+        commands.TopNode = top;
     }
 
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
+        UpdateLinks();
         BeginInvoke(() => { if (Visible && !IsDisposed) search.Focus(); });
     }
 
@@ -131,7 +203,7 @@ internal sealed class WorksheetCommandPicker : ToolStripDropDown
             return true;
         }
 
-        if (key == Keys.Enter && !help.Focused)
+        if (key == Keys.Enter && !footer.ContainsFocus)
         {
             ChooseSelection();
             return true;
@@ -139,8 +211,14 @@ internal sealed class WorksheetCommandPicker : ToolStripDropDown
 
         if (key is Keys.Tab or (Keys.Shift | Keys.Tab))
         {
-            Control focused = search.Focused ? search : commands.Focused ? commands : help;
-            panel.SelectNextControl(focused, key == Keys.Tab, true, true, true);
+            Control[] order = [search, commands, above, below, help];
+            int index = Array.FindIndex(order, c => c.Focused);
+            int step = key == Keys.Tab ? 1 : -1;
+            for (int i = 0; i < order.Length; i++)
+            {
+                index = (index + step + order.Length) % order.Length;
+                if (order[index].CanSelect && order[index].Focus()) break;
+            }
             return true;
         }
 
@@ -211,7 +289,11 @@ internal sealed class WorksheetCommandPicker : ToolStripDropDown
 
             if (commands.Nodes.Count == 0)
                 commands.Nodes.Add(new TreeNode(searching ? "No matching methods" : "No methods available") { ForeColor = SystemColors.GrayText });
-            commands.SelectedNode = Nodes(commands.Nodes).FirstOrDefault(IsAvailable) ?? (searching ? null : commands.Nodes[0]);
+            // On opening, start at the heading, never partway down at the first runnable method.
+            commands.SelectedNode = searching ? Nodes(commands.Nodes).FirstOrDefault(IsAvailable) : commands.Nodes[0];
+            // ExpandAll can scroll to the end of a long list.
+            commands.TopNode = commands.Nodes[0];
+            if (searching) commands.SelectedNode?.EnsureVisible();
         }
         finally
         {
@@ -219,6 +301,7 @@ internal sealed class WorksheetCommandPicker : ToolStripDropDown
             rebuilding = false;
         }
         help.Visible = search.Text.Trim().Length > 0;
+        if (Visible) UpdateLinks();
     }
 
     private void AddMethods(IEnumerable<WorksheetCommand> methods, bool showPath)

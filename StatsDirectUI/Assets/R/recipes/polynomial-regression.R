@@ -16,25 +16,31 @@ size <- size[ordered]
 # Polynomial regression: the StatsDirect help example (McClave and Dietrich 1991,
 # electricity consumption and home size, degree 2) in R
 
-# R's standard regression on the size and its square (poly with raw = TRUE keeps
-# the ordinary powers, so the coefficients are the report's b0, b1 and b2)
-fit <- eval(bquote(lm(kwh ~ poly(size, .(degree), raw = TRUE))))
-# High powers of the size are so nearly combinations of the lower ones that the computer's
-# arithmetic loses figures, and lm() leaves some of them out. From the 6th degree the same curve
-# is fitted to the powers of z, the size less the middle of its range over half the range, and
-# to_size turns the coefficients of these powers into those of the powers of the size
+# Powers of a predictor such as calendar year can lose rank even at
+# low degrees. As in the report, centre nearby values before forming
+# powers. A binary unit preserves their spacings without further rounding.
+limits <- range(size)
+width <- diff(limits)
+nearby <- width > 0 && width < min(abs(limits))
 middle <- 0
 half <- 1
 to_size <- diag(degree + 1)
-# Even a low degree may lose rank for a narrowly spaced predictor.
-# A power-of-two divisor keeps its translated spacings exact.
-width <- diff(range(size))
-narrow <- width > 0 && width <= sqrt(.Machine$double.neg.eps) * max(abs(size))
-if ((degree > 5 || narrow) && length(unique(size)) > degree) {
-  middle <- if (narrow) min(size) else mean(range(size))
-  half <- if (narrow) 2^floor(log2(width)) else width / 2
-  fit <- eval(bquote(lm(kwh ~ poly((size - .(middle)) / .(half), .(degree), raw = TRUE))))
-  for (j in 0:degree) for (i in 0:j) to_size[i + 1, j + 1] <- choose(j, i) * (-middle)^(j - i) / half^j
+powers <- degree
+if (nearby || (degree > 5 && length(unique(size)) > degree)) {
+  middle <- limits[1] + width / 2
+  half <- if (nearby) 2^floor(log2(width)) else width / 2
+  # Repeated values can identify fewer powers even after centring.
+  powers <- min(degree, length(unique(size)) - 1L)
+  fit <- eval(bquote(lm(kwh ~ poly((size - .(middle)) / .(half), .(powers), raw = TRUE))))
+  # Each column expresses one more power of (x - middle) / half in x.
+  to_size <- matrix(0, powers + 1L, powers + 1L)
+  to_size[1, 1] <- 1
+  for (j in seq_len(powers)) {
+    previous <- to_size[seq_len(j), j]
+    to_size[seq_len(j + 1L), j + 1L] <- (c(0, previous) - middle * c(previous, 0)) / half
+  }
+} else {
+  fit <- eval(bquote(lm(kwh ~ poly(size, .(degree), raw = TRUE))))
 }
 span <- diff(range(kwh))
 constant <- span == 0
@@ -173,7 +179,7 @@ perfect <- constant || (max(abs(residuals(fit))) <= reach && sqrt(deviance(fit))
 # The report's lines to 6 places, as for multiple linear regression. With no
 # residual degrees of freedom (as many points as coefficients: a quadratic through
 # 3 points) R gives NaN for each test, which the report shows as *
-six <- function(x) ifelse(is.na(x), "*", formatC(round(x, 6) + 0, digits = 6, format = "f", drop0trailing = TRUE))
+six <- function(x) sd_number(x, round(x, 6) + 0)
 pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
@@ -191,8 +197,14 @@ if (perfect) fit_summary$r.squared <- if (constant) NA_real_ else 1
 if (perfect) fit_summary$adj.r.squared <- if (fit$df.residual > 0) fit_summary$r.squared else NA_real_
 s <- fit_summary$coefficients
 df <- fit$df.residual
+# Identify the recorded columns even in a reduced model that uses centred powers.
+if (exists("size_title", inherits = FALSE) && exists("kwh_title", inherits = FALSE)) {
+  cat("Polynomial regression\n")
+  if (nzchar(kwh_title)) cat("Outcome (y): ", sd_text(kwh_title), "\n", sep = "")
+  if (nzchar(size_title)) cat("Predictor (x): ", sd_text(size_title), "\n", sep = "")
+}
 axis_name <- "x"
-if ((half != 1 || middle != 0) && fit$rank < degree + 1) {
+if ((half != 1 || middle != 0) && fit$rank < powers + 1) {
   # The original powers are not all estimable. Keep the fitted terms in
   # their centred basis rather than transforming a partial covariance.
   axis_name <- "z"
@@ -217,12 +229,12 @@ if (perfect) {
   if (constant) {
     s[, 1] <- 0
     s[1, 1] <- kwh[1]
-  } else if (terms == degree && degree > 1) {
+  } else if (terms == powers && powers > 1) {
     design <- model.matrix(fit)
-    for (d in seq_len(degree - 1)) {
+    for (d in seq_len(powers - 1)) {
       lower <- lm.fit(design[, seq_len(d + 1), drop = FALSE], if (!adjusted) kwh else small)
       if (max(abs(lower$residuals)) <= reach) {
-        candidate <- c(lower$coefficients, rep(0, degree - d))
+        candidate <- c(lower$coefficients, rep(0, powers - d))
         candidate <- candidate + shift
         s[, 1] <- drop(to_size %*% candidate)
         break
@@ -230,30 +242,30 @@ if (perfect) {
     }
   }
   coordinates <- if (axis_name == "z") (size - middle) / half else size
-  s[abs(s[, 1]) * apply(abs(outer(coordinates, 0:degree, "^")), 2, max)[kept] <= reach, 1] <- 0
+  s[abs(s[, 1]) * apply(abs(outer(coordinates, 0:powers, "^")), 2, max)[kept] <= reach, 1] <- 0
   s[, 3] <- NA_real_
   s[, 4] <- ifelse(df > 0 & s[, 1] != 0, 0, NA_real_)
 }
-for (i in seq_len(nrow(s))) {
-  cat(lab[i], " b", i - 1, "= ", six(s[i, 1]),
-      if (i > 1) paste("  r =", six(s[i, 3] / sqrt(s[i, 3]^2 + df))) else "",
-      "  t = ", six(s[i, 3]), "  ", pv(s[i, 4]), "\n", sep = "")
-}
+partial <- c("", six(s[-1, 3] / sqrt(s[-1, 3]^2 + df)))
+sd_table(Parameter = lab, Coefficient = paste0("b", seq_len(nrow(s)) - 1, " = ", six(s[, 1])),
+         "Partial r" = partial, t = six(s[, 3]), P = vapply(s[, 4], pv, character(1)))
 cat("y =", six(s[1, 1]), paste(paste0(ifelse(s[-1, 1] >= 0, "+", ""), six(s[-1, 1]), " ", lab[-1]), collapse = " "), "\n")
 a <- suppressWarnings(anova(fit))
 ssreg <- if (constant) 0 else sum(head(a$"Sum Sq", -1))
 ssres <- if (perfect) 0 else tail(a$"Sum Sq", 1)
-cat("Regression", six(ssreg), terms, six(if (terms > 0) ssreg / terms else NA_real_), "\n")
-cat("Residual", six(ssres), df, six(ssres / df), "\n")
-cat("Total (corrected)", six(ssreg + ssres), df + terms, "\n")
+sd_table("Source of variation" = c("Regression", "Residual", "Total (corrected)"),
+         "Sum of squares" = six(c(ssreg, ssres, ssreg + ssres)), DF = as.character(c(terms, df, df + terms)),
+         "Mean square" = c(six(if (terms > 0) ssreg / terms else NA_real_), six(ssres / df), ""))
 cat("Root MSE =", six(sqrt(ssres / df)), "\n")
 f <- fit_summary$fstatistic
 if (is.null(f)) f <- rep(NA_real_, 3)
 if (perfect) f[1] <- if (!constant && df > 0) Inf else NA_real_
 cat("F =", if (is.infinite(f[1])) "Infinity" else six(f[1]), " ", pv(pf(f[1], f[2], f[3], lower.tail = FALSE)), "\n")
 cat("Multiple correlation coefficient (R) =", six(sqrt(fit_summary$r.squared)), "\n")
-cat("R2 =", paste0(six(100 * fit_summary$r.squared), "%"), "\n")
-cat("Ra2 =", paste0(six(100 * fit_summary$adj.r.squared), "%"), "\n")
+# Keep percentages to six decimal places, including numerical noise at zero.
+percent <- function(x) paste0(six(round(100 * x, 6)), "%")
+cat("R2 =", percent(fit_summary$r.squared), "\n")
+cat("Ra2 =", percent(fit_summary$adj.r.squared), "\n")
 e <- residuals(fit)
 if (perfect) e[] <- 0
 cat("Durbin-Watson test statistic =", six(sum(diff(e)^2) / sum(e^2)), "\n")
@@ -263,11 +275,12 @@ cat("Durbin-Watson test statistic =", six(sum(diff(e)^2) / sum(e^2)), "\n")
 # area under the data by the trapezoidal rule
 b <- coef(fit)
 b[is.na(b)] <- 0
-curve_area <- if (narrow && middle == min(size)) {
+curve_area <- if (nearby) {
   orders <- seq_along(b)
-  half * sum(b * (width / half)^orders / orders)
+  ends <- (limits - middle) / half
+  half * sum(b * (ends[2]^orders - ends[1]^orders) / orders)
 } else if (min(size) == max(size)) 0 else
-  integrate(function(x) sapply((x - middle) / half, function(z) sum(b * z^(0:degree))), min(size), max(size), rel.tol = 1e-10)$value
+  integrate(function(x) sapply((x - middle) / half, function(z) sum(b * z^(0:powers))), min(size), max(size), rel.tol = 1e-10)$value
 cat("AUC (polynomial function) =", six(curve_area), "\n")
 trapezia <- sum(diff(size) * (head(kwh, -1) + tail(kwh, -1)) / 2)
 cat("AUC (by trapezoidal rule) =", six(trapezia), "\n")

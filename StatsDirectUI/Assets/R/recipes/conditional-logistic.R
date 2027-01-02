@@ -53,10 +53,36 @@ if (length(sd_unit) > 1) {
 }
 model <- reformulate(c(sd_terms[!sd_flat][sd_kept],
                        paste0("strata(", encodeString(sd_own[1], quote = "`"), ")")), as.name(sd_own[2]))
-fit <- clogit(model, data = lowbwt)
+sd_warned <- FALSE
+fit <- withCallingHandlers(clogit(model, data = lowbwt), warning = function(w) sd_warned <<- TRUE)
 if (!all(sd_flat)) {
   sd_summary <- summary(fit, conf.int = confidence, scale = unname(1 / sd_unit))
-  print(sd_summary)
+  if (!nzchar(sd_unavailable) && !sd_unstable) {
+    # Older saved reports did not record separation. A predictor cannot
+    # have a finite estimate if all discordant pairs favour one direction.
+    lost <- rep(FALSE, length(predictors))
+    for (j in which(!sd_flat)[sd_kept]) {
+      v <- lowbwt[[j]]
+      limits <- vapply(sd_groups, function(i) {
+        ill <- lowbwt[[sd_own[2]]][i] == 1
+        z <- v[i]
+        c(min(z[ill]) - max(z[!ill]), max(z[ill]) - min(z[!ill]))
+      }, numeric(2))
+      lost[j] <- all(limits[1, ] >= 0) || all(limits[2, ] <= 0)
+    }
+    if (any(lost)) {
+      sd_unavailable <- paste0(as.integer(lost), collapse = "")
+      cat("Warning: separation detected in the matched sets. Coefficients may be infinite for ",
+          paste(sd_text(names(predictors)[lost]), collapse = ", "), ". Affected estimates and tests are unavailable.\n", sep = "")
+    }
+    # A named separating term need not explain a failure to converge.
+    # Other terms can separate jointly even if each changes direction.
+    if (sd_warned) {
+      sd_unstable <- TRUE
+      cat("Warning: R reported a problem fitting the conditional logistic model. Estimates and tests are unavailable.\n")
+    }
+  }
+  if (!nzchar(sd_unavailable) && !sd_unstable) print(sd_summary)
 }
 
 # The report's lines to 6 places. The deviance is -2 times the log likelihood, the
@@ -74,6 +100,8 @@ pv <- function(p) {
 }
 ll <- tail(fit$loglik, 1)
 ll0 <- fit$loglik[1]
+if (sd_unstable) ll <- ll0 <- NA_real_
+cat("\nConditional logistic regression\n")
 cat("Deviance (-2 log likelihood) =", six(-2 * ll), "\n")
 cat("Deviance (likelihood ratio) chi-square =", six(2 * (ll - ll0)), " ",
     pv(if (all(sd_flat)) NA else pchisq(2 * (ll - ll0), sum(!is.na(coef(fit))), lower.tail = FALSE)), "\n")
@@ -90,13 +118,28 @@ sd_align <- function(table) {
 s <- if (!all(sd_flat)) sd_align(sd_summary$coefficients)
 lab <- rownames(s)
 estimated <- if (!all(sd_flat)) which(!is.na(s[, "coef"]))
-for (i in estimated) {
-  cat(lab[i], six(s[i, "coef"]), six(s[i, "se(coef)"]), " z =", six(s[i, "z"]), " ",
-      pv(s[i, "Pr(>|z|)"]), "\n")
+# The saved mask has one position per original predictor. The aligned tables
+# retain aliased predictors, omitting only those constant within sets.
+held <- rep(FALSE, length(predictors))
+if (nzchar(sd_unavailable) || sd_unstable) {
+  held <- strsplit(sd_unavailable, "", fixed = TRUE)[[1L]] != "0"
+  if (sd_unstable || length(held) != length(predictors)) held <- rep(TRUE, length(predictors))
+  if (!all(sd_flat)) s[held[!sd_flat], ] <- NA_real_
 }
-for (name in c(names(predictors)[sd_flat], setdiff(lab, lab[estimated]))) cat(name, "* error: drop this variable *\n")
+if (length(estimated)) {
+  sd_table(Label = lab[estimated], "Parameter estimate" = vapply(s[estimated, "coef"], six, character(1)),
+           "Standard error" = vapply(s[estimated, "se(coef)"], six, character(1)),
+           z = vapply(s[estimated, "z"], six, character(1)), P = vapply(s[estimated, "Pr(>|z|)"], pv, character(1)))
+}
+for (name in c(names(predictors)[sd_flat], setdiff(lab, lab[estimated]))) cat(sd_text(name), "* error: drop this variable *\n")
 ci <- if (!all(sd_flat)) sd_align(sd_summary$conf.int)
-for (i in estimated) {
-  cat(lab[i], six(ci[i, 1]), six(ci[i, 3]), "to",
-      six(ci[i, 4]), "\n")
+if (!all(sd_flat)) ci[held[!sd_flat], ] <- NA_real_
+if (length(estimated)) {
+  odds_text <- function(x) vapply(x, six, character(1))
+  columns <- list(Label = lab[estimated], "Odds ratio" = sd_ratio(ci[estimated, 1], odds_text),
+                  CI = sd_interval(ci[estimated, 3], ci[estimated, 4], odds_text))
+  names(columns)[3] <- paste0(100 * confidence, "% confidence interval")
+  do.call(sd_table, columns)
+} else {
+  cat("No estimable odds ratios. ", 100 * confidence, "% confidence intervals unavailable.\n", sep = "")
 }

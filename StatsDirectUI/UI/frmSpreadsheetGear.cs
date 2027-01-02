@@ -1372,6 +1372,7 @@ namespace StatsDirect.UI
             (object[,] values, int nonHiddenRowCount) = GetCellObjects(column, firstRow, lastRow);
             double[] returnValues = new double[nonHiddenRowCount];
             Dictionary<int, (int PhysicalRow, WorksheetNumberIssue Issue)> misplaced = null;
+            Dictionary<int, bool> cancellations = null;
             int[] visibleRows = null;
             for (int r = 0; r < nonHiddenRowCount; r++)
             {
@@ -1379,8 +1380,9 @@ namespace StatsDirect.UI
                 if (values[r, 0] is double value && WorksheetNumber.PossibleResidue(value))
                 {
                     visibleRows ??= ((IGetCells)this).GetVisibleRowIndices(column, firstRow, lastRow);
-                    if (WorksheetNumber.UncertainDifference(workbookView.ActiveWorksheet.Cells[visibleRows[r], column]))
-                        issue = WorksheetNumberIssue.UncertainDifference;
+                    var kind = WorksheetNumber.Classify(workbookView.ActiveWorksheet.Cells[visibleRows[r], column]);
+                    if (kind != WorksheetNumber.FormulaKind.Reading)
+                        (cancellations ??= new()).Add(r, kind == WorksheetNumber.FormulaKind.Difference);
                 }
                 if (issue != WorksheetNumberIssue.None)
                 {
@@ -1389,7 +1391,7 @@ namespace StatsDirect.UI
                     (misplaced ??= new()).Add(r, (visibleRows[r], issue));
                 }
             }
-            return new WorksheetNumericValues(returnValues, nonHiddenRowCount, misplaced);
+            return new WorksheetNumericValues(returnValues, nonHiddenRowCount, misplaced, cancellations);
         });
 
         private bool IsHiddenColumn(int column)

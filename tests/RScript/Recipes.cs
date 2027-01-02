@@ -57,6 +57,21 @@ internal static partial class Program
                 if (op == "BoxWhiskerPlot")
                     Check(Directory.GetFiles(runFolder, "selected-box-*.svg").Length == 1,
                           "the Cuzick worked-example recipe draws exactly one chart from the selected columns and recorded settings");
+                if (RRecipes.Find(op).File == "kruskal-wallis.R") output = KruskalWorkedFigures(output);
+                if (RRecipes.Find(op).File == "one-way-anova.R")
+                {
+                    // The four variable titles contain digits. Verify the actual headings as well as
+                    // every number in the preliminary table and the complete first worked example.
+                    string titles = string.Join(", ", example.GetProperty("list").EnumerateArray().Select(column => column.GetProperty("title").GetString()));
+                    Check(output.Replace("\r", "").Split('\n').Count(line => line == "Variables: " + titles) == 1
+                        && Figures(output).Split(' ').Length == 22, op + " prints the four selected groups and both ANOVA tables");
+                }
+                if (op == "PoissonRegressionFunnelPlot")
+                {
+                    // The data and units are unchanged. Only the new rate heading repeats "per 1,000".
+                    Check(output.Contains("Risk-adjusted rate per 1,000"), "the funnel table names its rate unit");
+                    output = output.Replace("Risk-adjusted rate per 1,000", "Risk-adjusted rate");
+                }
                 // The correlation tables now print a separate study label. Its default number is not another statistic.
                 string ours = Figures(op == "MetaCorrelation"
                     ? Regex.Replace(output, @"(?m)[ \t]+study [0-9]+[ \t]*(?=\r?$)", "")
@@ -101,7 +116,16 @@ internal static partial class Program
     private static string WorkedReference(string path)
     {
         string script = File.ReadAllText(path).Replace("\r", "");
-        if (RRecipes.Find(Path.GetFileNameWithoutExtension(path)).File is not
+        string recipe = RRecipes.Find(Path.GetFileNameWithoutExtension(path)).File;
+        if (recipe == "kruskal-wallis.R") return KruskalWorkedReference(script);
+        if (recipe == "one-way-anova.R")
+        {
+            // The Help example names its groups "Expt 1" to "Expt 4". Print those
+            // independent labels where the report lists its selected variables.
+            script = script.Replace("a <- anova(fit)\n",
+                "a <- anova(fit)\ncat(\"Variables: \", paste(levels(group), collapse = \", \"), \"\\n\", sep = \"\")\n");
+        }
+        if (recipe is not
             ("agreement.R" or "grouped-covariance.R" or "grouped-linearity.R" or "latin-square.R" or
              "one-way-anova.R" or "replicate-two-way.R" or "two-way.R" or "two-way-nested.R"))
             return script;
@@ -161,10 +185,11 @@ internal static partial class Program
         // row numbers or column headings part of the statistical comparison.
         string baseline = file == "cox-regression.R" ? "baseline=as.numeric(head(cbind(base$time[base$n.event>0],base$surv[base$n.event>0],base$cumhaz[base$n.event>0]),5))," : "";
         bool prefix = example.TryGetProperty("cut", out var cut) && cut.ValueKind == JsonValueKind.True;
-        string text = ModelWorkedExampleR + "\nmodel_level<-" + level.ToString("R",inv) + "\n" +
-            "model_actual<-local({\nmodel_output<-capture.output({\n" + script + "\n})\nlist(" + baseline + "rendered=model_rendered_numbers(model_output),statistics=model_statistics(fit,model_level),reported=" + reportExpression + ",native=c(" + nativeExpression + "))\n})\n" +
+        string text = ModelWorkedExampleR + "\n" + ModelReportRowsR +
+            "\nmodel_recipe<-" + kind + "\nmodel_operation<-" + RScriptWriter.Quote(operation) + "\nmodel_level<-" + level.ToString("R",inv) + "\n" +
+            "model_actual<-local({\nmodel_output<-capture.output({\n" + script + "\n})\nlist(" + baseline + "rendered=generated_rows(model_output),statistics=model_statistics(fit,model_level),reported=" + reportExpression + ",native=c(" + nativeExpression + "))\n})\n" +
             "model_reference<-local({\n# Refine the independent help's own glm formula, including its printed Wald values.\nglm<-model_high_precision_glm\nmodel_output<-capture.output({\n" + reference + "\n})\n" + referenceExtras +
-            "list(" + baseline + "rendered=model_rendered_numbers(model_output),statistics=model_statistics(fit,model_level),reported=" + referenceReport + ")\n})\n" +
+            "list(" + baseline + "rendered=reference_rows(model_output,fit),statistics=model_statistics(fit,model_level),reported=" + referenceReport + ")\n})\n" +
             "model_equal(model_actual$statistics,model_reference$statistics,'independent high-precision R model',1e-9)\n" +
             "model_equal(model_actual$reported,model_reference$reported,'reported diagnostics',1e-8)\n" +
             "model_equal(model_actual$rendered," + (prefix ? "head(model_reference$rendered,length(model_actual$rendered))" : "model_reference$rendered") + ",'rendered statistical figures',1e-7)\n" +

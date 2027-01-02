@@ -16,12 +16,12 @@
          -test-operations 2.4 s off, 1.4 s on); a few calculation-heavy analyses take slightly longer the first time they run, and the longest calculations
          change by a few per cent either way (hot loops are re-optimised while they run). Results are the same either way. Measure before changing it. -->
     <RunPostBuildEvent>OnBuildSuccess</RunPostBuildEvent>
-    <Version>5.4.37</Version>
+    <Version>5.4.38</Version>
     <AssemblyTitle>StatsDirect</AssemblyTitle>
     <AssemblyDescription>StatsDirect statistical analysis workbench</AssemblyDescription>
     <Company>StatsDirect Limited</Company>
     <Product>StatsDirect</Product>
-    <Copyright>Copyright ©1990-2026 Professor Iain E. Buchan at The University of Liverpool</Copyright>
+    <Copyright>Copyright ©1987-2027 Professor Iain E. Buchan at The University of Liverpool</Copyright>
     <!-- Take only the English resources of the packages we use. The other twelve languages of the compiler's messages added 15 MB to the installer and are never shown. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>

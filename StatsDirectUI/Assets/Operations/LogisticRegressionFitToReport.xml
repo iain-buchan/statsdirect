@@ -27,6 +27,7 @@
       <![CDATA[
 <report>
 <title>Logistic regression - fits and residuals</title>
+<block name="logisticWarnings"><p><warn>@warning</warn></p></block>
 <block name="grouped">
 <table>
 <br />

@@ -13,6 +13,7 @@
     <report type="application/x-statsdirect-creole">
       <![CDATA[<report>
 <title>Logistic regression - model selection guide</title>
+<block name="logisticWarnings"><p><warn>@warning</warn></p></block>
 
 <p><warn>Note: This is a guide to the amount of statistical information your variables add to the regression. It is not an automatic model selection procedure. There is no substitute for thinking about the real-world meaning of models.</warn></p>
 

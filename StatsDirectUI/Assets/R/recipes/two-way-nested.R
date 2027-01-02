@@ -13,9 +13,9 @@ subgroup <- factor(unlist(lapply(data2d, function(g) rep(seq_along(g), lengths(g
 # R's standard analysis: leaves are nested within plants, written group/subgroup.
 # The F ratios that summary() prints all use the residual mean square
 fit <- aov(y ~ group/subgroup)
-sd_table <- summary(fit)[[1L]]
-printCoefmat(sd_table, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
-             has.Pvalue = "Pr(>F)" %in% names(sd_table), na.print = "")
+sd_anova <- summary(fit)[[1L]]
+printCoefmat(sd_anova, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
+             has.Pvalue = "Pr(>F)" %in% names(sd_anova), na.print = "")
 
 # The report's table to 6 places, and its three F ratios: StatsDirect also
 # tests the groups (plants) against the subgroups within groups (leaves within
@@ -27,10 +27,9 @@ pv <- function(p) {
 }
 ms <- a$"Mean Sq"
 df <- a$Df
-cat("Between Groups", six(a$"Sum Sq"[1]), df[1], six(ms[1]), "\n")
-cat("Between Subgroups within Groups", six(a$"Sum Sq"[2]), df[2], six(ms[2]), "\n")
-cat("Residual", six(a$"Sum Sq"[3]), df[3], six(ms[3]), "\n")
-cat("Total", six(sum(a$"Sum Sq")), sum(df), "\n")
+sd_table("Source of variation" = c("Between Groups", "Between Subgroups within Groups", "Residual", "Total"),
+         "Sum of squares" = six(c(a$"Sum Sq", sum(a$"Sum Sq"))),
+         DF = as.character(c(df, sum(df))), "Mean square" = c(six(ms), ""))
 f1 <- ms[1] / ms[3]
 f2 <- ms[1] / ms[2]
 f3 <- ms[2] / ms[3]

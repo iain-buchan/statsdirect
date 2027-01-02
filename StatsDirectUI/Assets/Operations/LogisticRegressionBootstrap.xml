@@ -19,6 +19,7 @@
     <report type="application/x-statsdirect-creole">
       <![CDATA[<report>
 <title>Logistic regression - bootstrap odds ratio estimates</title>
+<block name="logisticWarnings"><p><warn>@warning</warn></p></block>
 
 <p>Resampled @boots times@{warn}.</p>
 

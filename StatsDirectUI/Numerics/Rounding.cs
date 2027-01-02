@@ -91,6 +91,42 @@ namespace StatsDirect.Numerics
         // The number of readings in a mean, up to 99, times the units of their last decimal place, up to the fourth
         private static readonly double[] Divisors = (from n in Enumerable.Range(3, 97) from d in Enumerable.Range(0, 5) select n * PowerOf10[d]).Distinct().OrderBy(divisor => divisor).ToArray();
 
+        // What a subtraction leaves of zero settles to zero in the signed ranks as
+        // in every other analysis, from a formula, a pasted value or a file alike.
+        // Two typed readings can be too close for the test to tell them apart.
+        // Return the first such pair, or zero if there is none.
+        internal static int SettleForAnalysis(IReadOnlyList<double[]> columns, IEnumerable<double[]> earlier, bool signedRanks, bool checkPairs = true)
+        {
+            bool paired = columns.Count == 2 && columns[0].Length == columns[1].Length;
+            double[][] before = signedRanks && paired && checkPairs
+                ? columns.Select(c => c.ToArray()).ToArray() : null;
+            SettleReadings(columns, earlier);
+            if (before == null) return 0;
+            int Review(int i)
+            {
+                before[0].CopyTo(columns[0], 0);
+                before[1].CopyTo(columns[1], 0);
+                return i + 1;
+            }
+            for (int i = 0; i < before[0].Length; i++)
+            {
+                double a = before[0][i], b = before[1][i];
+                if (!IsReading(a) || !IsReading(b)) continue;
+                // The mean of 6.6 and 6.8 misses 6.7 by a step. A pair with a
+                // calculated reading is equal there, as in every other analysis.
+                // Only two readings that can be typed have a difference to lose.
+                if (!CanBeTyped(a) || !CanBeTyped(b)) continue;
+                double x = columns[0][i], y = columns[1][i];
+                if (a.CompareTo(b) != x.CompareTo(y)) return Review(i);
+                // A non-zero difference of the recorded pair can also
+                // fall inside the signed-rank test's cancellation allowance.
+                if (x == y || x == 0 || y == 0 || (x == Math.Truncate(x) && y == Math.Truncate(y))) continue;
+                double scale = Math.Max(Math.Abs(x), Math.Abs(y));
+                if (Math.Abs(x - y) <= Math.Min(2.5e-15 * scale, 2 * Reach(scale))) return Review(i);
+            }
+            return 0;
+        }
+
         /// <summary>
         /// Takes out of columns of readings what the computer's arithmetic put into those that were worked out in a worksheet. There 5.3 - 4.1 is
         /// 1.2000000000000002 and 0.3 - 0.2 is 0.09999999999999998, which are not the 1.2 and the 0.1 of a reading that was typed or that came

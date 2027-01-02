@@ -86,17 +86,19 @@ dose_response_diagnostics <- list(
   syy = sum(working_weights[valid_working] * (working_response[valid_working] - weighted_y)^2),
   var_b = se_slope^2, seb = se_slope, natural_response = natural_response,
   natural_se = if (heterogeneity) natural_se_heterogeneity else natural_se)
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- sd_dose_response_text
 pv <- function(p) if (p < .0001) "P < 0.0001" else paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 print(summary(fit))
 cat("constant =", six(a), "\n")
 cat("slope =", six(b), "\n")
-if (natural_response > 0) cat("Estimated natural response =", six(natural_response), "; SE =", six(dose_response_diagnostics$natural_se), "\n")
+if (natural_response > 0) cat("Estimated natural response =", six(natural_response, probability = TRUE), "; SE =", six(dose_response_diagnostics$natural_se), "\n")
 cat("Median * Dose =", six(back(dose_for(.5))), "\n")
 interval_label <- if (heterogeneity) "Heterogeneity" else "No Heterogeneity"
 report_interval <- function(interval) {
-  if (interval$status == "bounded")
-    cat(paste0("Confidence interval (", interval_label, ") ="), six(back(interval$limits[1L])), "to", six(back(interval$limits[2L])), "\n") else {
+  if (interval$status == "bounded") {
+    limits <- six(back(interval$limits))
+    cat(paste0("Confidence interval (", interval_label, ") ="), limits[1L], "to", limits[2L], "\n")
+  } else {
     cat(paste0("Confidence set (", interval_label, ") is ", interval$status, ":\n"))
     if (nrow(interval$intervals)) print(matrix(back(interval$intervals), ncol = 2L, dimnames = list(NULL, c("lower", "upper"))))
   }
@@ -106,13 +108,17 @@ cat("* Dose for centile", centile, "=", six(back(dose_for(centile / 100))), "\n"
 report_interval(dose_response_intervals$centile)
 cat("Chi2 (heterogeneity of deviations from model) =", six(chi), paste0("(", df, " df)"), pv(heterogeneity_p), "\n")
 cat("t for slope =", six(t_slope), paste0("(", df, " df)"), pv(2 * pt(-abs(t_slope), df)), "\n")
+if (identical(replay_operation, "ProbitInterpolateX") && is.null(prediction_dose))
+  cat("Parent fit only. The dose for interpolation was not recorded.\n")
+if (identical(replay_operation, "ProbitInterpolateY") && is.null(prediction_response))
+  cat("Parent fit only. The response for interpolation was not recorded.\n")
 if (!is.null(prediction_dose)) {
   if (!is.finite(prediction_dose) || prediction_dose < 0) stop("Enter a finite nonnegative dose for interpolation.")
   transformed_dose <- if (isTRUE(log_doses)) log10(max(prediction_dose, 1e-30)) else prediction_dose
   predicted_response <- response_for(a + b * transformed_dose)
   predicted_observed_response <- observed_response_for(a + b * transformed_dose)
-  cat("Predicted proportional response above natural response =", six(predicted_response), "\n")
-  if (natural_response > 0) cat("Including natural response, predicted proportional response =", six(predicted_observed_response), "\n")
+  cat("Predicted proportional response above natural response =", six(predicted_response, probability = TRUE), "\n")
+  if (natural_response > 0) cat("Including natural response, predicted proportional response =", six(predicted_observed_response, probability = TRUE), "\n")
 }
 if (!is.null(prediction_response)) {
   if (!is.finite(prediction_response) || prediction_response <= 0 || prediction_response >= 1) stop("Enter a response proportion strictly between zero and one.")
@@ -127,7 +133,7 @@ if (identical(replay_operation, "ProbitMore")) {
     responses = dose_response_rows$responses, expected = expected_counts, deviation = dose_response_rows$responses - expected_counts)
   cat("Weighted Sxx =", six(dose_response_diagnostics$sxx), "; Sxy =", six(dose_response_diagnostics$sxy), "; Syy =", six(dose_response_diagnostics$syy), "\n")
   cat("Variance of slope =", six(dose_response_diagnostics$var_b), "; standard error =", six(dose_response_diagnostics$seb), "\n")
-  if (nc > 0) cat("Natural response =", six(natural_response), "; standard error =", six(dose_response_diagnostics$natural_se), "\n")
+  if (nc > 0) cat("Natural response =", six(natural_response, probability = TRUE), "; standard error =", six(dose_response_diagnostics$natural_se), "\n")
   print(dose_response_table, row.names = FALSE)
 }
 if (identical(replay_operation, "ProbitPlot")) {

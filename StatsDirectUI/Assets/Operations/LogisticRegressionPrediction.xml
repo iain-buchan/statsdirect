@@ -20,6 +20,7 @@
     <report type="application/x-statsdirect-creole">
       <![CDATA[<report>
 <title>Logistic regression - prediction</title>
+<block name="logisticWarnings"><p><warn>@warning</warn></p></block>
 <block name="predictors"><p>@xtitle = @{x:roundu}</p></block>
 
 <p>Response proportion = @{y:roundu}@msg</p>

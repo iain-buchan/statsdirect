@@ -144,6 +144,11 @@ namespace StatsDirect.Builtins
         public static StepOutput RptLogisticRegressionFunnelPlot(ParameterBag parameters)
         {
             const string caption = "Logistic Regression";
+            // With separation a group's expected count may tend to zero.
+            // Dividing by the last positive iterate can present 0/0 as a zero ratio.
+            string warning = GetMultipleLinearRegressionContext(parameters).LogisticWarning;
+            if (warning != null)
+                throw new TemplateOperationCancelledException(warning + " A risk-adjusted funnel plot is unavailable.", caption);
             bool grouped = "grouped".Equals(parameters["grouping"].AsString);
             DoubleVariable responseVariable = (DoubleVariable)parameters["response"].AsDataFrame.Variables[0];
             double[] response = responseVariable.Data;
@@ -257,6 +262,7 @@ namespace StatsDirect.Builtins
                 throw new TemplateOperationCancelledException("The target rate must be greater than 0.", caption);
 
             ParameterBag outputParameters = new();
+            AddPoissonFitWarning(parameters, outputParameters);
             outputParameters.AddOutput("plotname", (rates ? "risk-adjusted rate" + PerText(per) : "observed/expected") + " against expected events");
             outputParameters.AddOutput("unittitle", Funnel.Bracketed(units.Title));
             outputParameters.AddOutput("units", used.Length);

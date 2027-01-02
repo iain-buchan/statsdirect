@@ -8,25 +8,87 @@
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 pct <- paste0(100 * confidence, "%")
 if (is.null(second)) {
-  d <- first[!is.na(first)]                 # one column already contains differences
+  x <- first[!is.na(first)]                 # one column already contains differences
+  y <- numeric(length(x))
 } else {
   keep <- complete.cases(first, second)
-  d <- first[keep] - second[keep]
-  d[abs(d) <= 2.5e-15 * pmax(abs(first[keep]), abs(second[keep]))] <- 0  # only the rounding of the arithmetic
+  x <- first[keep]
+  y <- second[keep]
 }
+d <- x - y
+# Preserve the readings. Apply the worksheet's decisions only to the
+# complete differences for this calculation, in their original order.
+zero <- attr(first, "sd.zero", exact = TRUE)
+if (length(zero)) {
+  if (anyNA(zero) || anyDuplicated(zero) || any(zero < 1 | zero > length(d)) ||
+      (any(x != 0) && any(y != 0)) || any(abs(d[zero]) > max(abs(d)) * 1e-9))
+    stop("The differences have changed. Run signed ranks again in StatsDirect.")
+  d[zero] <- 0
+  cat("Formula remainders treated as zero =", length(zero), "\n")
+}
+binary_step <- function(scale) {
+  exponent <- floor(log2(scale))
+  exponent <- exponent - (2^exponent > scale)
+  2^pmax(-1074, exponent - 52)
+}
+# Only genuine pairs can cancel. Keep the original differences for the
+# signs and Walsh limits. Whole readings are exact.
+scale <- pmax(abs(x), abs(y))
+four_steps <- 4 * binary_step(scale)
+bound <- ifelse(x == trunc(x) & y == trunc(y), 0, 2.5e-15 * scale)
+supplied <- x == 0 | y == 0
+retain <- d != 0 & (supplied | abs(d) > pmin(bound, 2 * four_steps))
+reach <- pmin(bound, four_steps)
 n <- length(d)
-nz <- d[d != 0]
+nz <- d[retain]
 if (!length(nz)) stop("All differences are zero; at least one non-zero difference is required.")
+
+size <- abs(nz)
+reach <- reach[retain]
+# A supplied difference can be the result of worksheet subtraction. Use
+# its last set bit to recover a short decimal solely for ranking.
+ix <- which(supplied[retain] & size != trunc(size) & size <= 2^32)
+if (length(ix)) {
+  m <- size[ix]
+  figure <- binary_step(m)
+  bits <- m / figure
+  for (j in 1:52) {
+    even <- bits %% 2 == 0
+    if (!any(even)) break
+    bits[even] <- bits[even] / 2
+    figure[even] <- 2 * figure[even]
+  }
+  for (power in 10^(0:9)) {
+    units <- m * power
+    nearest <- round(units) / power
+    off <- abs(m - nearest)
+    recover <- units <= 2^32 & nearest != 0 & off <= pmin(1e-10, 1e-10*m) & off < 2*figure
+    m[recover] <- nearest[recover]
+  }
+  size[ix] <- m
+  reach[ix] <- ifelse(m == trunc(m), 0, pmin(2.5e-15*m, 4*binary_step(m)))
+}
+
+# Use the smallest reach for a repeated magnitude. Compare each further
+# difference with the first in its group.
+ordered <- order(size, reach)
+distinct <- ordered[!duplicated(size[ordered])]
+group <- distinct
+first_in_group <- 1L
+for (j in seq_along(distinct)) {
+  i <- distinct[j]
+  ref <- distinct[first_in_group]
+  if (size[i] - size[ref] > reach[i] + reach[ref]) first_in_group <- j
+  group[j] <- distinct[first_in_group]
+}
+size <- size[group[match(size, size[distinct])]]
 
 # The standard R test after setting zero differences aside, as StatsDirect does.
 # R 4.6 or later supports exact tied ranks. The report's explicit calculation
 # below also works in older R versions, which otherwise approximate tied data.
-# digits.rank: 0.4 - 0.3 and 0.3 - 0.2 differ in the computer's last digits, so
-# R finds such ties only when the differences are ranked to fewer digits.
-print(wilcox.test(nz, exact = length(nz) <= 200, correct = FALSE, digits.rank = 9))
+print(wilcox.test(sign(nz) * size, exact = length(nz) <= 200, correct = FALSE, digits.rank = Inf))
 
 # Number of non-zero differences and the sum of ranks for positive differences
-size <- signif(abs(nz), 9)
 r <- rank(size)                           # tied values share a mid-rank
 Tplus <- sum(r[nz > 0])
 cat("Number of non-zero differences ranked =", length(nz), "\n")

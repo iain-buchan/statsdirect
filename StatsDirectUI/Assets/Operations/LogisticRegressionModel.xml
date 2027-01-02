@@ -8,6 +8,7 @@
     <report type="application/x-statsdirect-creole">
       <![CDATA[<report>
 <title>Logistic regression - model analysis</title>
+<block name="logisticWarnings"><p><warn>@warning</warn></p></block>
 <block name="outcomeNote"><p><warn>@note</warn></p></block>
 
 <p>Log likelihood with all covariates = @{ll:roundu}</p>

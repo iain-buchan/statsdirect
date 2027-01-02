@@ -39,6 +39,7 @@ internal static class Direct
         SavedFits.Run(Check);
         ReportsBesideR.Run(Check);
         RegressionZeros.Run(Check);
+        PolynomialCoordinates.Run(Check);
         ReportZeros.Run(Check);
         MoreZeros.Run(Check);
         FittedLines.Run(Check);

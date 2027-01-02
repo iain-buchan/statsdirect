@@ -75,18 +75,19 @@ internal static class Program
         return unhandled > 0 ? 1 : result;
     }
 
-    static void CheckFormulaDifferences(frmMain main)
+    static void CheckFormulaDifferences(frmMain main, ITemplateHost host)
     {
         var form = (Form)typeof(frmMain).GetMethod("CreateGrid", Members, Type.EmptyTypes)!.Invoke(main, null)!;
         try
         {
             var view = (SpreadsheetGear.Windows.Forms.WorkbookView)form.GetType().GetField("workbookView", Members)!.GetValue(form)!;
             var reader = (IGetCells)form;
+            var differences = new FormulaDifferences(view, reader, host, Check);
             double[] Read(int column) => reader.GetCellValues(column, 0, 6).Item1;
             foreach (var (a, b, c, power) in new[] { (300000.2, 300000.4, 600000.6, -33), (600000.3, 600000.4, 1200000.7, -32),
                 (150000.1, 150000.2, 300000.3, -34), (.1, .2, .3, -54) })
             {
-                // The other five differences are 1 to 5. Counting the residue as positive
+                // The other five differences are proportional to 1 to 5. Counting the residue as positive
                 // would change the two-sided signed-rank probability from 1/16 to 1/32.
                 double residue = Math.ScaleB(1, power);
                 view.GetLock();
@@ -123,26 +124,15 @@ internal static class Program
                 Check(Read(9)[0] == residue && Read(10)[0] == residue, "literal and deliberate power of two stay available");
                 Check(Read(13)[0] == residue && Read(16)[0] == 1.0 / 131072 && Read(17)[0] == Read(16)[0] && Read(18)[0] == Read(16)[0],
                     "direct reference to a reading and deliberately small ratios and powers remain available");
-                foreach (int col in new[] { 4, 5, 6, 7, 11, 12 })
-                {
-                    bool held = false;
-                    try { Read(col); }
-                    catch (InvalidOperationException error) { held = error.Message.Contains($"Cell {(char)('A' + col)}2 ") && error.Message.Contains("round"); }
-                    Check(held, "the visible formula is identified before a near-zero difference can change a rank");
-                }
-                var learn = form.GetType().GetMethod("LearningRead", Members)!;
-                var request = new System.Text.Json.Nodes.JsonObject { ["firstRow"] = 2, ["lastRow"] = 7, ["columns"] = new System.Text.Json.Nodes.JsonArray(4) };
-                bool stopped = false;
-                try { learn.Invoke(form, [request, null, false, false]); }
-                catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException err && err.Message.Contains("Cell E2 ")) { stopped = true; }
-                Check(stopped, "the local Tutor reader stops at the same formula");
-                request["columns"] = new System.Text.Json.Nodes.JsonArray(9);
-                Check(learn.Invoke(form, [request, null, false, false]) != null, "a typed measurement remains readable");
+                differences.CheckSubtraction(residue);
                 view.GetLock();
                 try { view.ActiveWorksheet.Cells["A2"].EntireRow.Hidden = true; }
                 finally { view.ReleaseLock(); }
                 Check(Read(4).Length == 5 && Read(4).SequenceEqual(Read(9)), "hidden formula left out without losing another row");
             }
+            differences.CheckSelection();
+            differences.CheckOrdinarySheets();
+            differences.CheckChanges();
         }
         finally { form.GetType().GetProperty("Dirty", Members)!.SetValue(form, false); form.Close(); }
     }
@@ -150,7 +140,7 @@ internal static class Program
     static void Run(frmMain main, object app)
     {
         string? only = Environment.GetEnvironmentVariable("STATSDIRECT_WORKSHEET_OUTPUT_ONLY");
-        if (string.IsNullOrEmpty(only) || only == "residue") CheckFormulaDifferences(main);
+        if (string.IsNullOrEmpty(only) || only == "residue") CheckFormulaDifferences(main, (ITemplateHost)app);
         if (only == "residue") return;
         if (only == "sort") { UndoChecks.RunSort(main, app, Check); return; }
         if (only == "tables") { TableChecks.Run(main, Check); return; }

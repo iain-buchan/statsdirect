@@ -6,6 +6,8 @@
 
 # Funnel plot for comparing units (hospitals, surgeons) after risk adjustment by logistic regression.
 # Spiegelhalter DJ. Funnel plots for comparing institutional performance. Statistics in Medicine 2005;24:1185-1202.
+if (sd_unstable || nzchar(sd_unavailable))
+  stop("A funnel plot needs a stable fitted model with finite coefficients.")
 if (!is.null(weight)) stop("A funnel plot counts each case once: fit the model without prior weights.")
 if (is.null(total)) total <- rep(1, length(responders))
 unit <- as.character(unit)
@@ -19,6 +21,13 @@ sd_terms <- encodeString(names(predictors), quote = "`")
 sd_terms[names(predictors) == "."] <- "I(`.`)" # an actual column, not the formula shorthand
 model <- reformulate(sd_terms, response = call("cbind", as.name(sd_own[1]), as.name(sd_own[2])), intercept = intercept)
 fit <- glm(model, data = sd_data, family = binomial, control = glm.control(epsilon = 1e-12, maxit = 100))
+
+# Earlier records did not store separation warnings. A unit of pure
+# observations can have an expected count approaching zero.
+sd_se <- summary(fit)$coefficients[, 2]
+if (!fit$converged || any(!is.finite(sd_se) | sd_se <= 0) ||
+    any(fit$y == 0 & fit$linear.predictors < -22 | fit$y == 1 & fit$linear.predictors > 22))
+  stop("The logistic fit may be unstable or separated. The funnel plot is unavailable.")
 
 # Each unit's cases, observed events and expected events (the sum of the model's probabilities over its cases),
 # the units in the order in which the unit column first names them
@@ -93,10 +102,11 @@ cat("Funnel plot:", if (proportion_plot) "risk-adjusted proportion against numbe
 cat("units =", length(cases), " cases =", sum(cases), " events =", sum(observed), " expected =", six(sum(expected)), "\n")
 cat("overall proportion =", six(overall), " target =", six(theta), "\n")
 if (isTRUE(overdispersion)) cat("over-dispersion: phi =", six(phi), " tau squared =", six(tau2), "\n")
-cat("unit, cases, observed, expected, observed/expected, risk-adjusted proportion, 95% limits, 99.8% limits\n")
-for (i in seq_along(cases))
-  cat(levels(units)[i], cases[i], observed[i], six(expected[i]), six(ratio[i]), six(adjusted[i]),
-      six(inner[i, 1]), six(inner[i, 2]), six(outer[i, 1]), six(outer[i, 2]), flag[i], "\n")
+unit_rows <- list(Unit = levels(units), Cases = cases, Observed = observed, Expected = six(expected),
+                  "Observed/expected" = six(ratio), "Risk-adjusted proportion" = six(adjusted))
+bounds <- function(m) paste(six(m[, 1]), "to", six(m[, 2]))
+cat("\n")
+do.call(sd_table, c(unit_rows, list("95% limits" = bounds(inner), "99.8% limits" = bounds(outer), Position = flag)))
 
 # The plot: the units, the target, and the 95% (dashed) and 99.8% limits across the range of the units.
 # Units with fewer cases than least_cases are left off the plot alone: they are in everything above.

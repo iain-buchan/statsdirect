@@ -151,7 +151,7 @@ internal static partial class Program
                     new[] { "res_df", "mse", "r2", "ra2", "res_sum", "tot_df" }.Select(key => Models539Number(anova, key)), 1e-10) +
                 (intercept ? Models539Equal("coef(m)", new[] { Models539Number(coefficients[0], "val_b") }, 1e-12) : "");
             string output = Models539Verify(folder, "lone-" + label, run, oracle);
-            Check(Regex.IsMatch(output, @"^Residual " + Regex.Escape(Models539R(anova, "res_sum")) + " " + Models539Number(anova, "res_df").ToString(inv) + " ", RegexOptions.Multiline) &&
+            Check(Regex.IsMatch(output, @"^Residual +" + Regex.Escape(Models539R(anova, "res_sum")) + " +" + Models539Number(anova, "res_df").ToString(inv) + " ", RegexOptions.Multiline) &&
                 Regex.IsMatch(output, @"^Root MSE = " + Regex.Escape(Models539R(anova, "mse")) + @"\s*$", RegexOptions.Multiline),
                 label + ": the replay prints the native residual line and root MSE");
         }
@@ -230,7 +230,7 @@ internal static partial class Program
                 Models539Equal("coef(m)", coefficients.Select(c => Models539Number(c, "val_b")), 1e-9) +
                 Models539Equal("sum((W * (fitted(m) - weighted.mean(Y, W)))^2 / W), m$df.residual", new[] { Models539Number(anova, "reg_sum"), 0 }, 1e-9);
             string output = Models539Verify(folder, "zero-df-" + label, run, oracle);
-            Check(Regex.Matches(output, @"t = \*  P = \*").Count == 3 && output.Contains("Root MSE = *") && Regex.IsMatch(output, @"F = \* +P = \*") && output.Contains("Ra2 = *%"),
+            Check(UnavailableRegressionTests(output, 2) && output.Contains("Root MSE = *") && Regex.IsMatch(output, @"F = \* +P = \*") && output.Contains("Ra2 = *%"),
                 label + ": the replay prints * for each statistic that needs residual df");
         }
     }
@@ -252,23 +252,32 @@ internal static partial class Program
     {
         var saturated = Models539Sheet(("Outcome", new[] { 2d, 5, 8, 13, 7, 11 }), ("Prior", new[] { 1d, 1, 1, 1, 0, 0 }), ("Exposure", Enumerable.Repeat(1d, 6).ToArray()),
             ("X1", new[] { 0d, 1, 0, 0, 1, 1 }), ("X2", new[] { 0d, 0, 1, 0, 1, 1 }), ("X3", new[] { 0d, 0, 0, 1, 1, 1 }));
-        var (run, output) = Run("PoissonRegression", Models539PoissonAnswers(saturated, new[] { 3, 4, 5 }, true, false, true));
-        ParameterBag model = Run("PoissonRegressionModel", new(), output.ParameterBag).output.ParameterBag;
+        var (_, output) = Run("PoissonRegression", Models539PoissonAnswers(saturated, new[] { 3, 4, 5 }, true, false, true));
+        var (run, analysis) = Run("PoissonRegressionModel", new(), output.ParameterBag);
+        ParameterBag model = analysis.ParameterBag;
         Check(Models539Number(model, "idf") == 0 && Models539Number(model, "sp") == Constant.MISSING &&
             Models539Block(model, "scaled").All(row => Models539Number(row, "z") == Constant.MISSING && Models539Number(row, "p") == Constant.MISSING),
             "saturated Poisson: no scale, so no scaled Wald z or P");
-        string rendered = Models539Verify(folder, "scaled-wald-saturated", run, "stopifnot(fit$df.residual == 0L, is.na(scale))\n");
-        Check(Regex.Matches(rendered, @"^(?:Intercept|X\d)(?: +[-+0-9.eE*]+){4} +P = \*\s*$", RegexOptions.Multiline).Count == 4, "saturated Poisson: the replay's scaled Wald P is * for each parameter");
+        string rendered = Models539Verify(folder, "scaled-wald-saturated", run,
+            "stopifnot(fit$df.residual == 0L, is.na(scale), all(is.na(scaled_se)), all(is.na(scaled_z)))\n");
+        Check(Regex.IsMatch(rendered, @"(?m)^Parameter +Scaled Standard Error +Scaled Wald z +P *\r?$") &&
+              Regex.Matches(rendered, @"(?m)^(Intercept|X\d) +\* +\* +\* *\r?$").Select(m => m.Groups[1].Value)
+                  .SequenceEqual(new[] { "Intercept", "X1", "X2", "X3" }),
+              "saturated Poisson: the replay prints unavailable scaled standard error, Wald z and P for each parameter");
 
         var aliased = Models539Sheet(("Outcome", Models539Counts), ("Prior", Enumerable.Repeat(1d, 12).ToArray()), ("Exposure", Models539Exposures), ("Dose", Models539Dose), ("Zero", new double[12]));
-        (run, output) = Run("PoissonRegression", Models539PoissonAnswers(aliased, new[] { 3, 4 }, true, true, false));
-        model = Run("PoissonRegressionModel", new(), output.ParameterBag).output.ParameterBag;
+        (_, output) = Run("PoissonRegression", Models539PoissonAnswers(aliased, new[] { 3, 4 }, true, true, false));
+        (run, analysis) = Run("PoissonRegressionModel", new(), output.ParameterBag);
+        model = analysis.ParameterBag;
         var scaled = Models539Block(model, "scaled");
         Check(Models539Number(model, "idf") == 10 && Models539Number(scaled[2], "z") == Constant.MISSING && Models539Number(scaled[2], "p") == Constant.MISSING &&
             scaled.Take(2).All(row => Models539Number(row, "p") >= 0 && Models539Number(row, "p") <= 1),
             "Poisson with a column of zeros: its scaled Wald z and P are unavailable, not the P of the predictor before");
-        Models539Verify(folder, "scaled-wald-aliased", run,
-            Models539Equal("2 * pnorm(-abs(s[1:2, 1] / (s[1:2, 2] * sqrt(scale))))", scaled.Take(2).Select(row => Models539Number(row, "p")), 1e-7) + "stopifnot(is.na(coef(fit)[3]))\n");
+        rendered = Models539Verify(folder, "scaled-wald-aliased", run,
+            Models539Equal("2 * pnorm(-abs(s[1:2, 1] / (s[1:2, 2] * sqrt(scale))))", scaled.Take(2).Select(row => Models539Number(row, "p")), 1e-7) +
+            "stopifnot(is.na(coef(fit)[3]), is.na(scaled_se[3]), is.na(scaled_z[3]))\n");
+        Check(Regex.IsMatch(rendered, @"(?m)^Zero +\* +\* +\* *\r?$"),
+            "Poisson model analysis keeps the aliased predictor in the scaled table without an estimate");
     }
 
     private static Dictionary<string, object> Models539LogisticAnswers(Func<DataAcquisitionMode, int[], DataFrame> sheet, int[] predictors, bool intercept = true, bool grouped = true) => grouped
@@ -530,9 +539,13 @@ internal static partial class Program
 
         var poisson = Models539Sheet(("Outcome", Models539Counts), ("Prior", weights), ("Exposure", Models539Exposures), ("Dose", Models539Dose), ("Square", square));
         (run, output) = Run("PoissonRegression", Models539PoissonAnswers(poisson, new[] { 3, 4 }, false, true, true));
-        model = Run("PoissonRegressionModel", new(), output.ParameterBag).output.ParameterBag;
+        var (analysisRun, analysis) = Run("PoissonRegressionModel", new(), output.ParameterBag);
+        model = analysis.ParameterBag;
         Check(Models539Number(output.ParameterBag, "df_x2") == 1 && Models539Number(model, "x2df") == 1 && Models539Number(model, "rank") == 2, "Poisson without intercept: native LR df is rank - 1");
         rendered = Models539Verify(folder, "lr-df-poisson-no-intercept", run, Models539Equal("df_lr", new[] { 1.0 }));
+        Check(Regex.IsMatch(rendered, @"(?m)^Likelihood ratio +\* +1 +\* *\r?$"),
+            "Poisson without intercept: the regression table gives the native LR df and no statistic or P");
+        rendered = Models539Verify(folder, "lr-df-poisson-model-no-intercept", analysisRun, Models539Equal("df_lr", new[] { 1.0 }));
         Check(Regex.IsMatch(rendered, @"Deviance \(likelihood ratio\) chi-square = \* +df = 1 +P = \*") && Regex.IsMatch(rendered, @"Scaled G2 = \* +df = 1 +P = \*"),
             "Poisson without intercept: the replay prints the native LR df in both lines");
     }

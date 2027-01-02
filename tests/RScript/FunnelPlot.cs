@@ -412,7 +412,7 @@ internal static partial class Program
         if (!string.IsNullOrEmpty(keep)) RenderNativeChartD((ChartDefinition)native["chart"].AsObject).svg.Save(Path.Combine(keep, slug + ".svg"));
         // R's lines of units: the name, cases, observed, then seven figures to six places, then the unit's place about the limits
         string[] lines = r.Replace("\r", "").Split('\n');
-        int head = Array.FindIndex(lines, l => l.StartsWith("unit, ", StringComparison.Ordinal));
+        int head = Array.FindIndex(lines, l => l.StartsWith("Unit  ", StringComparison.Ordinal) && l.Contains("95% limits") && l.Contains("99.8% limits"));
         double worst = 0;
         int compared = 0;
         bool same = head > 0 && lines.Length > head + units.Count;
@@ -422,6 +422,8 @@ internal static partial class Program
             string label = unit["label"].AsString, line = lines[head + 1 + u];
             if (!line.StartsWith(label + " ", StringComparison.Ordinal)) { same = false; Console.WriteLine($"      R's line {u + 1} is not of {label}: {line}"); break; }
             string[] parts = line.Substring(label.Length).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            Check(parts.Count(item => item == "to") == 2, title + ": both limit pairs labelled for " + label);
+            parts = parts.Where(item => item != "to").ToArray();
             if (string.Join(" ", parts.Skip(fields.Length)) != unit["flag"].AsString) { same = false; Console.WriteLine($"      {label}: R says '{string.Join(" ", parts.Skip(fields.Length))}', the report '{unit["flag"].AsString}'"); }
             for (int f = 0; f < fields.Length; f++)
             {

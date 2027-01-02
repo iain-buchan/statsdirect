@@ -7,7 +7,13 @@
 # 1994, worms recovered from four groups of rats) in R
 groups <- lapply(groups, function(v) v[!is.na(v)])   # missing values are left out
 worms <- unlist(groups)
-group <- factor(rep(names(groups), lengths(groups)), levels = names(groups))
+# Preserve selection order, including untitled groups in older run records.
+sd_labels <- names(groups)
+if (is.null(sd_labels)) sd_labels <- rep("", length(groups))
+sd_blank <- is.na(sd_labels) | !nzchar(trimws(sd_labels))
+sd_labels[sd_blank] <- paste("Group", which(sd_blank))
+sd_labels <- make.unique(sd_labels, sep = " ")
+group <- factor(rep(sd_labels, lengths(groups)), levels = sd_labels)
 
 # R's standard analysis gives the same table: its "group" line is Between
 # Groups and its "Residuals" line is Within Groups
@@ -44,8 +50,10 @@ pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
-cat("Between Groups", six(a$"Sum Sq"[1]), a$Df[1], six(a$"Mean Sq"[1]), "\n")
-cat("Within Groups", six(a$"Sum Sq"[2]), a$Df[2], six(a$"Mean Sq"[2]), "\n")
-cat("Corrected Total", six(sum(a$"Sum Sq")), sum(a$Df), "\n")
+cat("Variables: ", paste(sd_text(sd_labels), collapse = ", "), "\n", sep = "")
+sd_table("Source of variation" = c("Between Groups", "Within Groups", "Corrected Total"),
+         "Sum of squares" = vapply(c(a$"Sum Sq", sum(a$"Sum Sq")), six, character(1)),
+         DF = as.character(c(a$Df, sum(a$Df))),
+         "Mean square" = c(vapply(a$"Mean Sq", six, character(1)), ""))
 cat("F (variance ratio) =", six(a$"F value"[1]), " ", pv(a$"Pr(>F)"[1]), "\n")
 

@@ -22,6 +22,50 @@ model <- reformulate(sd_terms, response = as.name(sd_own[1]), intercept = interc
 fit <- eval(bquote(glm(.(model), offset = .(as.name(sd_own[2])), data = sd_data, family = poisson,
                        control = glm.control(epsilon = 1e-12, maxit = 100))))
 
+# R's deviance can appear stable while fixed rows dominate it. Check one
+# further scoring step on the log scale, without changing the fitted model.
+sd_poisson_check <- function(fit) {
+  if (!fit$converged || fit$boundary) return("R did not find a stable fit.")
+  if (any(fit$linear.predictors < log(.Machine$double.eps)))
+    return("R set very small expected counts to its numerical lower limit.")
+  if (!fit$rank) return(NULL)
+  x <- model.matrix(fit)[, fit$qr$pivot[seq_len(fit$rank)], drop = FALSE]
+  score <- crossprod(x, fit$prior.weights * (fit$y - fitted(fit)))
+  change <- drop(x %*% (vcov(fit, complete = FALSE) %*% score))
+  if (any(!is.finite(change))) return("R could not verify convergence.")
+  # As in the report, check whether the remaining rows still identify all terms.
+  away <- fit$y == 0 & (fit$linear.predictors < -22 | change < -0.1)
+  if (any(away) && (all(away) || qr(x[!away, , drop = FALSE])$rank < fit$rank))
+    return("Some coefficients may be infinite because a group has no events.")
+  if (any(abs(change) > 0.1)) return("The fitted counts are still changing despite apparent convergence.")
+  # A large fixed contribution to deviance can conceal an unresolved slope.
+  # Check each fitted term, including the resolution of an almost zero contrast.
+  size <- drop(crossprod(abs(x), fit$prior.weights * (fit$y + fitted(fit))))
+  # summary.glm uses the preceding iteration's working weights. Compare
+  # their information with that at the final fitted counts before using SEs.
+  final_weight <- fit$prior.weights * fitted(fit)
+  drift <- drop(crossprod(x^2, abs(fit$weights - final_weight)))
+  information <- drop(crossprod(x^2, final_weight))
+  if (any(!is.finite(drift)) || any(!is.finite(information)) || any(drift > 1e-6 * information))
+    return("The standard errors still depend on the preceding iteration.")
+  # Whiten the final weighted design with the reported covariance. Its
+  # cross-product should be the identity, including for a small subgroup.
+  valid <- tryCatch({
+    whitened <- (x * sqrt(final_weight)) %*% t(chol(vcov(fit, complete = FALSE)))
+    isTRUE(max(abs(crossprod(whitened) - diag(ncol(x)))) <= 1e-6)
+  }, error = function(e) FALSE)
+  if (!valid) return("The fitted counts do not support the reported covariance.")
+  se <- sqrt(diag(vcov(fit, complete = FALSE)))
+  resolution <- .Machine$double.eps * size * se * se
+  if (any(!is.finite(resolution)) || any(resolution > 1e-4 * (se + abs(coef(fit)[colnames(x)]))) ||
+      any(abs(score) > 1e-6 * (1 + size)))
+    return("The coefficients are not reliable at this scale.")
+  NULL
+}
+sd_caution <- sd_poisson_check(fit)
+if (!is.null(sd_caution))
+  cat("Warning:", sd_caution, "Do not rely on these R results. Check the StatsDirect report and its warnings.\n")
+
 # Each unit's exposure, observed events and expected events (the sum of the model's counts over its rows),
 # the units in the order in which the unit column first names them
 has_unit <- !is.na(unit[keep]) & nzchar(unit[keep])
@@ -41,6 +85,8 @@ adjusted <- ratio * overall # the risk-adjusted rate
 
 # A risk-adjusted rate is observed / expected times the overall rate, so both plots have the same limits and place the units alike
 rate_plot <- timed && identical(plot, "rate")
+if (rate_plot && (!is.finite(overall) || overall <= 0))
+  stop("A risk-adjusted rate requires a positive overall rate.")
 scale <- if (rate_plot) overall else 1
 theta <- if (!rate_plot) 1 else if (identical(target_kind, "typed") && !is.null(target)) target else overall
 x <- expected
@@ -91,10 +137,18 @@ cat("Funnel plot: ", if (rate_plot) paste0("risk-adjusted rate", per_text) else 
 cat("units =", length(observed), " events =", sum(observed), " expected =", six(sum(expected)), " target =", six(theta), "\n")
 if (timed) cat("exposure = ", plain(sum(exposed)), "  overall rate", per_text, " = ", six(overall), "\n", sep = "")
 if (isTRUE(overdispersion)) cat("over-dispersion: phi =", six(phi), " tau squared =", six(tau2), "\n")
-cat("unit,", if (timed) "exposure,", "observed, expected, observed/expected,", if (timed) "risk-adjusted rate,", "95% limits, 99.8% limits\n")
-for (i in seq_along(observed))
-  cat(levels(units)[i], if (timed) plain(exposed[i]), observed[i], six(expected[i]), six(ratio[i]), if (timed) six(adjusted[i]),
-      six(inner[i, 1]), six(inner[i, 2]), six(outer[i, 1]), six(outer[i, 2]), flag[i], "\n")
+unit_rows <- list(Unit = levels(units))
+if (timed) {
+  label <- if (nzchar(exposure_title)) exposure_title else "Exposure"
+  if (label %in% c("Unit", "Observed", "Expected", "Observed/expected", paste0("Risk-adjusted rate", per_text),
+                   "95% limits", "99.8% limits", "Position")) label <- paste("Exposure -", label)
+  unit_rows <- c(unit_rows, setNames(list(plain(exposed)), label))
+}
+unit_rows <- c(unit_rows, list(Observed = observed, Expected = six(expected), "Observed/expected" = six(ratio)))
+if (timed) unit_rows <- c(unit_rows, setNames(list(six(adjusted)), paste0("Risk-adjusted rate", per_text)))
+bounds <- function(m) paste(six(m[, 1]), "to", six(m[, 2]))
+cat("\n")
+do.call(sd_table, c(unit_rows, list("95% limits" = bounds(inner), "99.8% limits" = bounds(outer), Position = flag)))
 
 # The plot: the units, the target, and the 95% (dashed) and 99.8% limits across the range of the units
 grid <- seq(max(expected) / 2000, max(expected), length.out = 300)

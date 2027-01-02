@@ -646,21 +646,37 @@ namespace StatsDirect.Builtins
                     break;
             }
             // The coefficients that nothing tells any more, but the differences that are on their way out of the likelihood, may be infinite
+            bool[] named = new bool[cols + 1];
+            string infinite = null;
             if (used > 0 && (ifault == 0 || ifault == 6))
             {
                 bool[] told = ToldByWhatStays(z, isi, ic, rows, strata, kept, at, LastStep(used, sc, cov));
-                bool[] named = new bool[cols + 1];
                 string[] names = new string[cols + 1];
                 for (int i = 1, k = 0; i <= cols; i++)
                 {
                     names[i] = cd[i].Title;
                     named[i] = kept[i] && !told[++k];
                 }
-                string infinite = Regress.InfiniteCoefficientWarning(named, names, i => kept[i], "when the cases that differ from their controls always differ in the same direction");
+                infinite = Regress.InfiniteCoefficientWarning(named, names, i => kept[i], "when the cases that differ from their controls always differ in the same direction", confirmTest: ifault == 0);
                 if (infinite != null)
-                    warn = Formatting.WRNCOLON + infinite;
+                    warn = warn.Length == 0 ? Formatting.WRNCOLON + infinite : warn + " " + infinite;
             }
             ParameterBag outputParameters = new();
+            if (infinite != null || ifault is 5 or 6)
+            {
+                // Keep the original predictor positions, including columns left out of the fit.
+                // R can produce apparently finite estimates even if no finite maximum exists.
+                bool unstable = ifault is 5 or 6;
+                for (int i = 1; i <= cols; i++)
+                    if (named[i] || unstable)
+                        estimates[i] = errors[i] = Constant.MISSING;
+                string mask = unstable ? "all" : new string(named.Skip(1).Select(held => held ? '1' : '0').ToArray());
+                string notice = unstable ? "The conditional logistic fit is unstable. Check the original report." : infinite;
+                outputParameters.AddOutput("regressionWarning", notice.Length <= 2000 ? notice
+                    : "Some coefficients may be infinite. See the original report for the affected terms.");
+                outputParameters.AddOutput("regressionUnavailable", mask.Length <= 2000 ? mask : "all");
+                outputParameters.AddOutput("regressionUnstable", unstable);
+            }
             List<ParameterBag> warnings = new();
             outputParameters.AddOutput("*warn", warnings);
             if (warn.Length > 0)
@@ -692,10 +708,11 @@ namespace StatsDirect.Builtins
                 outputParameters.AddOutput("*counts", null);
             }
 
-            outputParameters.AddOutput("dv", dev);
-            outputParameters.AddOutput("x2", lrx2);
-            outputParameters.AddOutput("p_dev", used > 0 ? PDF.chivalp(lrx2, used) : Constant.MISSING);
-            outputParameters.AddOutput("r2", lrx2 / devx);
+            bool reportFit = ifault is not (5 or 6);
+            outputParameters.AddOutput("dv", reportFit ? dev : Constant.MISSING);
+            outputParameters.AddOutput("x2", reportFit ? lrx2 : Constant.MISSING);
+            outputParameters.AddOutput("p_dev", reportFit && used > 0 ? PDF.chivalp(lrx2, used) : Constant.MISSING);
+            outputParameters.AddOutput("r2", reportFit ? lrx2 / devx : Constant.MISSING);
             IList<ParameterBag> estList = new List<ParameterBag>();
             outputParameters.AddOutput("*est", estList);
             for (int i = 1; i <= cols; i++)

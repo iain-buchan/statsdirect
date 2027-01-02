@@ -836,6 +836,8 @@ namespace StatsDirect.UI
                 double[] values = new double[requiredRows];
                 Array.Copy(variable.Data, 1, values, 0, requiredRows);
                 variable.Data = values;
+                if (variable.PossibleCancellations != null)
+                    variable.PossibleCancellations = variable.PossibleCancellations.Where(p => p.Key > 0).ToDictionary(p => p.Key - 1, p => p.Value);
                 variable.Origin = new WorksheetOrigin(origin.WorkbookPath, origin.WorksheetName, origin.Column, origin.TopRow, origin.Rows,
                     origin.Mode, true, origin.WasFiltered, origin.OriginGroup)
                 {
@@ -935,7 +937,11 @@ namespace StatsDirect.UI
                     if (value != Constant.MISSING)
                         observed++;
                     if (mode != DataAcquisitionMode.NumericSkipMissing || value != Constant.MISSING)
+                    {
+                        if (dataVariable.PossibleCancellations?.TryGetValue(row, out bool difference) == true)
+                            (variable.PossibleCancellations ??= new()).Add(retained, difference);
                         variable.Data[retained++] = value;
+                    }
                 }
                 variable.TruncateDataToLength(retained);
                 if (observed == 0 && emptyGroup == null)

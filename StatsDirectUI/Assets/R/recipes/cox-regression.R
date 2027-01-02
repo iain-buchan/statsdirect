@@ -50,11 +50,25 @@ if (length(sd_kept) < length(predictors)) {
 model <- reformulate(c(if (length(sd_kept)) sd_terms[sd_kept] else "1",
                        if (!is.null(stratum)) paste0("strata(", encodeString(sd_own[3], quote = "`"), ")")),
                      response = call("Surv", as.name(sd_own[1]), as.name(sd_own[2])))
-fit <- eval(bquote(coxph(.(model), data = sd_data, ties = "breslow")))
-if (length(sd_kept)) print(summary(fit, conf.int = confidence))
+# A separated term can have a finite-looking coefficient at the final
+# iteration. Use the report's original positions, even for repeated titles.
+# For older records with no mask, do not print estimates after a fit warning.
+sd_cox_warned <- FALSE
+fit <- withCallingHandlers(eval(bquote(coxph(.(model), data = sd_data, ties = "breslow"))),
+  warning = function(w) sd_cox_warned <<- TRUE)
+sd_held <- rep(FALSE, length(predictors))
+if (exists("sd_unavailable", inherits = FALSE) && nzchar(sd_unavailable)) {
+  sd_held <- strsplit(sd_unavailable, "", fixed = TRUE)[[1L]] != "0"
+  if (length(sd_held) != length(predictors) || sd_unavailable == "all")
+    sd_held <- rep(TRUE, length(predictors))
+} else if (sd_cox_warned) {
+  sd_held[] <- TRUE
+  cat("Warning: R reported a problem fitting the Cox model. Coefficient estimates and predictions are unavailable.\n")
+}
+if (length(sd_kept) && !any(sd_held)) print(summary(fit, conf.int = confidence))
 
 # The report's lines to 6 places
-six <- function(x) ifelse(is.na(x), "*", formatC(round(x, 6) + 0, digits = 6, format = "f", drop0trailing = TRUE))
+six <- function(x) sd_number(x, round(x, 6) + 0)
 pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
@@ -62,6 +76,7 @@ pv <- function(p) {
 ll <- rep_len(fit$loglik, 2)         # log likelihood without, then with, the covariates
 dev <- 2 * (ll[2] - ll[1])
 df <- sum(!is.na(coef(fit)))
+cat("\nCox (proportional hazards) regression\n")
 cat(fit$n, "subjects with", fit$nevent, "events\n")
 cat("Deviance (likelihood ratio) chi-square =", six(dev), " df =", df, " ",
     pv(if (df > 0) pchisq(dev, df, lower.tail = FALSE) else NA_real_), "\n")
@@ -70,18 +85,22 @@ s <- matrix(NA_real_, length(predictors), 5, dimnames = list(names(predictors),
 if (length(sd_kept)) {
   estimates <- summary(fit)$coefficients
   s[sd_kept, ] <- estimates[, colnames(s), drop = FALSE]
-  s[is.na(s[, "coef"]), ] <- NA_real_
+  s[is.na(s[, "coef"]) | sd_held, ] <- NA_real_
 }
-for (i in seq_len(nrow(s))) cat(paste(rownames(s)[i], paste0("b", i, " =")), six(s[i, "coef"]), " z =", six(s[i, "z"]), " ", pv(s[i, "Pr(>|z|)"]), "\n")
+sd_table(Parameter = rownames(s), Coefficient = paste0("b", seq_len(nrow(s)), " = ", six(s[, "coef"])),
+         z = six(s[, "z"]), P = vapply(s[, "Pr(>|z|)"], pv, character(1)))
 
 # Hazard ratios: exp of the coefficient, with Wald limits on the log scale
-for (i in seq_len(nrow(s))) {
-  half <- qnorm((1 + confidence) / 2) * s[i, "se(coef)"]
-  cat(paste(rownames(s)[i], "hazard ratio ="), six(exp(s[i, "coef"])), paste0(" ", 100 * confidence, "% CI ="), six(exp(s[i, "coef"] - half)), "to", six(exp(s[i, "coef"] + half)), "\n")
-  cat(paste(rownames(s)[i], "coefficient ="), six(s[i, "coef"]), " standard error =", six(s[i, "se(coef)"]), "\n")
-}
+cat("\nCox regression - hazard ratios\n")
+half <- qnorm((1 + confidence) / 2) * s[, "se(coef)"]
+columns <- list(Parameter = rownames(s), "Hazard Ratio" = sd_ratio(exp(s[, "coef"]), six),
+                CI = sd_interval(exp(s[, "coef"] - half), exp(s[, "coef"] + half), six))
+names(columns)[3] <- paste0(100 * confidence, "% CI")
+do.call(sd_table, columns)
+sd_table(Parameter = rownames(s), Coefficient = six(s[, "coef"]), "Standard Error" = six(s[, "se(coef)"]))
 
 # Model analysis: the log likelihoods and their deviance chi-square
+cat("\nCox regression - model analysis\n")
 cat("Log likelihood with no covariates =", six(ll[1]), "\n")
 cat("Log likelihood with all model covariates =", six(ll[2]), "\n")
 cat("Deviance (likelihood ratio) chi-square =", six(dev), " df =", df, " ",
@@ -94,10 +113,17 @@ cat("Deviance (likelihood ratio) chi-square =", six(dev), " df =", df, " ",
 # In R these are survfit's stype = 1 and ctype = 1 at that covariate value. R's
 # direct estimate agrees with the report's to 6 places here, though the two can
 # differ at a time when everyone still at risk dies at the same time.
-if (is.null(stratum)) {   # the baseline of a stratified model is a curve for each stratum, which the report does not give
+if (any(sd_held)) {
+  cat("Baseline survival and hazard estimates are unavailable for this fit.\n")
+} else if (is.null(stratum)) {   # the baseline of a stratified model is a curve for each stratum, which the report does not give
 base <- survfit(fit, newdata = as.data.frame(lapply(predictors, function(v) 0), optional = TRUE), stype = 1, ctype = 1)
+# With direct survival (stype 1), the curve ends at zero if the entire
+# remaining risk set has the event. The iterative solver can leave a small
+# positive remainder, which would also give a spurious finite log-log point.
+base$surv[base$n.risk > 0 & base$n.event == base$n.risk] <- 0
 at_event <- base$n.event > 0
-cat("First baseline rows: time, survival probability, cumulative hazard\n")
-print(head(data.frame(time = base$time[at_event], survival = six(base$surv[at_event]),
-                 hazard = six(base$cumhaz[at_event])), 5), row.names = FALSE)
+cat("\nFirst baseline rows\n")
+shown <- head(which(at_event), 5)
+sd_table(Time = as.character(base$time[shown]), "Survival probability" = six(base$surv[shown]),
+         "Cumulative hazard" = six(base$cumhaz[shown]))
 }

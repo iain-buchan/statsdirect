@@ -1,6 +1,7 @@
 # Rscript --vanilla tests/RegressionUnits/regression.R StatsDirectUI/Assets/R/recipes
 recipes <- commandArgs(TRUE)[1L]
 library(survival)
+source(file.path(recipes, "report-table.R"))
 failed <- checks <- 0L
 check <- function(label, expr) {
     checks <<- checks+1L
@@ -10,6 +11,11 @@ check <- function(label, expr) {
 }
 run <- function(name, ...) {
     e <- list2env(list(...), parent=globalenv())
+    if (name == "conditional-logistic.R") {
+        # Direct recipe runs need the ordinary fit fields set by RScriptWriter.
+        e$sd_unavailable <- ""
+        e$sd_unstable <- FALSE
+    }
     e$report <- capture.output(suppressWarnings(sys.source(file.path(recipes, name), envir=e)))
     e
 }
@@ -65,7 +71,7 @@ check("a blank in a dropped column still excludes its row", {
 for (k in c(1,1e-10,1e10,1e-170,1e170)) {
     check(paste("conditional worksheet units", k), {
         e <- run("conditional-logistic.R", stratum=id, case=case, predictors=list(first=x*k), confidence=.95)
-        printed <- grep("^first .* z =", e$report, value=TRUE)
+        printed <- grep("^first +[-+0-9.eE]+ +[-+0-9.eE]+ +[-+0-9.eE]+ +P ", e$report, value=TRUE)
         stopifnot(length(printed)==1L)
         nums <- as.numeric(strsplit(printed, "[[:space:]]+")[[1]][2:3])
         stopifnot(abs(e$s[1,"coef"]*k - log(2)) < 1e-7, abs(e$s[1,"se(coef)"]*k - sqrt(.75)) < 1e-7,

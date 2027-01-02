@@ -1,5 +1,6 @@
 <report>
 <title>Cox regression - hazard ratios</title>
+<block name="warn"><p>WARNING: @warn</p><br /></block>
 <table>
 <tr><th>Parameter</th><th>Hazard Ratio</th><th><ci>@{pc2:round2}% CI</ci></th></tr>
 <block name="hazard"><tr><td>@par</td><td>@{ec:roundu}</td><td><ci>@{ell:roundu}  to  @{eul:roundu}</ci></td></tr></block>

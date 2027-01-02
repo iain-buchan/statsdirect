@@ -106,4 +106,17 @@ regression_anova <- c(reg_sum = table[1L, "Sum Sq"], res_sum = table[2L, "Sum Sq
 cat(attr(table, "heading"), sep = "\n")
 printCoefmat(table, cs.ind = NULL, tst.ind = integer(), zap.ind = integer(),
              has.Pvalue = "Pr(>F)" %in% names(table), na.print = "")
-print(regression_anova)
+# Format each number independently so a large trend cannot hide a small residual.
+anova_text <- function(value) ifelse(is.na(value), "*", sprintf("%.12g", value))
+cat("\nSimple regression - analysis\n")
+sd_table("Source of variation" = c("Regression", "Residual", "Total, corrected"),
+         "Sum Squares" = anova_text(regression_anova[c("reg_sum", "res_sum", "tot_sum")]),
+         DF = as.character(regression_anova[c("reg_df", "res_df", "tot_df")]),
+         "Mean Square" = c(anova_text(table[["Mean Sq"]]), ""))
+anova_p <- regression_anova[["p"]]
+cat("F =", anova_text(regression_anova[["f"]]), " P",
+    if (is.na(anova_p)) "= *" else if (anova_p < .0001) "< 0.0001" else paste("=", formatC(anova_p, digits = 4, format = "f", drop0trailing = TRUE)), "\n")
+r_square <- regression_anova[["r"]]
+cat("R square =", if (is.finite(r_square) && r_square < 1 && anova_text(r_square) == "1")
+    sprintf("%.17g", r_square) else anova_text(r_square), "\n")
+cat("Root MSE =", anova_text(regression_anova[["mse"]]), "\n")

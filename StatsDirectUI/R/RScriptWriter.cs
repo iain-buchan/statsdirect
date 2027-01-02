@@ -17,7 +17,15 @@ namespace StatsDirect.R
         public string Path { get; set; }
         public string Sheet { get; set; }
         public string Mode { get; set; }
+        public bool SignedRanks { get; private set; }
         public IList<ColumnPointer> Columns { get; } = new List<ColumnPointer>();
+
+        public static FramePointer FromRun(JsonElement input, JsonElement record)
+        {
+            var pointer = From(input);
+            pointer.SignedRanks = RScriptWriter.Text(record, "operation") == "Wilcoxon";
+            return pointer;
+        }
 
         public static FramePointer From(JsonElement input)
         {
@@ -78,7 +86,7 @@ namespace StatsDirect.R
         {
             if (Columns.Count != pointer.Columns.Count || !Columns.Any(c => c.Changed && c.Values != null))
                 return;
-            object[][] settled = RunRecord.Settled(Columns.Select(c => c.Values ?? Array.Empty<object>()), earlier);
+            object[][] settled = RunRecord.Settled(Columns.Select(c => c.Values ?? Array.Empty<object>()), earlier, pointer.SignedRanks);
             for (int i = 0; i < settled.Length; i++)
                 // a reader that says so of the very values of the record has its own reason
                 if (Columns[i].Changed && Columns[i].Values != null && RunRecord.Hash(Columns[i].Values) != pointer.Columns[i].Hash)
@@ -163,6 +171,19 @@ namespace StatsDirect.R
             Binding binding = recipe != null ? Parse(RRecipes.Recipe(recipe.File)) : null;
             // a chart follow-on's plots, drawn after its parent's analysis; the section's header may bind settings of its own
             Binding plots = binding != null && !string.IsNullOrEmpty(recipe.After) ? Parse(RRecipes.Recipe(recipe.After)) : null;
+            // A follow-on from Best sub-set carries the selection settings as
+            // well as the full regression inputs. Replay the selection before
+            // reporting its ANOVA or drawing any plots of its residuals.
+            Binding subset = null;
+            if (recipe?.File == "multiple-linear-regression.R" && operation != "MultipleLinearRegressionBestSubset"
+                && operation != "MultipleLinearRegression" && record.TryGetProperty("parameters", out var settings)
+                && settings.ValueKind == JsonValueKind.Object &&
+                (settings.TryGetProperty("selector", out _) || settings.TryGetProperty("selectedPredictors", out _)
+                    || settings.TryGetProperty("subsetCandidates", out _) || settings.TryGetProperty("subsetSelection", out _)))
+            {
+                subset = Parse(RRecipes.Recipe("multiple-linear-regression-best-subset.R"));
+                binding.Settings.AddRange(subset.Settings);
+            }
             if (plots != null) binding.Settings.AddRange(plots.Settings);
             string detail = recipe?.Detail ?? (RRecipes.Find(operation)?.ParentFiles?.Count > 0
                 ? "The saved result does not identify its original analysis. Rerun that analysis to reproduce this follow-on in R."
@@ -202,7 +223,7 @@ namespace StatsDirect.R
                             columns.Add(new Column { Title = c.Title, Values = c.Values });
                         continue;
                     }
-                    FramePointer pointer = FramePointer.From(input);
+                    FramePointer pointer = FramePointer.FromRun(input, record);
                     string source = $"\"{pointer.File}\", sheet \"{pointer.Sheet}\"";
                     if (kept.ValueKind == JsonValueKind.Object && kept.TryGetProperty(Text(input, "held") ?? name, out JsonElement held) && held.ValueKind == JsonValueKind.Object)
                     {
@@ -284,8 +305,12 @@ namespace StatsDirect.R
                         else if (titles[i].Contains('\0')) titles[i] = RunRecord.UniqueTitle(titles[i].Replace('\0', ' '), used);
                     }
                 }
+                // R rejects an empty quoted argument name. Leave that slot unnamed, preserving order.
                 AppendDataAssignment(s, variable, exact => "list(" + string.Join(",\n  ", indices.Select((i, j) =>
-                    Quote(titles == null ? columns[i].Title : titles[j]) + " = " + Vector(columns[i].Values, exact))) + ")");
+                {
+                    string title = titles == null ? columns[i].Title : titles[j];
+                    return (string.IsNullOrEmpty(title) ? "" : Quote(title) + " = ") + Vector(columns[i].Values, exact);
+                })) + ")");
                 names.Add(variable);
             }
             void Missing(string variable, string why)
@@ -440,6 +465,69 @@ namespace StatsDirect.R
             // the analysis
             if (binding != null)
             {
+                // These saved follow-ons carry the parent analysis, not a reproducible
+                // comparison or simulation. State the scope in the output as well as the script.
+                string scope = operation switch
+                {
+                    "Bonferroni" or "Dunnett" or "NewmanKeuls" or "Scheffe" or "Tukey" =>
+                        "Parent analysis of variance only. See the StatsDirect report for the multiple comparisons.",
+                    "ChiGFSimulateExactP" or "FriedmanSimulateExactP" or "KappaSimulateExactP" or
+                    "KruskalSimulateExactP" or "UniversalAgreementSimulateExactP" =>
+                        "Parent analysis only. See the StatsDirect report for the simulated exact P value.",
+                    "EqualityOfVariance" =>
+                        "Parent analysis of variance only. See the StatsDirect report for the equality of variance tests.",
+                    "LogisticRegressionBootstrap" =>
+                        "Parent logistic regression only. The intervals below are Wald intervals. See the StatsDirect report for bootstrap intervals.",
+                    "LinearizedEstimateInterpolation" or "InterpolateXY" or "InterpolateYX" or "CiMeanY" or "SimpleLinearRegressionCI" =>
+                        "Parent regression only. See the StatsDirect report for interpolated values and limits on fitted responses.",
+                    "LogisticRegressionClassification" or "LogisticRegressionModelSelection" or
+                    "LogisticRegressionPrediction" or "LogisticRegressionFitToReport" or "LogisticRegressionFitToWorksheet" or
+                    "MultipleLinearRegressionParameterDetail" or "MultipleLinearRegressionPrediction" or
+                    "MultipleLinearRegressionResiduals" or "CoxResiduals" or "TwoWayNestedMeans" or
+                    "PCRScores" or "PCRMatrix" or "PCRCoefficients" or "Xxi" =>
+                        "Parent analysis only. See the StatsDirect report for the selected follow-on results.",
+                    _ => null
+                };
+                if (scope != null) s.Append("cat(").Append(Quote(scope)).Append(", '\\n')\n");
+                if (record.TryGetProperty("values", out var nativeValues) && nativeValues.ValueKind == JsonValueKind.Object
+                    && Text(nativeValues, "poissonFitWarning") is string warning && warning.Length > 0)
+                    s.Append("cat(").Append(Quote("StatsDirect Poisson regression warning. " + warning)).Append(", '\\n')\n");
+                if (recipe.File is "cox-regression.R" or "conditional-logistic.R" or "logistic-regression.R" or "logistic-regression-funnel-plot.R")
+                {
+                    if (Text(nativeValues, "regressionWarning") is string notice && notice.Length > 0)
+                        s.Append("cat(").Append(Quote("StatsDirect regression warning. " + notice)).Append(", '\\n')\n");
+                    s.Append("sd_unavailable <- ").Append(Quote(Text(nativeValues, "regressionUnavailable") ?? "")).Append('\n');
+                    bool unstable = nativeValues.ValueKind == JsonValueKind.Object
+                        && nativeValues.TryGetProperty("regressionUnstable", out var flag) && flag.ValueKind == JsonValueKind.True;
+                    s.Append("sd_unstable <- ").Append(unstable ? "TRUE" : "FALSE").Append('\n');
+                }
+                if (recipe.File == "poisson-regression.R")
+                {
+                    string mask = Text(nativeValues, "poissonUnavailable");
+                    bool unstable = nativeValues.ValueKind == JsonValueKind.Object
+                        && nativeValues.TryGetProperty("poissonUnstable", out var flag) && flag.ValueKind == JsonValueKind.True;
+                    s.Append("sd_unavailable <- ").Append(Quote(mask ?? "")).Append('\n');
+                    s.Append("sd_unstable <- ").Append(unstable ? "TRUE" : "FALSE").Append('\n');
+                }
+                if (recipe.File == "wilcoxon-signed-ranks.R" && nativeValues.ValueKind == JsonValueKind.Object
+                    && nativeValues.TryGetProperty("wilcoxonZeroCount", out var zeroes))
+                {
+                    // An edit can move or remove a difference. Never carry the
+                    // old row decisions forward onto a changed selection.
+                    if (columns.Any(c => c.Changed || c.Unavailable) || zeroes.ValueKind != JsonValueKind.Number
+                        || !zeroes.TryGetInt32(out int count) || count < 1
+                        || columns.Count is < 1 or > 2 || columns.Any(c => c.Values == null || count > c.Values.Length))
+                        s.AppendLine("stop('The differences have changed. Run signed ranks again in StatsDirect.')");
+                    else
+                    {
+                        var rows = new List<string>();
+                        for (int i = 0; i < count; i += 160)
+                            rows.Add(Quote(Text(nativeValues, "wilcoxonRows" + i) ?? ""));
+                        s.Append("attr(first, 'sd.zero') <- as.integer(unlist(strsplit(c(").Append(string.Join(", ", rows))
+                            .Append("), ',', fixed=TRUE)))\nif (length(attr(first, 'sd.zero')) != ").Append(count.ToString(inv))
+                            .Append(") stop('Incomplete record of formula remainders.')\n");
+                    }
+                }
                 if (recipe.File == "universal-agreement.R")
                 {
                     // The mark is indexed by the original locale's alphabetical order.
@@ -457,6 +545,8 @@ namespace StatsDirect.R
                     s.Append(RRecipes.Recipe("begg-common.R").TrimEnd('\n')).Append('\n');
                 if (recipe.File is "kappa.R" or "kappa-screen.R" or "kappa-raters.R")
                     s.Append(RRecipes.Recipe("kappa-common.R").TrimEnd('\n')).Append('\n');
+                if (binding.Body.Contains("sd_table", StringComparison.Ordinal) || plots?.Body.Contains("sd_table", StringComparison.Ordinal) == true)
+                    s.Append(RRecipes.Recipe("report-table.R").TrimEnd('\n')).Append('\n');
                 if (repeat)
                 {
                     // Index rather than look up names: worksheet titles may repeat.
@@ -466,6 +556,11 @@ namespace StatsDirect.R
                     s.Append("}\n");
                 }
                 else s.Append(binding.Body.TrimEnd('\n')).Append('\n');
+                if (subset != null)
+                {
+                    s.Append('\n').Append(subset.Body.TrimEnd('\n')).Append('\n');
+                    s.Append("if (is.null(best)) stop(\"The selected regression could not be recreated.\")\nfit <- subset_fit\n");
+                }
                 if (plots != null) s.Append('\n').Append(plots.Body.TrimEnd('\n')).Append('\n');
             }
             else

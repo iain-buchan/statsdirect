@@ -52,14 +52,14 @@ internal static partial class Program
         string script = Script(run);
         string r = Rr(script, Path.Combine(folder, "poisson"));
         ParameterBag xpRow = Bags(output.ParameterBag).First(b => b.ContainsKey("lab") && b["lab"].AsObject.ToString() == "xp");
-        Interval("Poisson rate ratio limits at 99%", script, "confidence <- 0.99", Pair(r, "^xp -?[0-9.]+ -?[0-9.]+ (-?[0-9.]+) to (-?[0-9.]+)"), Num(xpRow["lci"].AsObject), Num(xpRow["uci"].AsObject));
+        Interval("Poisson rate ratio limits at 99%", script, "confidence <- 0.99", Pair(r, @"^xp +b1 = [-+0-9.eE]+ +[-+0-9.eE]+ +([-+0-9.eE]+) to ([-+0-9.eE]+)"), Num(xpRow["lci"].AsObject), Num(xpRow["uci"].AsObject));
 
         // conditional logistic regression at 99%, with a predictor whose title has a space
         double[] pair = { 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10 }, caseControl = { 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0 }, smoking = { 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0 };
         (run, output) = Run("ConditionalLogisticRegression", new() { ["gamma"] = 0.99, ["show-counts"] = false, ["stratum"] = Classifier("pair", pair), ["case-control"] = Sheet(("case", caseControl)), ["predictors"] = Sheet(("Smoking status", smoking)) });
         script = Script(run);
         r = Rr(script, Path.Combine(folder, "conditional"));
-        Interval("conditional logistic odds ratio limits at 99%, for a predictor titled with a space", script, "confidence <- 0.99", Pair(r, "^`?Smoking status`? -?[0-9.]+ (-?[0-9.]+) to (-?[0-9.]+)"), Found(output.ParameterBag, "from")[0], Found(output.ParameterBag, "to")[0]);
+        Interval("conditional logistic odds ratio limits at 99%, for a predictor titled with a space", script, "confidence <- 0.99", Pair(r, "^`?Smoking status`? +[-0-9.]+ +(-?[0-9.]+) to (-?[0-9.]+)"), Found(output.ParameterBag, "from")[0], Found(output.ParameterBag, "to")[0]);
 
         // simple linear regression at 90%
         double[] weight = { 2.1, 2.5, 2.8, 3.0, 3.2, 3.5, 3.8, 4.1 }, increase = { 15, 14, 12, 11, 10, 8, 7, 6 };

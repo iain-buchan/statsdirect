@@ -50,7 +50,7 @@ internal static partial class Program
         Check(r.Contains("MLR_OPTIONS_OK"), "the fitted R regression uses the run's weights and no intercept");
         IList<ParameterBag> cols = Block(Block(output.ParameterBag, "row")[0], "col");
         double[] engineB = cols.Select(c => Num(c, "val_b")).ToArray(), engineT = cols.Select(c => Num(c, "t")).ToArray();
-        double[] rB = Numbers(r, "^.+ b\\d+ = (-?[0-9.]+)"), rT = Numbers(r, "^.+ b\\d+ = .*  t = (-?[0-9.]+)");
+        double[] rB = Numbers(r, "^.+ b\\d+ = (-?[0-9.]+)"), rT = Numbers(r, @"^.+ b\d+ = \S+ +\S+ +(-?[0-9.]+) +P ");
         Console.WriteLine($"      weighted regression without an intercept: engine b {Shown(engineB)}, R b {Shown(rB)}; t {Shown(engineT)} and {Shown(rT)}");
         Check(Agree(rB, engineB) && Agree(rT, engineT) && engineB.Length == 2, "R's weighted regression without an intercept gives the engine's two coefficients and t statistics");
 
@@ -64,7 +64,7 @@ internal static partial class Program
         r = RunR(script, Path.Combine(folder, "logistic-individual"));
         IList<ParameterBag> slopes = Block(output.ParameterBag, "var").Where(v => v.ContainsKey("*ci")).ToList();   // the predictors' rows: the intercept's has no odds ratio
         double[] engineOr = slopes.Select(v => Num(v, "or")).ToArray(), engineLo = slopes.Select(v => Num(Block(v, "ci")[0], "lci")).ToArray(), engineHi = slopes.Select(v => Num(Block(v, "ci")[0], "uci")).ToArray();
-        double[] rOr = Numbers(r, "^\\S+ odds ratio = (-?[0-9.]+)"), rLo = Numbers(r, "^\\S+ odds ratio = -?[0-9.]+ +\\( +(-?[0-9.]+) to"), rHi = Numbers(r, "^\\S+ odds ratio = -?[0-9.]+ +\\( +-?[0-9.]+ to (-?[0-9.]+)");
+        double[] rOr = Numbers(r, @"^\S+ +(-?[0-9.]+) +[-0-9.]+ to "), rLo = Numbers(r, @"^\S+ +[-0-9.]+ +(-?[0-9.]+) to "), rHi = Numbers(r, @"^\S+ +[-0-9.]+ +[-0-9.]+ to (-?[0-9.]+)");
         double rDev = Numbers(r, "^Deviance goodness of fit chi-square = (-?[0-9.]+)")[0], engineDev = Num(output.ParameterBag, "dev");
         Console.WriteLine($"      individual logistic: engine OR {Shown(engineOr)} ({Shown(engineLo)} to {Shown(engineHi)}), deviance {engineDev:G7}; R {Shown(rOr)} ({Shown(rLo)} to {Shown(rHi)}), deviance {rDev:G7}");
         Check(Agree(rOr, engineOr) && Agree(rLo, engineLo, 1e-4) && Agree(rHi, engineHi, 1e-4) && engineOr.Length == 1 && Near(rDev, engineDev),
@@ -76,7 +76,7 @@ internal static partial class Program
         script = Script(run);
         r = RunR(script, Path.Combine(folder, "logistic-weighted"));
         slopes = Block(output.ParameterBag, "var").Where(v => v.ContainsKey("*ci")).ToList();
-        engineOr = slopes.Select(v => Num(v, "or")).ToArray(); rOr = Numbers(r, "^\\S+ odds ratio = (-?[0-9.]+)");
+        engineOr = slopes.Select(v => Num(v, "or")).ToArray(); rOr = Numbers(r, @"^\S+ +(-?[0-9.]+) +[-0-9.]+ to ");
         Console.WriteLine($"      weighted logistic without an intercept: engine OR {Shown(engineOr)}, R {Shown(rOr)}");
         Check(script.Contains("intercept <- FALSE") && script.Contains("weight <- c(1, 2, 1, 2, 1, 2)") && Agree(rOr, engineOr) && engineOr.Length == 2,
               "R's logistic regression without an intercept and with the prior weights gives the engine's two odds ratios");
@@ -88,7 +88,7 @@ internal static partial class Program
         Check(script.Contains("exposure <- NULL"), "the Poisson script of counts alone has no exposure");
         r = RunR(script, Path.Combine(folder, "poisson-counts"));
         IList<ParameterBag> preds = Block(output.ParameterBag, "pred");
-        double[] engineCoef = preds.Select(p => Num(p, "res")).ToArray(), rCoef = Numbers(r, "^.+ b\\d+ = (-?[0-9.]+)  z = ");
+        double[] engineCoef = preds.Select(p => Num(p, "res")).ToArray(), rCoef = Numbers(r, @"^.+ +b\d+ = ([-+0-9.eE]+) +");
         Console.WriteLine($"      Poisson of counts alone: engine b {Shown(engineCoef)}, R b {Shown(rCoef)}");
         Check(Agree(rCoef, engineCoef) && engineCoef.Length == 2, "R's Poisson regression of the counts alone with one predictor gives the engine's two coefficients");
         double[] exposure = { 10, 12, 15, 14, 16, 15, 18, 20, 22 }, pw = { 1, 1, 2, 1, 2, 1, 1, 2, 1 };
@@ -96,7 +96,7 @@ internal static partial class Program
         script = Script(run);
         r = RunR(script, Path.Combine(folder, "poisson-weighted"));
         preds = Block(output.ParameterBag, "pred");
-        engineCoef = preds.Select(p => Num(p, "res")).ToArray(); rCoef = Numbers(r, "^.+ b\\d+ = (-?[0-9.]+)  z = ");
+        engineCoef = preds.Select(p => Num(p, "res")).ToArray(); rCoef = Numbers(r, @"^.+ +b\d+ = ([-+0-9.eE]+) +");
         Console.WriteLine($"      Poisson with an exposure and prior weights: engine b {Shown(engineCoef)}, R b {Shown(rCoef)}");
         Check(script.Contains("weight <- c(1, 1, 2, 1, 2, 1, 1, 2, 1)") && Agree(rCoef, engineCoef) && engineCoef.Length == 2, "R's Poisson regression with the exposure as an offset and the prior weights gives the engine's coefficients");
 
@@ -115,7 +115,7 @@ internal static partial class Program
         (run, output) = Run("CoxRegression", new() { ["centre-continuous-covariates"] = true, ["useTimesAdjustment"] = false, ["times"] = Sheet(("times", times)), ["events"] = Sheet(("events", events)), ["predictors"] = Sheet(("treatment", treatment)), ["strata"] = Classifier("stratum", stratum) });
         script = Script(run);
         r = RunR(script + "\nstopifnot(length(attr(terms(fit),'specials')$strata)==1L)\ncat('STRATUM_MODEL_OK\\n')\n", Path.Combine(folder, "cox"));
-        double engineCox = Num(Block(output.ParameterBag, "pred")[0], "b"), rCox = Numbers(r, "^\\S+ b1 = (-?[0-9.]+)")[0];
+        double engineCox = Num(Block(output.ParameterBag, "pred")[0], "b"), rCox = Numbers(r, @"^\S+ +b1 = (-?[0-9.]+)")[0];
         Console.WriteLine($"      stratified Cox: engine b {engineCox:G7}, R b {rCox:G7}");
         Check(script.Contains("stratum <- c(") && Near(rCox, engineCox) &&
             r.Contains("STRATUM_MODEL_OK"),
@@ -129,7 +129,7 @@ internal static partial class Program
         (run, output) = Run("ConditionalLogisticRegression", new() { ["gamma"] = 0.95, ["show-counts"] = false, ["stratum"] = Classifier("pair", pair), ["case-control"] = Sheet(("case", caseControl)), ["predictors"] = Sheet(("exposure1", exposure1)) });
         script = Script(run);
         r = RunR(script, Path.Combine(folder, "conditional"));
-        double engineCond = Num(Block(output.ParameterBag, "est")[0], "b"), rCond = Numbers(r, "^exposure1 (-?[0-9.]+) -?[0-9.]+  z =")[0];
+        double engineCond = Num(Block(output.ParameterBag, "est")[0], "b"), rCond = Numbers(r, "^exposure1 +(-?[0-9.]+) +[-0-9.]+ +[-0-9.]+ +P ")[0];
         Console.WriteLine($"      conditional logistic with one predictor: engine b {engineCond:G7}, R b {rCond:G7}");
         Check(Near(rCond, engineCond, 1e-4), "R's conditional logistic regression with one predictor runs and gives the engine's coefficient");
 

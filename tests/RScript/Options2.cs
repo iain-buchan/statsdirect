@@ -104,14 +104,14 @@ internal static partial class Program
         (run, output) = Run("PCRCorrelation", new() { ["correctForReversal"] = false, ["data"] = Sheet(("i1", items[0]), ("i2", items[1]), ("i3", items[2]), ("i4", items[3]), ("i5", items[4])) });
         script = Script(run);
         r = Rr(script, Path.Combine(folder, "pca"));
-        double[] rEigen = Numbers(r, "^[1-5] (-?[0-9.]+) ");
+        double[] rEigen = Numbers(r, "^[1-5] +(-?[0-9.]+) ");
         List<double> engineEigen = Found(output.ParameterBag, "eigen");
         Console.WriteLine($"      principal components: engine eigenvalues {Shown(engineEigen)}, R {Shown(rEigen)}");
         Check(script.Contains("correct <- FALSE") && !r.Contains("Sign was reversed") && rEigen.Length == 5 && engineEigen.Count == 5 && rEigen.Zip(engineEigen).All(p => Near(p.First, p.Second, 1e-4)), "R's principal components of five items without the reversal correction give the engine's eigenvalues");
         (run, output) = Run("PCRCovariance", new() { ["ci"] = 0.95, ["correctForReversal"] = true, ["data"] = Sheet(("i1", items[0]), ("i2", items[1]), ("i3", items[2]), ("i4", items[3]), ("i5", items[4])) });
         script = Script(run);
         r = Rr(script, Path.Combine(folder, "pca-covariance"));
-        rEigen = Numbers(r, "^[1-5] (-?[0-9.]+) "); engineEigen = Found(output.ParameterBag, "eigen");
+        rEigen = Numbers(r, "^[1-5] +(-?[0-9.]+) "); engineEigen = Found(output.ParameterBag, "eigen");
         Console.WriteLine($"      principal components of the covariance matrix: engine eigenvalues {Shown(engineEigen)}, R {Shown(rEigen)}");
         Check(script.Contains("scale. = FALSE") && rEigen.Length == 5 && engineEigen.Count == 5 && rEigen.Zip(engineEigen).All(p => Near(p.First, p.Second, 1e-4)), "R's principal components of the covariance matrix give the engine's eigenvalues");
 

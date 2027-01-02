@@ -274,8 +274,6 @@ internal partial class frmSpreadsheetGear
                 var cell = sheet.Cells[row, column];
                 if (cell.ValueType == SpreadsheetGear.ValueType.Error) errors = true;
                 object value = cell.Value;
-                if (value is double x && WorksheetNumber.PossibleResidue(x) && WorksheetNumber.UncertainDifference(cell))
-                    throw new WorksheetNumberFormatException(row, column, WorksheetNumberIssue.UncertainDifference);
                 format?.Observe(cell, value);
                 if (value is double number && !double.IsFinite(number)) { value = null; errors = true; }
                 values.Add(value == null ? null : JsonSerializer.SerializeToNode(value));

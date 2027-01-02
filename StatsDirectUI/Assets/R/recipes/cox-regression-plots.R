@@ -11,6 +11,9 @@
 # side if their hazards are proportional. Tics mark censored times and markers
 # every observed time when the follow-on asked for them.
 # (a code above 1 has that number of records, as in the fit)
+if (any(sd_held)) {
+  cat("Survival and hazard plots are unavailable for this fit.\n")
+} else {
 predictor_frame <- as.data.frame(predictors, optional = TRUE)[sd_record, , drop = FALSE]
 # A predictor is binary, as the report judges it, by its values in the records
 # that the fit used: those with a time, an event code, every predictor and the
@@ -38,6 +41,9 @@ if (!length(sd_kept) && grouped) {   # no predictor is left in the model: the sa
   for (part in intersect(c("surv", "cumhaz", "std.err", "std.chaz", "lower", "upper"), names(curves)))
     curves[[part]] <- cbind(curves[[part]], curves[[part]])
 }
+# Apply the same exact endpoint as the direct baseline estimate to each
+# curve in turn. Keep the cumulative hazard and all partial events intact.
+curves$surv[curves$n.risk > 0 & curves$n.event == curves$n.risk] <- 0
 curve_count <- if (grouped) 2L else max(1L, length(curves$strata))
 curve_labels <- if (grouped) paste0(substr(split_by, 1, 20), "=", group_values) else if (!is.null(stratum)) paste("Stratum", seq_len(curve_count)) else NULL
 scale_suffix <- if (grouped) "(individual)" else "(baseline)"
@@ -63,12 +69,17 @@ cox_plot("cumhaz", "Hazard Plot (Cox regression)", "Cumulative Hazard")
 if (grouped) {
   s <- summary(curves, censored = FALSE)
   loglog <- -log(-log(s$surv))
-  keep <- is.finite(loglog)   # not finite at survival 0 or 1: the point is left out, as StatsDirect leaves it
-  plot(range(log(s$time[rowSums(keep) > 0])), range(loglog[keep]), type = "n",
-       xlab = "log(Time)", ylab = "-log(-log(Survival))", main = "Log-log plot (parallel groups if hazards proportional)")
-  for (g in seq_len(curve_count)) {
-    ok <- keep[, g]
-    lines(log(s$time[ok]), loglog[ok, g], col = g, type = "b", pch = g)
+  keep <- is.finite(loglog) & s$time > 0   # no finite point at survival 0 or 1
+  if (any(keep)) {
+    plot(range(log(s$time[rowSums(keep) > 0])), range(loglog[keep]), type = "n",
+         xlab = "log(Time)", ylab = "-log(-log(Survival))", main = "Log-log plot (parallel groups if hazards proportional)")
+    for (g in seq_len(curve_count)) {
+      ok <- keep[, g]
+      lines(log(s$time[ok]), loglog[ok, g], col = g, type = "b", pch = g)
+    }
+    legend("topright", legend = curve_labels, col = seq_len(curve_count), lty = 1, pch = seq_len(curve_count), bty = "n")
+  } else {
+    cat("Log-log plot unavailable. No event at a positive time has estimated survival strictly between 0 and 1.\n")
   }
-  legend("topright", legend = curve_labels, col = seq_len(curve_count), lty = 1, pch = seq_len(curve_count), bty = "n")
+}
 }

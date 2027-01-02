@@ -1,5 +1,6 @@
 <report>
 <title>Cox regression - model analysis</title>
+<block name="warn"><p>WARNING: @warn</p><br /></block>
 
 <p>Log likelihood with no covariates = @{ll0:roundu}</p>
 

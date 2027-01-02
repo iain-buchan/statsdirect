@@ -49,8 +49,14 @@ namespace StatsDirect.R
         }
 
         public static IEnumerable<string> Operations => Manifest.Keys;
-        public static bool Has(string operation) => !string.IsNullOrEmpty(operation) && Manifest.ContainsKey(operation);
-        public static RRecipe Find(string operation) => Has(operation) ? Manifest[operation] : null;
+        public static bool Has(string operation) => Find(operation) != null;
+        public static RRecipe Find(string operation)
+        {
+            if (string.IsNullOrEmpty(operation)) return null;
+            if (Manifest.TryGetValue(operation, out RRecipe recipe)) return recipe;
+            // The recorded operation uses Lifetable. The recipe and earlier examples use LifeTable.
+            return operation == "FollowUpLifetable" && Manifest.TryGetValue("FollowUpLifeTable", out recipe) ? recipe : null;
+        }
 
         /// <summary>Shared follow-ons select the recipe of the analysis actually continued, rather than their first possible prerequisite.</summary>
         public static RRecipe Find(JsonElement record)

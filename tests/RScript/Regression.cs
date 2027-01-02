@@ -34,11 +34,14 @@ internal static partial class Program
         if (output.Contains("Error in ")) Console.WriteLine("      R: " + output.Substring(output.IndexOf("Error in ")).Split('\n')[0]);
         // NIST certifies b1 of the Longley data as 15.0618722713733; the total has the 15 degrees of freedom of 16 observations
         Check(output.Contains("b6 = ") && output.Contains("b1 = 15.061872"), "the regression script runs in R on six predictors titled \"x1 (Longley)\" and so on, and gives NIST's certified b1 to six places");
-        Check(output.Contains("Total (corrected) 185008826 15 "), "the sums of squares are those of the run's six predictors: the total line has 15 degrees of freedom");
+        Check(System.Text.RegularExpressions.Regex.IsMatch(output, @"(?m)^Total \(corrected\) +185008826 +15 *\r?$"), "the sums of squares are those of the run's six predictors: the total line has 15 degrees of freedom");
         // a follow-on continues the run: its script is the regression's
         var (followOn, _) = Run("MultipleLinearRegressionResiduals", new() { ["options"] = new Dictionary<string, bool>() }, parentOutput.ParameterBag);   // nothing saved to the worksheet
         RScript followOnScript = RScriptWriter.Write(Record(followOn), null, null);
-        string[] a = script.Text.Split('\n').Skip(1).ToArray(), b = followOnScript.Text.Split('\n').Skip(1).ToArray();
+        const string scope = "cat(\"Parent analysis only. See the StatsDirect report for the selected follow-on results.\", '\\n')";
+        Check(!script.Text.Contains(scope) && followOnScript.Text.Split('\n').Count(line => line == scope) == 1,
+              "the residuals replay is labelled as a parent analysis");
+        string[] a = script.Text.Split('\n').Skip(1).ToArray(), b = followOnScript.Text.Split('\n').Skip(1).Where(line => line != scope).ToArray();
         int differs = Enumerable.Range(0, Math.Max(a.Length, b.Length)).FirstOrDefault(i => i >= a.Length || i >= b.Length || a[i] != b[i], -1);
         if (differs >= 0) Console.WriteLine($"      the scripts differ at line {differs + 2}: regression \"{(differs < a.Length ? a[differs] : "(end)")}\", follow-on \"{(differs < b.Length ? b[differs] : "(end)")}\"");
         Check(differs < 0, "the residuals follow-on's script is the regression's script");

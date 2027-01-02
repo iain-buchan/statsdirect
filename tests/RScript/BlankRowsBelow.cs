@@ -92,7 +92,7 @@ internal static partial class Program
             .GroupBy(p => Child(p, "name")).ToDictionary(g => g.Key, g => Child(g.First(), "mode") + (Child(g.First(), "preserve-row-alignment") == "true" && Child(g.First(), "end-with-data") != "true" ? "+" : ""));
 
         // Runs an analysis, and one that follows it if there is one, on the data as they are and with the blank rows below
-        void Compare(string name, string op, Func<int, Dictionary<string, object>> answers, string followOn = null, Func<int, Dictionary<string, object>> then = null)
+        void Compare(string name, string op, Func<int, Dictionary<string, object>> answers, string followOn = null, Func<int, Dictionary<string, object>> then = null, bool separated = false)
         {
             SortedDictionary<string, string> Results(int blank)
             {
@@ -104,6 +104,14 @@ internal static partial class Program
                 {
                     all = Defaults(followOn);
                     if (then != null) foreach (var pair in then(blank)) all[pair.Key] = pair.Value;
+                    if (separated)
+                    {
+                        string message = Models5310Refused(() => Run(followOn, all, output.ParameterBag));
+                        Check(message?.Contains("coefficients of V1, V2 may be infinite") == true,
+                            $"{name} refuses a separated fit with {blank} blank rows below");
+                        found["reason"] = message;
+                        return found;
+                    }
                     output = Run(followOn, all, output.ParameterBag).output;
                 }
                 Outputs(output.ParameterBag, "", found);
@@ -194,6 +202,16 @@ internal static partial class Program
         Dictionary<string, object> Units(int blank) => new() { ["unit"] = Frame("CategoryReplaceMissing+", blank, ("Unit", unit)), ["plot"] = "proportion", ["targetkind"] = "overall" };
         Dictionary<string, object> Linear(int blank) => new() { ["outcome"] = Rows(blank, outcome), ["predictors"] = Rows(blank, first, second) };
         Dictionary<string, object> Logistic(int blank) => new() { ["grouping"] = "individual", ["weights"] = false, ["response"] = Rows(blank, event_), ["predictors"] = Rows(blank, second, exposure) };
+        // The original response is exactly separated by V1 > 3. Keep that
+        // refusal test and exchange two outcomes for the export controls.
+        Dictionary<string, object> MixedLogistic(int blank)
+        {
+            var answers = Logistic(blank);
+            var mixed = (double?[])event_.Clone();
+            (mixed[6], mixed[8]) = (mixed[8], mixed[6]);
+            answers["response"] = Rows(blank, mixed);
+            return answers;
+        }
         Dictionary<string, object> Poisson(int blank) => new() { ["response"] = Rows(blank, outcome), ["has-exposure"] = "true", ["exposure"] = Rows(blank, exposure), ["predictors"] = Rows(blank, first) };
         Dictionary<string, object> Cox(int blank) => new() { ["times"] = Rows(blank, outcome), ["events"] = Rows(blank, event_), ["predictors"] = Rows(blank, second) };
         Compare("two way", "TwoWay", blank => new() { ["data"] = Rows(blank, outcome, first, second) });
@@ -204,9 +222,11 @@ internal static partial class Program
         Compare("multiple regression", "MultipleLinearRegression", Linear);
         Compare("multiple regression, residuals", "MultipleLinearRegression", Linear, "MultipleLinearRegressionResiduals");
         Compare("logistic regression", "LogisticRegression", Logistic);
-        Compare("logistic regression, individual fits", "LogisticRegression", Logistic, "LogisticRegressionFitToWorksheet", _ => new() { ["row_type"] = "individual" });
+        Compare("separated logistic regression, individual fits", "LogisticRegression", Logistic, "LogisticRegressionFitToWorksheet", _ => new() { ["row_type"] = "individual" }, separated: true);
+        Compare("logistic regression, individual fits", "LogisticRegression", MixedLogistic, "LogisticRegressionFitToWorksheet", _ => new() { ["row_type"] = "individual" });
         Compare("logistic regression, report of individual fits", "LogisticRegression", Logistic, "LogisticRegressionFitToReport", _ => new() { ["row_type"] = "individual" });
-        Compare("logistic regression, funnel plot", "LogisticRegression", Logistic, "LogisticRegressionFunnelPlot", Units);
+        Compare("separated logistic regression, funnel plot", "LogisticRegression", Logistic, "LogisticRegressionFunnelPlot", Units, separated: true);
+        Compare("logistic regression, funnel plot", "LogisticRegression", MixedLogistic, "LogisticRegressionFunnelPlot", Units);
         Compare("Poisson regression", "PoissonRegression", Poisson);
         Compare("Poisson regression, fits", "PoissonRegression", Poisson, "PoissonRegressionFitToWorksheet");
         Compare("Poisson regression, funnel plot", "PoissonRegression", Poisson, "PoissonRegressionFunnelPlot", blank => { Dictionary<string, object> choices = Units(blank); choices["plot"] = "rate"; return choices; });

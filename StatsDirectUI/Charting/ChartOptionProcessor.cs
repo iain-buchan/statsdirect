@@ -122,6 +122,18 @@ namespace StatsDirect.Charting
                 return ((DoubleVariable)combined.Variables[group]).Data;
             }
 
+            static void CheckProportions(double[] values, int group, string label)
+            {
+                if (values == null) return;
+                for (int row = 0; row < values.Length; row++)
+                {
+                    double value = values[row];
+                    if (value != Constant.MISSING && (!double.IsFinite(value) || value < 0 || value > 1))
+                        throw new TemplateOperationCancelledException(
+                            $"{label} for group {group}, row {row + 1} must be between 0 and 1.", "Survival plot");
+                }
+            }
+
             for (int i = 0; i < groupCount; i++)
             {
                 SurvivalOptions.SurvivalSeries ser = new();
@@ -146,6 +158,9 @@ namespace StatsDirect.Charting
                 ser.YDatL = Limits("ydatlNew", ydatlFrame, i);
                 // ... and ydatu
                 ser.YDatU = Limits("ydatuNew", ydatuFrame, i);
+                CheckProportions(ser.YDat, i + 1, "Survival proportion");
+                CheckProportions(ser.YDatL, i + 1, "Lower confidence limit");
+                CheckProportions(ser.YDatU, i + 1, "Upper confidence limit");
                 survivalOptions.Series.Add(ser);
             }
             survivalOptions.SeriesTitles = new string[groupCount];
