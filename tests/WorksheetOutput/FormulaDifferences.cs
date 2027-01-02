@@ -184,13 +184,13 @@ internal sealed class FormulaDifferences(WorkbookView view, IGetCells reader, IT
         finally { view.ReleaseLock(); }
         check(Ranked(Signed(Acquire(22, 0, 6))) == 5, "Nested wrappers preserve the original formula remainder");
         foreach (string formula in new[] { "=ABS(T5)", "=IF(TRUE,T5,0)", "=SUM(T5)", "=ROUND(T5,15)", "=IF(T5=\"\",\"\",T5)",
-            "=T5-0", "=T5-Y1", "=0-T5", "=T5/2-0", "=(T5-Y1)", "=T5-Y2" })
+            "=T5-0", "=T5-Y1", "=0-T5", "=T5*2-0", "=(T5-Y1)", "=T5-Y2" })
         {
             view.GetLock();
             try
             {
                 view.ActiveWorksheet.Cells["Y1"].Value = 0.0;
-                view.ActiveWorksheet.Cells["Y2"].Value = tiny / 2;
+                view.ActiveWorksheet.Cells["Y2"].Value = -tiny;
                 view.ActiveWorksheet.Cells["W1"].Formula = formula;
             }
             finally { view.ReleaseLock(); }
@@ -232,12 +232,11 @@ internal sealed class FormulaDifferences(WorkbookView view, IGetCells reader, IT
             foreach (int col in new[] { 2, 3, 4, 5, 9, 10, 11 })
             {
                 var data = Acquire(col, 0, 6);
-                var expectedValue = (9.00000000000001 - 9) * (col == 3 ? 1 : sign) / (col == 5 ? 2 : 1);
+                // Beside differences from 1 to 5, one step in the last of 15 figures is what rounding leaves.
                 Settle.Invoke(null, [new[] { Values(data) }, Array.Empty<double[]>(), true, true]);
                 var result = Signed(data);
-                check(Values(data)[0] == expectedValue && Ranked(result) == 6 &&
-                    result["p_2"].AsDouble == (expectedValue > 0 ? .03125 : .0625),
-                    $"Two distinct direct observations retain their difference in column {col + 1}, sign {sign}");
+                check(Values(data)[0] == 0 && Ranked(result) == 5 && result["p_2"].AsDouble == .0625,
+                    $"A difference in the last figure is not ranked in column {col + 1}, sign {sign}");
             }
         }
     }
@@ -299,6 +298,8 @@ internal sealed class FormulaDifferences(WorkbookView view, IGetCells reader, IT
                 double[] numbers = Values(y);
                 if (numbers.Length != n || !numbers.SequenceEqual(Values(single)) || !numbers.SequenceEqual(Tutor(col, 2, n + 1)))
                     throw new InvalidOperationException($"{label} differs between the general, matched and local Tutor readers");
+                var copied = new object[n, 1];
+                for (int i = 0; i < n; i++) copied[i, 0] = numbers[i];
                 int ranked = 0;
                 double sum = 0, squares = 0, xy = 0;
                 for (int i = 0; i < n; i++)
@@ -340,9 +341,65 @@ internal sealed class FormulaDifferences(WorkbookView view, IGetCells reader, IT
                     || !(Math.Abs(fit["slope"].AsDouble - slope) < 1e-12) || Ranked(ranks) != ranked
                     || k == 2 && ranks["p_2"].AsDouble != Math.ScaleB(1, 1 - ranked))
                     throw new InvalidOperationException($"{label} t, slope, signed count or positive-only tail disagrees with exact decimal data");
+
+                // The same results pasted as values, written by a data function or read from a file
+                view.GetLock();
+                try { view.ActiveWorksheet.Cells["N2:N31"].Value = copied; }
+                finally { view.ReleaseLock(); }
+                var pasted = Acquire(13, 1, n);
+                Settle.Invoke(null, [new[] { Values(pasted) }, Array.Empty<double[]>(), true, true]);
+                var again = Signed(pasted);
+                if (Ranked(again) != ranked || Math.Abs(again["p_2"].AsDouble - ExactTail(expected, k, n)) > 1e-12)
+                    throw new InvalidOperationException($"{label} pasted as values: {Ranked(again)} signed ranks, {ranked} expected");
             }
         }
         for (int k = 0; k < nearZero.Length; k++)
             check(nearZero[k] > 0, $"Formula {(char)('F' + k)} passed all 60 thirty-row worksheets with {nearZero[k]} nonzero rounding remainders");
+    }
+
+    /// <summary>Two calculated changes for each person, compared as pairs. Zero beside the remainder of a subtraction is an equal pair.</summary>
+    internal void CheckChanges()
+    {
+        const int n = 30;
+        var random = new System.Random(20270102);
+        int beside = 0;
+        for (int sample = 0; sample < 40; sample++)
+        {
+            var input = new object[n, 8];
+            var whole = new object[n, 2];
+            for (int i = 0; i < n; i++)
+            {
+                int level = random.Next(60, 80);
+                var v = Enumerable.Range(0, 8).Select(_ => level + random.Next(-1, 2)).ToArray();
+                for (int j = 0; j < 8; j++) input[i, j] = v[j] / 10.0;
+                whole[i, 0] = (double)(v[0] + v[1] - v[2] - v[3]);
+                whole[i, 1] = (double)(v[4] + v[5] - v[6] - v[7]);
+            }
+            view.GetLock();
+            try
+            {
+                var cells = view.ActiveWorksheet.Cells;
+                cells["A2:H31"].Value = input;
+                cells["K2:L31"].Value = whole;
+                cells["I2:I31"].Formula = "=IF(A2=\"\",\"\",(A2+B2)/2-(C2+D2)/2)";
+                cells["J2:J31"].Formula = "=IF(E2=\"\",\"\",(E2+F2)/2-(G2+H2)/2)";
+            }
+            finally { view.ReleaseLock(); }
+
+            ParameterBag Ranks(int col)
+            {
+                var pair = Acquire(col, 1, n);
+                pair.Variables.Add(Acquire(col + 1, 1, n).Variables[0]);
+                double[] a = Values(pair), b = ((DoubleVariable)pair.Variables[1]).Data;
+                beside += Enumerable.Range(0, n).Count(i => (a[i] == 0) != (b[i] == 0) && Math.Abs(a[i] - b[i]) < 1e-12);
+                int review = (int)Settle.Invoke(null, [new[] { a, b }, Array.Empty<double[]>(), true, true])!;
+                return review == 0 ? Signed(pair) : throw new InvalidOperationException($"Changes, sheet {sample + 1}: stopped for pair {review}");
+            }
+            var calculated = Ranks(8);
+            var exact = Ranks(10);
+            if (Ranked(calculated) != Ranked(exact) || calculated["p_2"].AsDouble != exact["p_2"].AsDouble)
+                throw new InvalidOperationException($"Changes, sheet {sample + 1}: {Ranked(calculated)} signed ranks, {Ranked(exact)} as whole numbers");
+        }
+        check(beside > 0, $"Two columns of calculated changes agree with whole numbers on 40 worksheets, {beside} zeros beside a remainder");
     }
 }

@@ -361,7 +361,7 @@ namespace StatsDirect.TemplateProcessing
                     signedRanks, worksheetPair);
                 if (uncertain != 0)
                     throw new TemplateOperationCancelledException(
-                        $"Rounding could change the sign of pair {uncertain}. Check the precision of the original pair. Use ROUND at the intended precision or supply a column of verified differences.",
+                        $"Rounding could change the sign of pair {uncertain}. Check the precision of the original pair. Use ROUND at the intended precision.",
                         "Wilcoxon");
             }
             foreach (Parameter parameter in parameters.OfType<GroupedCovarianceParameter>())

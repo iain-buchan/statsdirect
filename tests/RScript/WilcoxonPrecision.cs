@@ -85,20 +85,48 @@ internal static partial class Program
         // Selection is the point at which an analysis can still be stopped
         // before a different pair is recorded as equal or loses its sign.
         foreach ((double origin, double gap) in new[] { (9d, 9.00000000000001 - 9), (46000d, Math.ScaleB(8, -37)),
-            (1e14, .125), (1e13, .015625), (1e14, .25), (1e15, 1d), (9d, 0d) })
+            (1e14, .125), (1e13, .015625), (1e14, .25), (1e15, 1d), (9d, 0d), (6.7, (6.6 + 6.8) / 2 - 6.7), (6.7, (6.8 + 6.6) / 2 - 6.7) })
         foreach (bool reverse in new[] { false, true })
         {
             double[] a = [origin + gap, 1, 2, 3, 4, 5], b = [origin, 0, 0, 0, 0, 0];
             var selected = SheetFrame(Workbook, "Pairs", 0, 0, ("First", reverse ? b : a), ("Second", reverse ? a : b));
-            bool review = gap != 0 && gap < .25;
+            bool review = origin == 9 && gap != 0, equal = gap < .25;
             bool stopped = false;
             StepOutput output = null;
             try { output = Run("Wilcoxon", new() { ["data"] = selected, ["gamma"] = .95 }).output; }
             catch (Exception ex) when (ex.Message.Contains("Check the precision of the original pair")) { stopped = true; }
             Check(stopped == review && (review ? a[0] == origin + gap && b[0] == origin :
-                output.ParameterBag["p_2"].AsDouble == (gap == 0 ? .0625 : .03125)),
+                output.ParameterBag["p_2"].AsDouble == (equal ? .0625 : .03125)),
                 $"Worksheet {origin:R} with gap {gap:R}, reverse {reverse} checks signs before testing");
         }
+        // Means of two readings, in both columns or beside one reading, and the same
+        // readings as whole numbers. Equal pairs are left out and never stop the test.
+        var draw = new Random(20270102);
+        for (int table = 0; table < 40; table++)
+        {
+            const int n = 30;
+            double[] before = new double[n], after = new double[n], whole1 = new double[n], whole2 = new double[n];
+            int equalPairs = 0;
+            for (int i = 0; i < n; i++)
+            {
+                int level = draw.Next(65, 85), a1 = level + draw.Next(-2, 3), a2 = table % 2 == 0 ? level + draw.Next(-2, 3) : a1,
+                    b1 = level + draw.Next(-3, 2), b2 = level + draw.Next(-3, 2);
+                before[i] = table % 2 == 0 ? (a1 / 10.0 + a2 / 10.0) / 2 : a1 / 10.0;
+                after[i] = (b1 / 10.0 + b2 / 10.0) / 2;
+                whole1[i] = a1 + a2; whole2[i] = b1 + b2;
+                if (whole1[i] == whole2[i]) equalPairs++;
+            }
+            ParameterBag Ranks(double[] first, double[] second) => Run("Wilcoxon", new()
+            {
+                ["data"] = SheetFrame(Workbook, "Means", 0, 0, ("Before", first), ("After", second)), ["gamma"] = .95
+            }).output.ParameterBag;
+            ParameterBag decimals = Ranks(before, after), wholes = Ranks(whole1, whole2);
+            Check(Convert.ToDouble(decimals["non_0"].AsObject) == n - equalPairs && Convert.ToDouble(wholes["non_0"].AsObject) == n - equalPairs &&
+                decimals["p_2"].AsDouble == wholes["p_2"].AsDouble,
+                $"Means of two readings, worksheet {table}: {equalPairs} equal pairs left out, same P as whole numbers");
+        }
+        Verify("mean of two beside one reading", new[] { (6.6 + 6.8) / 2, 8, 9, 10, 11, 12 }, new[] { 6.7, 7, 7, 7, 7, 7 },
+            new double[] { 0, 1, 2, 3, 4, 5 });
         // The acquisition step already settles this pair to equal serial days.
         Verify("clock pair settled on acquisition", new[] { 46000 + Math.ScaleB(9, -37), 46001, 46002, 46003, 46004, 46005 },
             Enumerable.Repeat(46000d, 6).ToArray(), new double[] { 0, 1, 2, 3, 4, 5 }, true);
@@ -138,10 +166,14 @@ internal static partial class Program
         foreach (int sign in new[] { 1, -1 })
         {
             double[] exact = [sign * Math.ScaleB(1, exponent), unit, 2 * unit, 3 * unit, 4 * unit, 5 * unit];
-            string label = $"retained sign {sign} × 2^{exponent}, unit {unit}";
-            Verify(label, exact.ToArray(), null, exact, checkGaps: true);
-            Verify(label + " paired", exact.ToArray(), new double[6], exact, checkGaps: true);
-            Verify(label + " reverse", new double[6], exact.ToArray(), exact.Select(x => -x).ToArray(), checkGaps: true);
+            // Far below the other differences it is what a calculation left of zero, also in a
+            // pasted value or a file. Beside differences as small it is a reading with a sign.
+            bool remainder = unit == 1 && exponent < -33;
+            double[] ranked = [remainder ? 0 : exact[0], .. exact[1..]];
+            string label = $"{(remainder ? "remainder" : "retained sign")} {sign} × 2^{exponent}, unit {unit}";
+            Verify(label, exact.ToArray(), null, ranked, checkGaps: true);
+            Verify(label + " paired", exact.ToArray(), new double[6], ranked, checkGaps: true);
+            Verify(label + " reverse", new double[6], exact.ToArray(), ranked.Select(x => -x).ToArray(), checkGaps: true);
         }
 
         // A computed cancellation and a real reading can have the same
