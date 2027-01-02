@@ -58,7 +58,7 @@ sd_summary <- function(x, weight = NULL) {
   unit <- function(size) if (size == 0) 1 else 2^min(1023, max(-1022, floor(log2(size))))
   if (all(weight == weight[1L])) {
     w <- rep(1, n)
-    centre <- sd_summary_total(x, n)
+    centre <- if (all(x == x[1L])) x[1L] else sd_summary_total(x, n)
   } else {
     # Common scaling leaves the weights' ratios unchanged.
     relative <- weight / unit(max(weight)) / 2

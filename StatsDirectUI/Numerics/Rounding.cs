@@ -100,19 +100,38 @@ namespace StatsDirect.Numerics
             SettleReadings(new[] { candidate }, Array.Empty<double[]>());
             if (readings.AsSpan().SequenceEqual(candidate)) return readings;
             var observed = new HashSet<double>(readings);
-            var nearby = new Dictionary<double, double>();
-            for (int i = 0; i < candidate.Length; i++)
+            // Check distinct neighbours at their supplied precision, independent
+            // of row order. More distant subtractions elsewhere in the column
+            // must not mask a close pair or change its measured separation.
+            var typed = new Dictionary<double, double>();
+            int previous = -1;
+            foreach (int i in Enumerable.Range(0, readings.Length).Where(i => IsReading(readings[i])).OrderBy(i => readings[i]))
             {
                 double x = readings[i], target = candidate[i];
-                if (x == target) continue;
-                if (target == 0 || observed.Contains(target)) return readings;
-                // Two distinct readings can converge on a third value
-                // even when that value was never observed.
-                if (CanBeTyped(x) || Math.Abs(x - target) <= Reach(target))
+                if (x != target)
                 {
-                    if (nearby.TryGetValue(target, out double other) && x != other) return readings;
-                    nearby[target] = x;
+                    if (target == 0 || observed.Contains(target)) return readings;
+                    if (CanBeTyped(x) && !typed.TryAdd(target, x) && typed[target] != x) return readings;
                 }
+                if (previous >= 0 && readings[previous] != x)
+                {
+                    double y = readings[previous], other = candidate[previous];
+                    double reach = Reach(Math.Max(Math.Abs(x), Math.Abs(y)));
+                    if (x - y <= 8 * reach && (x != target || y != other))
+                    {
+                        // One end can move on its own, or to a different level.
+                        if (target != other) return readings;
+                        // Differences of larger decimal readings can lie on a
+                        // coarser binary grid. Keep the closest levels, exact
+                        // midpoints and readings that still use their low bits.
+                        double move = Math.Max(x - target, target - y);
+                        if (move <= reach || move <= 4 * reach &&
+                            (LastFigure(x) < 8 * LastPlace(x) || LastFigure(y) < 8 * LastPlace(y) ||
+                             x - target == target - y))
+                            return readings;
+                    }
+                }
+                previous = i;
             }
             return candidate;
         }

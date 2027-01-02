@@ -19,12 +19,15 @@ namespace StatsDirect.R
         public string Mode { get; set; }
         public bool SignedRanks { get; private set; }
         public bool OriginalMeasurements { get; private set; }
+        internal bool IsSummary { get; private set; }
         public IList<ColumnPointer> Columns { get; } = new List<ColumnPointer>();
 
         public static FramePointer FromRun(JsonElement input, JsonElement record)
         {
             var pointer = From(input);
-            pointer.SignedRanks = RScriptWriter.Text(record, "operation") == "Wilcoxon";
+            string operation = RScriptWriter.Text(record, "operation");
+            pointer.SignedRanks = operation == "Wilcoxon";
+            pointer.IsSummary = RunRecord.UsesOriginalMeasurements(operation);
             pointer.OriginalMeasurements = record.TryGetProperty("originalMeasurements", out var original) &&
                 original.ValueKind == JsonValueKind.True;
             return pointer;
@@ -96,8 +99,11 @@ namespace StatsDirect.R
                 // a reader that says so of the very values of the record has its own reason
                 if (Columns[i].Changed && Columns[i].Values != null && RunRecord.Hash(Columns[i].Values) != pointer.Columns[i].Hash)
                 {
-                    Columns[i].Values = settled[i];
                     Columns[i].Changed = RunRecord.Hash(settled[i]) != pointer.Columns[i].Hash;
+                    // A legacy summary can identify its old values by their settled hash.
+                    // If neither hash matches, show the actual changed readings in R.
+                    if (!pointer.IsSummary || !Columns[i].Changed)
+                        Columns[i].Values = settled[i];
                 }
         }
     }
@@ -169,6 +175,7 @@ namespace StatsDirect.R
         public static RScript Write(JsonElement record, string title, Func<FramePointer, FrameValues> read)
         {
             string operation = Text(record, "operation") ?? "";
+            bool summary = RunRecord.UsesOriginalMeasurements(operation);
             string analysisTitle = string.IsNullOrEmpty(title) ? Text(record, "title") ?? operation : title;
             if (operation == UI.PropensityRecord.Operation)
                 return WritePropensity(record, analysisTitle, read);
@@ -322,7 +329,7 @@ namespace StatsDirect.R
                 AppendDataAssignment(s, variable, exact => "list(" + string.Join(",\n  ", indices.Select((i, j) =>
                 {
                     string title = titles == null ? columns[i].Title : titles[j];
-                    return (string.IsNullOrEmpty(title) ? "" : Quote(title) + " = ") + Vector(columns[i].Values, exact);
+                    return (string.IsNullOrEmpty(title) ? "" : Quote(title) + " = ") + Vector(columns[i].Values, exact, summary);
                 })) + ")");
                 names.Add(variable);
             }
@@ -358,7 +365,7 @@ namespace StatsDirect.R
                 {
                     // R does not accept list("" = ...). Assigning names afterwards
                     // preserves an untitled column as well as duplicate titles.
-                    AppendDataAssignment(s, "samples", exact => "list(" + string.Join(",\n  ", repeatColumns.Select(i => Vector(columns[i].Values, exact))) + ")");
+                    AppendDataAssignment(s, "samples", exact => "list(" + string.Join(",\n  ", repeatColumns.Select(i => Vector(columns[i].Values, exact, summary))) + ")");
                     s.Append("names(samples) <- c(").Append(string.Join(", ", repeatColumns.Select(i => Quote(columns[i].Title ?? "")))).Append(")\n");
                     names.Add("samples");
                 }
@@ -379,7 +386,7 @@ namespace StatsDirect.R
                         ListOf(item.Variable, indices, modelPredictors: item.Input == "predictors" && item.Variable == "predictors");
                         foreach (int i in indices) bound.Add(i);
                     }
-                    else if (indices.Count > 0) { int i = indices[0]; Assign(s, item.Variable, columns[i], names); bound.Add(i); }
+                    else if (indices.Count > 0) { int i = indices[0]; Assign(s, item.Variable, columns[i], names, summary); bound.Add(i); }
                     else Missing(item.Variable, $"no column of \"{item.Input}\" is left for it");
                 }
             HashSet<string> nestedTaken = new();
@@ -398,7 +405,7 @@ namespace StatsDirect.R
                     if (repeat && item == repeated) continue;
                     Skip();
                     if (next >= columns.Count) { Missing(item.Variable, "no column for it in this run"); continue; }
-                    Assign(s, item.Variable, columns[next], names);
+                    Assign(s, item.Variable, columns[next], names, summary);
                     bound.Add(next++);
                 }
             Skip();
@@ -409,7 +416,7 @@ namespace StatsDirect.R
             }
             for (; next < columns.Count; next++)
                 if (!bound.Contains(next) && !(binding != null && columns[next].Inherited) && !namedOnly)   // an inherited frame the recipe does not take is left out
-                    Assign(s, SafeName(columns[next].Title, names), columns[next], names);
+                    Assign(s, SafeName(columns[next].Title, names), columns[next], names, summary);
             foreach (KeyValuePair<string, (JsonElement value, bool inherited)> pair in nested)
                 if (!nestedTaken.Contains(pair.Key) && !(binding != null && pair.Value.inherited) && !namedOnly)   // as for the columns: without a recipe every input is written
                     NestedList(SafeName(pair.Key, names), pair.Value.value);
@@ -438,7 +445,7 @@ namespace StatsDirect.R
                 if (detail != null)
                     s.Append("# ").Append(Plain(detail)).Append('\n');
                 s.Append('\n');
-                AppendDataAssignment(s, binding.Matrix, exact => "cbind(" + string.Join(",\n  ", columns.Select(c => Quote(c.Title) + " = " + Vector(c.Values, exact))) + ")");
+                AppendDataAssignment(s, binding.Matrix, exact => "cbind(" + string.Join(",\n  ", columns.Select(c => Quote(c.Title) + " = " + Vector(c.Values, exact, summary))) + ")");
                 names.Add(binding.Matrix);
             }
             // the settings
@@ -583,7 +590,7 @@ namespace StatsDirect.R
             return new RScript { Text = s.ToString(), HasRecipe = recipe != null, Detail = detail ?? "Data and settings only: no R recipe of this method yet.", DataUnavailable = unavailable };
         }
 
-        private static void Assign(StringBuilder s, string variable, Column column, HashSet<string> names)
+        private static void Assign(StringBuilder s, string variable, Column column, HashSet<string> names, bool summary)
         {
             names.Add(variable);
             string suffix = "   # " + Plain(column.Title);
@@ -592,7 +599,7 @@ namespace StatsDirect.R
             if (column.Unavailable)
                 s.Append(variable).Append(" <- NULL").Append(suffix).Append(": not read, see above\n");
             else
-                AppendDataAssignment(s, variable, exact => Vector(column.Values, exact), suffix);
+                AppendDataAssignment(s, variable, exact => Vector(column.Values, exact, summary), suffix);
             // the column's title, for a recipe's labels: the help example's names must not label the user's data
             s.Append(variable).Append("_title <- ").Append(Quote(column.Title)).Append('\n');
             names.Add(variable + "_title");
@@ -783,15 +790,15 @@ namespace StatsDirect.R
         /// <summary>A vector of a column's values: numeric when every value is a number or missing, else text.</summary>
         public static string Vector(object[] values) => Vector(values, true);
 
-        private static string Vector(object[] values, bool exact)
+        private static string Vector(object[] values, bool exact, bool summary = false)
         {
             bool numeric = values.All(v => v == null || v is double);
             if (values.Length == 0)
                 return numeric ? "numeric(0)" : "character(0)";
-            return "c(" + string.Join(", ", values.Select(v => numeric ? Number(v, exact) : v == null ? "NA" : Quote(v is double x ? x.ToString("R", inv) : v is bool b ? (b ? "TRUE" : "FALSE") : v is DateTime t ? t.ToString("yyyy-MM-dd", inv) : v.ToString()))) + ")";
+            return "c(" + string.Join(", ", values.Select(v => numeric ? Number(v, exact, summary) : v == null ? "NA" : Quote(v is double x ? x.ToString("R", inv) : v is bool b ? (b ? "TRUE" : "FALSE") : v is DateTime t ? t.ToString("yyyy-MM-dd", inv) : v.ToString()))) + ")";
         }
 
-        private static string Number(object value, bool exact)
+        private static string Number(object value, bool exact, bool summary = false)
         {
             if (value is not double x)
                 return "NA";
@@ -809,7 +816,10 @@ namespace StatsDirect.R
                 digits++;
                 if (ch != '0') significant = digits;
             }
-            if (significant <= 15) return decimalText;
+            // Even a 15-digit constant can move by one binary step when read
+            // back. Keep summary measurements and weights exact, with their
+            // ordinary decimal spellings in the accompanying comment.
+            if (significant <= 15 && (!summary || (Math.Truncate(x) == x && Math.Abs(x) <= 9007199254740992d))) return decimalText;
 
             // Some R builds parse long decimal constants a bit away from the recorded double.
             // Emit the binary significand and exponent directly, including subnormals.

@@ -232,7 +232,12 @@ namespace StatsDirect.Numerics
                     WeightedSum += wt;
                 }
                 double total = products.Value;
-                if (nvSum == Constant.MISSING)
+                if (nvSum == Constant.MISSING && xo.AsSpan(1, ValidData).IndexOfAnyExcept(xo[1]) < 0)
+                {
+                    Mean = xo[1];
+                    Sum = Mean * nnx;
+                }
+                else if (nvSum == Constant.MISSING)
                 {
                     Mean = (total / denominator) * valueScale;
                     Sum = (total * multiplier) * valueScale;

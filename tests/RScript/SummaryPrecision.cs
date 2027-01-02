@@ -52,8 +52,14 @@ internal static partial class Program
                     abs(shown("Mean")/a-1)<1e-12, shown("Standard deviation")>0, shown("Median")==med)
                 """);
             Sample([1e308, 1e308], "stopifnot(a==1e308, med==1e308, s==0)");
+            double reading = Math.ScaleB(-167, -61);
+            Sample([reading, Math.BitDecrement(reading)], "stopifnot(s > 0, abs(s / (2^-106 / sqrt(2)) - 1) < 1e-14)");
+            Sample([reading, Math.ScaleB(128, -61), Math.ScaleB(39, -61)], "stopifnot(a == 0)");
             Sample([36.4, 36.9, 37.1], "stopifnot(abs(a-36.8)<1e-12, abs(s-sqrt(.13))<1e-12, med==36.9)");
         }
+
+        Case("WeightedUnivariateSummary", [.3, .3], "stopifnot(a == .3, s == 0)", [.1, 1.3]);
+        Case("WeightedUnivariateSummary", [1, 2], "stopifnot(weight[1] == 167 * 2^-61)", [Math.ScaleB(167, -61), 1]);
 
         // Normalise the weights to n. The raw weighted total is exactly two
         // even though the product of the third observation and its weight rounds.

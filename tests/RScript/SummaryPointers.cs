@@ -75,7 +75,8 @@ internal static partial class Program
         Replay(Reopen(source, false), source, false, "Legacy exact pointer");
         col["hash"] = Hash(used);
         Replay(Reopen(source, false), used, false, "Legacy settled pointer");
+        Replay(Reopen(tiny, false), tiny, true, "Legacy pointer with a new nonzero reading");
         string result = RunR(batch.ToString(), Path.Combine(TemporaryRoot, "summary-pointers"));
-        Check(result.Split("POINTER_OK").Length == 7, "All six summary records replay the verified values in R");
+        Check(result.Split("POINTER_OK").Length == 8, "All seven summary records replay the verified values in R");
     }
 }

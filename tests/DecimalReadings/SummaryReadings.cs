@@ -86,6 +86,18 @@ internal static class SummaryReadings
             }
         }
 
+        foreach ((double value, double[] w) in new (double, double[])[]
+        {
+            (.3, [.1, 1.3]), (.7, [.2, 1.9]),
+            (.7, [1, 2.4, 2, 1.1, 1.4, .4, 2.1, 2.2, 1.5, .8, .6, 1.5, 1.6, 1.5, 1.2, 1.6, .6, .1, .2, 1.8, 2.2, 2.4])
+        })
+        {
+            Summary constant = Measure(Enumerable.Repeat(value, w.Length).ToArray(), w);
+            check(constant.Mean == value && constant.Variance == 0 && constant.SD == 0 && constant.SEM == 0 &&
+                  constant.Skewness == Constant.MISSING && constant.Kurtosis == Constant.MISSING,
+                  $"Constant {value} with {w.Length} weights has no spread");
+        }
+
         var acquire = typeof(Rounding).GetMethod("SummaryReadings", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
         double[] Read(params double[] x) => (double[])acquire.Invoke(null, [x])!;
         foreach (double[] x in new double[][]
@@ -99,6 +111,21 @@ internal static class SummaryReadings
             check(Read(x).SequenceEqual(expected) && Read(x.Reverse().ToArray()).SequenceEqual(expected.Reverse()),
                   "Summary acquisition preserves distinct measurements in both orders");
         }
+        foreach (double anchor in new double[] { 9, 1, 8, 10, .1, 65, 100, 1e6, 46000 })
+        foreach ((int lo, int hi) in new[] { (-6, 6), (-5, 5), (-7, 7), (-8, 8), (-9, 9), (-15, 15), (-12, 12), (5, 6), (7, 8), (8, 9), (6, 7), (4, 5) })
+        {
+            double step = Math.BitIncrement(anchor) - anchor;
+            double a = anchor + lo * step, b = anchor + hi * step;
+            check(Read(a, b).SequenceEqual(new[] { a, b }) && Read(b, a).SequenceEqual(new[] { b, a }) &&
+                  Read(a, b, -1, 2).SequenceEqual(new[] { a, b, -1, 2 }),
+                  $"Preserve distinct neighbours {lo}, {hi} of {anchor:R}, alone and in a mixed column");
+            Summary measured = Measure(Read(a, b));
+            check(measured.Range == b - a, $"Retain the measured range at {anchor:R}");
+            Spread(measured, (b - a) / Math.Sqrt(2), $"Neighbour pair at {anchor:R}");
+        }
+        double u = Math.BitIncrement(.2) - .2;
+        double[] mixed = [.2 - 5 * u, .2 + 5 * u, 52.3 - 52.1];
+        check(Read(mixed).SequenceEqual(mixed), "A distant subtraction does not mask a close pair");
         check(Read(52.3 - 52.1, 5.3 - 4.1).SequenceEqual(new[] { .2, 1.2 }), "Calculated tenths retain their decimal precision");
         foreach (int power in new[] { -34, -54, -80, -400 })
         foreach (int sign in new[] { -1, 1 })
