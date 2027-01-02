@@ -3,7 +3,7 @@
 # data: samples... = data
 # settings: confidence = gamma, centile_a = report-udca, centile_b = report-udcb, centile_type = report-centile-type, show_n = report-valid-data, show_missing = report-missing-data, show_sum = report-sum, show_mean = report-mean, show_variance = report-variance, show_sd = report-sd, show_cv = report-variance-coeff, show_se = report-sem, show_upper = report-u95cl, show_lower = report-l95cl, show_geometric = report-geometric-mean, show_skewness = report-skewness, show_kurtosis = report-kurtosis, show_max = report-maximum, show_uq = report-uq, show_median = report-median, show_lq = report-lq, show_iqr = report-iqr, show_min = report-minimum, show_range = report-range, show_centiles = report-udc
 
-if (is.null(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
+if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 if (is.null(centile_a)) centile_a <- 0.05
 if (is.null(centile_b)) centile_b <- 0.95
 if (is.null(centile_type)) centile_type <- 1L
@@ -18,7 +18,7 @@ summary_centile <- function(x, p) {
   if (p >= 1) return(x[n])
   nearest <- round(index)
   if (nearest >= 1L && nearest < n && abs(index - nearest) <= 1e-9 * n)
-    return(mean(x[c(nearest, nearest + 1L)]))
+    return(sd_summary_total(x[c(nearest, nearest + 1L)], 2))
   x[min(n, floor(index) + 1L)]
 }
 summary_column <- function(values) {
@@ -29,21 +29,16 @@ summary_column <- function(values) {
     uq = NA_real_, median = NA_real_, lq = NA_real_, iqr = NA_real_, minimum = NA_real_,
     range = NA_real_, centile_b = NA_real_, centile_a = NA_real_)
   if (!n) return(result)
-  result[c("sum", "mean", "maximum", "minimum", "range")] <- c(sum(x), mean(x), max(x), min(x), diff(range(x)))
+  stats <- sd_summary(x)
+  result[c("sum", "mean", "maximum", "minimum", "range")] <- c(sd_summary_total(x), stats$mean, max(x), min(x), diff(range(x)))
   q <- vapply(c(centile_a, 0.25, 0.5, 0.75, centile_b), function(p) summary_centile(x, p), double(1))
   result[c("uq", "median", "lq", "iqr", "centile_b", "centile_a")] <- c(q[4L], q[3L], q[2L], q[4L] - q[2L], q[5L], q[1L])
-  if (all(x > 0)) result["geometric"] <- exp(mean(log(x)))
+  result["geometric"] <- stats$geometric
   if (n > 1L) {
-    result["variance"] <- var(x); result["sd"] <- sd(x)
-    result["se"] <- sd(x) / sqrt(n)
-    if (mean(x) != 0) result["cv"] <- sd(x) / mean(x)
-    result[c("lower", "upper")] <- mean(x) + c(-1, 1) * qt((1 + confidence) / 2, n - 1L) * result["se"]
-    if (n > 3L && sd(x) > 0) {
-      unit <- max(abs(x - mean(x)))
-      d <- (x - mean(x)) / unit
-      result["skewness"] <- mean(d^3) / mean(d^2)^1.5
-      result["kurtosis"] <- mean(d^4) / mean(d^2)^2
-    }
+    result[c("variance", "sd", "se")] <- c(stats$variance, stats$sd, stats$se)
+    if (stats$mean != 0) result["cv"] <- stats$sd / stats$mean
+    result[c("lower", "upper")] <- stats$mean + c(-1, 1) * qt((1 + confidence) / 2, n - 1L) * stats$se
+    result[c("skewness", "kurtosis")] <- c(stats$skewness, stats$kurtosis)
   }
   result
 }
@@ -58,7 +53,6 @@ summary_labels <- c("Valid data", "Missing data", "Sum", "Mean", "Variance", "St
   "Upper quartile", "Median", "Lower quartile", "Interquartile range", "Minimum", "Range",
   paste("Centile", 100 * centile_b), paste("Centile", 100 * centile_a))
 # As in the report: a row for each statistic and a column for each variable
-summary_table <- vapply(summary_results, function(result) ifelse(is.na(result), "*",
-  formatC(round(result, 12) + 0, digits = 12, format = "f", drop0trailing = TRUE)), character(length(summary_labels)))
+summary_table <- vapply(summary_results, sd_summary_text, character(length(summary_labels)), digits = 12L)
 dimnames(summary_table) <- list(summary_labels, names(samples))
 print(summary_table[summary_shown, , drop = FALSE], quote = FALSE, right = TRUE)

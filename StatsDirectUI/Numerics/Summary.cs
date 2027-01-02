@@ -11,6 +11,51 @@ namespace StatsDirect.Numerics
     /// </summary>
     public class Summary
     {
+        // Keep the low part of each addition until all values have contributed.
+        // A single running total loses the middle reading of 1e16, 1, -1e16.
+        private sealed class Total
+        {
+            private double[] parts = new double[4];
+            private int count;
+
+            public void Add(double value)
+            {
+                int kept = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    double other = parts[i];
+                    if (Math.Abs(value) < Math.Abs(other)) (value, other) = (other, value);
+                    double high = value + other;
+                    double low = other - (high - value);
+                    if (low != 0) parts[kept++] = low;
+                    value = high;
+                }
+                if (kept == parts.Length) Array.Resize(ref parts, 2 * parts.Length);
+                parts[kept] = value;
+                count = kept + 1;
+            }
+
+            public void AddProduct(double x, double weight)
+            {
+                double product = x * weight;
+                Add(product);
+                if (weight != 1) Add(Math.FusedMultiplyAdd(x, weight, -product));
+            }
+
+            public double Value
+            {
+                get
+                {
+                    double result = 0;
+                    for (int i = 0; i < count; i++) result += parts[i];
+                    return result;
+                }
+            }
+        }
+
+        private static double Unit(double magnitude) =>
+            magnitude > 0 ? Math.ScaleB(1, Math.Clamp(Math.ILogB(magnitude), -1022, 1023)) : 1;
+
         public int ValidData { get; set; }
         public int MissingData { get; set; }
         public double Sum { get; set; }
@@ -133,7 +178,8 @@ namespace StatsDirect.Numerics
             double[] xo = new double[ValidData + 1]; // 1-based
             double[] w = new double[ValidData + 1]; // 1-based
             ValidData = 0;
-            double sumv = 0.0;
+            double largest = 0, largestWeight = 0;
+            bool equalWeights = true;
             int k = 0;
             for (int i = start; i < start + rows; i++)
             {
@@ -144,29 +190,59 @@ namespace StatsDirect.Numerics
                     xo[k] = x[i];
                     // keep each weight with its observation: rows dropped above must not shift the weights against the data
                     w[k] = v[i];
-                    sumv += v[i];
+                    largest = Math.Max(largest, Math.Abs(x[i]));
+                    largestWeight = Math.Max(largestWeight, Math.Abs(v[i]));
+                    equalWeights &= w[k] == w[1];
                     ValidData++;
                 }
             }
             MissingData = rows - ValidData;
             double nnx = Convert.ToDouble(ValidData);
 
-            // set up normalised analytical weights
-            WeightedSum = 0.0;
-            SumOfWeights = 0.0;
-            if (sumv == 0)
+            // Sum the original products before normalisation. Rounding each weight
+            // to sum to n first can give a different answer after cancellation.
+            WeightedSum = SumOfWeights = 0;
+            double valueScale = largest > double.MaxValue / Math.Max(1, ValidData)
+                ? Math.ScaleB(1, Math.ILogB(ValidData) + 1) : 1;
+            double weightScale = Unit(largestWeight);
+            var weights = new Total();
+            var products = new Total();
+            for (int i = 1; i <= ValidData; i++)
+            {
+                double ratio = equalWeights ? 1 : (w[i] / weightScale) * 0.5;
+                if (ratio == 0 && w[i] != 0)
+                    throw new TemplateOperationCancelledException("The weights span too wide a range to summarise reliably.", "Descriptive Statistics");
+                weights.Add(ratio);
+                products.AddProduct(xo[i] / valueScale, ratio);
+            }
+            double denominator = weights.Value;
+            if (largestWeight == 0 || denominator == 0)
                 ValidData = 0;
             else
             {
-                double nsumv = nvSum != Constant.MISSING ? nvSum : nnx / sumv;
+                double firstWeight = w[1];
+                SumOfWeights = equalWeights ? w[1] * nnx : (denominator * 2) * weightScale;
+                double multiplier = nnx / denominator;
                 for (int i = 1; i <= ValidData; i++)
                 {
-                    SumOfWeights += w[i];
-                    double wt = w[i] * nsumv;
+                    double ratio = equalWeights ? 1 : (w[i] / weightScale) * 0.5;
+                    double wt = nvSum == Constant.MISSING ? ratio * multiplier : w[i] * nvSum;
                     w[i] = wt;
                     xs[i].Weight = wt;
                     WeightedSum += wt;
                 }
+                double total = products.Value;
+                if (nvSum == Constant.MISSING)
+                {
+                    Mean = (total / denominator) * valueScale;
+                    Sum = (total * multiplier) * valueScale;
+                }
+                else
+                {
+                    Sum = total * (equalWeights ? firstWeight : weightScale * 2) * nvSum * valueScale;
+                    Mean = Sum / nnx;
+                }
+                if (!double.IsFinite(Sum)) Sum = Constant.MISSING;
             }
             // confidence interval prep
             if (userCL <= 0.0 || userCL >= 1.0)
@@ -195,51 +271,33 @@ namespace StatsDirect.Numerics
 
                 // parametric univariate summary
 
-                // basic sums
-                Sum = 0.0;
-                double slog = 0.0;
-                bool geometricMeanOk = true;
+                // Work in binary units so neither subtraction nor squaring
+                // overflows. The exact centre may lie between two readings.
+                double unit = Unit(largest);
+                double centre = Mean / unit;
+                var residual = new Total();
+                var logs = new Total();
+                bool closePositive = Minimum > 0 && Minimum >= Maximum / 2;
                 for (int i = 1; i <= ValidData; i++)
                 {
-                    Sum += xo[i] * w[i];
-                    // weighted mean of the logs: the weight multiplies log(x), it does not go inside the logarithm
-                    if (xo[i] > 0.0 && w[i] >= 0.0)
-                        slog += w[i] * Math.Log(xo[i]);
-                    else
-                        geometricMeanOk = false;
+                    residual.AddProduct(xo[i] / unit - centre, w[i]);
+                    if (Minimum > 0)
+                        logs.AddProduct(closePositive ? double.LogP1((xo[i] - Minimum) / Minimum) : Math.Log(xo[i]), w[i]);
                 }
-                Mean = Sum / nnx;
-                // the sum is rounded as it is formed, and the mean with it: the mean of the differences from the mean is what
-                // the rounding has left, and is added to it
-                double left = 0.0;
-                for (int i = 1; i <= ValidData; i++)
-                    left += (xo[i] - Mean) * w[i];
-                if (double.IsFinite(Mean + left / nnx))
-                    Mean += left / nnx;
-                // the mean now has all the figures that a number holds; what is then left of the mean of the differences is
-                // taken off the differences themselves
-                double rest = 0.0;
-                for (int i = 1; i <= ValidData; i++)
-                    rest += (xo[i] - Mean) * w[i];
-                rest = double.IsFinite(rest / nnx) ? rest / nnx : 0.0;
-
-                // deviations from the mean, in units of the power of two at or below the greatest of them: their powers then
-                // neither pass the greatest number that there is nor are lost below the least, and to divide by a power of
-                // two changes no figure
-                double most = 0.0;
-                for (int i = 1; i <= ValidData; i++)
-                    most = Math.Max(most, Math.Abs(xo[i] - Mean - rest));
-                double unit = most > 0.0 && double.IsFinite(most) ? Math.ScaleB(1.0, Math.ILogB(most)) : 1.0;
-                double sumsqdev = 0.0;
+                double rest = residual.Value / nnx;
+                double Distance(int i) => (xo[i] / unit - centre) - rest;
+                var squares = new Total();
                 for (int i = 1; i <= ValidData; i++)
                 {
-                    double xd = (xo[i] - Mean - rest) / unit;
-                    sumsqdev += xd * xd * w[i];
+                    double xd = Distance(i);
+                    squares.AddProduct(xd * xd, w[i]);
                 }
-                SD = double.IsFinite(sumsqdev) && sumsqdev >= 0.0 ? Math.Sqrt(sumsqdev / (ValidData - 1)) * unit : Constant.MISSING;
+                double sumsqdev = squares.Value;
+                SD = Math.Sqrt(sumsqdev / (ValidData - 1)) * unit;
+                if (!double.IsFinite(SD)) SD = Constant.MISSING;
                 // a variance beyond the greatest number that there is has no figure, though its root has
                 Variance = SD == Constant.MISSING ? Constant.MISSING : sumsqdev / (ValidData - 1) * unit * unit;
-                if (!double.IsFinite(Variance))
+                if (!double.IsFinite(Variance) || (Variance == 0 && SD != 0))
                     Variance = Constant.MISSING;
                 if (ValidData <= 0 || SD == Constant.MISSING)
                 {
@@ -250,11 +308,13 @@ namespace StatsDirect.Numerics
                 else
                 {
                     SEM = SD / Math.Sqrt(nnx);
-                    double bit = cit * SD / Math.Sqrt(nnx);
+                    double bit = cit * SEM;
                     MeanLCL = Mean - bit;
                     MeanUCL = Mean + bit;
                 }
-                GeometricMean = geometricMeanOk ? Math.Exp(slog / nnx) : Constant.MISSING;
+                GeometricMean = Minimum <= 0 ? Constant.MISSING : closePositive
+                    ? Minimum + Minimum * double.ExpM1(logs.Value / nnx)
+                    : Math.Exp(logs.Value / nnx);
                 if (SD != Constant.MISSING && Mean != Constant.MISSING && Mean != 0.0)
                 {
                     VarianceCoefficient = SD / Mean;
@@ -273,7 +333,7 @@ namespace StatsDirect.Numerics
                     double cubes = 0.0;
                     for (int i = 1; i <= ValidData; i++)
                     {
-                        double xd = (xo[i] - Mean - rest) / unit;
+                        double xd = Distance(i);
                         m2 += Math.Pow(xd, 2.0) * w[i];
                         m3 += Math.Pow(xd, 3.0) * w[i];
                         cubes += Math.Abs(Math.Pow(xd, 3.0)) * w[i];
@@ -402,7 +462,10 @@ namespace StatsDirect.Numerics
             if (i > n)
                 i = n;
             if (i > 1 && Math.Abs(lastcumsum - index) <= tol)
-                return (x[i - 1].Data + x[i].Data) / 2.0;
+            {
+                double a = x[i - 1].Data, b = x[i].Data;
+                return double.IsFinite(a + b) ? (a + b) / 2 : a / 2 + b / 2;
+            }
             return x[i].Data;
         }
 

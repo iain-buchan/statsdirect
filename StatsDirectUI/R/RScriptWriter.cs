@@ -18,12 +18,15 @@ namespace StatsDirect.R
         public string Sheet { get; set; }
         public string Mode { get; set; }
         public bool SignedRanks { get; private set; }
+        public bool OriginalMeasurements { get; private set; }
         public IList<ColumnPointer> Columns { get; } = new List<ColumnPointer>();
 
         public static FramePointer FromRun(JsonElement input, JsonElement record)
         {
             var pointer = From(input);
             pointer.SignedRanks = RScriptWriter.Text(record, "operation") == "Wilcoxon";
+            pointer.OriginalMeasurements = record.TryGetProperty("originalMeasurements", out var original) &&
+                original.ValueKind == JsonValueKind.True;
             return pointer;
         }
 
@@ -46,6 +49,7 @@ namespace StatsDirect.R
                         Sheet = RScriptWriter.Text(column, "sheet") ?? pointer.Sheet,
                         Column = column.TryGetProperty("column", out JsonElement n) && n.ValueKind == JsonValueKind.Number ? n.GetInt32() : 0,
                         HasTitle = column.TryGetProperty("hasTitle", out JsonElement h) && h.ValueKind == JsonValueKind.True,
+                        SummaryDecimals = column.TryGetProperty("summaryDecimals", out var decimals) && decimals.ValueKind == JsonValueKind.True,
                         Hash = RScriptWriter.Text(column, "hash")
                     };
                     if (column.TryGetProperty("rows", out JsonElement rows) && rows.ValueKind == JsonValueKind.Array && rows.GetArrayLength() == 2)
@@ -69,6 +73,7 @@ namespace StatsDirect.R
         public int LastRow { get; set; }
         public bool HasTitle { get; set; }
         public string Hash { get; set; }
+        public bool SummaryDecimals { get; set; }
     }
 
     /// <summary>The values read for a frame by its pointer, or why they could not be.</summary>
@@ -84,7 +89,7 @@ namespace StatsDirect.R
         /// <param name="earlier">The columns that the analysis had before these.</param>
         public void SettleAgain(FramePointer pointer, IEnumerable<object[]> earlier)
         {
-            if (Columns.Count != pointer.Columns.Count || !Columns.Any(c => c.Changed && c.Values != null))
+            if (pointer.OriginalMeasurements || Columns.Count != pointer.Columns.Count || !Columns.Any(c => c.Changed && c.Values != null))
                 return;
             object[][] settled = RunRecord.Settled(Columns.Select(c => c.Values ?? Array.Empty<object>()), earlier, pointer.SignedRanks);
             for (int i = 0; i < settled.Length; i++)
@@ -224,6 +229,11 @@ namespace StatsDirect.R
                         continue;
                     }
                     FramePointer pointer = FramePointer.FromRun(input, record);
+                    // Embedded and reopened columns both retain the exact source.
+                    // Only after verification recover the decimals used in the run.
+                    object[] AsUsed(object[] values, int index) =>
+                        pointer.OriginalMeasurements && values != null && index < pointer.Columns.Count &&
+                        pointer.Columns[index].SummaryDecimals ? RunRecord.Settled(new[] { values })[0] : values;
                     string source = $"\"{pointer.File}\", sheet \"{pointer.Sheet}\"";
                     if (kept.ValueKind == JsonValueKind.Object && kept.TryGetProperty(Text(input, "held") ?? name, out JsonElement held) && held.ValueKind == JsonValueKind.Object)
                     {
@@ -240,7 +250,7 @@ namespace StatsDirect.R
                         foreach (ColumnValues c in snapshot)
                         {
                             string columnTitle = titles.ValueKind == JsonValueKind.Array ? Text(titles[i], "title") ?? c.Title : c.Title;
-                            columns.Add(new Column { Title = columnTitle, Values = c.Values, Where = Where(pointer, i++) });
+                            columns.Add(new Column { Title = columnTitle, Values = AsUsed(c.Values, i), Where = Where(pointer, i++) });
                         }
                         notes.Add($"Data: {source}, the values the analysis used.");
                         continue;
@@ -253,7 +263,10 @@ namespace StatsDirect.R
                         values.SettleAgain(pointer, columns.Where(c => c.Values != null).Select(c => c.Values));
                         int i = 0;
                         foreach (ColumnValues c in values.Columns)
-                            columns.Add(new Column { Title = c.Title, Values = c.Values, Where = Where(pointer, i++), Changed = c.Changed });
+                        {
+                            object[] data = c.Changed ? c.Values : AsUsed(c.Values, i);
+                            columns.Add(new Column { Title = c.Title, Values = data, Where = Where(pointer, i++), Changed = c.Changed });
+                        }
                         notes.Add($"Data: {source}, read on {now}.");
                         foreach (ColumnValues c in values.Columns.Where(c => c.Changed))
                             notes.Add($"NOTE: \"{c.Title}\" has changed in the workbook since the analysis ran; these are its values now.");
@@ -547,6 +560,8 @@ namespace StatsDirect.R
                     s.Append(RRecipes.Recipe("kappa-common.R").TrimEnd('\n')).Append('\n');
                 if (binding.Body.Contains("sd_table", StringComparison.Ordinal) || plots?.Body.Contains("sd_table", StringComparison.Ordinal) == true)
                     s.Append(RRecipes.Recipe("report-table.R").TrimEnd('\n')).Append('\n');
+                if (binding.Body.Contains("sd_summary(", StringComparison.Ordinal))
+                    s.Append(RRecipes.Recipe("summary-common.R").TrimEnd('\n')).Append('\n');
                 if (repeat)
                 {
                     // Index rather than look up names: worksheet titles may repeat.

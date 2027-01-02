@@ -351,7 +351,24 @@ namespace StatsDirect.TemplateProcessing
                     DataFrame2D frame => frame.Variables.Where(level => level is not null).SelectMany(level => level),
                     _ => Enumerable.Empty<IVariable>()
                 }).Where(v => v is not null && v.GetType() == typeof(DoubleVariable)).Select(v => ((DoubleVariable)v).Data).Where(data => data != null);
-            List<double[]> columns = parameters.Where(p => p is FrameParameter or Frame2DParameter).SelectMany(p => Columns(filled, p.Name)).ToList();
+            // A summary describes the observations themselves. Merging neighbouring readings
+            // or treating a small weight as a zero can change both the mean and the spread.
+            foreach (var parameter in parameters.OfType<FrameParameter>())
+            {
+                if (!RunRecord.UsesOriginalMeasurements(parameter.Operation?.Name) ||
+                    filled == null || !filled.ContainsKey(parameter.Name) || filled[parameter.Name]?.AsObject is not DataFrame summary) continue;
+                foreach (var variable in summary.Variables.OfType<DoubleVariable>())
+                {
+                    if (variable.GetType() != typeof(DoubleVariable) || variable.Data == null) continue;
+                    double[] recovered = Rounding.SummaryReadings(variable.Data);
+                    if (recovered == variable.Data) continue;
+                    variable.SummarySource = variable.Data;
+                    variable.Data = recovered;
+                }
+            }
+            List<double[]> columns = parameters.Where(p => p is FrameParameter or Frame2DParameter)
+                .Where(p => !RunRecord.UsesOriginalMeasurements(p.Operation?.Name))
+                .SelectMany(p => Columns(filled, p.Name)).ToList();
             if (columns.Count > 0)
             {
                 bool signedRanks = parameters.Any(p => p.Name == "data" && p.Operation?.Name == "Wilcoxon");

@@ -40,6 +40,7 @@ internal static class Direct
         ReportsBesideR.Run(Check);
         RegressionZeros.Run(Check);
         PolynomialCoordinates.Run(Check);
+        SummaryReadings.Run(Check);
         ReportZeros.Run(Check);
         MoreZeros.Run(Check);
         FittedLines.Run(Check);

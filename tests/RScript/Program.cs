@@ -85,6 +85,8 @@ internal static partial class Program
                 CheckLogisticSeparation();
                 CheckWilcoxonPrecision();
                 CheckRegressionReplay();
+                CheckSummaryPrecision();
+                CheckSummaryPointers();
                 CheckPolynomialRank();
                 Console.WriteLine($"PASS {checks} report checks");
                 return 0;
@@ -271,6 +273,8 @@ internal static partial class Program
             CheckLogisticSeparation();
             CheckWilcoxonPrecision();
             CheckRegressionReplay();
+            CheckSummaryPrecision();
+            CheckSummaryPointers();
             CheckPolynomialRank();
             CheckScript();
             CheckTable();

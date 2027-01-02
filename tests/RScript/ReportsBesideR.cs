@@ -15,6 +15,7 @@ internal static partial class Program
             if (followOn != null) body += "\n" + RRecipes.Recipe(followOn + ".R");
             if (body.Contains("sd_begg(")) body = RRecipes.Recipe("begg-common.R") + "\n" + body;
             if (body.Contains("sd_table")) body = RRecipes.Recipe("report-table.R") + "\n" + body;
+            if (body.Contains("sd_summary(")) body = RRecipes.Recipe("summary-common.R") + "\n" + body;
             string program = "pdf(NULL)\n" + input + "\nlines <- capture.output({\n" + body +
                 "\n})\nhas <- function(text) any(grepl(text, lines, fixed = TRUE))\n" +
                 "stopifnot(" + assertions + ")\ncat('verified')\n";

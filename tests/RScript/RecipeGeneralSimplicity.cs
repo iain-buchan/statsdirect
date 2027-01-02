@@ -22,6 +22,7 @@ internal static partial class Program
         {
             string recipe = RRecipes.Recipe(file);
             string absent = string.Concat(Regex.Matches(Regex.Match(recipe, "(?m)^# settings:(.*)$").Groups[1].Value, @"(\w+) = ").Select(m => m.Groups[1].Value + "<-NULL;"));
+            if (recipe.Contains("sd_summary(", StringComparison.Ordinal)) recipe = RRecipes.Recipe("summary-common.R") + "\n" + recipe;
             return absent + "\n" + settings + "\n" + recipe;
         }
         string Example(string operation, params (string key, object value)[] settings)

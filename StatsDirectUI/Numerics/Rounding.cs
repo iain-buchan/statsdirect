@@ -91,6 +91,32 @@ namespace StatsDirect.Numerics
         // The number of readings in a mean, up to 99, times the units of their last decimal place, up to the fourth
         private static readonly double[] Divisors = (from n in Enumerable.Range(3, 97) from d in Enumerable.Range(0, 5) select n * PowerOf10[d]).Distinct().OrderBy(divisor => divisor).ToArray();
 
+        // Recover calculated decimal readings as elsewhere, unless that would
+        // remove a nonzero observation or merge a reading with a measured level.
+        // Decide for the whole column so the result is independent of row order.
+        internal static double[] SummaryReadings(double[] readings)
+        {
+            double[] candidate = (double[])readings.Clone();
+            SettleReadings(new[] { candidate }, Array.Empty<double[]>());
+            if (readings.AsSpan().SequenceEqual(candidate)) return readings;
+            var observed = new HashSet<double>(readings);
+            var nearby = new Dictionary<double, double>();
+            for (int i = 0; i < candidate.Length; i++)
+            {
+                double x = readings[i], target = candidate[i];
+                if (x == target) continue;
+                if (target == 0 || observed.Contains(target)) return readings;
+                // Two distinct readings can converge on a third value
+                // even when that value was never observed.
+                if (CanBeTyped(x) || Math.Abs(x - target) <= Reach(target))
+                {
+                    if (nearby.TryGetValue(target, out double other) && x != other) return readings;
+                    nearby[target] = x;
+                }
+            }
+            return candidate;
+        }
+
         // What a subtraction leaves of zero settles to zero in the signed ranks as
         // in every other analysis, from a formula, a pasted value or a file alike.
         // Two typed readings can be too close for the test to tell them apart.

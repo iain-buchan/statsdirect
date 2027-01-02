@@ -405,7 +405,11 @@ namespace StatsDirect.Builtins
             DoubleVariable v0 = (DoubleVariable)data.Variables[0];
             Summary sx = new();
             sx.FullSummaryFromX(v0.Data, v0.Length, v0.Title, GAMMA, 5, 95, 1);
-            const int flt = 6;
+            // Do not print a positive spread with apparently identical endpoints.
+            bool indistinct = sx.Minimum < sx.Maximum &&
+                (Formatting.RoundOut(sx.Minimum, 6) == Formatting.RoundOut(sx.Maximum, 6) ||
+                 Math.Max(Math.Abs(sx.Maximum), Math.Abs(sx.Minimum)) >= 1e14);
+            int flt = indistinct ? 17 : 6;
             const int k = 24;
             StringBuilder sb = new();
             sb.AppendLine("Title: " + v0.Title);

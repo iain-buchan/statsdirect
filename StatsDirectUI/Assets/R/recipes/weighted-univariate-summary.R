@@ -11,7 +11,7 @@ if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confiden
 if (is.null(centile_a)) centile_a <- 0.05
 if (is.null(centile_b)) centile_b <- 0.95
 if (any(weight < 0, na.rm = TRUE)) stop("weights must not be negative")
-six <- function(x) ifelse(is.na(x), "*", formatC(round(x, 6) + 0, digits = 6, format = "f", drop0trailing = TRUE))
+six <- function(x) sd_summary_text(x, 6L)
 # The first ordered value at which the cumulative scaled weight exceeds pn, or the
 # average of it and the value before if the cumulative weight reaches pn exactly
 centile <- function(p) {
@@ -20,7 +20,7 @@ centile <- function(p) {
   if (p == 1) return(value[n])
   cum <- cumsum(w)
   i <- min(which(cum > p * n + 1e-9 * n), n)
-  if (i > 1 && abs(cum[i - 1] - p * n) <= 1e-9 * n) (value[i - 1] + value[i]) / 2 else value[i]
+  if (i > 1 && abs(cum[i - 1] - p * n) <= 1e-9 * n) sd_summary_total(value[c(i - 1, i)], 2) else value[i]
 }
 summary_shown <- vapply(list(show_n, show_missing, show_sum, show_mean, show_variance, show_sd,
   show_cv, show_se, show_upper, show_lower, show_geometric, show_skewness, show_kurtosis,
@@ -42,28 +42,25 @@ for (column in seq_along(samples)) {
   value <- value[used][ordered]
   w <- w[used][ordered]
   n <- length(value)
-  result <- c(n = n, missing = missing_values, sum = sum(w), mean = NA, variance = NA, sd = NA, cv = NA,
+  result <- c(n = n, missing = missing_values, sum = sd_summary_total(w), mean = NA, variance = NA, sd = NA, cv = NA,
     se = NA, upper = NA, lower = NA, geometric = NA, skewness = NA, kurtosis = NA, maximum = NA, uq = NA,
     median = NA, lq = NA, iqr = NA, minimum = NA, range = NA, centile_b = NA, centile_a = NA)
-  w <- w * n / sum(w)
   if (n > 0) {
-    m <- sum(w * value) / n
-    m <- m + sum(w * (value - m)) / n   # less what the rounding of the first sum has left
+    stats <- sd_summary(value, w)
+    w <- stats$weights
+    m <- stats$mean
     result["mean"] <- m
-    if (all(value > 0)) result["geometric"] <- exp(sum(w * log(value)) / n)
+    result["geometric"] <- stats$geometric
     result[c("maximum", "uq", "median", "lq", "minimum", "centile_b", "centile_a")] <-
       vapply(c(1, 0.75, 0.5, 0.25, 0, centile_b, centile_a), centile, double(1))
     result[c("iqr", "range")] <- c(result["uq"] - result["lq"], value[n] - value[1])
   }
   if (n > 1) {
-    v <- if (value[1] == value[n]) 0 else sum(w * (value - m)^2) / (n - 1)
-    result[c("variance", "sd", "se")] <- c(v, sqrt(v), sqrt(v / n))
-    if (m != 0) result["cv"] <- sqrt(v) / m
-    result[c("lower", "upper")] <- m + c(-1, 1) * qt((1 + confidence) / 2, n - 1) * sqrt(v / n)
-    if (n > 3 && v > 0) {
-      mom <- function(k) sum(w * (value - m)^k) / n
-      result[c("skewness", "kurtosis")] <- c(mom(3) / mom(2)^1.5, mom(4) / mom(2)^2)
-    }
+    v <- stats$variance
+    result[c("variance", "sd", "se")] <- c(v, stats$sd, stats$se)
+    if (m != 0) result["cv"] <- stats$sd / m
+    result[c("lower", "upper")] <- m + c(-1, 1) * qt((1 + confidence) / 2, n - 1) * stats$se
+    result[c("skewness", "kurtosis")] <- c(stats$skewness, stats$kurtosis)
   }
   summary_results[[column]] <- result
 }

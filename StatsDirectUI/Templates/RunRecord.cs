@@ -22,6 +22,9 @@ namespace StatsDirect.Templates
     /// </summary>
     public static class RunRecord
     {
+        internal static bool UsesOriginalMeasurements(string operation) => operation is
+            "QuickSummary" or "UnivariateSummary" or "UnivariateSummaryToWorksheetOnly" or "WeightedUnivariateSummary";
+
         public const int Version = 1;
         /// <summary>Above this many values in the pointer frames of a run, the values are not kept with the result: the workbook is read instead.</summary>
         public const int EmbeddingThreshold = 5000;
@@ -50,6 +53,11 @@ namespace StatsDirect.Templates
                 EnteredCounts = EnteredCounts, EnteredLastValues = EnteredLastValues };
         }
 
+        // Keep the same source in the hash and the notebook, whether the
+        // values are stored in the record or read again from the worksheet.
+        private static object[] SourceValues(IVariable variable) =>
+            variable is DoubleVariable { SummarySource: { } raw } ? Values(new DoubleVariable(raw)) : Values(variable);
+
         /// <summary>Acquired column bounds and a constant-size hash state. Trailing missing
         /// values need only newline separators, so a later aligned cutoff can be hashed
         /// without retaining large data arrays or reading an analysis's mutated values.</summary>
@@ -64,7 +72,7 @@ namespace StatsDirect.Templates
 
             internal ColumnSnapshot(IVariable variable, bool acquired, string workbookPath)
             {
-                object[] values = Values(variable);
+                object[] values = SourceValues(variable);
                 Count = LastValueCount = values.Length;
                 while (LastValueCount > 0 && values[LastValueCount - 1] == null) LastValueCount--;
                 var origin = (WorksheetOrigin)variable.Origin;
@@ -157,7 +165,7 @@ namespace StatsDirect.Templates
                                 {
                                     IVariable variable = frame.Variables[i];
                                     data.WritePropertyName(UniqueTitle(variable.Title, titles));
-                                    object[] values = Values(variable);
+                                    object[] values = SourceValues(variable);
                                     int count = snapshot.Columns[i].Positional ? snapshot.Columns[i].LastValueCount : values.Length;
                                     data.WriteStartArray();
                                     for (int j = 0; j < count; j++) WriteScalar(data, values[j]);
@@ -394,6 +402,8 @@ namespace StatsDirect.Templates
                 w.WriteStartObject();
                 w.WriteNumber("version", Version);
                 w.WriteString("operation", run.Operation?.Name ?? "");
+                if (UsesOriginalMeasurements(run.Operation?.Name))
+                    w.WriteBoolean("originalMeasurements", true);
                 w.WriteString("rootOperation", run.RootOperation);
                 w.WriteString("title", run.Operation?.FriendlyName ?? run.Operation?.Name ?? "");
                 w.WriteString("run", run.Started.ToString("o", inv));
@@ -781,6 +791,8 @@ namespace StatsDirect.Templates
                 w.WriteBoolean("contiguousSource", acquired.ProvesSourceRange(origin.TopRow + (origin.HasTitle ? 1 : 0),
                     origin.TopRow + origin.Rows - 1, acquired.Count));
                 w.WriteString("hash", acquired.HashAt(acquired.Count));
+                if (variable is DoubleVariable { SummarySource: not null })
+                    w.WriteBoolean("summaryDecimals", true);
                 w.WriteEndObject();
             }
             w.WriteEndArray();
