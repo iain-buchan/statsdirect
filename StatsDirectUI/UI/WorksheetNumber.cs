@@ -42,7 +42,7 @@ internal static class WorksheetNumber
     // intentionally small one. A single nonzero result cannot be the blank
     // or zero branch. Inspect the expression, never run it here.
     private static readonly Regex Wrapper = new(
-        """\A=\s*(?:(?:ABS|SUM)\((.+)\)|(?:IFERROR|ROUND)\((.+),\s*\d+\)|IF\((?:TRUE|1=1),(.+),\s*0\)|IF\(\$?[A-Z]{1,3}\$?\d+="","",(.+)\))\s*\z""",
+        """\A=\s*(?:(?:ABS|SUM|N)\((.+)\)|(?:IFERROR|ROUND)\((.+),\s*\d+\)|IF\((?:TRUE|1=1),(.+),\s*0\)|IF\(\$?[A-Z]{1,3}\$?\d+="","",(.+)\))\s*\z""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex Difference = new(
         @"[0-9)]\s*-\s*[$A-Z0-9.(]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -52,6 +52,30 @@ internal static class WorksheetNumber
     private static readonly Regex Readings = new(
         @"\A=\s*\(*\s*(?:" + Factor + @")\s*-\s*(?:" + Factor + @")\s*\)*\s*\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex CopyOfReading = new(
+        @"\A=\s*[+-]?\s*(?:(?:ABS|N)\(\s*)?\$?([A-Z]{1,3})\$?([1-9][0-9]{0,6})\s*\)?\s*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static SpreadsheetGear.IRange ReferencedCell(SpreadsheetGear.IRange cells, Match reference)
+    {
+        int column = 0;
+        foreach (char c in reference.Groups[1].Value)
+            column = column * 26 + char.ToUpperInvariant(c) - 'A' + 1;
+        int row = int.Parse(reference.Groups[2].Value, CultureInfo.InvariantCulture);
+        return column > cells.ColumnCount || row > cells.RowCount ? null : cells[row - 1, column - 1];
+    }
+
+    private static bool FromReading(SpreadsheetGear.IRange cells, SpreadsheetGear.IRange cell)
+    {
+        for (int depth = 0; depth < 64 && cell != null && !cell.HasArray; depth++)
+        {
+            if (!cell.HasFormula) return true;
+            Match copy = CopyOfReading.Match(cell.Formula);
+            if (!copy.Success) return false;
+            cell = ReferencedCell(cells, copy);
+        }
+        return false;
+    }
 
     internal enum FormulaKind { Reading, Difference, Unknown }
 
@@ -64,10 +88,16 @@ internal static class WorksheetNumber
             if (cell.HasArray) return FormulaKind.Unknown;
             if (!cell.HasFormula) return FormulaKind.Reading;
             string formula = cell.Formula;
-            Match wrapper = Wrapper.Match(formula);
-            if (wrapper.Success)
+            // A nested pass-through such as IFERROR(N(C1),99) still
+            // depends on C1. Follow it to distinguish a real sign from
+            // a subtraction remainder. Each step removes one wrapper.
+            for (int layer = 0; layer < 64; layer++)
+            {
+                Match wrapper = Wrapper.Match(formula);
+                if (!wrapper.Success) break;
                 for (int i = 1; i < wrapper.Groups.Count; i++)
                     if (wrapper.Groups[i].Success) formula = "=" + wrapper.Groups[i].Value;
+            }
             if (Power.IsMatch(formula)) return FormulaKind.Reading;
             if (formula.EndsWith("-0", StringComparison.Ordinal) && Factors.IsMatch(formula[..^2]))
                 formula = formula[..^2].TrimEnd();
@@ -79,13 +109,10 @@ internal static class WorksheetNumber
             SpreadsheetGear.IRange next = null;
             foreach (Match reference in references)
             {
-                int column = 0;
-                foreach (char c in reference.Groups[1].Value)
-                    column = column * 26 + char.ToUpperInvariant(c) - 'A' + 1;
-                int row = int.Parse(reference.Groups[2].Value, CultureInfo.InvariantCulture);
-                if (column > cells.ColumnCount || row > cells.RowCount) return FormulaKind.Unknown;
-                var source = cells[row - 1, column - 1];
+                var source = ReferencedCell(cells, reference);
+                if (source == null) return FormulaKind.Unknown;
                 if (!source.HasFormula && !source.HasArray) continue;
+                if (direct && FromReading(cells, source)) continue;
                 if (references.Count != 1) return FormulaKind.Unknown;
                 next = source;
             }

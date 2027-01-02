@@ -82,6 +82,23 @@ internal static partial class Program
         Shift("different ranks", 1e14, new double[] { .25, -.5, 1, 2, 3, 4 });
         Shift("serial days", 46000, new double[] { Math.ScaleB(1, -33), 1, 2, 3, 4, 5 });
         Shift("large readings", 1e6, new double[] { Math.ScaleB(22, -33), 1, 2, 3, 4, 5 });
+        // Selection is the point at which an analysis can still be stopped
+        // before a different pair is recorded as equal or loses its sign.
+        foreach ((double origin, double gap) in new[] { (9d, 9.00000000000001 - 9), (46000d, Math.ScaleB(8, -37)),
+            (1e14, .125), (1e13, .015625), (1e14, .25), (1e15, 1d), (9d, 0d) })
+        foreach (bool reverse in new[] { false, true })
+        {
+            double[] a = [origin + gap, 1, 2, 3, 4, 5], b = [origin, 0, 0, 0, 0, 0];
+            var selected = SheetFrame(Workbook, "Pairs", 0, 0, ("First", reverse ? b : a), ("Second", reverse ? a : b));
+            bool review = gap != 0 && gap < .25;
+            bool stopped = false;
+            StepOutput output = null;
+            try { output = Run("Wilcoxon", new() { ["data"] = selected, ["gamma"] = .95 }).output; }
+            catch (Exception ex) when (ex.Message.Contains("Check the precision of the original pair")) { stopped = true; }
+            Check(stopped == review && (review ? a[0] == origin + gap && b[0] == origin :
+                output.ParameterBag["p_2"].AsDouble == (gap == 0 ? .0625 : .03125)),
+                $"Worksheet {origin:R} with gap {gap:R}, reverse {reverse} checks signs before testing");
+        }
         // The acquisition step already settles this pair to equal serial days.
         Verify("clock pair settled on acquisition", new[] { 46000 + Math.ScaleB(9, -37), 46001, 46002, 46003, 46004, 46005 },
             Enumerable.Repeat(46000d, 6).ToArray(), new double[] { 0, 1, 2, 3, 4, 5 }, true);

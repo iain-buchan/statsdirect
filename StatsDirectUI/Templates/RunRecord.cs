@@ -605,7 +605,8 @@ namespace StatsDirect.Templates
             static double[] Numbers(object[] column) => column.Select(value => value is double number ? number : Constant.MISSING).ToArray();
             object[][] given = columns.ToArray();
             double[][] numbers = given.Select(Numbers).ToArray();
-            Rounding.SettleForAnalysis(numbers, (earlier ?? Enumerable.Empty<object[]>()).Select(Numbers).ToList(), signedRanks);
+            if (Rounding.SettleForAnalysis(numbers, (earlier ?? Enumerable.Empty<object[]>()).Select(Numbers).ToList(), signedRanks) != 0)
+                return given; // A changed pair must not match a stored tie by rounding.
             return given.Select((column, j) => column.Select((value, i) => value is double ? numbers[j][i] : value).ToArray()).ToArray();
         }
 

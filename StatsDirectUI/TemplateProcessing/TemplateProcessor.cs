@@ -353,8 +353,17 @@ namespace StatsDirect.TemplateProcessing
                 }).Where(v => v is not null && v.GetType() == typeof(DoubleVariable)).Select(v => ((DoubleVariable)v).Data).Where(data => data != null);
             List<double[]> columns = parameters.Where(p => p is FrameParameter or Frame2DParameter).SelectMany(p => Columns(filled, p.Name)).ToList();
             if (columns.Count > 0)
-                Numerics.Rounding.SettleForAnalysis(columns, context.Pairs.SelectMany(p => Columns(context, p.Key)).ToList(),
-                    parameters.Any(p => p.Name == "data" && p.Operation?.Name == "Wilcoxon"));
+            {
+                bool signedRanks = parameters.Any(p => p.Name == "data" && p.Operation?.Name == "Wilcoxon");
+                bool worksheetPair = signedRanks && columns.Count == 2 && filled["data"].AsObject is DataFrame pairs &&
+                    pairs.Variables.Any(v => v?.Origin is WorksheetOrigin);
+                int uncertain = Rounding.SettleForAnalysis(columns, context.Pairs.SelectMany(p => Columns(context, p.Key)).ToList(),
+                    signedRanks, worksheetPair);
+                if (uncertain != 0)
+                    throw new TemplateOperationCancelledException(
+                        $"Rounding could change the sign of pair {uncertain}. Check the precision of the original pair. Use ROUND at the intended precision or supply a column of verified differences.",
+                        "Wilcoxon");
+            }
             foreach (Parameter parameter in parameters.OfType<GroupedCovarianceParameter>())
                 if (filled != null && parameter.Name != null && filled.ContainsKey(parameter.Name) && filled[parameter.Name]?.AsObject is Builtins.GroupedCovarianceData grouped)
                     grouped.SettleReadings();

@@ -179,6 +179,10 @@ internal sealed class FormulaDifferences(WorkbookView view, IGetCells reader, IT
         finally { view.ReleaseLock(); }
         check(Ranked(Signed(Acquire(22, 0, 6))) == 5, "A formula remainder at one billionth of the scale counts as zero");
         RequireReview(Acquire(23, 0, 6), "A formula remainder just above one billionth of the scale");
+        view.GetLock();
+        try { view.ActiveWorksheet.Cells["W1"].Formula = "=IFERROR(N(T6),99)"; }
+        finally { view.ReleaseLock(); }
+        check(Ranked(Signed(Acquire(22, 0, 6))) == 5, "Nested wrappers preserve the original formula remainder");
         foreach (string formula in new[] { "=ABS(T5)", "=IF(TRUE,T5,0)", "=SUM(T5)", "=ROUND(T5,15)", "=IF(T5=\"\",\"\",T5)",
             "=T5-0", "=T5-Y1", "=0-T5", "=T5/2-0", "=(T5-Y1)", "=T5-Y2" })
         {
@@ -191,10 +195,50 @@ internal sealed class FormulaDifferences(WorkbookView view, IGetCells reader, IT
             }
             finally { view.ReleaseLock(); }
             var supplied = Acquire(22, 0, 6);
-            Settle.Invoke(null, [new[] { Values(supplied) }, Array.Empty<double[]>(), true]);
+            Settle.Invoke(null, [new[] { Values(supplied) }, Array.Empty<double[]>(), true, true]);
             var actual = Signed(supplied);
             check(Ranked(actual) == 6 && actual["p_2"].AsDouble == (formula == "=0-T5" ? .0625 : .03125),
                 $"A genuine small reading in {formula} keeps its sign");
+        }
+
+        foreach (int sign in new[] { 1, -1 })
+        {
+            view.GetLock();
+            try
+            {
+                var cells = view.ActiveWorksheet.Cells;
+                cells["A1"].Value = sign > 0 ? 9.00000000000001 : 9;
+                cells["B1"].Value = sign > 0 ? 9 : 9.00000000000001;
+                for (int row = 1; row <= 6; row++)
+                {
+                    if (row > 1)
+                    {
+                        cells["A" + row].Value = (double)row - 1;
+                        cells["B" + row].Value = 0.0;
+                    }
+                    cells["C" + row].Formula = $"=(A{row}-B{row})";
+                    cells["D" + row].Formula = $"=ABS(A{row}-B{row})";
+                    cells["E" + row].Formula = $"=IFERROR(N(C{row}),99)";
+                    cells["F" + row].Formula = $"=C{row}/2";
+                    cells["G" + row].Formula = $"=A{row}";
+                    cells["H" + row].Formula = $"=N(A{row})";
+                    cells["I" + row].Formula = $"=ABS(A{row})";
+                    cells["J" + row].Formula = $"=(G{row}-B{row})";
+                    cells["K" + row].Formula = $"=(H{row}-B{row})";
+                    cells["L" + row].Formula = $"=(I{row}-B{row})";
+                }
+            }
+            finally { view.ReleaseLock(); }
+            foreach (int col in new[] { 2, 3, 4, 5, 9, 10, 11 })
+            {
+                var data = Acquire(col, 0, 6);
+                var expectedValue = (9.00000000000001 - 9) * (col == 3 ? 1 : sign) / (col == 5 ? 2 : 1);
+                Settle.Invoke(null, [new[] { Values(data) }, Array.Empty<double[]>(), true, true]);
+                var result = Signed(data);
+                check(Values(data)[0] == expectedValue && Ranked(result) == 6 &&
+                    result["p_2"].AsDouble == (expectedValue > 0 ? .03125 : .0625),
+                    $"Two distinct direct observations retain their difference in column {col + 1}, sign {sign}");
+            }
         }
     }
 
@@ -285,7 +329,7 @@ internal sealed class FormulaDifferences(WorkbookView view, IGetCells reader, IT
                 var fit = Regress.RptSimpleLinearRegression(regression).ParameterBag;
                 double slope = 12 * xy / (n * (n * n - 1));
                 var supplied = Acquire(col, 1, n);
-                Settle.Invoke(null, [new[] { Values(supplied) }, Array.Empty<double[]>(), true]);
+                Settle.Invoke(null, [new[] { Values(supplied) }, Array.Empty<double[]>(), true, true]);
                 int marked = Values(supplied).Where((value, i) => value != 0 && expected[k, i] == 0).Count();
                 var ranks = Signed(supplied);
                 if ((marked > 0) != ranks.ContainsKey("wilcoxonZeroCount") ||

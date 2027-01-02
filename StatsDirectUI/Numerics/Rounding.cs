@@ -94,18 +94,39 @@ namespace StatsDirect.Numerics
         // A supplied difference has a sign of its own. Only the signed-rank
         // input check has the information to identify worksheet cancellation.
         // Preserve that sign through acquisition and rereading the worksheet.
-        internal static void SettleForAnalysis(IReadOnlyList<double[]> columns, IEnumerable<double[]> earlier, bool signedRanks)
+        // Return the first pair whose sign would change, or zero if none.
+        internal static int SettleForAnalysis(IReadOnlyList<double[]> columns, IEnumerable<double[]> earlier, bool signedRanks, bool checkPairs = true)
         {
             bool paired = columns.Count == 2 && columns[0].Length == columns[1].Length;
             double[][] before = signedRanks && (columns.Count == 1 || paired)
                 ? columns.Select(c => c.ToArray()).ToArray() : null;
             SettleReadings(columns, earlier);
-            if (before == null) return;
+            if (before == null) return 0;
             for (int j = 0; j < before.Length; j++)
                 for (int i = 0; i < before[j].Length; i++)
                     if (columns[j][i] == 0 && before[j][i] != 0 && IsReading(before[j][i])
                         && (!paired || before[1 - j][i] == 0))
                         columns[j][i] = before[j][i];
+            int Review(int i)
+            {
+                before[0].CopyTo(columns[0], 0);
+                before[1].CopyTo(columns[1], 0);
+                return i + 1;
+            }
+            if (paired && checkPairs)
+                for (int i = 0; i < before[0].Length; i++)
+                {
+                    double a = before[0][i], b = before[1][i];
+                    if (!IsReading(a) || !IsReading(b)) continue;
+                    double x = columns[0][i], y = columns[1][i];
+                    if (a.CompareTo(b) != x.CompareTo(y)) return Review(i);
+                    // A non-zero difference of the recorded pair can also
+                    // fall inside the signed-rank test's cancellation allowance.
+                    if (x == y || x == 0 || y == 0 || (x == Math.Truncate(x) && y == Math.Truncate(y))) continue;
+                    double scale = Math.Max(Math.Abs(x), Math.Abs(y));
+                    if (Math.Abs(x - y) <= Math.Min(2.5e-15 * scale, 2 * Reach(scale))) return Review(i);
+                }
+            return 0;
         }
 
         /// <summary>
