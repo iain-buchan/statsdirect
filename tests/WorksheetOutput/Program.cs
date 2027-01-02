@@ -132,6 +132,7 @@ internal static class Program
             }
             differences.CheckSelection();
             differences.CheckOrdinarySheets();
+            differences.CheckChanges();
         }
         finally { form.GetType().GetProperty("Dirty", Members)!.SetValue(form, false); form.Close(); }
     }
