@@ -27,7 +27,7 @@ namespace StatsDirect.R
             var pointer = From(input);
             string operation = RScriptWriter.Text(record, "operation");
             pointer.SignedRanks = operation == "Wilcoxon";
-            pointer.IsSummary = RunRecord.UsesOriginalMeasurements(operation);
+            pointer.IsSummary = !pointer.SignedRanks && RunRecord.UsesOriginalMeasurements(operation);
             pointer.OriginalMeasurements = record.TryGetProperty("originalMeasurements", out var original) &&
                 original.ValueKind == JsonValueKind.True;
             return pointer;
@@ -53,6 +53,8 @@ namespace StatsDirect.R
                         Column = column.TryGetProperty("column", out JsonElement n) && n.ValueKind == JsonValueKind.Number ? n.GetInt32() : 0,
                         HasTitle = column.TryGetProperty("hasTitle", out JsonElement h) && h.ValueKind == JsonValueKind.True,
                         SummaryDecimals = column.TryGetProperty("summaryDecimals", out var decimals) && decimals.ValueKind == JsonValueKind.True,
+                        DecimalRows = column.TryGetProperty("decimalRows", out var rowsUsed)
+                            ? rowsUsed.EnumerateArray().Select(row => row.GetInt32()).ToArray() : null,
                         Hash = RScriptWriter.Text(column, "hash")
                     };
                     if (column.TryGetProperty("rows", out JsonElement rows) && rows.ValueKind == JsonValueKind.Array && rows.GetArrayLength() == 2)
@@ -77,6 +79,7 @@ namespace StatsDirect.R
         public bool HasTitle { get; set; }
         public string Hash { get; set; }
         public bool SummaryDecimals { get; set; }
+        internal int[] DecimalRows { get; set; }
     }
 
     /// <summary>The values read for a frame by its pointer, or why they could not be.</summary>
@@ -175,7 +178,9 @@ namespace StatsDirect.R
         public static RScript Write(JsonElement record, string title, Func<FramePointer, FrameValues> read)
         {
             string operation = Text(record, "operation") ?? "";
-            bool summary = RunRecord.UsesOriginalMeasurements(operation);
+            bool measuredRanks = operation == "Wilcoxon" && record.TryGetProperty("originalMeasurements", out var original)
+                && original.ValueKind == JsonValueKind.True;
+            bool summary = operation == "Wilcoxon" ? measuredRanks : RunRecord.UsesOriginalMeasurements(operation);
             string analysisTitle = string.IsNullOrEmpty(title) ? Text(record, "title") ?? operation : title;
             if (operation == UI.PropensityRecord.Operation)
                 return WritePropensity(record, analysisTitle, read);
@@ -238,9 +243,25 @@ namespace StatsDirect.R
                     FramePointer pointer = FramePointer.FromRun(input, record);
                     // Embedded and reopened columns both retain the exact source.
                     // Only after verification recover the decimals used in the run.
-                    object[] AsUsed(object[] values, int index) =>
-                        pointer.OriginalMeasurements && values != null && index < pointer.Columns.Count &&
-                        pointer.Columns[index].SummaryDecimals ? RunRecord.Settled(new[] { values })[0] : values;
+                    object[] AsUsed(object[] values, int index)
+                    {
+                        if (!pointer.OriginalMeasurements || values == null || index >= pointer.Columns.Count ||
+                            !pointer.Columns[index].SummaryDecimals) return values;
+                        object[] settled = RunRecord.Settled(new[] { values })[0];
+                        if (pointer.Columns[index].DecimalRows is not { } rows) return settled;
+                        var used = (object[])values.Clone();
+                        int previous = -1;
+                        foreach (int row in rows)
+                        {
+                            if (row <= previous || row >= used.Length)
+                                throw new InvalidOperationException("Check the recorded decimal positions.");
+                            used[row] = settled[row];
+                            previous = row;
+                        }
+                        if (rows.Length > 0)
+                            notes.Add("The analysis used verified decimal calculations for the affected worksheet rows. Other readings retain their original precision.");
+                        return used;
+                    }
                     string source = $"\"{pointer.File}\", sheet \"{pointer.Sheet}\"";
                     if (kept.ValueKind == JsonValueKind.Object && kept.TryGetProperty(Text(input, "held") ?? name, out JsonElement held) && held.ValueKind == JsonValueKind.Object)
                     {
@@ -528,6 +549,12 @@ namespace StatsDirect.R
                         && nativeValues.TryGetProperty("poissonUnstable", out var flag) && flag.ValueKind == JsonValueKind.True;
                     s.Append("sd_unavailable <- ").Append(Quote(mask ?? "")).Append('\n');
                     s.Append("sd_unstable <- ").Append(unstable ? "TRUE" : "FALSE").Append('\n');
+                }
+                if (measuredRanks && recipe.File == "wilcoxon-signed-ranks.R")
+                {
+                    if (columns.Any(c => c.Changed || c.Unavailable))
+                        s.AppendLine("stop('The differences have changed. Run signed ranks again in StatsDirect.')");
+                    s.AppendLine("attr(first, 'sd.measured') <- TRUE");
                 }
                 if (recipe.File == "wilcoxon-signed-ranks.R" && nativeValues.ValueKind == JsonValueKind.Object
                     && nativeValues.TryGetProperty("wilcoxonZeroCount", out var zeroes))

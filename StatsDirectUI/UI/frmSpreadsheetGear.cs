@@ -1373,25 +1373,33 @@ namespace StatsDirect.UI
             double[] returnValues = new double[nonHiddenRowCount];
             Dictionary<int, (int PhysicalRow, WorksheetNumberIssue Issue)> misplaced = null;
             Dictionary<int, bool> cancellations = null;
+            Dictionary<int, double> decimalCalculations = null;
             int[] visibleRows = null;
+            var cells = workbookView.ActiveWorksheet.Cells;
+            // HasFormula describes only the first cell. HasFormulaDefined
+            // distinguishes a mixed range from a column entirely of readings.
+            var range = nonHiddenRowCount > 0 ? cells[firstRow, column, lastRow, column] : null;
+            bool formulas = range != null && (range.HasFormula || !range.HasFormulaDefined);
+            int PhysicalRow(int row) => nonHiddenRowCount == lastRow - firstRow + 1 ? firstRow + row :
+                (visibleRows ??= ((IGetCells)this).GetVisibleRowIndices(column, firstRow, lastRow))[row];
             for (int r = 0; r < nonHiddenRowCount; r++)
             {
                 returnValues[r] = WorksheetNumber.Parse(values[r, 0], out var issue);
-                if (values[r, 0] is double value && WorksheetNumber.PossibleResidue(value))
+                if (formulas && values[r, 0] is double value)
                 {
-                    visibleRows ??= ((IGetCells)this).GetVisibleRowIndices(column, firstRow, lastRow);
-                    var kind = WorksheetNumber.Classify(workbookView.ActiveWorksheet.Cells[visibleRows[r], column]);
-                    if (kind != WorksheetNumber.FormulaKind.Reading)
-                        (cancellations ??= new()).Add(r, kind == WorksheetNumber.FormulaKind.Difference);
+                    var evidence = WorksheetNumber.Calculation(cells[PhysicalRow(r), column], value);
+                    if (evidence.Cancellation is bool difference)
+                        (cancellations ??= new()).Add(r, difference);
+                    if (evidence.DecimalTarget is double target)
+                        (decimalCalculations ??= new()).Add(r, target);
                 }
                 if (issue != WorksheetNumberIssue.None)
                 {
                     // Compacted values have no gaps for hidden rows. Record the physical cell.
-                    visibleRows ??= ((IGetCells)this).GetVisibleRowIndices(column, firstRow, lastRow);
-                    (misplaced ??= new()).Add(r, (visibleRows[r], issue));
+                    (misplaced ??= new()).Add(r, (PhysicalRow(r), issue));
                 }
             }
-            return new WorksheetNumericValues(returnValues, nonHiddenRowCount, misplaced, cancellations);
+            return new WorksheetNumericValues(returnValues, nonHiddenRowCount, misplaced, cancellations, decimalCalculations);
         });
 
         private bool IsHiddenColumn(int column)

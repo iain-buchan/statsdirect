@@ -11,6 +11,7 @@ internal static partial class Program
         RRecipes.Folder = Metadata("Recipes");
         double[] source = [52.3 - 52.1, 1, 2, 3], used = [.2, 1, 2, 3], tiny = [Math.ScaleB(1, -54), 1, 2, 3];
         var frame = SheetFrame(Workbook, "Summaries", 0, 0, ("Recovered", source.ToArray()), ("Original", tiny.ToArray()));
+        DecimalTargets(frame, 0, new() { [0] = .2 });
         var (run, _) = Run("UnivariateSummary", new()
         {
             ["data"] = frame, ["gamma"] = .95, ["report-centile-type"] = "1",
@@ -28,6 +29,21 @@ internal static partial class Program
         Check(held.GetProperty("Recovered")[0].GetDouble() == source[0] && held.GetProperty("Original")[0].GetDouble() == tiny[0],
             "A small summary holds both original worksheet measurements");
 
+        foreach (bool calculated in new[] { false, true })
+        {
+            var pair = SheetFrame(Workbook, "Ambiguity", 0, 0, ("Readings", new double[] { 16.1 - 15.1, 32.2 - 31.2 }));
+            if (calculated) DecimalTargets(pair, 0, new() { [0] = 1, [1] = 1 });
+            var host = new Host(new()
+            {
+                ["data"] = pair, ["gamma"] = .95, ["report-centile-type"] = "1",
+                ["report-udca"] = .05, ["report-udcb"] = .95, ["output-to-frame"] = false
+            });
+            ITemplateProcessor processor = new StatsDirect.TemplateProcessing.TemplateProcessor(host);
+            processor.Execute(Load("UnivariateSummary"), new ParameterBag());
+            Check(host.Notices.Any(m => m.Contains("constant column")) == calculated,
+                "Only confirmed decimal arithmetic that removes the spread triggers the warning");
+        }
+
         var batch = new StringBuilder();
         void Replay(RScript script, double[] expected, bool changed, string label)
         {
@@ -40,6 +56,22 @@ internal static partial class Program
                 .AppendLine("cat('POINTER_OK\\n')").AppendLine("})");
         }
         Replay(RScriptWriter.Write(record, null, _ => throw new Exception("Embedded run read its source")), used, false, "Embedded summary");
+
+        // An identical reading from a different source in the same column
+        // must survive both the embedded and workbook-backed replay paths.
+        double[] same = [source[0], source[0], 2, 3];
+        var mixed = SheetFrame(Workbook, "Summaries", 0, 0, ("Recovered", same.ToArray()), ("Original", tiny.ToArray()));
+        DecimalTargets(mixed, 0, new() { [1] = .2 });
+        var (mixedRun, _) = Run("UnivariateSummary", new()
+        {
+            ["data"] = mixed, ["gamma"] = .95, ["report-centile-type"] = "1",
+            ["report-udca"] = .05, ["report-udcb"] = .95, ["output-to-frame"] = false
+        });
+        JsonElement mixedRecord = Record(mixedRun);
+        double[] subset = [same[0], .2, 2, 3];
+        var embedded = RScriptWriter.Write(mixedRecord, null, null);
+        Check(embedded.Text.Contains("verified decimal calculations"), "Decimal recovery is identified in the script");
+        Replay(embedded, subset, false, "Mixed source positions in embedded summary");
 
         // Remove the snapshot, as in a larger record. Hash the reopened workbook
         // independently before the writer applies the recorded decimal choice.
@@ -60,6 +92,11 @@ internal static partial class Program
                 return result;
             });
         }
+        var old = saved;
+        saved = JsonNode.Parse(mixedRecord.GetRawText()).AsObject();
+        saved.Remove("data");
+        Replay(Reopen(same), subset, false, "Mixed source positions in reopened summary");
+        saved = old;
         Replay(Reopen(source), used, false, "Reopened original summary");
         Replay(Reopen(used), used, true, "Worksheet replaced by the former settled values");
         double[] altered = [Math.BitIncrement(source[0]), 1, 2, 3];
@@ -77,6 +114,6 @@ internal static partial class Program
         Replay(Reopen(source, false), used, false, "Legacy settled pointer");
         Replay(Reopen(tiny, false), tiny, true, "Legacy pointer with a new nonzero reading");
         string result = RunR(batch.ToString(), Path.Combine(TemporaryRoot, "summary-pointers"));
-        Check(result.Split("POINTER_OK").Length == 8, "All seven summary records replay the verified values in R");
+        Check(result.Split("POINTER_OK").Length == 10, "All nine summary records replay the verified values in R");
     }
 }

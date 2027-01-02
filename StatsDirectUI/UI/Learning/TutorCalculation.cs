@@ -26,13 +26,15 @@ internal sealed class TutorCalculation : ITemplateHost, IProgressBar
     private readonly CancellationToken token;
     private readonly ITemplateHost defaults;
     private readonly OperationRun captured;
+    private readonly WorksheetArithmetic[] arithmetic;
     private readonly StringBuilder html = new();
     private readonly List<string> warnings = new();
     internal string Html => html.ToString();
     internal string Record { get; private set; }
     internal JsonArray Warnings => new(warnings.Select(s => (JsonNode)JsonValue.Create(s)).ToArray());
 
-    internal TutorCalculation(string operation, JsonObject dataset, string workbook, bool agreement, string studyType, ITemplateHost defaults, CancellationToken token)
+    internal TutorCalculation(string operation, JsonObject dataset, string workbook, bool agreement, string studyType,
+        ITemplateHost defaults, CancellationToken token, WorksheetArithmetic[] arithmetic = null)
     {
         if (!Allowed.Contains(operation) || !TemplateFactory.Operations.TryGetValue(operation, out var definition)) throw new ArgumentException("Use a supported method, or open the analysis form to choose its options.");
         if (!dataset.B("complete") || dataset.B("hasErrors") || dataset.B("hasStaleFormulas")) throw new ArgumentException("Read a complete range without cell errors or stale formulas before calculating.");
@@ -43,6 +45,9 @@ internal sealed class TutorCalculation : ITemplateHost, IProgressBar
         else if (studyType.Length > 0) throw new ArgumentException("Study design is only an option for a contingency table.");
         if (agreement && operation != "TPaired") throw new ArgumentException("The agreement option applies only to TPaired.");
         this.dataset = (JsonObject)dataset.DeepClone(); this.workbook = workbook; this.agreement = agreement; this.studyType = studyType; this.defaults = defaults; this.token = token;
+        this.arithmetic = arithmetic ?? [];
+        if (operation == "Wilcoxon" && this.arithmetic.Any(a => a.Outside))
+            throw new ArgumentException("A calculation depends on cells outside the approved readings. Use the signed ranks analysis form to check the differences.");
         captured = new OperationRun(definition);
     }
     internal void Run()
@@ -69,9 +74,20 @@ internal sealed class TutorCalculation : ITemplateHost, IProgressBar
             double[] numbers = values.Select(Number).ToArray();
             // Match normal worksheet acquisition: paired methods retain missing rows; only
             // methods requesting NumericSkipMissing remove them, independently per column.
-            if (parameter.DataAcquisitionMode == DataAcquisitionMode.NumericSkipMissing) numbers = numbers.Where(n => n != Constant.MISSING).ToArray();
-            frame.Variables.Add(new DoubleVariable(numbers, column.S("title")) { Origin = new WorksheetOrigin(workbook, dataset.S("sheet"), column.I("index"), top, dataset.I("lastRow") - top, parameter.DataAcquisitionMode, false, visible != null, 1)
-                { DataRowIndices = parameter.DataAcquisitionMode == DataAcquisitionMode.NumericPreserveRows ? visible : null } });
+            bool skip = parameter.DataAcquisitionMode == DataAcquisitionMode.NumericSkipMissing;
+            var variable = new DoubleVariable(skip ? numbers.Where(n => n != Constant.MISSING).ToArray() : numbers, column.S("title"))
+            {
+                Origin = new WorksheetOrigin(workbook, dataset.S("sheet"), column.I("index"), top, dataset.I("lastRow") - top, parameter.DataAcquisitionMode, false, visible != null, 1)
+                    { DataRowIndices = parameter.DataAcquisitionMode == DataAcquisitionMode.NumericPreserveRows ? visible : null }
+            };
+            foreach (var entry in arithmetic)
+            {
+                if (entry.Column != column.I("index") || entry.Outside) continue;
+                int row = skip ? entry.Row - numbers.AsSpan(0, entry.Row).Count(Constant.MISSING) : entry.Row;
+                if (entry.Cancellation is bool difference) (variable.PossibleCancellations ??= new()).Add(row, difference);
+                if (entry.DecimalTarget is double target) (variable.DecimalCalculations ??= new()).Add(row, target);
+            }
+            frame.Variables.Add(variable);
         }
         return frame;
     }

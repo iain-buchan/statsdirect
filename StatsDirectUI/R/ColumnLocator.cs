@@ -14,7 +14,8 @@ namespace StatsDirect.R
         /// <param name="column">The record's pointer to the column, with the hash of its values when the analysis ran.</param>
         /// <param name="at">Reads the title and the hash of the values at a column, numbered from 1, or gives null where there is none.</param>
         /// <param name="reach">How many columns to each side are looked at.</param>
-        public static int? Find(ColumnPointer column, Func<int, (string title, string hash)?> at, int reach = 64)
+        /// <param name="keepNamedSource">Keep an edited column with its original heading in preference to a duplicate.</param>
+        public static int? Find(ColumnPointer column, Func<int, (string title, string hash)?> at, int reach = 64, bool keepNamedSource = false)
         {
             if (column == null || at == null)
                 return null;
@@ -24,7 +25,10 @@ namespace StatsDirect.R
             {
                 if (index < 1) return false;
                 (string title, string hash)? read = at(index);
-                return read != null && read.Value.hash == column.Hash && (!column.HasTitle || string.IsNullOrEmpty(column.Title) || read.Value.title == column.Title);
+                if (read == null) return false;
+                if (keepNamedSource && !string.IsNullOrEmpty(column.Title))
+                    return read.Value.title == column.Title && (index == column.Column || read.Value.hash == column.Hash);
+                return read.Value.hash == column.Hash && (!column.HasTitle || string.IsNullOrEmpty(column.Title) || read.Value.title == column.Title);
             }
             if (Matches(column.Column))
                 return column.Column;

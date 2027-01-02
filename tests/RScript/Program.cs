@@ -400,7 +400,8 @@ internal sealed class Host : ITemplateHost, IProgressBar
     }
     public bool CanCombine(Parameter parameter) => false;
     public void Error(string message, string caption) => throw new Exception("the operation refused: " + message);
-    public void Warning(string message, string caption) { }
+    public List<string> Notices { get; } = new();
+    public void Warning(string message, string caption) => Notices.Add(message);
     /// <summary>A Yes/No question is answered by its title, one answer after another where it is asked again, and otherwise as the program offers it.</summary>
     public bool GetBoolean(string prompt, string title, bool initialValue, out bool cancelled)
     {

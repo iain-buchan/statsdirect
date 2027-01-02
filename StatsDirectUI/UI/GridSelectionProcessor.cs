@@ -838,6 +838,8 @@ namespace StatsDirect.UI
                 variable.Data = values;
                 if (variable.PossibleCancellations != null)
                     variable.PossibleCancellations = variable.PossibleCancellations.Where(p => p.Key > 0).ToDictionary(p => p.Key - 1, p => p.Value);
+                if (variable.DecimalCalculations != null)
+                    variable.DecimalCalculations = variable.DecimalCalculations.Where(p => p.Key > 0).ToDictionary(p => p.Key - 1, p => p.Value);
                 variable.Origin = new WorksheetOrigin(origin.WorkbookPath, origin.WorksheetName, origin.Column, origin.TopRow, origin.Rows,
                     origin.Mode, true, origin.WasFiltered, origin.OriginGroup)
                 {
@@ -940,6 +942,8 @@ namespace StatsDirect.UI
                     {
                         if (dataVariable.PossibleCancellations?.TryGetValue(row, out bool difference) == true)
                             (variable.PossibleCancellations ??= new()).Add(retained, difference);
+                        if (dataVariable.DecimalCalculations?.TryGetValue(row, out double target) == true)
+                            (variable.DecimalCalculations ??= new()).Add(retained, target);
                         variable.Data[retained++] = value;
                     }
                 }

@@ -818,6 +818,8 @@ namespace StatsDirect.UI
             };
             if (read.PossibleCancellations != null)
                 variable.PossibleCancellations = read.PossibleCancellations.Where(p => p.Key >= offset).ToDictionary(p => p.Key - offset, p => p.Value);
+            if (read.DecimalCalculations != null)
+                variable.DecimalCalculations = read.DecimalCalculations.Where(p => p.Key >= offset).ToDictionary(p => p.Key - offset, p => p.Value);
             return (variable, dataTexts, read, offset);
         }
 
@@ -1036,7 +1038,9 @@ namespace StatsDirect.UI
                 DoubleVariable variable = new(lrow + 1, ccs.ColumnTitle);
                 frame.Variables.Add(variable);
 
-                variable.PossibleCancellations = ccs.ReadDataValues().PossibleCancellations;
+                var read = ccs.ReadDataValues();
+                variable.PossibleCancellations = read.PossibleCancellations;
+                variable.DecimalCalculations = read.DecimalCalculations;
                 variable.Data = new double[lrow + 1];
                 for (int row = 0; row <= lrow; row++)
                 {

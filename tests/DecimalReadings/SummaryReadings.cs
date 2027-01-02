@@ -99,7 +99,8 @@ internal static class SummaryReadings
         }
 
         var acquire = typeof(Rounding).GetMethod("SummaryReadings", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
-        double[] Read(params double[] x) => (double[])acquire.Invoke(null, [x])!;
+        double[] Read(params double[] x) => (double[])acquire.Invoke(null, [x, null])!;
+        double[] Calculated(double[] x, Dictionary<int, double> targets) => (double[])acquire.Invoke(null, [x, targets])!;
         foreach (double[] x in new double[][]
         {
             [9.00000000000001, 9], [8.99999999999999, 9.00000000000001],
@@ -126,7 +127,28 @@ internal static class SummaryReadings
         double u = Math.BitIncrement(.2) - .2;
         double[] mixed = [.2 - 5 * u, .2 + 5 * u, 52.3 - 52.1];
         check(Read(mixed).SequenceEqual(mixed), "A distant subtraction does not mask a close pair");
-        check(Read(52.3 - 52.1, 5.3 - 4.1).SequenceEqual(new[] { .2, 1.2 }), "Calculated tenths retain their decimal precision");
+        check(Calculated([52.3 - 52.1, 5.3 - 4.1], new() { [0] = .2, [1] = 1.2 }).SequenceEqual(new[] { .2, 1.2 }),
+            "Calculated tenths retain their decimal precision");
+        foreach (double anchor in new double[] { 1, 9, 100, 46000, .1, 1e6 })
+        foreach ((int lo, int hi) in new[] { (8, 16), (-8, 16), (16, 24), (16, 32), (8, 24) })
+        {
+            double step = Math.BitIncrement(anchor) - anchor;
+            double a = anchor + lo * step, b = anchor + hi * step;
+            foreach (double[] pair in new[] { new[] { a, b }, new[] { b, a } })
+            {
+                var measured = Measure(Read(pair));
+                check(measured.Range == b - a, $"Coarse pair at {anchor:R}, {lo} to {hi} retains its range");
+                Spread(measured, (b - a) / Math.Sqrt(2), "Coarse measured pair");
+                double[] sample = [.. pair, .. pair, .. pair, anchor + 64 * step];
+                check(Read(sample).SequenceEqual(sample) && Measure(Read(sample)).Range == anchor + 64 * step - a,
+                    "Repeated coarse readings retain the full observed spread");
+            }
+        }
+        double smaller = 16.1 - 15.1, larger = 32.2 - 31.2;
+        double[] repeated = [smaller, larger, smaller, larger];
+        var recovered = Calculated(repeated, new() { [0] = 1, [1] = 1 });
+        check(recovered.SequenceEqual(new[] { 1d, 1d, smaller, larger }) && repeated[0] == smaller &&
+              repeated[1] == larger, "Identical bits require separate evidence at each row");
         foreach (int power in new[] { -34, -54, -80, -400 })
         foreach (int sign in new[] { -1, 1 })
         {

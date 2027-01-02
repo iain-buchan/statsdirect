@@ -2408,6 +2408,27 @@ namespace StatsDirect.Builtins
                     txc += $" Formula remainders treated as zero: {formulaZeroes.Count}.";
             }
 
+            // The worksheet has already checked the precision of the selected
+            // pairs. On private copies, count a distinct measured pair just as
+            // if the user supplied its difference. Preserve the Walsh values.
+            double maximum = 0;
+            for (int i = 1; i <= n; i++)
+                maximum = Math.Max(maximum, Math.Abs(x[i] - y[i]));
+            bool checkPrecision = false;
+            for (int i = 1; i <= n; i++)
+            {
+                if (Rounding.ClosePair(x[i], y[i]))
+                {
+                    x[i] -= y[i];
+                    y[i] = 0;
+                    checkPrecision = true;
+                }
+                double gap = Math.Abs(x[i] - y[i]);
+                if (gap > 0 && gap <= maximum * 1e-9) checkPrecision = true;
+            }
+            if (checkPrecision)
+                txc += " Very small differences retained. Check the precision of measured and pasted values. Use ROUND if needed.";
+
             double xf, ned, w, pl, pu, p2;
             int n1;
             try

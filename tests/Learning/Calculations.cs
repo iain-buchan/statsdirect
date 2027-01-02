@@ -141,6 +141,61 @@ internal static partial class Program
             Check(next.Length>0,"a cancelled queued append does not poison subsequent report edits");
             foreach(var flag in new[]{"hasErrors","hasStaleFormulas","complete"})
             {var bad=(JsonObject)table.DeepClone();bad[flag]=flag!="complete";await Reject(()=>{new TutorCalculation("TPaired",bad,"book",false,"",SdApplication.SoleInstance,CancellationToken.None).Run();return Task.CompletedTask;},flag+" range status is enforced before execution");}
+
+            // The calculated remainder and the measurement have identical values.
+            // They must remain indistinguishable on the wire but not in the local test.
+            workbookView.GetLock();
+            try
+            {
+                var cells = workbookView.ActiveWorksheet.Cells;
+                cells["F2"].Formula = "=(300000.2+300000.4-600000.6)";
+                cells["G2"].Value = Math.ScaleB(1d, -33);
+                cells["H2"].Formula = "=F2";
+                for (int row = 3; row <= 7; row++)
+                    cells["F" + row + ":H" + row].Value = row - 2d;
+            }
+            finally { workbookView.ReleaseLock(); }
+            try
+            {
+                var ranks = new QuestionContext([grid], false, CancellationToken.None, trackWorksheetReads: true);
+                async Task<JsonObject> RankRequest(int index)
+                {
+                    var range = await ranks.CallAsync("statsdirect_read_data", new JsonObject
+                    {
+                        ["documentId"] = grid.Id(), ["firstRow"] = 2, ["lastRow"] = 7, ["columns"] = new JsonArray(index)
+                    });
+                    var col = range["columns"]![0]!.AsObject();
+                    Check(col["values"]![0]!.GetValue<double>() == Math.ScaleB(1d, -33) &&
+                        col.All(pair => pair.Key is "index" or "title" or "values" or "text") &&
+                        !range.ToJsonString().Contains("300000.2"), "The approved read contains values only, without formula evidence");
+                    var requestRanks = Args("Wilcoxon", range.S("datasetId"));
+                    await Reject(() => ranks.CallAsync("statsdirect_run_analysis", requestRanks), "An unsent range cannot be analysed");
+                    ranks.WorksheetReadSent(range);
+                    return requestRanks;
+                }
+                foreach (int column in new[] { 5, 6 })
+                {
+                    var response = await ranks.CallAsync("statsdirect_run_analysis", await RankRequest(column));
+                    var values = response["values"]!.AsObject();
+                    Check(values["non_0"]!.GetValue<double>() == (column == 5 ? 5 : 6) &&
+                          values["p_2"]!.GetValue<double>() == (column == 5 ? .0625 : .03125) &&
+                          !values.Any(pair => pair.Key.StartsWith("wilcoxon", StringComparison.OrdinalIgnoreCase)),
+                          "Signed ranks uses local cell evidence and keeps the replay positions private");
+                }
+                var outside = await RankRequest(7);
+                await Reject(() => ranks.CallAsync("statsdirect_run_analysis", outside), "A formula referencing an unapproved column needs the analysis form");
+                var original = await RankRequest(5);
+                workbookView.GetLock();
+                try { workbookView.ActiveWorksheet.Cells["F2"].Value = Math.ScaleB(1d, -33); }
+                finally { workbookView.ReleaseLock(); }
+                await Reject(() => ranks.CallAsync("statsdirect_run_analysis", original), "An identical pasted value cannot reuse the formula decision");
+            }
+            finally
+            {
+                workbookView.GetLock();
+                try { workbookView.ActiveWorksheet.Cells["F2:H7"].Clear(); }
+                finally { workbookView.ReleaseLock(); }
+            }
         }
         finally { prefs.CanDefaultConfidenceInterval=oldDefault;prefs.DefaultConfidenceInterval=oldLevel; }
     }

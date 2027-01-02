@@ -35,7 +35,7 @@ internal static class WorksheetNumber
     private static readonly Regex References = new(
         @"(?<![0-9.])\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})", RegexOptions.CultureInvariant);
     private static readonly Regex Power = new(
-        @"\A=POWER\(\s*[0-9]+\s*,\s*-[0-9]+\s*\)\z",
+        @"\A=\s*[+-]?\s*\(*\s*(?:POWER\(\s*[0-9]+\s*,\s*-\s*[0-9]+\s*\)|[0-9]+(?:\s*\)*\s*[*/^]\s*\(*\s*[+-]?\s*[0-9]+)*)\s*\)*\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     // These wrappers can pass a reading straight through, including an
@@ -56,30 +56,31 @@ internal static class WorksheetNumber
         @"\A=\s*[+-]?\s*(?:(?:ABS|N)\(\s*)?\$?([A-Z]{1,3})\$?([1-9][0-9]{0,6})\s*\)?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    private static SpreadsheetGear.IRange ReferencedCell(SpreadsheetGear.IRange cells, Match reference)
+    private static SpreadsheetGear.IRange ReferencedCell(SpreadsheetGear.IRange cells, Match reference, Func<int, int, bool> allowed)
     {
         int column = 0;
         foreach (char c in reference.Groups[1].Value)
             column = column * 26 + char.ToUpperInvariant(c) - 'A' + 1;
         int row = int.Parse(reference.Groups[2].Value, CultureInfo.InvariantCulture);
-        return column > cells.ColumnCount || row > cells.RowCount ? null : cells[row - 1, column - 1];
+        return column > cells.ColumnCount || row > cells.RowCount || allowed?.Invoke(row - 1, column - 1) == false
+            ? null : cells[row - 1, column - 1];
     }
 
-    private static bool FromReading(SpreadsheetGear.IRange cells, SpreadsheetGear.IRange cell)
+    private static bool FromReading(SpreadsheetGear.IRange cells, SpreadsheetGear.IRange cell, Func<int, int, bool> allowed)
     {
         for (int depth = 0; depth < 64 && cell != null && !cell.HasArray; depth++)
         {
             if (!cell.HasFormula) return true;
             Match copy = CopyOfReading.Match(cell.Formula);
             if (!copy.Success) return false;
-            cell = ReferencedCell(cells, copy);
+            cell = ReferencedCell(cells, copy, allowed);
         }
         return false;
     }
 
     internal enum FormulaKind { Reading, Difference, Unknown }
 
-    internal static FormulaKind Classify(SpreadsheetGear.IRange cell)
+    internal static FormulaKind Classify(SpreadsheetGear.IRange cell, Func<int, int, bool> allowed = null)
     {
         // No recursion, even for long chains of successive halvings.
         var cells = cell.Worksheet.Cells;
@@ -104,22 +105,253 @@ internal static class WorksheetNumber
             bool direct = Readings.IsMatch(formula);
             if (!direct && !Factors.IsMatch(formula))
                 return Difference.IsMatch(formula) && formula.IndexOfAny(['"', '!', '[']) < 0 &&
-                    !formula.Contains("IF(", StringComparison.OrdinalIgnoreCase) ? FormulaKind.Difference : FormulaKind.Unknown;
+                    !formula.Contains("IF(", StringComparison.OrdinalIgnoreCase) &&
+                    new DecimalSource(cells, allowed).ProvesZero(formula) ? FormulaKind.Difference : FormulaKind.Unknown;
             var references = References.Matches(formula);
             SpreadsheetGear.IRange next = null;
             foreach (Match reference in references)
             {
-                var source = ReferencedCell(cells, reference);
+                var source = ReferencedCell(cells, reference, allowed);
                 if (source == null) return FormulaKind.Unknown;
                 if (!source.HasFormula && !source.HasArray) continue;
-                if (direct && FromReading(cells, source)) continue;
-                if (references.Count != 1) return FormulaKind.Unknown;
+                if (direct)
+                {
+                    if (FromReading(cells, source, allowed)) continue;
+                    // A zero in just one operand cannot establish equality.
+                    return new DecimalSource(cells, allowed).ProvesZero(formula)
+                        ? FormulaKind.Difference : FormulaKind.Unknown;
+                }
+                // A denominator or an exponent does not transmit a zero
+                // from a referenced formula to the result.
+                var prefix = formula.AsSpan(0, reference.Index).TrimEnd();
+                if (prefix.EndsWith("-") || prefix.EndsWith("+")) prefix = prefix[..^1].TrimEnd();
+                if (references.Count != 1 || prefix.EndsWith("/") || prefix.EndsWith("^"))
+                    return FormulaKind.Unknown;
                 next = source;
             }
             if (next == null) return FormulaKind.Reading;
             cell = next;
         }
         return FormulaKind.Unknown;
+    }
+
+    // Evidence for decimal recovery belongs to the individual calculation. A
+    // pasted number, a copy of it, or a division by a power of two is not such
+    // evidence, even if its last bits look exactly like a subtraction remainder.
+    internal static (bool? Cancellation, double? DecimalTarget) Calculation(SpreadsheetGear.IRange cell, double value, Func<int, int, bool> allowed = null)
+    {
+        if (value == 0 || !double.IsFinite(value)) return default;
+        bool? cancellation = null;
+        if (PossibleResidue(value))
+        {
+            var kind = Classify(cell, allowed);
+            if (kind != FormulaKind.Reading) cancellation = kind == FormulaKind.Difference;
+        }
+        double? recovered = null;
+        if (cell.HasFormula && new DecimalSource(cell.Worksheet.Cells, allowed).Recognises(cell, out double target) && target != value)
+            recovered = target;
+        return (cancellation, recovered);
+    }
+
+    // Recognise only short decimal readings and the arithmetic used to form
+    // differences of readings or means. Never evaluate a formula or follow a
+    // name or an external reference. Budgets also bound repeated references.
+    private sealed class DecimalSource(SpreadsheetGear.IRange cells, Func<int, int, bool> allowed)
+    {
+        private int remaining = 1024, characters = 16384;
+        private bool calculated;
+
+        // A minus sign alone cannot distinguish a remainder from a
+        // deliberate small increment. Multiplication by one keeps a
+        // parenthesised difference, including its rounding error.
+        internal bool ProvesZero(string formula)
+        {
+            ReadOnlySpan<char> text = formula.AsSpan();
+            if (text.Length > 2048 || !Take(ref text, "=") ||
+                !Expression(ref text, 0, out decimal result, out _) || !calculated || result != 0) return false;
+            return text.Trim().IsEmpty || Take(ref text, "*") && Take(ref text, "1") && text.Trim().IsEmpty;
+        }
+
+        internal bool Recognises(SpreadsheetGear.IRange cell, out double target)
+        {
+            target = 0;
+            if (!Read(cell, 0, out decimal result) || !calculated) return false;
+            target = Binary(result);
+            return true;
+        }
+
+        // A cast from decimal can be a binary step away from the nearest
+        // reading. Use the same conversion as the worksheet's decimal text.
+        private static double Binary(decimal value) =>
+            double.Parse(value.ToString("G29", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+
+        private static bool Short(double value, out decimal number)
+        {
+            number = 0;
+            return Math.Abs(value) < 1e15 && decimal.TryParse(value.ToString("G15", CultureInfo.InvariantCulture),
+                NumberStyles.Float, CultureInfo.InvariantCulture, out number) &&
+                decimal.Round(number, 9) == number && Binary(number) == value;
+        }
+
+        private bool Read(SpreadsheetGear.IRange cell, int depth, out decimal number)
+        {
+            number = 0;
+            if (depth > 32 || remaining <= 0 || cell.HasArray || cell.Value is not double value) return false;
+            if (!cell.HasFormula)
+            {
+                remaining--;
+                return Short(value, out number);
+            }
+            ReadOnlySpan<char> text = cell.Formula.AsSpan();
+            return text.Length <= 2048 && (characters -= text.Length) >= 0 && Take(ref text, "=")
+                && Expression(ref text, depth + 1, out number, out _) && text.Trim().IsEmpty;
+        }
+
+        private static bool Take(ref ReadOnlySpan<char> text, string token)
+        {
+            text = text.TrimStart();
+            if (!text.StartsWith(token, StringComparison.OrdinalIgnoreCase)) return false;
+            text = text[token.Length..];
+            return true;
+        }
+
+        private static bool Coordinate(ref ReadOnlySpan<char> text, out int row, out int column)
+        {
+            row = column = 0;
+            text = text.TrimStart();
+            int i = text.StartsWith("$") ? 1 : 0;
+            int start = i;
+            while (i < text.Length && char.IsAsciiLetter(text[i]))
+            {
+                if (i - start >= 3) return false;
+                column = column * 26 + char.ToUpperInvariant(text[i++]) - 'A' + 1;
+            }
+            if (column == 0) return false;
+            if (i < text.Length && text[i] == '$') i++;
+            start = i;
+            while (i < text.Length && char.IsAsciiDigit(text[i]))
+            {
+                if (i - start >= 7) return false;
+                row = row * 10 + text[i++] - '0';
+            }
+            if (row == 0) return false;
+            text = text[i..];
+            row--; column--;
+            return true;
+        }
+
+        private bool Expression(ref ReadOnlySpan<char> text, int depth, out decimal result, out int terms)
+        {
+            result = 0;
+            terms = 0;
+            if (depth > 32) return false;
+            bool subtract = Take(ref text, "-");
+            if (!subtract) Take(ref text, "+");
+            do
+            {
+                if (!Operand(ref text, depth, out decimal value, out int addends)) return false;
+                if (Take(ref text, "/"))
+                {
+                    // Division is supported only for an explicit mean (a+b)/2.
+                    if (addends < 2 || !Take(ref text, addends.ToString(CultureInfo.InvariantCulture))) return false;
+                    value /= addends;
+                    addends = 1;
+                }
+                result += subtract ? -value : value;
+                terms = terms == 0 ? addends : subtract || terms < 0 || addends < 0 ? -1 : terms + addends;
+                subtract = Take(ref text, "-");
+                if (!subtract && !Take(ref text, "+")) return true;
+                calculated = true;
+            } while (true);
+        }
+
+        private bool Operand(ref ReadOnlySpan<char> text, int depth, out decimal number, out int terms)
+        {
+            terms = 1;
+            number = 0;
+            if (Take(ref text, "("))
+                return Expression(ref text, depth + 1, out number, out terms) && Take(ref text, ")");
+            bool average = Take(ref text, "AVERAGE(");
+            if (average || Take(ref text, "SUM("))
+            {
+                int count = 0;
+                do
+                {
+                    var probe = text;
+                    if (Coordinate(ref probe, out int row, out int col) && Take(ref probe, ":"))
+                    {
+                        if (!Coordinate(ref probe, out int end, out int last) || end < row || last < col ||
+                            end >= cells.RowCount || last >= cells.ColumnCount ||
+                            (long)(end - row + 1) * (last - col + 1) > remaining) return false;
+                        text = probe;
+                        for (int r = row; r <= end; r++)
+                            for (int c = col; c <= last; c++)
+                            {
+                                if (allowed?.Invoke(r, c) == false || !Read(cells[r, c], depth + 1, out decimal x)) return false;
+                                number += x;
+                                count++;
+                            }
+                    }
+                    else
+                    {
+                        if (!Expression(ref text, depth + 1, out decimal x, out _)) return false;
+                        number += x;
+                        count++;
+                    }
+                } while (Take(ref text, ","));
+                calculated |= count > 1;
+                if (average) number /= count;
+                else terms = count;
+                return Take(ref text, ")");
+            }
+            bool absolute = Take(ref text, "ABS(");
+            if (absolute || Take(ref text, "N("))
+            {
+                if (!Expression(ref text, depth + 1, out number, out _) || !Take(ref text, ")")) return false;
+                if (absolute) number = Math.Abs(number);
+                return true;
+            }
+            if (Take(ref text, "IFERROR("))
+            {
+                if (!Expression(ref text, depth + 1, out number, out _) || !Take(ref text, ",")) return false;
+                Take(ref text, "-");
+                return (Take(ref text, "\"\"") || Literal(ref text, out _)) && Take(ref text, ")");
+            }
+            if (Take(ref text, "IF("))
+            {
+                if (Take(ref text, "TRUE") || Take(ref text, "1=1"))
+                    return Take(ref text, ",") && Expression(ref text, depth + 1, out number, out _)
+                        && Take(ref text, ",") && Take(ref text, "0") && Take(ref text, ")");
+                return Coordinate(ref text, out int r, out int c) && r < cells.RowCount && c < cells.ColumnCount
+                    && Take(ref text, "=") && Take(ref text, "\"\"") && Take(ref text, ",")
+                    && Take(ref text, "\"\"") && Take(ref text, ",")
+                    && Expression(ref text, depth + 1, out number, out _) && Take(ref text, ")");
+            }
+            if (Coordinate(ref text, out int i, out int j))
+                return i < cells.RowCount && j < cells.ColumnCount && allowed?.Invoke(i, j) != false
+                    && Read(cells[i, j], depth + 1, out number);
+            return Literal(ref text, out number);
+        }
+
+        private bool Literal(ref ReadOnlySpan<char> text, out decimal number)
+        {
+            number = 0;
+            text = text.TrimStart();
+            int n = 0;
+            while (n < text.Length && (char.IsAsciiDigit(text[n]) || text[n] == '.')) n++;
+            if (n > 0 && n < text.Length && text[n] is 'e' or 'E')
+            {
+                n++;
+                if (n < text.Length && text[n] is '-' or '+') n++;
+                while (n < text.Length && char.IsAsciiDigit(text[n])) n++;
+            }
+            if (n == 0 || n > 24 || --remaining < 0 || !decimal.TryParse(text[..n], NumberStyles.Float,
+                CultureInfo.InvariantCulture, out decimal token) || !double.TryParse(text[..n], NumberStyles.Float,
+                CultureInfo.InvariantCulture, out double value) || !Short(value, out number) || number != token)
+                return false;
+            text = text[n..];
+            return true;
+        }
     }
 
     private const NumberStyles GroupedNumber = NumberStyles.Float | NumberStyles.AllowThousands;
@@ -241,7 +473,7 @@ internal static class WorksheetNumber
 // Map each issue from its visible-row index to its physical worksheet row.
 internal readonly record struct WorksheetNumericValues(double[] Values, int VisibleRows,
     Dictionary<int, (int PhysicalRow, WorksheetNumberIssue Issue)> Misplaced = null,
-    Dictionary<int, bool> PossibleCancellations = null)
+    Dictionary<int, bool> PossibleCancellations = null, Dictionary<int, double> DecimalCalculations = null)
 {
     internal WorksheetNumberIssue IssueAt(int index) =>
         Misplaced != null && Misplaced.TryGetValue(index, out var cell) ? cell.Issue : WorksheetNumberIssue.None;

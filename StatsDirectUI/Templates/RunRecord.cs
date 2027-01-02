@@ -23,7 +23,7 @@ namespace StatsDirect.Templates
     public static class RunRecord
     {
         internal static bool UsesOriginalMeasurements(string operation) => operation is
-            "QuickSummary" or "UnivariateSummary" or "UnivariateSummaryToWorksheetOnly" or "WeightedUnivariateSummary";
+            "QuickSummary" or "UnivariateSummary" or "UnivariateSummaryToWorksheetOnly" or "WeightedUnivariateSummary" or "Wilcoxon";
 
         public const int Version = 1;
         /// <summary>Above this many values in the pointer frames of a run, the values are not kept with the result: the workbook is read instead.</summary>
@@ -791,8 +791,16 @@ namespace StatsDirect.Templates
                 w.WriteBoolean("contiguousSource", acquired.ProvesSourceRange(origin.TopRow + (origin.HasTitle ? 1 : 0),
                     origin.TopRow + origin.Rows - 1, acquired.Count));
                 w.WriteString("hash", acquired.HashAt(acquired.Count));
-                if (variable is DoubleVariable { SummarySource: not null })
+                if (variable is DoubleVariable { SummarySource: { } raw } numeric)
+                {
                     w.WriteBoolean("summaryDecimals", true);
+                    // The hash covers the original values. A mixed column may
+                    // contain a measurement identical to a formula result.
+                    w.WriteStartArray("decimalRows");
+                    for (int i = 0; i < raw.Length; i++)
+                        if (raw[i] != numeric.Data[i]) w.WriteNumberValue(i);
+                    w.WriteEndArray();
+                }
                 w.WriteEndObject();
             }
             w.WriteEndArray();

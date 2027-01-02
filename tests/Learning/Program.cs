@@ -58,6 +58,12 @@ internal static partial class Program
             {
                 if (mode == "reliability-desktop") { await TestDesktopReliability(main); TestDocumentRecovery(); }
                 else if (mode == "reliability-ai") await TestChatGPTBoundaries();
+                else if (mode == "calculations")
+                {
+                    main.EnsureStartupDocument();
+                    await Task.Delay(100);
+                    await TestCalculations(main, (frmSpreadsheetGear)main.ActiveMdiChild);
+                }
                 else if (mode == "file-integrity")
                 {
                     main.EnsureStartupDocument();

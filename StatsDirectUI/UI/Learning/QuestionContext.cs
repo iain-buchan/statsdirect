@@ -74,8 +74,8 @@ internal sealed class QuestionContext
     private readonly frmSpreadsheetGear snapshotSheet;
     private readonly (string Sheet, string Range, bool SingleCell) snapshotSelection;
     private readonly List<JsonObject> worksheetReads = new();
-    private readonly Dictionary<string, (frmSpreadsheetGear Grid, JsonObject Data)> datasets = new();
-    private readonly Dictionary<string, (frmSpreadsheetGear Grid, JsonObject Data, JsonObject Evidence)> pendingWorksheetReads = new();
+    private readonly Dictionary<string, (frmSpreadsheetGear Grid, JsonObject Data, WorksheetArithmetic[] Arithmetic)> datasets = new();
+    private readonly Dictionary<string, (frmSpreadsheetGear Grid, JsonObject Data, WorksheetArithmetic[] Arithmetic, JsonObject Evidence)> pendingWorksheetReads = new();
     private readonly HashSet<string> intendedRowSubsets = new();
     private ReportSourceRange worksheetReportSource;
     // The selection at Send that bounds this question's reads of its workbook, and whether the question names the selection.
@@ -280,7 +280,7 @@ internal sealed class QuestionContext
             string key = arguments.S("datasetId") + ":" + arguments.S("operation") + ":" + arguments.B("agreement") + ":" + arguments.S("studyType");
             if (!calculations.TryGetValue(key, out var task))
             {
-                task = CalculateAsync(dataset.Grid, dataset.Data, arguments);
+                task = CalculateAsync(dataset.Grid, dataset.Data, dataset.Arithmetic, arguments);
                 calculations.Add(key, task); // Include in-flight and failed calls: never append a duplicate after a retry.
             }
             var result = await task; Check(); return result.DeepClone();
@@ -291,7 +291,8 @@ internal sealed class QuestionContext
             JsonObject evidence = null;
             // Local summaries use the same validated block but need no worksheet-wide range
             // evidence, remote receipt or R binding. No tool argument can select this path.
-            var data = grid.LearningRead(arguments, trackWorksheetReads && !localSummary ? read => evidence = read : null,
+            var arithmetic = scriptOnly || localSummary ? null : new List<WorksheetArithmetic>();
+            var data = grid.LearningReadForCalculation(arguments, arithmetic, trackWorksheetReads && !localSummary ? read => evidence = read : null,
                 snapshotFormats: tutor?.UsesSnapshots == true, localSummary: localSummary);
             Check();
             // A read outside the selection at Send is refused before anything of it is kept: no values, receipt or R binding.
@@ -301,8 +302,8 @@ internal sealed class QuestionContext
             if (localSummary) return data;
             string id = Guid.NewGuid().ToString("N"); data["datasetId"] = id;
             var snapshot = (JsonObject)data.DeepClone();
-            if (evidence == null) datasets[id] = (grid, snapshot);
-            else pendingWorksheetReads[id] = (grid, snapshot, evidence);
+            if (evidence == null) datasets[id] = (grid, snapshot, arithmetic?.ToArray());
+            else pendingWorksheetReads[id] = (grid, snapshot, arithmetic?.ToArray(), evidence);
             data.Remove("rowIndices");   // for the engine alone: an assistant has the same rows as text
             // The R editor uses the same literal values, never a later read of the worksheet.
             data["rCode"] = ConversationRScript.Dataset(data);
@@ -337,7 +338,7 @@ internal sealed class QuestionContext
     {
         string id = response.S("datasetId");
         if (!pendingWorksheetReads.Remove(id, out var read)) return;
-        datasets.Add(id, (read.Grid, read.Data));
+        datasets.Add(id, (read.Grid, read.Data, read.Arithmetic));
         if (read.Evidence.B("selectedRows") || IsReportSource(read.Data))
             intendedRowSubsets.Add(id);
         read.Evidence.Remove("selectedRows");
@@ -367,21 +368,24 @@ internal sealed class QuestionContext
         }
         if (notices.Count > 0) message["worksheetRowNotice"] = string.Join("\n", notices.Distinct());
     }
-    private async Task<JsonNode> CalculateAsync(frmSpreadsheetGear grid, JsonObject data, JsonObject arguments)
+    private async Task<JsonNode> CalculateAsync(frmSpreadsheetGear grid, JsonObject data, WorksheetArithmetic[] arithmetic, JsonObject arguments)
     {
         Check(); var main = (frmMain)grid.MdiParent;
         void CheckDataset()
         {
             Check();
-            var current = grid.LearningRead(new JsonObject { ["sheetIndex"] = data.I("sheetIndex"), ["firstRow"] = data.I("firstRow"), ["lastRow"] = data.I("lastRow"), ["columns"] = new JsonArray(data.A("columns").Select(c => (JsonNode)JsonValue.Create(c.I("index"))).ToArray()) });
+            var currentArithmetic = new List<WorksheetArithmetic>();
+            var current = grid.LearningReadForCalculation(new JsonObject { ["sheetIndex"] = data.I("sheetIndex"), ["firstRow"] = data.I("firstRow"), ["lastRow"] = data.I("lastRow"), ["columns"] = new JsonArray(data.A("columns").Select(c => (JsonNode)JsonValue.Create(c.I("index"))).ToArray()) }, currentArithmetic,
+                trackWorksheetReads ? _ => { } : null, snapshotFormats: tutor?.UsesSnapshots == true);
             var original = data.DeepClone().AsObject(); original.Remove("datasetId"); original.Remove("blankRowsOmitted");
             // Hidden rows still show, by their absence: only the words differ, which also name what was asked for beyond this range
             original.Remove("hiddenLeftOut"); current.Remove("hiddenLeftOut");
-            if (!JsonNode.DeepEquals(original, current)) throw new InvalidOperationException("The selected data changed after it was read. Review sharing again before calculating.");
+            if (!JsonNode.DeepEquals(original, current) || arithmetic == null || !currentArithmetic.SequenceEqual(arithmetic))
+                throw new InvalidOperationException("The selected data changed after it was read. Review sharing again before calculating.");
         }
         CheckDataset();
         if (main.InOperation || main.LearningCalculationRunning) throw new InvalidOperationException("Finish or stop the current analysis before running another.");
-        var calculation = new TutorCalculation(arguments.S("operation"), data, ((IGrid)grid).WorkbookPath, arguments.B("agreement"), arguments.S("studyType"), SdApplication.SoleInstance, token);
+        var calculation = new TutorCalculation(arguments.S("operation"), data, ((IGrid)grid).WorkbookPath, arguments.B("agreement"), arguments.S("studyType"), SdApplication.SoleInstance, token, arithmetic);
         main.LearningCalculationRunning = true;
         try
         {
@@ -390,6 +394,10 @@ internal sealed class QuestionContext
             var report = main.SelectedReportWindow as frmReportWebView ?? throw new InvalidOperationException("Open an HTML report to receive the result.");
             string item = await report.AppendLearningResultAsync(calculation.Html, arguments.S("operation"), calculation.Record, CheckDataset);
             var record = JsonNode.Parse(calculation.Record);
+            // Positions used for local replay stay in the report, never in the tool response.
+            if (arguments.S("operation") == "Wilcoxon" && record?["values"] is JsonObject local)
+                foreach (string key in local.Select(p => p.Key).Where(k => k.StartsWith("wilcoxon", StringComparison.Ordinal)).ToArray())
+                    local.Remove(key);
             string text = WebUtility.HtmlDecode(Regex.Replace(Regex.Replace(calculation.Html, @"<svg\b[^>]*>.*?</svg>", "[Chart]", RegexOptions.Singleline | RegexOptions.IgnoreCase), "<[^>]+>", " "));
             return new JsonObject { ["state"] = "completed", ["operation"] = arguments.S("operation"), ["datasetId"] = arguments.S("datasetId"), ["reportId"] = report.Id(), ["itemId"] = item, ["text"] = text.Limit(24000), ["values"] = record?["values"]?.DeepClone(), ["warnings"] = calculation.Warnings, ["hasSVG"] = calculation.Html.Contains("<svg"), ["continueInR"] = true };
         }

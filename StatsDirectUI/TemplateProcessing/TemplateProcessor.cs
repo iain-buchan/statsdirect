@@ -335,6 +335,35 @@ namespace StatsDirect.TemplateProcessing
             return StepOutput.Empty();
         }
 
+        // Work on a separate array whenever a decimal calculation is recovered.
+        // The source remains available to the record and its workbook checks.
+        private static bool PrepareMeasurements(DataFrame frame, bool signedRanks)
+        {
+            bool constant = false;
+            foreach (var variable in frame.Variables.OfType<DoubleVariable>())
+            {
+                if (variable.GetType() != typeof(DoubleVariable) || variable.Data == null) continue;
+                double[] recovered = Rounding.SummaryReadings(variable.Data, variable.DecimalCalculations);
+                if (recovered == variable.Data) continue;
+                variable.SummarySource = variable.Data;
+                variable.Data = recovered;
+                if (!signedRanks && !constant)
+                {
+                    static bool Varies(double[] values) =>
+                        values.Where(x => x != Constant.MISSING).Distinct().Skip(1).Any();
+                    constant = !Varies(recovered) && Varies(variable.SummarySource);
+                }
+            }
+            if (signedRanks && frame.VariableCount == 2 && frame.Variables.Any(v => v?.Origin is WorksheetOrigin) &&
+                frame.Variables[0] is DoubleVariable a && frame.Variables[1] is DoubleVariable b)
+                for (int i = 0; i < Math.Min(a.Length, b.Length); i++)
+                    if (Rounding.ReviewPair(a.Data[i], b.Data[i]))
+                        throw new TemplateOperationCancelledException(
+                            $"Rounding could change the sign of pair {i + 1}. Check the precision of the original pair. Use ROUND at the intended precision.",
+                            "Wilcoxon");
+            return constant;
+        }
+
         /// <summary>
         /// Takes the rounding of the worksheet's arithmetic out of the columns of numbers that were just selected (Rounding.SettleReadings), so
         /// that every method, and the R code of the analysis, has the same readings whether they were typed or worked out.
@@ -342,7 +371,7 @@ namespace StatsDirect.TemplateProcessing
         /// <param name="parameters">The parameters that were asked for.</param>
         /// <param name="filled">What the host gave for them.</param>
         /// <param name="context">What the operation had before.</param>
-        private static void SettleReadings(IEnumerable<Parameter> parameters, ParameterBag filled, ParameterBag context)
+        private void SettleReadings(IEnumerable<Parameter> parameters, ParameterBag filled, ParameterBag context)
         {
             static IEnumerable<double[]> Columns(ParameterBag bag, string name) =>
                 ((name != null && bag != null && bag.ContainsKey(name) && bag[name] is { HasData: true } given ? given.AsObject : null) switch
@@ -357,30 +386,14 @@ namespace StatsDirect.TemplateProcessing
             {
                 if (!RunRecord.UsesOriginalMeasurements(parameter.Operation?.Name) ||
                     filled == null || !filled.ContainsKey(parameter.Name) || filled[parameter.Name]?.AsObject is not DataFrame summary) continue;
-                foreach (var variable in summary.Variables.OfType<DoubleVariable>())
-                {
-                    if (variable.GetType() != typeof(DoubleVariable) || variable.Data == null) continue;
-                    double[] recovered = Rounding.SummaryReadings(variable.Data);
-                    if (recovered == variable.Data) continue;
-                    variable.SummarySource = variable.Data;
-                    variable.Data = recovered;
-                }
+                if (PrepareMeasurements(summary, parameter.Operation.Name == "Wilcoxon"))
+                    host.Warning("The worksheet results differed only through rounding. The decimal calculations give a constant column. Check the source precision before interpreting zero spread.", "Calculated readings");
             }
             List<double[]> columns = parameters.Where(p => p is FrameParameter or Frame2DParameter)
                 .Where(p => !RunRecord.UsesOriginalMeasurements(p.Operation?.Name))
                 .SelectMany(p => Columns(filled, p.Name)).ToList();
             if (columns.Count > 0)
-            {
-                bool signedRanks = parameters.Any(p => p.Name == "data" && p.Operation?.Name == "Wilcoxon");
-                bool worksheetPair = signedRanks && columns.Count == 2 && filled["data"].AsObject is DataFrame pairs &&
-                    pairs.Variables.Any(v => v?.Origin is WorksheetOrigin);
-                int uncertain = Rounding.SettleForAnalysis(columns, context.Pairs.SelectMany(p => Columns(context, p.Key)).ToList(),
-                    signedRanks, worksheetPair);
-                if (uncertain != 0)
-                    throw new TemplateOperationCancelledException(
-                        $"Rounding could change the sign of pair {uncertain}. Check the precision of the original pair. Use ROUND at the intended precision.",
-                        "Wilcoxon");
-            }
+                Rounding.SettleReadings(columns, context.Pairs.SelectMany(p => Columns(context, p.Key)).ToList());
             foreach (Parameter parameter in parameters.OfType<GroupedCovarianceParameter>())
                 if (filled != null && parameter.Name != null && filled.ContainsKey(parameter.Name) && filled[parameter.Name]?.AsObject is Builtins.GroupedCovarianceData grouped)
                     grouped.SettleReadings();

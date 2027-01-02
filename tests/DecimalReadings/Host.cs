@@ -342,7 +342,15 @@ internal sealed class Host : ITemplateHost, IProgressBar
                         if (kind == "counts" && parts.TryGetValue(question.Name, out string total) && people.TryGetValue(total, out int[] all))
                             whole = whole.Select((v, i) => i < all.Length ? Math.Min(v, all[i]) : v).ToArray();
                         if (kind == "counts") people[question.Name] = whole;
-                        now.Variables.Add(new DoubleVariable(Gap(whole.Select(v => kind == "readings" ? Cell(v) : kind == "fractions" ? (1 + v % 9) / 10.0 : v).ToArray(), Constant.MISSING), title));
+                        var reading = new DoubleVariable(Gap(whole.Select(v => kind == "readings" ? Cell(v) : kind == "fractions" ? (1 + v % 9) / 10.0 : v).ToArray(), Constant.MISSING), title);
+                        if (before != null && kind == "readings")
+                        {
+                            double[] targets = Gap(whole.Select(Reading).ToArray(), Constant.MISSING);
+                            typeof(DoubleVariable).GetField("DecimalCalculations", System.Reflection.BindingFlags.Instance |
+                                System.Reflection.BindingFlags.NonPublic)!.SetValue(reading,
+                                Enumerable.Range(0, targets.Length).ToDictionary(i => i, i => targets[i]));
+                        }
+                        now.Variables.Add(reading);
                         // one that asks for whole numbers must not pass because all of these are tens
                         test.Variables.Add(new DoubleVariable(whole.Select(v => kind == "readings" ? v / 10.0 - (v != 0 && v % 10 == 0 ? 0.05 : 0) : kind == "fractions" ? (1 + v % 9) / 10.0 : v).ToArray(), title));
                         break;

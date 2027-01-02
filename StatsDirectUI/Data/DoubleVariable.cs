@@ -16,7 +16,11 @@ namespace StatsDirect.Data
         [NonSerialized]
         internal System.Collections.Generic.Dictionary<int, bool> PossibleCancellations; // row -> subtraction identified
 
-        // An exact source for checking a summary column against the workbook,
+        // Only validated decimal arithmetic. Index in Data, after removing any heading.
+        [NonSerialized]
+        internal System.Collections.Generic.Dictionary<int, double> DecimalCalculations;
+
+        // An exact source for checking the column against the workbook,
         // if its calculated decimal values were recovered during acquisition.
         [NonSerialized]
         internal double[] SummarySource;

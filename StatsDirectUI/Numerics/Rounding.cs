@@ -91,55 +91,35 @@ namespace StatsDirect.Numerics
         // The number of readings in a mean, up to 99, times the units of their last decimal place, up to the fourth
         private static readonly double[] Divisors = (from n in Enumerable.Range(3, 97) from d in Enumerable.Range(0, 5) select n * PowerOf10[d]).Distinct().OrderBy(divisor => divisor).ToArray();
 
-        // Recover calculated decimal readings as elsewhere, unless that would
-        // remove a nonzero observation or merge a reading with a measured level.
-        // Decide for the whole column so the result is independent of row order.
-        internal static double[] SummaryReadings(double[] readings)
+        // A difference of short decimals and two distinct measurements can
+        // have exactly the same bits. Only recover an independently verified
+        // calculation, at its own row, within the existing settlement limits.
+        internal static double[] SummaryReadings(double[] readings, IReadOnlyDictionary<int, double> calculations)
         {
+            if (calculations == null || calculations.Count == 0) return readings;
             double[] candidate = (double[])readings.Clone();
             SettleReadings(new[] { candidate }, Array.Empty<double[]>());
-            if (readings.AsSpan().SequenceEqual(candidate)) return readings;
-            var observed = new HashSet<double>(readings);
-            // Check distinct neighbours at their supplied precision, independent
-            // of row order. More distant subtractions elsewhere in the column
-            // must not mask a close pair or change its measured separation.
-            var typed = new Dictionary<double, double>();
-            int previous = -1;
-            foreach (int i in Enumerable.Range(0, readings.Length).Where(i => IsReading(readings[i])).OrderBy(i => readings[i]))
+            bool changed = false;
+            for (int i = 0; i < readings.Length; i++)
             {
-                double x = readings[i], target = candidate[i];
-                if (x != target)
-                {
-                    if (target == 0 || observed.Contains(target)) return readings;
-                    if (CanBeTyped(x) && !typed.TryAdd(target, x) && typed[target] != x) return readings;
-                }
-                if (previous >= 0 && readings[previous] != x)
-                {
-                    double y = readings[previous], other = candidate[previous];
-                    double reach = Reach(Math.Max(Math.Abs(x), Math.Abs(y)));
-                    if (x - y <= 8 * reach && (x != target || y != other))
-                    {
-                        // One end can move on its own, or to a different level.
-                        if (target != other) return readings;
-                        // Differences of larger decimal readings can lie on a
-                        // coarser binary grid. Keep the closest levels, exact
-                        // midpoints and readings that still use their low bits.
-                        double move = Math.Max(x - target, target - y);
-                        if (move <= reach || move <= 4 * reach &&
-                            (LastFigure(x) < 8 * LastPlace(x) || LastFigure(y) < 8 * LastPlace(y) ||
-                             x - target == target - y))
-                            return readings;
-                    }
-                }
-                previous = i;
+                if (readings[i] == candidate[i]) continue;
+                if (IsReading(readings[i]) && calculations.TryGetValue(i, out double target) && candidate[i] == target)
+                    changed = true;
+                else
+                    candidate[i] = readings[i];
             }
-            return candidate;
+            return changed ? candidate : readings;
         }
 
-        // What a subtraction leaves of zero settles to zero in the signed ranks as
-        // in every other analysis, from a formula, a pasted value or a file alike.
-        // Two typed readings can be too close for the test to tell them apart.
-        // Return the first such pair, or zero if there is none.
+        internal static bool ClosePair(double a, double b) =>
+            a != b && a != 0 && b != 0 && IsReading(a) && IsReading(b) &&
+            (a != Math.Truncate(a) || b != Math.Truncate(b)) &&
+            Math.Abs(a - b) <= Math.Min(2.5e-15 * Math.Max(Math.Abs(a), Math.Abs(b)), 2 * Reach(Math.Max(Math.Abs(a), Math.Abs(b))));
+
+        internal static bool ReviewPair(double a, double b) => ClosePair(a, b) && CanBeTyped(a) && CanBeTyped(b);
+
+        // Legacy records without original measurements used column-wide
+        // settlement. Preserve it when checking those records against a file.
         internal static int SettleForAnalysis(IReadOnlyList<double[]> columns, IEnumerable<double[]> earlier, bool signedRanks, bool checkPairs = true)
         {
             bool paired = columns.Count == 2 && columns[0].Length == columns[1].Length;

@@ -9,6 +9,9 @@ using System.Text.Json.Nodes;
 
 namespace StatsDirect.UI;
 
+// Local calculation evidence is never part of the JSON returned by a read.
+internal readonly record struct WorksheetArithmetic(int Column, int Row, bool? Cancellation, double? DecimalTarget, bool Outside);
+
 internal partial class frmSpreadsheetGear
 {
     internal int LearningVersion { get; private set; }
@@ -205,7 +208,11 @@ internal partial class frmSpreadsheetGear
     }
 
     internal JsonObject LearningRead(JsonObject options, Action<JsonObject> captureEvidence = null,
-        bool snapshotFormats = false, bool localSummary = false) => workbookView.WithLock(() =>
+        bool snapshotFormats = false, bool localSummary = false) =>
+        LearningReadForCalculation(options, null, captureEvidence, snapshotFormats, localSummary);
+
+    internal JsonObject LearningReadForCalculation(JsonObject options, List<WorksheetArithmetic> arithmetic,
+        Action<JsonObject> captureEvidence = null, bool snapshotFormats = false, bool localSummary = false) => workbookView.WithLock(() =>
     {
         // Formula cells send their current results: a workbook that calculates manually can hold results older than the cells they
         // come from, or none, so it is calculated first, as F9 does. It keeps calculating manually.
@@ -276,6 +283,19 @@ internal partial class frmSpreadsheetGear
                 object value = cell.Value;
                 format?.Observe(cell, value);
                 if (value is double number && !double.IsFinite(number)) { value = null; errors = true; }
+                if (arithmetic != null && value is double reading && cell.HasFormula)
+                {
+                    bool outside = false;
+                    bool Included(int r, int c)
+                    {
+                        if (Array.BinarySearch(rows, r) >= 0 && Array.IndexOf(columns, c) >= 0) return true;
+                        outside = true;
+                        return false;
+                    }
+                    var source = WorksheetNumber.Calculation(cell, reading, Included);
+                    if (outside || source.Cancellation != null || source.DecimalTarget != null)
+                        arithmetic.Add(new(column, values.Count, source.Cancellation, source.DecimalTarget, outside));
+                }
                 values.Add(value == null ? null : JsonSerializer.SerializeToNode(value));
                 texts.Add(cell.Text);
             }

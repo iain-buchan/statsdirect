@@ -37,8 +37,20 @@ scale <- pmax(abs(x), abs(y))
 four_steps <- 4 * binary_step(scale)
 bound <- ifelse(x == trunc(x) & y == trunc(y), 0, 2.5e-15 * scale)
 supplied <- x == 0 | y == 0
+# New records distinguish measured pairs from calculated remainders.
+# Keep the earlier cancellation rule when replaying older reports.
+if (isTRUE(attr(first, "sd.measured", exact = TRUE))) {
+  close <- d != 0 & abs(d) <= pmin(bound, 2 * four_steps)
+  if (any(close) || any(d != 0 & abs(d) <= max(abs(d)) * 1e-9))
+    cat("Very small differences retained. Check the precision of measured and pasted values. Use ROUND if needed.\n")
+  supplied <- supplied | close
+}
 retain <- d != 0 & (supplied | abs(d) > pmin(bound, 2 * four_steps))
 reach <- pmin(bound, four_steps)
+if (isTRUE(attr(first, "sd.measured", exact = TRUE))) {
+  magnitude <- abs(d[close])
+  reach[close] <- ifelse(magnitude == trunc(magnitude), 0, pmin(2.5e-15*magnitude, 4*binary_step(magnitude)))
+}
 n <- length(d)
 nz <- d[retain]
 if (!length(nz)) stop("All differences are zero; at least one non-zero difference is required.")

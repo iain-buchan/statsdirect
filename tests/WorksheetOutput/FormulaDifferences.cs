@@ -45,8 +45,9 @@ internal sealed class FormulaDifferences(WorkbookView view, IGetCells reader, IT
 
     private static int Ranked(ParameterBag output) => Convert.ToInt32(output["non_0"].AsObject);
 
-    private static readonly MethodInfo Settle = typeof(Rounding).GetMethod("SettleForAnalysis",
-        BindingFlags.Static | BindingFlags.NonPublic)!;
+    private static readonly MethodInfo Prepare = typeof(StatsDirect.TemplateProcessing.TemplateProcessor)
+        .GetMethod("PrepareMeasurements", BindingFlags.Static | BindingFlags.NonPublic)!;
+    private static void PrepareRanks(DataFrame frame) => Prepare.Invoke(null, [frame, true]);
 
     // Count sign assignments directly using twice the midrank as an integer weight.
     private static double ExactTail(int[,] data, int k, int n)
@@ -195,10 +196,61 @@ internal sealed class FormulaDifferences(WorkbookView view, IGetCells reader, IT
             }
             finally { view.ReleaseLock(); }
             var supplied = Acquire(22, 0, 6);
-            Settle.Invoke(null, [new[] { Values(supplied) }, Array.Empty<double[]>(), true, true]);
+            PrepareRanks(supplied);
             var actual = Signed(supplied);
             check(Ranked(actual) == 6 && actual["p_2"].AsDouble == (formula == "=0-T5" ? .0625 : .03125),
                 $"A genuine small reading in {formula} keeps its sign");
+        }
+
+        foreach (string formula in new[] { "=2^(-34)", "=-2^(-34)", "=IFERROR(N(2^(-54)),99)", "=-POWER(2,-58)", "=1/(2^34)", "=(2^-33)/2" })
+        {
+            view.GetLock();
+            try { view.ActiveWorksheet.Cells["W1"].Formula = formula; }
+            finally { view.ReleaseLock(); }
+            var frame = Acquire(22, 0, 6);
+            PrepareRanks(frame);
+            var output = Signed(frame);
+            check(Ranked(output) == 6 && output["p_2"].AsDouble == (Values(frame)[0] < 0 ? .0625 : .03125),
+                $"A literal power in {formula} keeps its measured sign");
+        }
+
+        foreach (string expression in new[] { "((1+2^(-49))-1)", "((1+POWER(2,-49))-1)", "(1+Y2-1)" })
+        {
+            view.GetLock();
+            try
+            {
+                var cells = view.ActiveWorksheet.Cells;
+                cells["Y2"].Value = Math.ScaleB(1, -49);
+                cells["W1"].Formula = "=" + expression;
+                cells["X1"].Formula = "=IFERROR(N(W1),99)";
+            }
+            finally { view.ReleaseLock(); }
+            foreach (int col in new[] { 22, 23 })
+            {
+                var frame = Acquire(col, 0, 6);
+                PrepareRanks(frame);
+                check(Values(frame)[0] == Math.ScaleB(1, -49), "An intentional small increment retains its exact worksheet value");
+                RequireReview(frame, expression);
+            }
+        }
+
+        // A zero in a precedent need not make the final result zero.
+        view.GetLock();
+        try
+        {
+            var cells = view.ActiveWorksheet.Cells;
+            cells["Y1"].Formula = "=(1100000000.2+1100000000.4-2200000000.6)";
+            cells["W1"].Formula = "=(0.00000095367431640625-Y1)";
+            cells["X1"].Formula = "=2^-42/Y1";
+            for (int i = 1; i <= 5; i++) cells[i, 22].Value = cells[i, 23].Value = 1000d * i;
+        }
+        finally { view.ReleaseLock(); }
+        foreach (int col in new[] { 22, 23 })
+        {
+            var frame = Acquire(col, 0, 6);
+            PrepareRanks(frame);
+            check(Values(frame)[0] == Math.ScaleB(1, -21), "A new operation on the remainder retains its result");
+            RequireReview(frame, "Subtraction from a different value or division by a remainder");
         }
 
         foreach (int sign in new[] { 1, -1 })
@@ -232,11 +284,12 @@ internal sealed class FormulaDifferences(WorkbookView view, IGetCells reader, IT
             foreach (int col in new[] { 2, 3, 4, 5, 9, 10, 11 })
             {
                 var data = Acquire(col, 0, 6);
-                // Beside differences from 1 to 5, one step in the last of 15 figures is what rounding leaves.
-                Settle.Invoke(null, [new[] { Values(data) }, Array.Empty<double[]>(), true, true]);
+                double original = Values(data)[0];
+                PrepareRanks(data);
                 var result = Signed(data);
-                check(Values(data)[0] == 0 && Ranked(result) == 5 && result["p_2"].AsDouble == .0625,
-                    $"A difference in the last figure is not ranked in column {col + 1}, sign {sign}");
+                check(original != 0 && Values(data)[0] == original && Ranked(result) == 6 &&
+                      result["p_2"].AsDouble == (col == 3 || sign > 0 ? .03125 : .0625),
+                    $"An explicit difference in the last figure retains its sign in column {col + 1}, sign {sign}");
             }
         }
     }
@@ -330,7 +383,7 @@ internal sealed class FormulaDifferences(WorkbookView view, IGetCells reader, IT
                 var fit = Regress.RptSimpleLinearRegression(regression).ParameterBag;
                 double slope = 12 * xy / (n * (n * n - 1));
                 var supplied = Acquire(col, 1, n);
-                Settle.Invoke(null, [new[] { Values(supplied) }, Array.Empty<double[]>(), true, true]);
+                PrepareRanks(supplied);
                 int marked = Values(supplied).Where((value, i) => value != 0 && expected[k, i] == 0).Count();
                 var ranks = Signed(supplied);
                 if ((marked > 0) != ranks.ContainsKey("wilcoxonZeroCount") ||
@@ -347,10 +400,12 @@ internal sealed class FormulaDifferences(WorkbookView view, IGetCells reader, IT
                 try { view.ActiveWorksheet.Cells["N2:N31"].Value = copied; }
                 finally { view.ReleaseLock(); }
                 var pasted = Acquire(13, 1, n);
-                Settle.Invoke(null, [new[] { Values(pasted) }, Array.Empty<double[]>(), true, true]);
+                double[] originals = Values(pasted).ToArray();
+                PrepareRanks(pasted);
                 var again = Signed(pasted);
-                if (Ranked(again) != ranked || Math.Abs(again["p_2"].AsDouble - ExactTail(expected, k, n)) > 1e-12)
-                    throw new InvalidOperationException($"{label} pasted as values: {Ranked(again)} signed ranks, {ranked} expected");
+                if (!Values(pasted).SequenceEqual(originals) || Ranked(again) != originals.Count(v => v != 0) ||
+                    Ranked(again) != ranked && !again["sample_2"].AsObject.ToString()!.Contains("precision"))
+                    throw new InvalidOperationException($"{label} pasted readings lost a sign or lacked the precision caution");
             }
         }
         for (int k = 0; k < nearZero.Length; k++)
@@ -392,8 +447,8 @@ internal sealed class FormulaDifferences(WorkbookView view, IGetCells reader, IT
                 pair.Variables.Add(Acquire(col + 1, 1, n).Variables[0]);
                 double[] a = Values(pair), b = ((DoubleVariable)pair.Variables[1]).Data;
                 beside += Enumerable.Range(0, n).Count(i => (a[i] == 0) != (b[i] == 0) && Math.Abs(a[i] - b[i]) < 1e-12);
-                int review = (int)Settle.Invoke(null, [new[] { a, b }, Array.Empty<double[]>(), true, true])!;
-                return review == 0 ? Signed(pair) : throw new InvalidOperationException($"Changes, sheet {sample + 1}: stopped for pair {review}");
+                PrepareRanks(pair);
+                return Signed(pair);
             }
             var calculated = Ranks(8);
             var exact = Ranks(10);

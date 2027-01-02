@@ -19,5 +19,11 @@ internal static partial class Program
         Check(ColumnLocator.Find(Pointer(3, "Group", "h-changed"), At) == null, "a column whose values have changed is found nowhere");
         Check(ColumnLocator.Find(Pointer(3, "Group", null), At) == 3, "a pointer without a hash keeps its recorded place");
         Check(ColumnLocator.Find(Pointer(1, "After", "h-after2"), At, reach: 2) == null, "a column beyond the reach is not found");
+        Check(ColumnLocator.Find(Pointer(2, "After", "h-after2", false), At, keepNamedSource: true) == 2,
+            "A changed source stays in place even with a same-title copy of the earlier data");
+        Check(ColumnLocator.Find(Pointer(2, "After", "h-before", false), At, keepNamedSource: true) == 2,
+            "A changed source stays in place even with an exact copy under a different title");
+        Check(ColumnLocator.Find(Pointer(1, "After", "h-after", false), At, keepNamedSource: true) == 2,
+            "A genuinely moved source is identified by both its name and its data");
     }
 }

@@ -85,12 +85,16 @@ namespace StatsDirect.UI
                         taken = RunRecord.Settled(frame.Variables.Select((beside, k) => k == place ? own : RunRecord.Values(beside)), null, pointer.SignedRanks)[place];
                         return RunRecord.Hash(taken) == column.Hash ? taken : own;
                     }
+                    // A named source still in place may now contain a genuine
+                    // one-step change. An unchanged copy elsewhere is not a move.
+                    bool namedSource = pointer.OriginalMeasurements && (column.HasTitle ||
+                        form is IGetCells cells && column.Title != cells.GetColumnTitle(column.Column - 1));
                     int? found = ColumnLocator.Find(column, index =>
                     {
                         IVariable v = index == column.Column ? variable : ReadAt(index);
                         if (v == null) return null;
                         return (v.Title, RunRecord.Hash(AsUsed(v)));
-                    });
+                    }, keepNamedSource: namedSource);
                     if (found != null && found != column.Column)
                     {
                         variable = ReadAt(found.Value) ?? variable;
