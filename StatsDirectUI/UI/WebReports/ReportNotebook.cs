@@ -251,8 +251,7 @@ internal static class ReportNotebook
             if (kind == "frame")
             {
                 ValidatePointer(input, context);
-                FramePointer pointer = FramePointer.From(input);
-                pointer.SignedRanks = RScriptWriter.Text(record, "operation") == "Wilcoxon";
+                FramePointer pointer = FramePointer.FromRun(input, record);
                 string heldKey = Text(input, "held", context) ?? name;
                 if (!heldKeys.Add(heldKey)) throw Failure(context + " reuses an ambiguous held-data key", "Rerun the analysis and export the new report.");   // as the import refuses it, held or not
                 var columns = new JsonArray();

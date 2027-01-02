@@ -17,8 +17,15 @@ namespace StatsDirect.R
         public string Path { get; set; }
         public string Sheet { get; set; }
         public string Mode { get; set; }
-        public bool SignedRanks { get; internal set; }
+        public bool SignedRanks { get; private set; }
         public IList<ColumnPointer> Columns { get; } = new List<ColumnPointer>();
+
+        public static FramePointer FromRun(JsonElement input, JsonElement record)
+        {
+            var pointer = From(input);
+            pointer.SignedRanks = RScriptWriter.Text(record, "operation") == "Wilcoxon";
+            return pointer;
+        }
 
         public static FramePointer From(JsonElement input)
         {
@@ -216,8 +223,7 @@ namespace StatsDirect.R
                             columns.Add(new Column { Title = c.Title, Values = c.Values });
                         continue;
                     }
-                    FramePointer pointer = FramePointer.From(input);
-                    pointer.SignedRanks = operation == "Wilcoxon";
+                    FramePointer pointer = FramePointer.FromRun(input, record);
                     string source = $"\"{pointer.File}\", sheet \"{pointer.Sheet}\"";
                     if (kept.ValueKind == JsonValueKind.Object && kept.TryGetProperty(Text(input, "held") ?? name, out JsonElement held) && held.ValueKind == JsonValueKind.Object)
                     {
