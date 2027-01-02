@@ -2359,42 +2359,54 @@ namespace StatsDirect.Builtins
             double[] x = new double[v0.Length + 1];
             double[] y = new double[v0.Length + 1];
 
-            int n;
-            string txc;
-            if (frame.VariableCount == 1)
+            DoubleVariable v1 = frame.VariableCount == 1 ? null : (DoubleVariable)frame.Variables[1];
+            string txc = v1 == null ? "(N/A * differences used)" : v1.Title;
+            int n = 0;
+            bool firstZero = true, secondZero = true, uncertainPair = false;
+            for (int row = 0; row < v0.Length; row++)
             {
-                int cnt = 0;
-                for (n = 0; n < v0.Length; n++)
-                {
-                    if (v0.Data[n] != Constant.MISSING)
-                    {
-                        ++cnt;
-                        y[cnt] = 0;
-                        x[cnt] = v0.Data[n];
-                    }
-                }
-                n = cnt;
-                txc = "(N/A * differences used)";
+                double a = v0.Data[row], b = v1?.Data[row] ?? 0;
+                if (a == Constant.MISSING || b == Constant.MISSING) continue;
+                x[++n] = a;
+                y[n] = b;
+                firstZero &= a == 0;
+                secondZero &= b == 0;
+                if (b == 0 && a != 0 && v0.PossibleCancellations?.ContainsKey(row) == true ||
+                    a == 0 && b != 0 && v1?.PossibleCancellations?.ContainsKey(row) == true)
+                    uncertainPair = true;
             }
-            else
-            {
-                int cnt = 0;
-                DoubleVariable v1 = (DoubleVariable)frame.Variables[1];
-                for (n = 0; n < v0.Length; n++)
-                {
-                    if (v0.Data[n] != Constant.MISSING && v1.Data[n] != Constant.MISSING)
-                    {
-                        ++cnt;
-                        y[cnt] = v1.Data[n];
-                        x[cnt] = v0.Data[n];
-                    }
-                }
-                n = cnt;
-                txc = v1.Title;
-            }
-
             if (n < 2)
                 throw new TemplateOperationCancelledException();
+
+            // A column of differences can also be supplied against a column
+            // of zeroes, on either side. Leave genuine pairs alone.
+            const string checkRounding = "A calculated difference close to zero could affect the signed ranks. Use ROUND at the intended precision or select the original pairs.";
+            if (!firstZero && !secondZero && uncertainPair)
+                throw new TemplateOperationCancelledException(checkRounding, "Wilcoxon");
+            var candidates = (secondZero ? v0 : firstZero ? v1 : null)?.PossibleCancellations;
+            List<int> formulaZeroes = null;
+            if (candidates != null)
+            {
+                double[] differences = secondZero ? x : y;
+                double largest = 0;
+                for (int i = 1; i <= n; i++)
+                    largest = Math.Max(largest, Math.Abs(differences[i]));
+                // Work on the test's private copy only. A non-zero sign can
+                // change the exact tail even when the magnitude is negligible.
+                int complete = 0;
+                for (int row = 0; row < v0.Length; row++)
+                {
+                    if (v0.Data[row] == Constant.MISSING || v1?.Data[row] == Constant.MISSING) continue;
+                    complete++;
+                    if (differences[complete] == 0 || !candidates.TryGetValue(row, out bool subtraction)) continue;
+                    if (!subtraction || Math.Abs(differences[complete]) > largest * 1e-9)
+                        throw new TemplateOperationCancelledException(checkRounding, "Wilcoxon");
+                    (formulaZeroes ??= new()).Add(complete);
+                    differences[complete] = 0;
+                }
+                if (formulaZeroes != null)
+                    txc += $" Formula remainders treated as zero: {formulaZeroes.Count}.";
+            }
 
             double xf, ned, w, pl, pu, p2;
             int n1;
@@ -2411,6 +2423,15 @@ namespace StatsDirect.Builtins
             outputParameters.AddOutput("sample_1", v0.Title);
             outputParameters.AddOutput("sample_2", txc);
             outputParameters.AddOutput("non_0", n1);
+            if (formulaZeroes != null)
+            {
+                // The record retains the readings. Save positions among the
+                // complete differences in chunks below the scalar text limit.
+                outputParameters.AddOutput("wilcoxonZeroCount", formulaZeroes.Count);
+                for (int i = 0; i < formulaZeroes.Count; i += 160)
+                    outputParameters.AddOutput("wilcoxonRows" + i,
+                        string.Join(",", formulaZeroes.GetRange(i, Math.Min(160, formulaZeroes.Count - i))));
+            }
 
             // w is the sum of ranks for positive differences whichever way P is found; with more than 200 pairs it used to be
             // printed as the sum of signed ranks, which it is not.

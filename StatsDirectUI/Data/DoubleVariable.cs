@@ -11,6 +11,11 @@ namespace StatsDirect.Data
         private double max;
         private bool hasSummaries;
 
+        // Acquisition only. The general reader keeps every value. The signed
+        // ranks report can distinguish a computed difference from a measurement.
+        [NonSerialized]
+        internal System.Collections.Generic.Dictionary<int, bool> PossibleCancellations; // row -> subtraction identified
+
         public DoubleVariable()
         {
         }

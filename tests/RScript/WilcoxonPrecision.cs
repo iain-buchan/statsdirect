@@ -115,6 +115,72 @@ internal static partial class Program
         }
         Verify("decimal tie", new[] { .4, .2, 1, 2, 3, 4, 5 }, new[] { .3, .3, 0, 0, 0, 0, 0 },
             new[] { .1, -.1, 1, 2, 3, 4, 5 });
+
+        foreach (int exponent in new[] { -33, -34, -54, -58 })
+        foreach (double unit in new[] { 1.0, 1e-10 })
+        foreach (int sign in new[] { 1, -1 })
+        {
+            double[] exact = [sign * Math.ScaleB(1, exponent), unit, 2 * unit, 3 * unit, 4 * unit, 5 * unit];
+            string label = $"retained sign {sign} × 2^{exponent}, unit {unit}";
+            Verify(label, exact.ToArray(), null, exact, checkGaps: true);
+            Verify(label + " paired", exact.ToArray(), new double[6], exact, checkGaps: true);
+            Verify(label + " reverse", new double[6], exact.ToArray(), exact.Select(x => -x).ToArray(), checkGaps: true);
+        }
+
+        // A computed cancellation and a real reading can have the same
+        // magnitude. Save and reopen the unmodified readings and the decision.
+        foreach (var (count, route) in new[] { (1, 0), (1, 1), (1, -1), (161, 0) })
+        foreach (int sign in new[] { 1, -1 })
+        {
+            double small = sign * Math.ScaleB(1, -33);
+            double[] readings = [small, StatsDirect.Numerics.Constant.MISSING, .. Enumerable.Repeat(small, count), 1, 2, 3, 4, 5];
+            var variable = Column("Differences", readings.ToArray());
+            typeof(DoubleVariable).GetField("PossibleCancellations", System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic).SetValue(variable, Enumerable.Range(2, count).ToDictionary(i => i, _ => true));
+            var zeros = Column("Reference", new double[readings.Length]);
+            var input = new DataFrame(route < 0 ? zeros : variable);
+            if (route != 0) input.Variables.Add(route < 0 ? variable : zeros);
+            var (run, output) = Run("Wilcoxon", new() { ["data"] = input, ["gamma"] = .95 });
+            var saved = Record(run);
+            using var restored = System.Text.Json.JsonDocument.Parse(saved.GetRawText());
+            var script = RScriptWriter.Write(restored.RootElement, null, null);
+            double expectedP = sign > 0 ? .03125 : .0625;
+            Check(Convert.ToInt32(output.ParameterBag["non_0"].AsObject) == 6 &&
+                output.ParameterBag["p_2"].AsDouble == expectedP &&
+                saved.GetProperty("values").GetProperty("wilcoxonZeroCount").GetInt32() == count,
+                $"Only formula remainders lose their signs, including across chunks ({count}, {sign}, {route})");
+            string rawName = route < 0 ? "second" : "first";
+            replay.AppendLine("local({").AppendLine(script.Text)
+                .AppendLine($"raw <- {rawName}")
+                .AppendLine($"stopifnot(raw[1]=={sign}*2^-33, is.na(raw[2]), all(raw[3:{count + 2}]==raw[1]),")
+                .AppendLine($"  d[1]=={(route < 0 ? -1 : 1)}*raw[1], all(d[2:{count + 1}]==0), length(nz)==6, 2*min(lower,upper)=={expectedP.ToString(inv)})")
+                .AppendLine("cat('SIGNED_RANKS_VERIFIED\n')").AppendLine("})");
+            cases++;
+            if (count == 161 && sign == 1)
+            {
+                var partial = System.Text.Json.Nodes.JsonNode.Parse(saved.GetRawText());
+                partial["values"].AsObject().Remove("wilcoxonRows160");
+                var incomplete = RScriptWriter.Write(System.Text.Json.JsonSerializer.SerializeToElement(partial), null, null);
+                replay.AppendLine("stopifnot(inherits(try(local({").AppendLine(incomplete.Text)
+                    .AppendLine("}), silent=TRUE),'try-error'))");
+            }
+        }
+        // A long worksheet is read again on replay. Its old positions must
+        // never silently suppress fresh observations following an edit.
+        var longColumn = Enumerable.Range(0, 5010).Select(i => (double)i + 1).ToArray();
+        longColumn[0] = Math.ScaleB(1, -33);
+        var sheet = SheetFrame(Workbook, "Signs", 0, 0, ("Difference", longColumn));
+        typeof(DoubleVariable).GetField("PossibleCancellations", System.Reflection.BindingFlags.Instance |
+            System.Reflection.BindingFlags.NonPublic).SetValue(sheet.Variables[0], new Dictionary<int, bool> { [0] = true });
+        var pointer = Record(Run("Wilcoxon", new() { ["data"] = sheet, ["gamma"] = .95 }).run);
+        var current = longColumn.Cast<object>().ToArray();
+        current[0] = 1.0;
+        var changed = RScriptWriter.Write(pointer, null, location =>
+        {
+            Check(location.SignedRanks, "The worksheet reader knows to preserve the supplied signs before checking the values");
+            return new FrameValues { Columns = { new ColumnValues { Title = "Difference", Changed = true, Values = current } } };
+        });
+        Check(changed.Text.Contains("Run signed ranks again"), "Changed referenced data cannot inherit formula zeroes");
         string text = RunR(replay.ToString(), Path.Combine(TemporaryRoot, "wilcoxon-precision"));
         Check(text.Split("SIGNED_RANKS_VERIFIED").Length == cases + 1, $"All {cases} signed-rank scripts reproduce ranks, exact tails and Walsh limits");
     }

@@ -598,11 +598,14 @@ namespace StatsDirect.Templates
         /// <param name="columns">Columns that are selected together, with null for a blank cell.</param>
         /// <param name="earlier">Those that the analysis had before, if there are any.</param>
         public static object[][] Settled(IEnumerable<object[]> columns, IEnumerable<object[]> earlier = null)
+            => Settled(columns, earlier, false);
+
+        internal static object[][] Settled(IEnumerable<object[]> columns, IEnumerable<object[]> earlier, bool signedRanks)
         {
             static double[] Numbers(object[] column) => column.Select(value => value is double number ? number : Constant.MISSING).ToArray();
             object[][] given = columns.ToArray();
             double[][] numbers = given.Select(Numbers).ToArray();
-            Rounding.SettleReadings(numbers, (earlier ?? Enumerable.Empty<object[]>()).Select(Numbers).ToList());
+            Rounding.SettleForAnalysis(numbers, (earlier ?? Enumerable.Empty<object[]>()).Select(Numbers).ToList(), signedRanks);
             return given.Select((column, j) => column.Select((value, i) => value is double ? numbers[j][i] : value).ToArray()).ToArray();
         }
 

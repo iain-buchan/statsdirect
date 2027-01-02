@@ -353,7 +353,8 @@ namespace StatsDirect.TemplateProcessing
                 }).Where(v => v is not null && v.GetType() == typeof(DoubleVariable)).Select(v => ((DoubleVariable)v).Data).Where(data => data != null);
             List<double[]> columns = parameters.Where(p => p is FrameParameter or Frame2DParameter).SelectMany(p => Columns(filled, p.Name)).ToList();
             if (columns.Count > 0)
-                Numerics.Rounding.SettleReadings(columns, context.Pairs.SelectMany(p => Columns(context, p.Key)).ToList());
+                Numerics.Rounding.SettleForAnalysis(columns, context.Pairs.SelectMany(p => Columns(context, p.Key)).ToList(),
+                    parameters.Any(p => p.Name == "data" && p.Operation?.Name == "Wilcoxon"));
             foreach (Parameter parameter in parameters.OfType<GroupedCovarianceParameter>())
                 if (filled != null && parameter.Name != null && filled.ContainsKey(parameter.Name) && filled[parameter.Name]?.AsObject is Builtins.GroupedCovarianceData grouped)
                     grouped.SettleReadings();

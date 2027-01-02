@@ -91,6 +91,23 @@ namespace StatsDirect.Numerics
         // The number of readings in a mean, up to 99, times the units of their last decimal place, up to the fourth
         private static readonly double[] Divisors = (from n in Enumerable.Range(3, 97) from d in Enumerable.Range(0, 5) select n * PowerOf10[d]).Distinct().OrderBy(divisor => divisor).ToArray();
 
+        // A supplied difference has a sign of its own. Only the signed-rank
+        // input check has the information to identify worksheet cancellation.
+        // Preserve that sign through acquisition and rereading the worksheet.
+        internal static void SettleForAnalysis(IReadOnlyList<double[]> columns, IEnumerable<double[]> earlier, bool signedRanks)
+        {
+            bool paired = columns.Count == 2 && columns[0].Length == columns[1].Length;
+            double[][] before = signedRanks && (columns.Count == 1 || paired)
+                ? columns.Select(c => c.ToArray()).ToArray() : null;
+            SettleReadings(columns, earlier);
+            if (before == null) return;
+            for (int j = 0; j < before.Length; j++)
+                for (int i = 0; i < before[j].Length; i++)
+                    if (columns[j][i] == 0 && before[j][i] != 0 && IsReading(before[j][i])
+                        && (!paired || before[1 - j][i] == 0))
+                        columns[j][i] = before[j][i];
+        }
+
         /// <summary>
         /// Takes out of columns of readings what the computer's arithmetic put into those that were worked out in a worksheet. There 5.3 - 4.1 is
         /// 1.2000000000000002 and 0.3 - 0.2 is 0.09999999999999998, which are not the 1.2 and the 0.1 of a reading that was typed or that came

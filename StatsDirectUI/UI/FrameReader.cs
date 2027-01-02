@@ -48,7 +48,7 @@ namespace StatsDirect.UI
                 object[] read = RunRecord.Values(variable);
                 bool moved = false, changed = column.Hash != null && RunRecord.Hash(read) != column.Hash;
                 // the analysis had the column without the rounding of the worksheet's arithmetic
-                if (changed && RunRecord.Hash((settled ??= RunRecord.Settled(frame.Variables.Select(RunRecord.Values)))[i]) == column.Hash)
+                if (changed && RunRecord.Hash((settled ??= RunRecord.Settled(frame.Variables.Select(RunRecord.Values), null, pointer.SignedRanks))[i]) == column.Hash)
                 {
                     read = settled[i];
                     changed = false;
@@ -79,10 +79,10 @@ namespace StatsDirect.UI
                         object[] own = RunRecord.Values(v);
                         if (RunRecord.Hash(own) == column.Hash) return own;
                         if (v.Title == column.Title && ToTheEnd(own) is { } ended) return ended;
-                        object[] taken = RunRecord.Settled(new[] { own })[0];
+                        object[] taken = RunRecord.Settled(new[] { own }, null, pointer.SignedRanks)[0];
                         if (RunRecord.Hash(taken) == column.Hash) return taken;
                         // or beside the columns that it was selected with, as the analysis had it
-                        taken = RunRecord.Settled(frame.Variables.Select((beside, k) => k == place ? own : RunRecord.Values(beside)))[place];
+                        taken = RunRecord.Settled(frame.Variables.Select((beside, k) => k == place ? own : RunRecord.Values(beside)), null, pointer.SignedRanks)[place];
                         return RunRecord.Hash(taken) == column.Hash ? taken : own;
                     }
                     int? found = ColumnLocator.Find(column, index =>

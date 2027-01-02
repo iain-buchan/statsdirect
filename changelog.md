@@ -13,6 +13,7 @@ Changelog best practices reference: https://keepachangelog.com/en/1.0.0/
 - Changed the copyright dates in Help, About and the Windows installer to 1987–2027.
 
 ### Fixed
+- Analyses can use worksheet columns when a formula leaves a tiny rounding remainder close to zero. The signed ranks test checks calculated differences separately and retains the signs of genuine small readings.
 - Withheld unreliable estimates in logistic, conditional logistic and Cox regression, and carried the warnings into follow-on reports and Continue in R.
 - Corrected Wilcoxon signed ranks and confidence limits for small paired differences on a large common baseline. Continue in R now uses the same tie rules as the report.
 - Kept the original regression model available after Best sub-set selection. Continue in R now uses the selected predictors for the sub-set analysis and its residuals.

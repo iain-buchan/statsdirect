@@ -17,6 +17,7 @@ namespace StatsDirect.R
         public string Path { get; set; }
         public string Sheet { get; set; }
         public string Mode { get; set; }
+        public bool SignedRanks { get; internal set; }
         public IList<ColumnPointer> Columns { get; } = new List<ColumnPointer>();
 
         public static FramePointer From(JsonElement input)
@@ -78,7 +79,7 @@ namespace StatsDirect.R
         {
             if (Columns.Count != pointer.Columns.Count || !Columns.Any(c => c.Changed && c.Values != null))
                 return;
-            object[][] settled = RunRecord.Settled(Columns.Select(c => c.Values ?? Array.Empty<object>()), earlier);
+            object[][] settled = RunRecord.Settled(Columns.Select(c => c.Values ?? Array.Empty<object>()), earlier, pointer.SignedRanks);
             for (int i = 0; i < settled.Length; i++)
                 // a reader that says so of the very values of the record has its own reason
                 if (Columns[i].Changed && Columns[i].Values != null && RunRecord.Hash(Columns[i].Values) != pointer.Columns[i].Hash)
@@ -216,6 +217,7 @@ namespace StatsDirect.R
                         continue;
                     }
                     FramePointer pointer = FramePointer.From(input);
+                    pointer.SignedRanks = operation == "Wilcoxon";
                     string source = $"\"{pointer.File}\", sheet \"{pointer.Sheet}\"";
                     if (kept.ValueKind == JsonValueKind.Object && kept.TryGetProperty(Text(input, "held") ?? name, out JsonElement held) && held.ValueKind == JsonValueKind.Object)
                     {
@@ -500,6 +502,25 @@ namespace StatsDirect.R
                         && nativeValues.TryGetProperty("poissonUnstable", out var flag) && flag.ValueKind == JsonValueKind.True;
                     s.Append("sd_unavailable <- ").Append(Quote(mask ?? "")).Append('\n');
                     s.Append("sd_unstable <- ").Append(unstable ? "TRUE" : "FALSE").Append('\n');
+                }
+                if (recipe.File == "wilcoxon-signed-ranks.R" && nativeValues.ValueKind == JsonValueKind.Object
+                    && nativeValues.TryGetProperty("wilcoxonZeroCount", out var zeroes))
+                {
+                    // An edit can move or remove a difference. Never carry the
+                    // old row decisions forward onto a changed selection.
+                    if (columns.Any(c => c.Changed || c.Unavailable) || zeroes.ValueKind != JsonValueKind.Number
+                        || !zeroes.TryGetInt32(out int count) || count < 1
+                        || columns.Count is < 1 or > 2 || columns.Any(c => c.Values == null || count > c.Values.Length))
+                        s.AppendLine("stop('The differences have changed. Run signed ranks again in StatsDirect.')");
+                    else
+                    {
+                        var rows = new List<string>();
+                        for (int i = 0; i < count; i += 160)
+                            rows.Add(Quote(Text(nativeValues, "wilcoxonRows" + i) ?? ""));
+                        s.Append("attr(first, 'sd.zero') <- as.integer(unlist(strsplit(c(").Append(string.Join(", ", rows))
+                            .Append("), ',', fixed=TRUE)))\nif (length(attr(first, 'sd.zero')) != ").Append(count.ToString(inv))
+                            .Append(") stop('Incomplete record of formula remainders.')\n");
+                    }
                 }
                 if (recipe.File == "universal-agreement.R")
                 {

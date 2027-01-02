@@ -16,6 +16,16 @@ if (is.null(second)) {
   y <- second[keep]
 }
 d <- x - y
+# Preserve the readings. Apply the worksheet's decisions only to the
+# complete differences for this calculation, in their original order.
+zero <- attr(first, "sd.zero", exact = TRUE)
+if (length(zero)) {
+  if (anyNA(zero) || anyDuplicated(zero) || any(zero < 1 | zero > length(d)) ||
+      (any(x != 0) && any(y != 0)) || any(abs(d[zero]) > max(abs(d)) * 1e-9))
+    stop("The differences have changed. Run signed ranks again in StatsDirect.")
+  d[zero] <- 0
+  cat("Formula remainders treated as zero =", length(zero), "\n")
+}
 binary_step <- function(scale) {
   exponent <- floor(log2(scale))
   exponent <- exponent - (2^exponent > scale)

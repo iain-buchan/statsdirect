@@ -12,8 +12,7 @@ internal enum WorksheetNumberIssue
     None,
     InvalidGrouping,
     SeparatorText,
-    OutOfRange,
-    UncertainDifference
+    OutOfRange
 }
 
 internal static class WorksheetNumber
@@ -39,25 +38,61 @@ internal static class WorksheetNumber
         @"\A=POWER\(\s*[0-9]+\s*,\s*-[0-9]+\s*\)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    internal static bool UncertainDifference(SpreadsheetGear.IRange cell)
+    // These wrappers can pass a reading straight through, including an
+    // intentionally small one. A single nonzero result cannot be the blank
+    // or zero branch. Inspect the expression, never run it here.
+    private static readonly Regex Wrapper = new(
+        """\A=\s*(?:(?:ABS|SUM)\((.+)\)|(?:IFERROR|ROUND)\((.+),\s*\d+\)|IF\((?:TRUE|1=1),(.+),\s*0\)|IF\(\$?[A-Z]{1,3}\$?\d+="","",(.+)\))\s*\z""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex Difference = new(
+        @"[0-9)]\s*-\s*[$A-Z0-9.(]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // Subtracting two direct measurements cannot produce a non-zero
+    // remainder from equal inputs. Subtracting zero also preserves a ratio.
+    private static readonly Regex Readings = new(
+        @"\A=\s*\(*\s*(?:" + Factor + @")\s*-\s*(?:" + Factor + @")\s*\)*\s*\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    internal enum FormulaKind { Reading, Difference, Unknown }
+
+    internal static FormulaKind Classify(SpreadsheetGear.IRange cell)
     {
-        if (cell.HasArray) return true;
-        if (!cell.HasFormula) return false;
-        string formula = cell.Formula;
-        if (Power.IsMatch(formula)) return false;
-        if (!Factors.IsMatch(formula)) return true;
+        // No recursion, even for long chains of successive halvings.
         var cells = cell.Worksheet.Cells;
-        foreach (Match reference in References.Matches(formula))
+        for (int depth = 0; depth < 1024; depth++)
         {
-            int column = 0;
-            foreach (char c in reference.Groups[1].Value)
-                column = column * 26 + char.ToUpperInvariant(c) - 'A' + 1;
-            int row = int.Parse(reference.Groups[2].Value, CultureInfo.InvariantCulture);
-            if (column > cells.ColumnCount || row > cells.RowCount) return true;
-            var source = cells[row - 1, column - 1];
-            if (source.HasFormula || source.HasArray) return true;
+            if (cell.HasArray) return FormulaKind.Unknown;
+            if (!cell.HasFormula) return FormulaKind.Reading;
+            string formula = cell.Formula;
+            Match wrapper = Wrapper.Match(formula);
+            if (wrapper.Success)
+                for (int i = 1; i < wrapper.Groups.Count; i++)
+                    if (wrapper.Groups[i].Success) formula = "=" + wrapper.Groups[i].Value;
+            if (Power.IsMatch(formula)) return FormulaKind.Reading;
+            if (formula.EndsWith("-0", StringComparison.Ordinal) && Factors.IsMatch(formula[..^2]))
+                formula = formula[..^2].TrimEnd();
+            bool direct = Readings.IsMatch(formula);
+            if (!direct && !Factors.IsMatch(formula))
+                return Difference.IsMatch(formula) && formula.IndexOfAny(['"', '!', '[']) < 0 &&
+                    !formula.Contains("IF(", StringComparison.OrdinalIgnoreCase) ? FormulaKind.Difference : FormulaKind.Unknown;
+            var references = References.Matches(formula);
+            SpreadsheetGear.IRange next = null;
+            foreach (Match reference in references)
+            {
+                int column = 0;
+                foreach (char c in reference.Groups[1].Value)
+                    column = column * 26 + char.ToUpperInvariant(c) - 'A' + 1;
+                int row = int.Parse(reference.Groups[2].Value, CultureInfo.InvariantCulture);
+                if (column > cells.ColumnCount || row > cells.RowCount) return FormulaKind.Unknown;
+                var source = cells[row - 1, column - 1];
+                if (!source.HasFormula && !source.HasArray) continue;
+                if (references.Count != 1) return FormulaKind.Unknown;
+                next = source;
+            }
+            if (next == null) return FormulaKind.Reading;
+            cell = next;
         }
-        return false;
+        return FormulaKind.Unknown;
     }
 
     private const NumberStyles GroupedNumber = NumberStyles.Float | NumberStyles.AllowThousands;
@@ -178,7 +213,8 @@ internal static class WorksheetNumber
 
 // Map each issue from its visible-row index to its physical worksheet row.
 internal readonly record struct WorksheetNumericValues(double[] Values, int VisibleRows,
-    Dictionary<int, (int PhysicalRow, WorksheetNumberIssue Issue)> Misplaced = null)
+    Dictionary<int, (int PhysicalRow, WorksheetNumberIssue Issue)> Misplaced = null,
+    Dictionary<int, bool> PossibleCancellations = null)
 {
     internal WorksheetNumberIssue IssueAt(int index) =>
         Misplaced != null && Misplaced.TryGetValue(index, out var cell) ? cell.Issue : WorksheetNumberIssue.None;
@@ -200,7 +236,6 @@ internal sealed class WorksheetNumberFormatException(int row, int column, Worksh
     $"Cell {Formatting.ToExcelColumnName(column)}{(row + 1).ToString(CultureInfo.InvariantCulture)} " +
     (issue switch
     {
-        WorksheetNumberIssue.UncertainDifference => "has a formula result close to zero that may be a rounding error. Check the calculation and use ROUND at the intended precision or select the original measurements.",
         WorksheetNumberIssue.OutOfRange => "contains a number outside the supported range. Check the value and its exponent.",
         _ => "has a misplaced number separator. Check the decimal and thousands separators for your regional settings, or enter the value as a number."
     }))
