@@ -4,10 +4,10 @@
   "type": "module",
   "scripts": { "build": "node build.mjs" },
   "devDependencies": {
-    "dompurify": "3.5.2",
+    "dompurify": "3.5.3",
     "esbuild": "0.28.2",
     "highlight.js": "11.13.0",
-    "katex": "0.19.6",
+    "katex": "0.19.8",
     "marked": "18.4.1"
   }
 }

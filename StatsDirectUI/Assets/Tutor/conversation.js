@@ -3225,7 +3225,7 @@ Please report this to https://github.com/markedjs/marked.`;
   var dr = S.parse;
   var gr = y.lex;
 
-  // node_modules/.pnpm/dompurify@3.5.2/node_modules/dompurify/dist/purify.es.mjs
+  // node_modules/.pnpm/dompurify@3.5.3/node_modules/dompurify/dist/purify.es.mjs
   function _OverloadYield(e, d) {
     this.v = e, this.k = d;
   }
@@ -4137,8 +4137,9 @@ Please report this to https://github.com/markedjs/marked.`;
   var SELF_CLOSING_TAG = seal(/\/>/i);
   var ATTR_VALUE_BREAKOUT = seal(/((--!?|])>)|<\/(style|script|title|xmp|textarea|noscript|iframe|noembed|noframes)/i);
   var LEADING_WHITESPACE = seal(/^[\r\n\t ]+/);
+  var TMPL_NAME_CHARS = seal(/[{}$%<]/);
   function createInPlaceSanitizer(env) {
-    const getAttributes = env.getAttributes, getChildNodes = env.getChildNodes, getParentNode = env.getParentNode, getShadowRoot = env.getShadowRoot, removeChild = env.removeChild, MutationObserver = env.MutationObserver, readNodeType = env.readNodeType, readNodeName = env.readNodeName, isDocumentFragment = env.isDocumentFragment, stripAttributeNode = env.stripAttributeNode, isPatchLinkageAttribute = env.isPatchLinkageAttribute, transformCase = env.transformCase, isAllowedAttribute = env.isAllowedAttribute, isSafeForXml = env.isSafeForXml, getRemoved = env.getRemoved, createNodeIterator = env.createNodeIterator, sanitizeNode = env.sanitizeNode, runShadowNodeHooks = env.runShadowNodeHooks;
+    const getAttributes = env.getAttributes, getAttributeNode = env.getAttributeNode, getChildNodes = env.getChildNodes, getLastChild = env.getLastChild, getPreviousSibling = env.getPreviousSibling, getParentNode = env.getParentNode, getShadowRoot = env.getShadowRoot, removeChild = env.removeChild, MutationObserver = env.MutationObserver, readNodeType = env.readNodeType, readNodeName = env.readNodeName, isDocumentFragment = env.isDocumentFragment, stripAttributeNode = env.stripAttributeNode, isPatchLinkageAttribute = env.isPatchLinkageAttribute, transformCase = env.transformCase, isAllowedAttribute = env.isAllowedAttribute, isSafeForXml = env.isSafeForXml, getRemoved = env.getRemoved, createNodeIterator = env.createNodeIterator, sanitizeNode = env.sanitizeNode, runShadowNodeHooks = env.runShadowNodeHooks;
     let visitedNodes = null;
     let returnCounts = null;
     const saveTracking = function saveTracking2() {
@@ -4165,8 +4166,11 @@ Please report this to https://github.com/markedjs/marked.`;
           const shadowRoot = getShadowRoot(node);
           if (isDocumentFragment(shadowRoot)) stack.push(shadowRoot);
         }
-        const childNodes = getChildNodes(node);
-        if (childNodes) for (let i2 = childNodes.length - 1; i2 >= 0; --i2) stack.push(childNodes[i2]);
+        let child = getLastChild(node);
+        while (child) {
+          stack.push(child);
+          child = getPreviousSibling(child);
+        }
       }
     };
     const stripAttributes = function stripAttributes2(element, keepAllowed) {
@@ -4183,16 +4187,25 @@ Please report this to https://github.com/markedjs/marked.`;
         if (readNodeType(node) === NODE_TYPE.element) stripAttributes(node, true);
       });
     };
-    const neutralizeRoot = function neutralizeRoot2(root) {
-      neutralizeSubtree(root);
-      const childNodes = getChildNodes(root);
+    const removeChildren = function removeChildren2(parent) {
+      const childNodes = getChildNodes(parent);
       if (childNodes) arrayForEach(arraySlice(childNodes), (child) => {
         try {
-          removeChild(root, child);
+          removeChild(parent, child);
         } catch (_) {
         }
       });
-      if (readNodeType(root) === NODE_TYPE.element) stripAttributes(root, false);
+    };
+    const neutralizeRoot = function neutralizeRoot2(root) {
+      walkTree(root, (node) => {
+        if (readNodeType(node) === NODE_TYPE.element) stripAttributes(node, true);
+      }, true);
+      removeChildren(root);
+      if (readNodeType(root) === NODE_TYPE.element) {
+        stripAttributes(root, false);
+        const shadowRoot = getShadowRoot(root);
+        if (isDocumentFragment(shadowRoot)) removeChildren(shadowRoot);
+      }
     };
     const collectLiveNodes = function collectLiveNodes2(root) {
       const nodes = [];
@@ -4231,9 +4244,10 @@ Please report this to https://github.com/markedjs/marked.`;
     const neutralizeDiscarded = function neutralizeDiscarded2(root, before) {
       let rootRemoved = false;
       arrayForEach(getRemoved(), (entry) => {
-        if (entry.element) {
-          rootRemoved = rootRemoved || entry.element === root;
-          neutralizeSubtree(entry.element);
+        if (objectHasOwnProperty(entry, "element")) {
+          const element = entry.element;
+          rootRemoved = rootRemoved || element === root;
+          neutralizeSubtree(element);
         }
       });
       neutralizeEscapedElements(root, before);
@@ -4288,12 +4302,10 @@ Please report this to https://github.com/markedjs/marked.`;
           }
           if (nodeType === NODE_TYPE.element) {
             const element = node;
-            const lcTag = transformCase(readNodeName(node));
-            try {
-              if (element.hasAttribute && element.hasAttribute("patchsrc")) element.removeAttribute("patchsrc");
-              if (element.hasAttribute && element.hasAttribute("for") && isPatchLinkageAttribute("for", lcTag)) element.removeAttribute("for");
-            } catch (_) {
-            }
+            const patchsrc = getAttributeNode(element, "patchsrc");
+            if (patchsrc) stripAttributeNode(element, patchsrc, "patchsrc");
+            const linkage = getAttributeNode(element, "for");
+            if (linkage && isPatchLinkageAttribute("for", transformCase(readNodeName(node)))) stripAttributeNode(element, linkage, "for");
           }
           return true;
         });
@@ -4400,7 +4412,8 @@ Please report this to https://github.com/markedjs/marked.`;
     };
   };
   var _resolveSetOption = function _resolveSetOption2(cfg, key, fallback, options) {
-    return objectHasOwnProperty(cfg, key) && arrayIsArray(cfg[key]) ? addToSet(options.base ? cloneSet(options.base) : {}, cfg[key], options.transform) : fallback;
+    const base = objectHasOwnProperty(options, "base") ? options.base : null;
+    return objectHasOwnProperty(cfg, key) && arrayIsArray(cfg[key]) ? addToSet(base ? cloneSet(base) : {}, cfg[key], options.transform) : fallback;
   };
   var _resolveObjectOption = function _resolveObjectOption2(cfg, key, fallback) {
     const value = objectHasOwnProperty(cfg, key) ? cfg[key] : void 0;
@@ -4409,7 +4422,7 @@ Please report this to https://github.com/markedjs/marked.`;
   function createDOMPurify() {
     let window2 = arguments.length > 0 && arguments[0] !== void 0 ? arguments[0] : getGlobal();
     const DOMPurify = (root) => createDOMPurify(root);
-    DOMPurify.version = "3.5.2";
+    DOMPurify.version = "3.5.3";
     DOMPurify.removed = [];
     if (!window2 || !window2.document || window2.document.nodeType !== NODE_TYPE.document || !window2.Element) {
       DOMPurify.isSupported = false;
@@ -4421,12 +4434,16 @@ Please report this to https://github.com/markedjs/marked.`;
     const ElementPrototype = Element.prototype;
     const removeChild = lookupGetter(ElementPrototype, "removeChild");
     const removeAttributeNode = lookupGetter(ElementPrototype, "removeAttributeNode");
+    const getAttributeNode = lookupGetter(ElementPrototype, "getAttributeNode");
     const getNextSibling = lookupGetter(ElementPrototype, "nextSibling");
     const closest = lookupGetter(ElementPrototype, "closest");
     const getChildNodes = lookupGetter(ElementPrototype, "childNodes");
+    const getLastChild = lookupGetter(ElementPrototype, "lastChild");
+    const getPreviousSibling = lookupGetter(ElementPrototype, "previousSibling");
     const getParentNode = lookupGetter(ElementPrototype, "parentNode");
     const getShadowRoot = lookupGetter(ElementPrototype, "shadowRoot");
     const getAttributes = lookupGetter(ElementPrototype, "attributes");
+    const getLocalName = lookupGetter(ElementPrototype, "localName");
     const getNodeType = Node2 && Node2.prototype ? lookupGetter(Node2.prototype, "nodeType") : null;
     const getNodeName = Node2 && Node2.prototype ? lookupGetter(Node2.prototype, "nodeName") : null;
     const getOwnerDocument = Node2 && Node2.prototype ? lookupGetter(Node2.prototype, "ownerDocument") : null;
@@ -4483,7 +4500,7 @@ Please report this to https://github.com/markedjs/marked.`;
       return defaultTrustedTypesPolicy;
     };
     const _document = document2, implementation = _document.implementation, createNodeIterator = _document.createNodeIterator, createDocumentFragment = _document.createDocumentFragment, getElementsByTagName = _document.getElementsByTagName;
-    const importNode = originalDocument.importNode;
+    const importNode = originalDocument.importNode, createElementNS = originalDocument.createElementNS;
     let hooks = _createHooksMap();
     DOMPurify.isSupported = Boolean(implementation) && typeof implementation.createDocument === "function";
     const MUSTACHE_EXPR$1 = MUSTACHE_EXPR, ERB_EXPR$1 = ERB_EXPR, TMPLIT_EXPR$1 = TMPLIT_EXPR, DATA_ATTR$1 = DATA_ATTR, ARIA_ATTR$1 = ARIA_ATTR, IS_SCRIPT_OR_DATA$1 = IS_SCRIPT_OR_DATA, ATTR_WHITESPACE$1 = ATTR_WHITESPACE, CUSTOM_ELEMENT$1 = CUSTOM_ELEMENT;
@@ -4765,7 +4782,15 @@ Please report this to https://github.com/markedjs/marked.`;
       if (parentNamespace === MATHML_NAMESPACE && !MATHML_TEXT_INTEGRATION_POINTS[parentTagName]) return false;
       return !ALL_MATHML_TAGS[tagName] && (COMMON_SVG_AND_HTML_ELEMENTS[tagName] || !ALL_SVG_TAGS[tagName]);
     };
+    const _hasDisallowedLocalName = function _hasDisallowedLocalName2(element) {
+      const localName = getLocalName(element);
+      if (typeof localName !== "string") return false;
+      const localTag = transformCaseFunc(localName);
+      if (localTag === transformCaseFunc(_readNodeName(element)) || !DEFAULT_ALLOWED_NAMESPACES[_readNamespaceURI(element)]) return false;
+      return Boolean(FORBID_TAGS[localTag] || !ALLOWED_TAGS[localTag] && !(extraTagCheck && extraTagCheck(localTag)));
+    };
     const _checkValidNamespace = function _checkValidNamespace2(element) {
+      if (_hasDisallowedLocalName(element)) return false;
       const elementNamespace = _readNamespaceURI(element);
       const tagName = stringToLowerCase(_readNodeName(element));
       const parentNode = getParentNode(element);
@@ -4800,7 +4825,7 @@ Please report this to https://github.com/markedjs/marked.`;
     };
     const _removeAttribute = function _removeAttribute2(name, element, attr) {
       if (!attr) try {
-        attr = element.getAttributeNode(name);
+        attr = getAttributeNode(element, name);
       } catch (_) {
         attr = null;
       }
@@ -4831,7 +4856,10 @@ Please report this to https://github.com/markedjs/marked.`;
     };
     const inPlaceTree = createInPlaceSanitizer({
       getAttributes,
+      getAttributeNode,
       getChildNodes,
+      getLastChild,
+      getPreviousSibling,
       getParentNode,
       getShadowRoot,
       removeChild,
@@ -4904,7 +4932,16 @@ Please report this to https://github.com/markedjs/marked.`;
       });
     };
     const TABLE_STRUCTURE = "table,tbody,thead,tfoot,tr,colgroup";
+    const TABLE_PARTS = "caption,col,colgroup,tbody,td,tfoot,th,thead,tr";
     const TABLE_REORDERING_PARTS = "caption caption,caption col,caption colgroup,caption tbody,caption td,caption tfoot,caption th,caption thead,caption tr,td caption,td col,td colgroup,td tbody,td td,td tfoot,td th,td thead,td tr,th caption,th col,th colgroup,th tbody,th td,th tfoot,th th,th thead,th tr";
+    const TABLE_ROOTS = addToSet({}, [
+      "table",
+      "tbody",
+      "thead",
+      "tfoot",
+      "tr",
+      "colgroup"
+    ]);
     const TABLE_CONTENT = addToSet({}, [
       "caption",
       "colgroup",
@@ -4939,11 +4976,17 @@ Please report this to https://github.com/markedjs/marked.`;
       });
     };
     const _tablePartReorders = function _tablePartReorders2(root) {
-      var _root$querySelectorAl2;
+      var _root$querySelectorAl2, _root$querySelectorAl3;
       if (PARSER_MEDIA_TYPE === "application/xhtml+xml") return false;
-      const parts = (_root$querySelectorAl2 = root.querySelectorAll) === null || _root$querySelectorAl2 === void 0 ? void 0 : _root$querySelectorAl2.call(root, TABLE_REORDERING_PARTS);
-      if (!parts || parts.length === 0) return false;
+      if (_readNodeType(root) === NODE_TYPE.element && TABLE_ROOTS[stringToLowerCase(_readNodeName(root))]) return true;
+      const bareParts = (_root$querySelectorAl2 = root.querySelectorAll) === null || _root$querySelectorAl2 === void 0 ? void 0 : _root$querySelectorAl2.call(root, TABLE_PARTS);
       let reorders = false;
+      if (bareParts) arrayForEach(bareParts, (part) => {
+        reorders = reorders || !closest(part, "table");
+      });
+      if (reorders) return true;
+      const parts = (_root$querySelectorAl3 = root.querySelectorAll) === null || _root$querySelectorAl3 === void 0 ? void 0 : _root$querySelectorAl3.call(root, TABLE_REORDERING_PARTS);
+      if (!parts || parts.length === 0) return false;
       arrayForEach(parts, (part) => {
         if (reorders) return;
         const parent = getParentNode(part);
@@ -5033,10 +5076,32 @@ Please report this to https://github.com/markedjs/marked.`;
       if (_isNode(currentNode.firstElementChild)) return true;
       return literal && typeof currentNode.textContent === "string" && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent);
     };
+    const _failsProbeWithoutComments = function _failsProbeWithoutComments2(element) {
+      const others = [];
+      let hasComment = false;
+      let hasElement = false;
+      arrayForEach(arraySlice(getChildNodes(element)), (child) => {
+        const childType = _readNodeType(child);
+        if (childType === NODE_TYPE.comment) hasComment = true;
+        else if (childType === NODE_TYPE.element) hasElement = true;
+        else arrayPush(others, child);
+      });
+      if (!hasComment || hasElement) return true;
+      try {
+        const copy = createElementNS.call(getOwnerDocument(element), _readNamespaceURI(element), getLocalName(element));
+        arrayForEach(others, (child) => {
+          copy.appendChild(child.cloneNode());
+        });
+        return regExpTest(ELEMENT_MARKUP_PROBE, copy.innerHTML);
+      } catch (_) {
+        return true;
+      }
+    };
     const _isUnsafeNode = function _isUnsafeNode2(currentNode, tagName, nodeType, root) {
-      if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && !(tagName === "body" && getParentNode(currentNode) === root) && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML)) return true;
+      if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && !(tagName === "body" && getParentNode(currentNode) === root) && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML) && _failsProbeWithoutComments(currentNode)) return true;
       if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && _isMalformedElement(currentNode, tagName)) return true;
       if (nodeType === NODE_TYPE.processingInstruction) return true;
+      if (SAFE_FOR_TEMPLATES && nodeType === NODE_TYPE.element && regExpTest(TMPL_NAME_CHARS, tagName)) return true;
       if (SAFE_FOR_XML && nodeType === NODE_TYPE.comment && regExpTest(COMMENT_UNSAFE, currentNode.data)) return true;
       return false;
     };
@@ -5054,8 +5119,8 @@ Please report this to https://github.com/markedjs/marked.`;
         const parentNode = getParentNode(currentNode);
         const childNodes = getChildNodes(currentNode);
         if (childNodes && parentNode && currentNode !== root) {
-          const childCount = childNodes.length;
-          for (let i2 = childCount - 1; i2 >= 0; --i2) parentNode.insertBefore(childNodes[i2], getNextSibling(currentNode));
+          const children = arraySlice(childNodes);
+          for (let i2 = children.length - 1; i2 >= 0; --i2) parentNode.insertBefore(children[i2], getNextSibling(currentNode));
         }
       }
       _forceRemove(currentNode);
@@ -5163,6 +5228,7 @@ Please report this to https://github.com/markedjs/marked.`;
     };
     const _isUnsafeAttributeValue = function _isUnsafeAttributeValue2(name, value) {
       if (SAFE_FOR_XML && regExpTest(ATTR_VALUE_BREAKOUT, value)) return true;
+      if (SAFE_FOR_TEMPLATES && regExpTest(TMPL_NAME_CHARS, name)) return true;
       return stringToLowerCase(name) === "attributename" && stringIndexOf(value, "href") !== -1;
     };
     const _sanitizeAttributes = function _sanitizeAttributes2(currentNode, root) {
@@ -5194,6 +5260,7 @@ Please report this to https://github.com/markedjs/marked.`;
         hookEvent.forceKeepAttr = void 0;
         _executeHooks(hooks.uponSanitizeAttribute, currentNode, hookEvent);
         value = hookEvent.attrValue;
+        if (attr.ownerElement === null && !getAttributeNode(currentNode, name)) continue;
         if (SANITIZE_NAMED_PROPS && (lcName === "id" || lcName === "name") && stringIndexOf(value, SANITIZE_NAMED_PROPS_PREFIX) !== 0) {
           _removeAttribute(name, currentNode, attr);
           value = SANITIZE_NAMED_PROPS_PREFIX + value;
@@ -5219,6 +5286,10 @@ Please report this to https://github.com/markedjs/marked.`;
         }
         value = _applyTrustedTypesToAttribute(lcTag, lcName, namespaceURI, value);
         if (value !== initValue) {
+          if (!recreatedNamedProp && !namespaceURI && getAttributeNode(currentNode, name) !== attr) {
+            _removeAttribute(name, currentNode, attr);
+            recreatedNamedProp = true;
+          }
           if (_setAttributeValue(currentNode, name, namespaceURI, value) && recreatedNamedProp) arrayPop(DOMPurify.removed);
         }
       }
@@ -5231,9 +5302,9 @@ Please report this to https://github.com/markedjs/marked.`;
       if (_isDocumentFragment(node.content)) _sanitizeShadowDOM2(node.content);
     };
     const _sanitizeMirrorCopies = function _sanitizeMirrorCopies2(root) {
-      var _root$querySelectorAl3;
+      var _root$querySelectorAl4;
       if (!ALLOWED_TAGS.selectedcontent && !extraTagCheck) return;
-      const mirrors = (_root$querySelectorAl3 = root.querySelectorAll) === null || _root$querySelectorAl3 === void 0 ? void 0 : _root$querySelectorAl3.call(root, "selectedcontent");
+      const mirrors = (_root$querySelectorAl4 = root.querySelectorAll) === null || _root$querySelectorAl4 === void 0 ? void 0 : _root$querySelectorAl4.call(root, "selectedcontent");
       if (!mirrors || mirrors.length === 0) return;
       arrayForEach(arraySlice(mirrors), (mirror) => {
         const iterator = _createNodeIterator(mirror);
@@ -5277,11 +5348,14 @@ Please report this to https://github.com/markedjs/marked.`;
         }
         const node = item.node;
         const isElement = _readNodeType(node) === NODE_TYPE.element;
-        const childNodes = getChildNodes(node);
-        if (childNodes) for (let i2 = childNodes.length - 1; i2 >= 0; --i2) stack.push({
-          node: childNodes[i2],
-          shadow: null
-        });
+        let child = getLastChild(node);
+        while (child) {
+          stack.push({
+            node: child,
+            shadow: null
+          });
+          child = getPreviousSibling(child);
+        }
         if (isElement) {
           const rootName = getNodeName ? getNodeName(node) : null;
           if (typeof rootName === "string" && transformCaseFunc(rootName) === "template") {
@@ -5291,8 +5365,6 @@ Please report this to https://github.com/markedjs/marked.`;
               shadow: null
             });
           }
-        }
-        if (isElement) {
           const sr = getShadowRoot(node);
           if (_isDocumentFragment(sr)) stack.push({
             node: null,
@@ -5332,7 +5404,14 @@ Please report this to https://github.com/markedjs/marked.`;
         const nn2 = _readNodeName(dirty);
         if (typeof nn2 === "string") {
           const tagName = transformCaseFunc(nn2);
-          if (!ALLOWED_TAGS[tagName] || FORBID_TAGS[tagName]) {
+          let tagAllowed = Boolean(ALLOWED_TAGS[tagName]) && !FORBID_TAGS[tagName];
+          if (!tagAllowed && !FORBID_TAGS[tagName]) try {
+            tagAllowed = Boolean(extraTagCheck && extraTagCheck(tagName)) || _readNodeType(dirty) === NODE_TYPE.element && _readNamespaceURI(dirty) === HTML_NAMESPACE && _isBasicCustomElement(tagName) && _matchesNameCheck(CUSTOM_ELEMENT_HANDLING.tagNameCheck, tagName);
+          } catch (error) {
+            inPlaceTree.failClosed(dirty, inPlaceNodes);
+            throw error;
+          }
+          if (!tagAllowed) {
             inPlaceTree.failClosed(dirty, inPlaceNodes);
             throw typeErrorCreate("root node is forbidden and cannot be sanitized in-place");
           }
@@ -5356,7 +5435,7 @@ Please report this to https://github.com/markedjs/marked.`;
         } else body.appendChild(importedNode);
         _sanitizeAttachedShadowRoots(body);
       } else {
-        if (!RETURN_DOM && !SAFE_FOR_TEMPLATES && !WHOLE_DOCUMENT && dirty.indexOf("<") === -1) return _signOutput(dirty);
+        if (!RETURN_DOM && !SAFE_FOR_TEMPLATES && !WHOLE_DOCUMENT && stringIndexOf(dirty, "<") === -1) return _signOutput(dirty);
         body = _initDocument(dirty);
         if (!body) return RETURN_DOM ? null : RETURN_TRUSTED_TYPE ? emptyHTML : "";
       }
@@ -5464,7 +5543,7 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   var purify_default = createDOMPurify();
 
-  // node_modules/.pnpm/katex@0.19.6/node_modules/katex/dist/katex.mjs
+  // node_modules/.pnpm/katex@0.19.8/node_modules/katex/dist/katex.mjs
   var ParseError = class _ParseError extends Error {
     // The underlying error message without any context added.
     constructor(message, token) {
@@ -12270,6 +12349,52 @@ Please report this to https://github.com/markedjs/marked.`;
       return node;
     }
   });
+  var SourceLocation = class _SourceLocation {
+    // End offset, zero-based exclusive.
+    constructor(lexer, start, end) {
+      this.lexer = void 0;
+      this.start = void 0;
+      this.end = void 0;
+      this.lexer = lexer;
+      this.start = start;
+      this.end = end;
+    }
+    /**
+     * Merges two `SourceLocation`s from location providers, given they are
+     * provided in order of appearance.
+     * - Returns the first one's location if only the first is provided.
+     * - Returns a merged range of the first and the last if both are provided
+     *   and their lexers match.
+     * - Otherwise, returns null.
+     */
+    static range(first, second) {
+      if (!second) {
+        return first && first.loc;
+      } else if (!first || !first.loc || !second.loc || first.loc.lexer !== second.loc.lexer) {
+        return null;
+      } else {
+        return new _SourceLocation(first.loc.lexer, first.loc.start, second.loc.end);
+      }
+    }
+  };
+  var Token = class _Token {
+    // used in \noexpand
+    constructor(text3, loc) {
+      this.text = void 0;
+      this.loc = void 0;
+      this.noexpand = void 0;
+      this.treatAsRelax = void 0;
+      this.text = text3;
+      this.loc = loc;
+    }
+    /**
+     * Given a pair of tokens (this and endToken), compute a `Token` encompassing
+     * the whole input range enclosed by these two.
+     */
+    range(endToken, text3) {
+      return new _Token(text3, SourceLocation.range(this, endToken));
+    }
+  };
   var globalMap = {
     "\\global": "\\global",
     "\\long": "\\\\globallong",
@@ -12327,7 +12452,7 @@ Please report this to https://github.com/markedjs/marked.`;
       var token = parser.fetch();
       if (globalMap[token.text]) {
         if (funcName === "\\global" || funcName === "\\\\globallong") {
-          token.text = globalMap[token.text];
+          parser.nextToken = new Token(globalMap[token.text], token.loc);
         }
         return assertNodeType(parser.parseFunction(), "internal");
       }
@@ -13498,52 +13623,6 @@ Please report this to https://github.com/markedjs/marked.`;
   function defineMacro(name, body) {
     _macros[name] = body;
   }
-  var SourceLocation = class _SourceLocation {
-    // End offset, zero-based exclusive.
-    constructor(lexer, start, end) {
-      this.lexer = void 0;
-      this.start = void 0;
-      this.end = void 0;
-      this.lexer = lexer;
-      this.start = start;
-      this.end = end;
-    }
-    /**
-     * Merges two `SourceLocation`s from location providers, given they are
-     * provided in order of appearance.
-     * - Returns the first one's location if only the first is provided.
-     * - Returns a merged range of the first and the last if both are provided
-     *   and their lexers match.
-     * - Otherwise, returns null.
-     */
-    static range(first, second) {
-      if (!second) {
-        return first && first.loc;
-      } else if (!first || !first.loc || !second.loc || first.loc.lexer !== second.loc.lexer) {
-        return null;
-      } else {
-        return new _SourceLocation(first.loc.lexer, first.loc.start, second.loc.end);
-      }
-    }
-  };
-  var Token = class _Token {
-    // used in \noexpand
-    constructor(text3, loc) {
-      this.text = void 0;
-      this.loc = void 0;
-      this.noexpand = void 0;
-      this.treatAsRelax = void 0;
-      this.text = text3;
-      this.loc = loc;
-    }
-    /**
-     * Given a pair of tokens (this and endToken), compute a `Token` encompassing
-     * the whole input range enclosed by these two.
-     */
-    range(endToken, text3) {
-      return new _Token(text3, SourceLocation.range(this, endToken));
-    }
-  };
   function getHLines(parser) {
     var hlineInfo = [];
     parser.consumeSpaces();
@@ -19544,12 +19623,16 @@ Please report this to https://github.com/markedjs/marked.`;
       if (!settings.displayMode) {
         throw new ParseError("\\tag works only in display equations");
       }
-      tree = [{
-        type: "tag",
-        mode: "text",
-        body: tree,
-        tag: parser.subparse([new Token("\\df@tag")])
-      }];
+      try {
+        tree = [{
+          type: "tag",
+          mode: "text",
+          body: tree,
+          tag: parser.subparse([new Token("\\df@tag")])
+        }];
+      } finally {
+        parser.gullet.endGroups();
+      }
     }
     return tree;
   };
@@ -19601,7 +19684,7 @@ Please report this to https://github.com/markedjs/marked.`;
       return renderError(error, expression, settings);
     }
   };
-  var version = "0.19.6";
+  var version = "0.19.8";
   var __domTree = {
     Span,
     Anchor,
@@ -20568,6 +20651,6 @@ Please report this to https://github.com/markedjs/marked.`;
 /*! Bundled license information:
 
 dompurify/dist/purify.es.mjs:
-  (*! @license DOMPurify 3.5.2 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.2/LICENSE *)
+  (*! @license DOMPurify 3.5.3 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.3/LICENSE *)
   (*! regenerator-runtime -- Copyright (c) 2014-present, Facebook, Inc. -- license (MIT): https://github.com/babel/babel/blob/main/packages/babel-helpers/LICENSE *)
 */
